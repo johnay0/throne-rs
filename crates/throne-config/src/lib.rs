@@ -10,6 +10,7 @@ mod chain;
 mod dns;
 pub mod net;
 pub mod rules;
+mod test;
 
 use std::collections::BTreeMap;
 
@@ -18,6 +19,7 @@ use throne_model::route::{BLOCK_ID, DIRECT_ID, PROXY_ID, WARP_BYPASS_ID, outboun
 use throne_model::{Group, Outbound, RouteDns, RouteProfile, Settings};
 
 pub use dns::{DnsAddress, parse_dns_address, parse_predefined_dns, split_dns_addresses};
+pub use test::{TestInput, TestOutput, TestProfile, build_test};
 
 /// Tags shared with `include/configs/generate_internal.h`.
 pub mod tags {
@@ -131,6 +133,8 @@ pub(crate) struct Ctx<'a> {
     pub settings: &'a Settings,
     pub host: Host,
     pub tun: bool,
+    /// A test build (`BuildPurpose::Test`): direct DNS only, resolving as if Tun were on.
+    pub test: bool,
     pub route: &'a RouteProfile,
     pub dns: RouteDns,
     pub route_owns_dns: bool,
@@ -290,6 +294,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         settings,
         host,
         tun,
+        test: false,
         route,
         dns,
         route_owns_dns,
@@ -525,7 +530,11 @@ fn system_dns_inbound(ctx: &Ctx) -> bool {
 }
 
 /// `directDomainResolver` with `getDirectDomainStrategy`.
-fn direct_domain_resolver_for(settings: &Settings, dns: &RouteDns, route_owns_dns: bool) -> Value {
+pub(crate) fn direct_domain_resolver_for(
+    settings: &Settings,
+    dns: &RouteDns,
+    route_owns_dns: bool,
+) -> Value {
     let strategy = if dns.direct_dns_disable_ipv6 && (route_owns_dns || !settings.use_dns_object) {
         "ipv4_only".to_owned()
     } else {

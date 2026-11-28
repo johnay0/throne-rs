@@ -186,8 +186,10 @@ pub(crate) fn build_dns_obj(ctx: &Ctx, address: &str) -> Map<String, Value> {
     match parsed.kind.as_str() {
         "local" => {
             // The kill switch drops resolved's own upstream queries, so with resolved the core talks to the network directly (#1975).
-            let underlying = (ctx.host.systemd_resolved && (ctx.tun || ctx.settings.kill_switch))
-                || (ctx.host.os == Os::Darwin && ctx.tun);
+            // A test box outlives Tun toggles, so it resolves as if Tun were on (`dnsAsIfTun`).
+            let as_tun = ctx.tun || ctx.test;
+            let underlying = (ctx.host.systemd_resolved && (as_tun || ctx.settings.kill_switch))
+                || (ctx.host.os == Os::Darwin && as_tun);
             obj.insert(
                 "type".into(),
                 if underlying { "underlying" } else { "local" }.into(),
@@ -355,7 +357,9 @@ fn append_dns_routing_rules(
 /// `buildDNSSection` for a run build.
 pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
     let settings = ctx.settings;
-    if !ctx.route_owns_dns && settings.use_dns_object {
+    // A test box never takes the DNS object (`useDnsObj` false); it builds only direct DNS (`fullDns` off).
+    let full = !ctx.test;
+    if full && !ctx.route_owns_dns && settings.use_dns_object {
         // `QString2QJsonObject`: anything but an object becomes {}.
         return match serde_json::from_str::<Value>(&settings.dns_object) {
             Ok(v @ Value::Object(_)) => v,
@@ -381,10 +385,16 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
         tags::DNS_DIRECT.into(),
         role_tags(tags::DNS_DIRECT, direct_addresses.len()),
     );
-    let remote_addresses = role_addresses(&dns.remote_dns);
+    let remote_addresses = if full {
+        role_addresses(&dns.remote_dns)
+    } else {
+        Vec::new()
+    };
     let remote_tags = role_tags(tags::DNS_REMOTE, remote_addresses.len());
-    race.members
-        .insert(tags::DNS_REMOTE.into(), remote_tags.clone());
+    if full {
+        race.members
+            .insert(tags::DNS_REMOTE.into(), remote_tags.clone());
+    }
     for (address, tag) in remote_addresses.iter().zip(&remote_tags) {
         let mut obj = build_dns_obj(ctx, address);
         obj.insert("tag".into(), tag.clone().into());
@@ -400,7 +410,7 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
         servers.push(obj.into());
     }
 
-    if settings.dns_predefined_enable {
+    if full && settings.dns_predefined_enable {
         // "*." is rewritten to the queried name by the core.
         for entry in parse_predefined_dns(&settings.dns_predefined_rules).unwrap_or_default() {
             for (addrs, kind) in [(&entry.v4, "A"), (&entry.v6, "AAAA")] {
@@ -414,7 +424,7 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
             }
         }
     }
-    if settings.dns_use_hosts {
+    if full && settings.dns_use_hosts {
         servers.push(json!({"tag": tags::DNS_HOSTS, "type": "hosts"}));
         head_rules.push(json!({
             "preferred_by": [tags::DNS_HOSTS],
@@ -448,9 +458,10 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
             &mut race,
         );
     }
-    let direct_final = dns.dns_final_out == tags::DIRECT;
+    // A test box has no dns-remote server, so its fall-through goes out direct.
+    let direct_final = !full || dns.dns_final_out == tags::DIRECT;
     // With a direct final DNS, names routed to the proxy need an explicit remote-DNS carve-out.
-    if let Some(proxy) = ctx.dns_proxy.as_ref().filter(|_| direct_final) {
+    if let Some(proxy) = ctx.dns_proxy.as_ref().filter(|_| full && direct_final) {
         append_dns_routing_rules(
             &mut rules,
             proxy,

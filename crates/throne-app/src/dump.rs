@@ -43,11 +43,17 @@ pub fn run(out_dir: &Path, appdata: &Path) -> Result<()> {
         };
         let config = write(out_dir, &format!("{base}.json"), full(None, false))?;
         let tun = write(out_dir, &format!("{base}.tun.json"), full(None, true))?;
-        let test = write(
-            out_dir,
-            &format!("{base}.test.json"),
-            not_ported("test configs"),
-        )?;
+        let test_doc =
+            match crate::assemble::build_test(&db, &settings, std::slice::from_ref(profile)) {
+                Ok(out) => json!({
+                    "singbox": out.config,
+                    "outbound_tags": out.outbound_tags,
+                    "tag_profiles": out.tag_profiles,
+                }),
+                Err(throne_config::BuildError::NotPorted(what)) => not_ported(&what),
+                Err(e) => json!({ "error": e.to_string() }),
+            };
+        let test = write(out_dir, &format!("{base}.test.json"), test_doc)?;
         entries.push(json!({
             "id": profile.id,
             "name": profile.name(),

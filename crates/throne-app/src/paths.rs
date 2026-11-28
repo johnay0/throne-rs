@@ -13,6 +13,8 @@ pub struct Args {
     pub version: bool,
     /// Headless check: start `link` through the core, report, stop.
     pub smoke_link: Option<String>,
+    /// `--url-test ID[,ID…]`: URL-test saved profiles through the core, headless.
+    pub url_test: Option<Vec<i64>>,
     /// `-dump-configs OUT`: write every generated config offline, like Throne's flag of the same name.
     pub dump_configs: Option<PathBuf>,
     /// `-appdata DIR`: the data dir's parent; the database lives in `DIR/config` (Throne's layout).
@@ -31,6 +33,14 @@ impl Args {
                 "--data-dir" => a.data_dir = Some(value("--data-dir")?.into()),
                 "--core" => a.core = Some(value("--core")?.into()),
                 "--smoke" => a.smoke_link = Some(value("--smoke")?),
+                "--url-test" => {
+                    let ids = value("--url-test")?
+                        .split(',')
+                        .map(|id| id.trim().parse::<i64>())
+                        .collect::<std::result::Result<Vec<_>, _>>()
+                        .map_err(|e| anyhow::anyhow!("--url-test takes profile ids: {e}"))?;
+                    a.url_test = Some(ids);
+                }
                 "-dump-configs" | "--dump-configs" => {
                     a.dump_configs = Some(value("-dump-configs")?.into())
                 }
@@ -38,7 +48,7 @@ impl Args {
                 "-debug" | "--debug" => a.debug = true,
                 "--version" | "-v" => a.version = true,
                 other => bail!(
-                    "unknown argument {other:?}\nusage: Throne [--data-dir DIR | -appdata DIR] [--core PATH] [--debug] [--smoke LINK] [-dump-configs OUT -appdata DIR] [--version]"
+                    "unknown argument {other:?}\nusage: Throne [--data-dir DIR | -appdata DIR] [--core PATH] [--debug] [--smoke LINK|profile:ID] [--url-test ID,…] [-dump-configs OUT -appdata DIR] [--version]"
                 ),
             }
         }

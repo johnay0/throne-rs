@@ -100,7 +100,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 
 ## 4. Config generation (`src/configs/generate*.cpp`)
 
-✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun and route dumps, 21 fixtures) and the
+✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun, route and test dumps, 21 fixtures) and the
 full config was started on a real 1.4.5 ThroneCore with traffic and DNS through it.
 
 | Item | Status |
@@ -125,9 +125,10 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | WARP exit, endpoint overrides, chains with an auto-selector hop, Xray or extra-core hops | ⬜ (reported as gaps) |
 | xray bridge (socks pairs, port allocation, lazy start, full configs), extra core | ⬜ |
 | Auto-selector pools and tiers | ⬜ |
-| Test configs (batch, scan clones, chain hop probes) | ⬜ |
+| Test configs: batch box with `proxy-<n>-<hop>` chains, group proxies, test DNS policy (direct only, as if Tun), skip/fail numbering, `outbound_tags`/`tag_profiles` | ✅ |
+| Test configs: scan clones, chain hop-by-hop probes, Xray full configs, custom full configs, VPN endpoint tags | ⬜ |
 | Per-type `Build()` rules: vless/vmess `packet_encoding` (default xudp), vmess `security` auto dropped, socks `version` 4/4a only and `uot` → `udp_over_tcp` | ✅ |
-| `-dump-configs OUT -appdata DIR` offline dump, same layout, masking and route-dump profile choice as 1.4.5 | ✅ (test configs report gaps) |
+| `-dump-configs OUT -appdata DIR` offline dump, same layout, masking and route-dump profile choice as 1.4.5 | ✅ |
 | api service secret minted per data dir | ✅ |
 
 ## 5. Runtime features (`src/engine`, `src/sys`, `src/stats`, `src/scanner`)

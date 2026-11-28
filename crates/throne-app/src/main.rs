@@ -40,6 +40,9 @@ fn main() -> Result<()> {
         .worker_threads(2)
         .build()?;
 
+    if let Some(ids) = args.url_test {
+        return rt.block_on(smoke::url_test(core, db, &ids));
+    }
     if let Some(link) = args.smoke_link {
         return rt.block_on(smoke::run(core, db, &link));
     }

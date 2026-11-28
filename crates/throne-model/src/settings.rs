@@ -36,6 +36,10 @@ pub mod mirrors {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub log_level: String,
+    /// URL tests (`test_url` in the database).
+    pub test_latency_url: String,
+    pub url_test_timeout_ms: i64,
+    pub test_concurrent: i64,
     pub enable_stats: bool,
     pub use_mozilla_certs: bool,
     pub kill_switch: bool,
@@ -116,6 +120,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             log_level: "info".into(),
+            test_latency_url: "http://cp.cloudflare.com/".into(),
+            url_test_timeout_ms: 3000,
+            test_concurrent: 10,
             enable_stats: true,
             use_mozilla_certs: false,
             kill_switch: false,
@@ -232,7 +239,7 @@ impl Settings {
             (@ list $t:expr, $raw:expr) => { if let Some(v) = parse_list($raw) { $t = v } };
         }
         load! {
-            str log_level, bool enable_stats, bool use_mozilla_certs, bool kill_switch, int remember_id, int current_route_id,
+            str log_level, int url_test_timeout_ms, int test_concurrent, bool enable_stats, bool use_mozilla_certs, bool kill_switch, int remember_id, int current_route_id,
             str remote_dns, bool remote_dns_disable_ipv6, str direct_dns, bool direct_dns_disable_ipv6,
             int dns_cache_capacity, bool dns_disable_cache, bool dns_disable_expire, bool dns_persist_cache,
             bool dns_reverse_mapping, bool enable_dns_routing, bool use_dns_object, str dns_object, str dns_final_out,
@@ -255,6 +262,9 @@ impl Settings {
         }
         if let Some(v) = get("outbound_domain_strategy") {
             s.default_domain_strategy = v.to_owned();
+        }
+        if let Some(v) = get("test_url") {
+            s.test_latency_url = v.to_owned();
         }
         if let Some(v) = get("fakedns") {
             s.fake_dns = parse_bool(v);

@@ -97,3 +97,54 @@ pub async fn run(core: CoreLaunch, db: throne_db::Database, link: &str) -> Resul
     running.process.kill().await.ok();
     Ok(())
 }
+
+/// `--url-test ID[,ID…]`: one test box for the batch and the core's `Test` RPC, as `TestRunner::runUrlProbe` does.
+pub async fn url_test(core: CoreLaunch, db: throne_db::Database, ids: &[i64]) -> Result<()> {
+    let settings = crate::assemble::settings(&db);
+    let mut profiles = Vec::new();
+    for &id in ids {
+        profiles.push(
+            db.profile(id)?
+                .with_context(|| format!("no profile {id}"))?,
+        );
+    }
+    let built =
+        crate::assemble::build_test(&db, &settings, &profiles).context("build test config")?;
+    for (id, why) in &built.skipped {
+        println!("profile {id}: skipped: {why}");
+    }
+    let running = throne_ipc::launch(&core)
+        .await
+        .with_context(|| format!("launch {}", core.core_path.display()))?;
+    let req = pb::TestReq {
+        config: Some(built.config.to_string()),
+        outbound_tags: built.outbound_tags.clone(),
+        url: Some(settings.test_latency_url.clone()),
+        max_concurrency: Some(settings.test_concurrent as i32),
+        test_timeout_ms: Some(settings.url_test_timeout_ms as i32),
+        ..Default::default()
+    };
+    let resp = running.client.test(&req).await?;
+    for r in &resp.results {
+        let id = built
+            .tag_profiles
+            .get(r.outbound_tag())
+            .copied()
+            .unwrap_or(-1);
+        if r.error().is_empty() {
+            println!("profile {id} ({}): {} ms", r.outbound_tag(), r.latency_ms());
+        } else {
+            println!(
+                "profile {id} ({}): failed: {}{}",
+                r.outbound_tag(),
+                r.error(),
+                if r.inconclusive() {
+                    " (inconclusive)"
+                } else {
+                    ""
+                }
+            );
+        }
+    }
+    Ok(())
+}

@@ -59,3 +59,51 @@ pub fn build_profile(
         lookup: &lookup,
     })
 }
+
+/// `BuildTestConfig(profiles)`: one test box for the batch, DNS from the global routing profile.
+pub fn build_test(
+    db: &Database,
+    settings: &Settings,
+    profiles: &[Profile],
+) -> Result<throne_config::TestOutput, BuildError> {
+    let db_err = |e: throne_db::DbError| BuildError::Refused(e.to_string());
+    let mut groups = db.groups().map_err(db_err)?;
+    groups.sort_by_key(|g| g.id);
+    let route_dns = db
+        .route_profile(settings.current_route_id)
+        .map_err(db_err)?
+        .and_then(|r| r.dns);
+    let own_groups: Vec<_> = profiles
+        .iter()
+        .map(|p| {
+            groups
+                .iter()
+                .find(|g| g.id == p.gid)
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect();
+    let items: Vec<throne_config::TestProfile> = profiles
+        .iter()
+        .zip(&own_groups)
+        .map(|(p, group)| throne_config::TestProfile {
+            id: p.id,
+            name: p.name(),
+            outbound: &p.outbound,
+            group,
+        })
+        .collect();
+    let lookup = |id: i64| {
+        let target = db.profile(id).ok().flatten()?;
+        let group = db.group(target.gid).ok().flatten().unwrap_or_default();
+        Some((target.outbound, group))
+    };
+    throne_config::build_test(&throne_config::TestInput {
+        settings,
+        profiles: &items,
+        route_dns,
+        host: Host::detect(),
+        lookup: &lookup,
+        groups: &groups,
+    })
+}
