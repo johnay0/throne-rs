@@ -6,6 +6,7 @@
 //! [`BuildError::NotPorted`] rather than a config that differs from Throne's; the parity harness
 //! (`tools/throne-parity`) checks the rest against the 1.4.5 release.
 
+mod chain;
 mod dns;
 pub mod net;
 pub mod rules;
@@ -101,8 +102,13 @@ impl Host {
 /// Everything one build reads.
 pub struct BuildInput<'a> {
     pub settings: &'a Settings,
+    /// The started profile: its id, name (the `profiles.name` column) and bean.
+    pub profile_id: i64,
+    pub profile_name: &'a str,
     pub outbound: &'a Outbound,
     pub group: &'a Group,
+    /// Every group in id order, for naming the setting behind a deleted hop.
+    pub groups: &'a [Group],
     /// The routing profile in effect (`RouteIdFor`, or the one a route dump pins); `None` if it is gone.
     pub route: Option<&'a RouteProfile>,
     /// `spmode_vpn`: Tun mode.
@@ -133,7 +139,8 @@ pub(crate) struct Ctx<'a> {
     pub private_ranges_as_rule_set: bool,
     /// Outbound id → tag for routing rules (`RoutingDeps::outboundMap`).
     pub outbound_map: BTreeMap<i64, String>,
-    /// The `route-N` outbounds routing rules send traffic to, in build order.
+    /// Every built hop in order: the started profile's chain (`proxy`, `config-N`), then the
+    /// `route-N` outbounds routing rules send traffic to.
     pub route_outbounds: Vec<Map<String, Value>>,
     pub needed_rule_sets: Vec<String>,
     /// DNS selectors of rules to direct, and to proxy (`DNSDeps`).
@@ -147,18 +154,31 @@ pub(crate) struct Ctx<'a> {
 pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     let BuildInput {
         settings,
+        profile_id,
+        profile_name,
         outbound,
         group,
+        groups,
         route,
         tun,
         host,
         lookup,
     } = *input;
     let kind = outbound.kind();
-    if !SUPPORTED_TYPES.contains(&kind) {
+    if kind != "chain" && !SUPPORTED_TYPES.contains(&kind) {
         return Err(BuildError::NotPorted(format!("{kind} profiles")));
     }
-    unported_bean_features(outbound)?;
+    if kind != "chain" {
+        unported_bean_features(outbound)?;
+    }
+    let env = chain::ChainEnv {
+        lookup,
+        groups,
+        ent_id: profile_id,
+        ent_name: profile_name,
+        ent: outbound,
+        ent_gid: group.id,
+    };
 
     // calculatePrerequisites
     let route = route.ok_or_else(|| {
@@ -175,9 +195,6 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     }
     if settings.exit_through != "server" {
         return Err(BuildError::NotPorted("the WARP exit".into()));
-    }
-    if group.front_proxy_id >= 0 || group.landing_proxy_id >= 0 {
-        return Err(BuildError::NotPorted("group front/landing proxies".into()));
     }
     if tun && host.os == Os::Darwin {
         return Err(BuildError::NotPorted("Tun mode on macOS".into()));
@@ -196,34 +213,37 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     outbound_map.insert(DIRECT_ID, tags::DIRECT.into());
     // No exit wraps the proxy (exit_through is server), so warp-bypass is the proxy itself.
     outbound_map.insert(WARP_BYPASS_ID, tags::PROXY.into());
-    let mut route_outbounds = Vec::new();
+    let direct_resolver = direct_domain_resolver_for(settings, &dns, route_owns_dns);
+    let mut route_groups: Vec<Vec<i64>> = Vec::new();
     for id in route.used_outbounds().into_iter().filter(|id| *id >= 0) {
         let (target, target_group) = lookup(id).ok_or_else(|| {
             BuildError::Refused("The routing profile is referencing outbounds that no longer exist, consider revising your settings".into())
         })?;
-        match target.kind() {
-            "chain" => {
-                return Err(BuildError::NotPorted(
-                    "chains as routing rule outbounds".into(),
-                ));
-            }
-            k if !SUPPORTED_TYPES.contains(&k) => {
-                return Err(BuildError::NotPorted(format!(
-                    "{k} profiles as routing rule outbounds"
-                )));
-            }
-            _ => {}
-        }
-        unported_bean_features(&target)?;
-        if target_group.front_proxy_id >= 0 || target_group.landing_proxy_id >= 0 {
-            return Err(BuildError::NotPorted("group front/landing proxies".into()));
-        }
-        let tag = format!("route-{}", route_outbounds.len());
-        let mut object = build_outbound(&target);
-        object.insert("tag".into(), tag.clone().into());
-        outbound_map.insert(id, tag);
-        route_outbounds.push(object);
+        let hop_ids = chain::route_hop_ids(&env, &target, &target_group, id)?;
+        let suffix: usize = route_groups.iter().map(Vec::len).sum();
+        outbound_map.insert(id, format!("route-{suffix}"));
+        route_groups.push(hop_ids);
     }
+    // buildOutboundsSection: the started profile's chain under "proxy", then each rule target's.
+    let main_hops = chain::resolve_hops(&env, &chain::main_hop_ids(profile_id, outbound, group))?;
+    let mut main_outbounds =
+        chain::build_sing_chain(&main_hops, "config", true, true, 0, &direct_resolver);
+    let mut route_outbounds = Vec::new();
+    let mut suffix = 0;
+    for hop_ids in &route_groups {
+        let hops = chain::resolve_hops(&env, hop_ids)?;
+        route_outbounds.extend(chain::build_sing_chain(
+            &hops,
+            "route",
+            false,
+            hop_ids.len() > 1,
+            suffix,
+            &direct_resolver,
+        ));
+        suffix += hop_ids.len();
+    }
+    main_outbounds.extend(route_outbounds);
+    let route_outbounds = main_outbounds;
     let mut needed_rule_sets: Vec<String> = Vec::new();
     for name in route.used_rule_sets() {
         if !needed_rule_sets.contains(&name) {
@@ -310,10 +330,12 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     let (inbounds, tun_ipv4_cidr) = build_inbounds(&ctx);
     config.insert("inbounds".into(), inbounds);
 
-    let mut proxy = build_outbound(outbound);
-    proxy.insert("tag".into(), tags::PROXY.into());
-    let mut outbounds = vec![Value::Object(proxy)];
-    outbounds.extend(ctx.route_outbounds.iter().cloned().map(Value::Object));
+    let mut outbounds: Vec<Value> = ctx
+        .route_outbounds
+        .iter()
+        .cloned()
+        .map(Value::Object)
+        .collect();
     outbounds.push(json!({"type": "direct", "tag": tags::DIRECT}));
     if ctx.l3_bridge {
         // The Linux kill switch recognises the bridge tun by this name prefix.
@@ -335,7 +357,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
 }
 
 /// Bean features that change more than the outbound itself.
-fn unported_bean_features(outbound: &Outbound) -> Result<(), BuildError> {
+pub(crate) fn unported_bean_features(outbound: &Outbound) -> Result<(), BuildError> {
     let json = outbound.json();
     // `collectEchQueryName`: ECH without a static config makes the core fetch it over DNS first.
     if let Some(ech) = json.get("tls").and_then(|t| t.get("ech"))
@@ -358,7 +380,7 @@ fn unported_bean_features(outbound: &Outbound) -> Result<(), BuildError> {
 }
 
 /// Per-type `Build()` differences from the stored bean (`src/configs/outbounds/*.cpp`).
-fn build_outbound(outbound: &Outbound) -> Map<String, Value> {
+pub(crate) fn build_outbound(outbound: &Outbound) -> Map<String, Value> {
     let mut o = outbound.json().clone();
     if matches!(outbound.kind(), "vless" | "vmess") {
         // Always emitted; the bean defaults to xudp.
@@ -374,6 +396,26 @@ fn build_outbound(outbound: &Outbound) -> Map<String, Value> {
                 .is_none_or(|s| s == "auto")
         {
             o.remove("security");
+        }
+    }
+    if outbound.kind() == "socks" {
+        // socks::Build: version only for 4/4a; the bean's uot (or udp_over_tcp) becomes udp_over_tcp: true.
+        match chain::socks_version(outbound) {
+            Some(v) => o.insert("version".into(), v.into()),
+            None => o.remove("version"),
+        };
+        let uot = o.get("uot").and_then(Value::as_bool).unwrap_or(false)
+            | match o.get("udp_over_tcp") {
+                Some(Value::Bool(b)) => *b,
+                Some(Value::Object(u)) => {
+                    u.get("enabled").and_then(Value::as_bool).unwrap_or(false)
+                }
+                _ => false,
+            };
+        o.remove("uot");
+        o.remove("udp_over_tcp");
+        if uot {
+            o.insert("udp_over_tcp".into(), true.into());
         }
     }
     o
@@ -482,17 +524,18 @@ fn system_dns_inbound(ctx: &Ctx) -> bool {
     ctx.host.os == Os::Darwin && ctx.tun
 }
 
-/// `getDirectDomainStrategy`.
-fn direct_domain_strategy(ctx: &Ctx) -> String {
-    if ctx.dns.direct_dns_disable_ipv6 && (ctx.route_owns_dns || !ctx.settings.use_dns_object) {
-        return "ipv4_only".into();
-    }
-    ctx.settings.default_domain_strategy.clone()
+/// `directDomainResolver` with `getDirectDomainStrategy`.
+fn direct_domain_resolver_for(settings: &Settings, dns: &RouteDns, route_owns_dns: bool) -> Value {
+    let strategy = if dns.direct_dns_disable_ipv6 && (route_owns_dns || !settings.use_dns_object) {
+        "ipv4_only".to_owned()
+    } else {
+        settings.default_domain_strategy.clone()
+    };
+    json!({"server": tags::DNS_DIRECT, "strategy": strategy})
 }
 
-/// `directDomainResolver`.
 fn direct_domain_resolver(ctx: &Ctx) -> Value {
-    json!({"server": tags::DNS_DIRECT, "strategy": direct_domain_strategy(ctx)})
+    direct_domain_resolver_for(ctx.settings, &ctx.dns, ctx.route_owns_dns)
 }
 
 /// `get_jsdelivr_link`: raw.githubusercontent.com links through the chosen jsDelivr mirror.
@@ -661,6 +704,9 @@ mod tests {
             tun,
             host: linux(),
             lookup: &|_| None,
+            profile_id: 1,
+            profile_name: "p",
+            groups: &[],
         }
     }
 

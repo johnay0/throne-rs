@@ -39,6 +39,8 @@ pub fn build_profile(
         None => settings.current_route_id,
     };
     let route = db.route_profile(route_id).map_err(db_err)?;
+    let mut groups = db.groups().map_err(db_err)?;
+    groups.sort_by_key(|g| g.id);
     let lookup = |id: i64| {
         let target = db.profile(id).ok().flatten()?;
         let group = db.group(target.gid).ok().flatten().unwrap_or_default();
@@ -46,8 +48,11 @@ pub fn build_profile(
     };
     throne_config::build(&BuildInput {
         settings,
+        profile_id: profile.id,
+        profile_name: profile.name(),
         outbound: &profile.outbound,
         group: &group,
+        groups: &groups,
         route: route.as_ref(),
         tun,
         host: Host::detect(),

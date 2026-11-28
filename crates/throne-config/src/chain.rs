@@ -1,0 +1,270 @@
+//! Multi-hop outbounds (`src/configs/generate_chain.cpp`): chain profiles, group front/landing
+//! proxies, and the hops a routing rule's profile expands to.
+
+use serde_json::{Map, Value};
+use throne_model::{Group, Outbound};
+
+use crate::{BuildError, SUPPORTED_TYPES, build_outbound, unported_bean_features};
+
+/// What the chain builder needs to know about the profile being built.
+pub(crate) struct ChainEnv<'a> {
+    pub lookup: &'a dyn Fn(i64) -> Option<(Outbound, Group)>,
+    /// Every group, by id (`GetAllGroupIds`), for naming the setting behind a deleted hop.
+    pub groups: &'a [Group],
+    /// The started profile's name, type, chain list and group.
+    pub ent_id: i64,
+    pub ent_name: &'a str,
+    pub ent: &'a Outbound,
+    pub ent_gid: i64,
+}
+
+impl ChainEnv<'_> {
+    /// `getProfile`: the started profile is known even when it is not saved (a link built for a smoke test).
+    fn profile(&self, id: i64) -> Option<Outbound> {
+        if id == self.ent_id {
+            return Some(self.ent.clone());
+        }
+        (self.lookup)(id).map(|(o, _)| o)
+    }
+}
+
+/// A chain profile's stored hop list, entry hop first (`chain::list`).
+pub fn chain_list(chain: &Outbound) -> Vec<i64> {
+    chain
+        .json()
+        .get("list")
+        .and_then(Value::as_array)
+        .map(|l| l.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default()
+}
+
+/// `missingHopError`: names the setting that still points at a deleted profile.
+fn missing_hop_error(env: &ChainEnv, id: i64) -> BuildError {
+    if env.ent.kind() == "chain" && chain_list(env.ent).contains(&id) {
+        return BuildError::Refused(format!(
+            "Chain \"{}\" has a hop (profile id {id}) that no longer exists, edit the chain to remove it",
+            env.ent_name
+        ));
+    }
+    let ordered = std::iter::once(env.ent_gid).chain(env.groups.iter().map(|g| g.id));
+    for gid in ordered {
+        let Some(group) = env.groups.iter().find(|g| g.id == gid) else {
+            continue;
+        };
+        if group.front_proxy_id == id {
+            return BuildError::Refused(format!(
+                "Group \"{}\" has a front proxy that has been deleted.",
+                group.name
+            ));
+        }
+        if group.landing_proxy_id == id {
+            return BuildError::Refused(format!(
+                "Group \"{}\" has a landing proxy that has been deleted.",
+                group.name
+            ));
+        }
+    }
+    BuildError::Refused("A proxy in the chain can no longer be found.".into())
+}
+
+/// `entIDListtoEntList` for sing-box-only hops.
+pub(crate) fn resolve_hops(env: &ChainEnv, ids: &[i64]) -> Result<Vec<Outbound>, BuildError> {
+    let mut hops = Vec::with_capacity(ids.len());
+    for &id in ids {
+        let hop = env.profile(id).ok_or_else(|| missing_hop_error(env, id))?;
+        match hop.kind() {
+            "chain" => return Err(BuildError::Refused("Chain in Chain is not allowed".into())),
+            // A selector resolves to a different member over time; a chain hop has to stay put.
+            "autoselector" => {
+                return Err(BuildError::Refused(
+                    "An auto selector cannot be used as a hop; it is not a fixed server".into(),
+                ));
+            }
+            k if !SUPPORTED_TYPES.contains(&k) => {
+                return Err(BuildError::NotPorted(format!("{k} profiles")));
+            }
+            _ => {}
+        }
+        unported_bean_features(&hop)?;
+        hops.push(hop);
+    }
+    Ok(hops)
+}
+
+/// `resolvesHostnamesViaDnsRules`: the hop takes the server hostname unresolved.
+fn resolves_via_dns(hop: &Outbound) -> bool {
+    // Endpoints (WireGuard, Tailscale, …) do too; none is ported yet.
+    hop.kind() == "socks" && socks_version(hop).as_deref() == Some("4")
+}
+
+/// `parseSocksVersion`: "4", "4a", or SOCKS5 (`None`) for anything else.
+pub(crate) fn socks_version(hop: &Outbound) -> Option<String> {
+    let raw = match hop.json().get("version")? {
+        Value::String(s) => s.trim().to_lowercase(),
+        Value::Number(n) => n.to_string(),
+        _ => return None,
+    };
+    matches!(raw.as_str(), "4" | "4a").then_some(raw)
+}
+
+/// `buildSingboxChain`: hop 0 is the exit; each hop detours through the next when linked.
+pub(crate) fn build_sing_chain(
+    hops: &[Outbound],
+    prefix: &str,
+    include_proxy: bool,
+    link: bool,
+    start_suffix: usize,
+    direct_resolver: &Value,
+) -> Vec<Map<String, Value>> {
+    let hop_tag = |i: usize| format!("{prefix}-{i}");
+    let mut out = Vec::with_capacity(hops.len());
+    for (idx, hop) in hops.iter().enumerate() {
+        let tag = if include_proxy && idx == 0 {
+            crate::tags::PROXY.to_owned()
+        } else {
+            hop_tag(start_suffix + idx)
+        };
+        let next_tag = (idx + 1 < hops.len()).then(|| hop_tag(start_suffix + idx + 1));
+        let mut object = build_outbound(hop);
+        object.insert("tag".into(), tag.into());
+        if let Some(next) = next_tag.as_ref().filter(|_| link) {
+            object.insert("detour".into(), next.clone().into());
+        }
+        // A detour gets the server hostname unresolved; a hop that resolves via DNS rules would loop.
+        let detour_resolves_via_dns =
+            next_tag.is_some() && link && resolves_via_dns(&hops[idx + 1]);
+        if detour_resolves_via_dns && !object.contains_key("domain_resolver") {
+            object.insert("domain_resolver".into(), direct_resolver.clone());
+        }
+        out.push(object);
+    }
+    out
+}
+
+/// The hop ids of a profile started on its own (`buildOutboundsSection`): landing proxy, the
+/// chain's hops exit first (or the profile itself), then the front proxy.
+pub(crate) fn main_hop_ids(id: i64, ent: &Outbound, group: &Group) -> Vec<i64> {
+    let mut ids = Vec::new();
+    if group.landing_proxy_id >= 0 {
+        ids.push(group.landing_proxy_id);
+    }
+    if ent.kind() == "chain" {
+        ids.extend(chain_list(ent).into_iter().rev());
+    } else {
+        ids.push(id);
+    }
+    if group.front_proxy_id >= 0 {
+        ids.push(group.front_proxy_id);
+    }
+    ids
+}
+
+/// The hops a routing rule's profile expands to (`calculatePrerequisites`), with 1.4.5's refusals.
+pub(crate) fn route_hop_ids(
+    env: &ChainEnv,
+    target: &Outbound,
+    target_group: &Group,
+    id: i64,
+) -> Result<Vec<i64>, BuildError> {
+    let mut ids = if target.kind() == "chain" {
+        let list = chain_list(target);
+        if list.is_empty() {
+            return Err(BuildError::Refused(
+                "Chain outbound in routing profile is empty or corrupted".into(),
+            ));
+        }
+        for &hop_id in &list {
+            let hop = env.profile(hop_id).ok_or_else(|| {
+                BuildError::Refused(
+                    "Chain outbound in routing profile contains a missing profile".into(),
+                )
+            })?;
+            match hop.kind() {
+                "chain" => {
+                    return Err(BuildError::Refused(
+                        "Chain hops in routing profile cannot use an extra core, a custom full config, or be of type chain".into(),
+                    ));
+                }
+                "autoselector" => {
+                    return Err(BuildError::Refused(
+                        "The routing profile sends traffic to a chain that holds an auto selector; such a chain can only be started, not used in routing rules"
+                            .into(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        // Reversed to match the main-chain build order: outer hop first.
+        list.into_iter().rev().collect()
+    } else {
+        vec![id]
+    };
+    // Wrapped in its own group's landing/front, as when the profile is started on its own.
+    if target_group.landing_proxy_id >= 0 {
+        ids.insert(0, target_group.landing_proxy_id);
+    }
+    if target_group.front_proxy_id >= 0 {
+        ids.push(target_group.front_proxy_id);
+    }
+    Ok(ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn bean(v: Value) -> Outbound {
+        Outbound::from_json(v.as_object().unwrap().clone())
+    }
+
+    #[test]
+    fn main_hops_are_landing_exit_first_then_front() {
+        let chain = bean(json!({"type": "chain", "list": [1, 2, 3]}));
+        let group = Group {
+            landing_proxy_id: 9,
+            front_proxy_id: 8,
+            ..Group::default()
+        };
+        assert_eq!(main_hop_ids(5, &chain, &group), [9, 3, 2, 1, 8]);
+        assert_eq!(
+            main_hop_ids(5, &bean(json!({"type": "trojan"})), &Group::default()),
+            [5]
+        );
+    }
+
+    #[test]
+    fn socks_versions() {
+        assert_eq!(
+            socks_version(&bean(json!({"type": "socks", "version": " 4A "}))).as_deref(),
+            Some("4a")
+        );
+        assert_eq!(
+            socks_version(&bean(json!({"type": "socks", "version": 4}))).as_deref(),
+            Some("4")
+        );
+        assert_eq!(
+            socks_version(&bean(json!({"type": "socks", "version": "5"}))),
+            None
+        );
+    }
+
+    #[test]
+    fn hop_before_socks4_resolves_directly() {
+        let hops = [
+            bean(json!({"type": "trojan", "server": "t"})),
+            bean(json!({"type": "socks", "server": "s", "version": "4"})),
+        ];
+        let resolver = json!({"server": "dns-direct", "strategy": ""});
+        let out = build_sing_chain(&hops, "config", true, true, 0, &resolver);
+        assert_eq!(
+            (
+                out[0]["tag"].clone(),
+                out[0]["detour"].clone(),
+                out[0]["domain_resolver"].clone()
+            ),
+            (json!("proxy"), json!("config-1"), resolver)
+        );
+        assert!(out[1].get("detour").is_none() && out[1].get("domain_resolver").is_none());
+    }
+}

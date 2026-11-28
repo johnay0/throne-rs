@@ -100,7 +100,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 
 ## 4. Config generation (`src/configs/generate*.cpp`)
 
-✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun and route dumps, 18 fixtures) and the
+✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun and route dumps, 21 fixtures) and the
 full config was started on a real 1.4.5 ThroneCore with traffic and DNS through it.
 
 | Item | Status |
@@ -115,16 +115,18 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | Route: sniff/resolve/hijack-dns/dns-in reject, adblock rule and rule-set with mirrors, final per default outbound (proxy/direct/block/warp-bypass), find_process, default resolver strategy, auto_detect_interface | ✅ |
 | Routing profile selection (group route, global `current_route_id`, dangling ids) and per-profile DNS | ✅ |
 | Routing rules → sing-box rules: every attribute and action, scopes and dependent keys, reject methods, simple rules, adblock placement, L3 twins | ✅ |
-| Rules to other profiles (`route-N` outbounds, duplicates kept), missing-profile refusal | ✅ (front/landing, chains and unported types as gaps) |
+| Rules to other profiles (`route-N` outbounds, duplicates kept), missing-profile refusal | ✅ |
 | Rule-sets: built-in names with the exact `srslist.h` 1.4.5 shipped (`crates/throne-config/data`), jsDelivr mirrors | ✅ |
 | Rule-sets given as `.srs` URLs (tag uses Qt `qHash`) | ⬜ (gap) |
 | Rule effects: DNS selectors (direct, proxy with a direct final DNS), Tun direct IPs and sets, private ranges a rule hijacks | ✅ |
 | Raw JSON routes, endpoints | ⬜ (reported as gaps) |
-| Chains, front/landing proxies, WARP exit, endpoint overrides | ⬜ (reported as gaps) |
+| Chain profiles (exit first, `config-N` hops, detours), group front/landing proxies around profiles and chains, SOCKS4 hops' direct resolver, 1.4.5's hop refusals and deleted-hop messages | ✅ |
+| Chains and group proxies behind routing rules (`route-N` numbering across multi-hop targets) | ✅ |
+| WARP exit, endpoint overrides, chains with an auto-selector hop, Xray or extra-core hops | ⬜ (reported as gaps) |
 | xray bridge (socks pairs, port allocation, lazy start, full configs), extra core | ⬜ |
 | Auto-selector pools and tiers | ⬜ |
 | Test configs (batch, scan clones, chain hop probes) | ⬜ |
-| Per-type `Build()` rules: vless/vmess `packet_encoding` (default xudp), vmess `security` auto dropped | ✅ |
+| Per-type `Build()` rules: vless/vmess `packet_encoding` (default xudp), vmess `security` auto dropped, socks `version` 4/4a only and `uot` → `udp_over_tcp` | ✅ |
 | `-dump-configs OUT -appdata DIR` offline dump, same layout, masking and route-dump profile choice as 1.4.5 | ✅ (test configs report gaps) |
 | api service secret minted per data dir | ✅ |
 

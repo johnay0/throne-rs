@@ -1,4 +1,4 @@
-//! `--smoke LINK`: a headless end-to-end check of link import → config → core.
+//! `--smoke LINK|profile:<id>`: a headless end-to-end check of link import → config → core.
 
 use std::time::Duration;
 
@@ -6,27 +6,40 @@ use anyhow::{Context, Result, bail};
 use throne_ipc::CoreLaunch;
 use throne_proto as pb;
 
+/// `LINK` is built as an unsaved profile; `profile:<id>` starts a saved one (chains, group proxies…).
 pub async fn run(core: CoreLaunch, db: throne_db::Database, link: &str) -> Result<()> {
-    let outbound = throne_model::parse_link(link).context("parse link")?;
     let settings = crate::assemble::settings(&db);
-    // The link is not saved: build it as a profile of a plain group under the active routing profile.
-    let route = db.route_profile(settings.current_route_id)?;
-    let built = throne_config::build(&throne_config::BuildInput {
-        settings: &settings,
-        outbound: &outbound,
-        group: &throne_model::Group::default(),
-        route: route.as_ref(),
-        tun: false,
-        host: throne_config::Host::detect(),
-        lookup: &|id| {
-            let target = db.profile(id).ok().flatten()?;
-            Some((
-                target.outbound,
-                db.group(target.gid).ok().flatten().unwrap_or_default(),
-            ))
-        },
-    })
-    .context("build config")?;
+    let built = if let Some(id) = link.strip_prefix("profile:") {
+        let id: i64 = id.parse().context("profile id")?;
+        let profile = db
+            .profile(id)?
+            .with_context(|| format!("no profile {id}"))?;
+        crate::assemble::build_profile(&db, &settings, &profile, None, false)
+            .context("build config")?
+    } else {
+        let outbound = throne_model::parse_link(link).context("parse link")?;
+        // The link is not saved: build it as a profile of a plain group under the active routing profile.
+        let route = db.route_profile(settings.current_route_id)?;
+        throne_config::build(&throne_config::BuildInput {
+            settings: &settings,
+            profile_id: -1,
+            profile_name: outbound.name(),
+            outbound: &outbound,
+            group: &throne_model::Group::default(),
+            groups: &[],
+            route: route.as_ref(),
+            tun: false,
+            host: throne_config::Host::detect(),
+            lookup: &|id| {
+                let target = db.profile(id).ok().flatten()?;
+                Some((
+                    target.outbound,
+                    db.group(target.gid).ok().flatten().unwrap_or_default(),
+                ))
+            },
+        })
+        .context("build config")?
+    };
     let config = built.config;
     println!("config: {config}");
 

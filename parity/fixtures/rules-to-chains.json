@@ -1,0 +1,118 @@
+{
+  "description": "Routing rules sending traffic to a chain, to a profile in a group with front/landing proxies, to a chain with a deleted hop (refused), plus suffix numbering across multi-hop route groups. Ids: 1 main, 2 single, 3 hop a, 4 hop b, 5 rule chain, 6 broken chain, 7 wrapped target.",
+  "settings": {
+    "current_route_id": "2"
+  },
+  "routes": [
+    {
+      "name": "To chains",
+      "rules": [
+        {
+          "action": "route",
+          "outbound_id": 5,
+          "domain_suffix": [
+            "via-chain.example"
+          ]
+        },
+        {
+          "action": "route",
+          "outbound_id": 7,
+          "domain_suffix": [
+            "via-wrapped.example"
+          ]
+        },
+        {
+          "action": "route",
+          "outbound_id": 2,
+          "domain_suffix": [
+            "via-single.example"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Broken chain target",
+      "rules": [
+        {
+          "action": "route",
+          "outbound_id": 6,
+          "domain_suffix": [
+            "x.example"
+          ]
+        }
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "name": "Default",
+      "profiles": [
+        {
+          "type": "shadowsocks",
+          "tag": "main",
+          "server": "203.0.113.10",
+          "server_port": 8388,
+          "method": "aes-128-gcm",
+          "password": "pw"
+        },
+        {
+          "type": "trojan",
+          "tag": "single",
+          "server": "t.example.com",
+          "server_port": 443,
+          "password": "pw",
+          "tls": {
+            "enabled": true,
+            "server_name": "t.example.com"
+          }
+        },
+        {
+          "type": "socks",
+          "tag": "hop a",
+          "server": "192.0.2.1",
+          "server_port": 1080
+        },
+        {
+          "type": "socks",
+          "tag": "hop b socks4",
+          "server": "b.example.com",
+          "server_port": 1080,
+          "version": "4"
+        },
+        {
+          "type": "chain",
+          "tag": "rule chain",
+          "name": "rule chain",
+          "list": [
+            4,
+            3
+          ]
+        },
+        {
+          "type": "chain",
+          "tag": "broken",
+          "name": "broken",
+          "list": [
+            3,
+            404
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Wrapped targets",
+      "front_proxy_id": 3,
+      "landing_proxy_id": 1,
+      "profiles": [
+        {
+          "type": "vmess",
+          "tag": "wrapped target",
+          "server": "198.51.100.7",
+          "server_port": 10086,
+          "uuid": "11111111-2222-3333-4444-555555555555",
+          "security": "auto"
+        }
+      ]
+    }
+  ]
+}

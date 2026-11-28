@@ -1,0 +1,20 @@
+{
+  "description": "Group front and landing proxies around a profile and around a chain; a SOCKS4 front proxy; a group whose front proxy was deleted.",
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "socks", "tag": "front socks4", "server": "front.example.com", "server_port": 1080, "version": "4"},
+      {"type": "shadowsocks", "tag": "landing ss", "server": "203.0.113.20", "server_port": 8388, "method": "aes-128-gcm", "password": "pw"},
+      {"type": "vless", "tag": "chain hop", "server": "v.example.com", "server_port": 443, "uuid": "11111111-2222-3333-4444-555555555555", "tls": {"enabled": true, "server_name": "v.example.com"}}
+    ]},
+    {"name": "Wrapped", "front_proxy_id": 1, "landing_proxy_id": 2, "profiles": [
+      {"type": "trojan", "tag": "wrapped trojan", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}},
+      {"type": "chain", "tag": "wrapped chain", "name": "wrapped chain", "list": [3, 4]}
+    ]},
+    {"name": "Front only", "front_proxy_id": 2, "profiles": [
+      {"type": "hysteria2", "tag": "fronted hy2", "server": "h.example.com", "server_port": 443, "password": "secret", "tls": {"enabled": true, "server_name": "h.example.com"}}
+    ]},
+    {"name": "Deleted front", "front_proxy_id": 77, "profiles": [
+      {"type": "socks", "tag": "orphan", "server": "192.0.2.9", "server_port": 1080}
+    ]}
+  ]
+}

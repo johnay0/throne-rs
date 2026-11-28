@@ -1,0 +1,15 @@
+{
+  "description": "Chain profiles: two hops, three hops with a SOCKS4 hop (the hop before it gets a direct domain resolver), SOCKS uot/version build rules, a chain with a deleted hop, a chain inside a chain, an empty chain.",
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "shadowsocks", "tag": "hop ss", "server": "203.0.113.10", "server_port": 8388, "method": "aes-128-gcm", "password": "pw"},
+    {"type": "trojan", "tag": "hop trojan", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}},
+    {"type": "socks", "tag": "hop socks4", "server": "socks4.example.com", "server_port": 1080, "version": "4"},
+    {"type": "socks", "tag": "hop socks5 uot", "server": "192.0.2.5", "server_port": 1080, "username": "u", "password": "p", "uot": true, "version": "5"},
+    {"type": "chain", "tag": "two hops", "name": "two hops", "list": [1, 2]},
+    {"type": "chain", "tag": "three hops", "name": "three hops", "list": [4, 3, 1]},
+    {"type": "chain", "tag": "deleted hop", "name": "deleted hop", "list": [1, 99]},
+    {"type": "chain", "tag": "chain in chain", "name": "chain in chain", "list": [5, 2]},
+    {"type": "chain", "tag": "empty", "name": "empty", "list": []},
+    {"type": "socks", "tag": "socks4a", "server": "192.0.2.6", "server_port": 1080, "version": "4A", "udp_over_tcp": {"enabled": true}}
+  ]}]
+}
