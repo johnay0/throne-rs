@@ -5346,6 +5346,7 @@ dependencies = [
  "throne-model",
  "throne-proto",
  "throne-sub",
+ "throne-sys",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -5449,6 +5450,7 @@ dependencies = [
 name = "throne-sys"
 version = "0.1.0"
 dependencies = [
+ "tracing",
  "windows-sys 0.61.2",
 ]
 

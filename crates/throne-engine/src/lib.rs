@@ -76,7 +76,8 @@ pub struct ProxyTarget {
 
 /// Builds the `Start` request of a profile (`Configs::BuildSingBoxConfig` plus the request fields).
 pub trait Builder: Send + Sync + 'static {
-    fn build(&self, profile_id: i64) -> Built;
+    /// `tun`: build for Tun mode (`spmode_vpn`).
+    fn build(&self, profile_id: i64, tun: bool) -> Built;
 
     /// The system proxy's target; `None` when the mixed inbound is disabled.
     fn proxy_target(&self) -> Option<ProxyTarget> {
@@ -115,6 +116,17 @@ pub struct Engine {
     core_up: watch::Receiver<bool>,
     /// `spmode_system_proxy`.
     system_proxy: Arc<AtomicBool>,
+    /// `spmode_vpn`.
+    tun: Arc<AtomicBool>,
+    /// What the connected core's privilege probe answered.
+    privileged: Arc<AtomicBool>,
+}
+
+/// Why Tun mode could not be switched on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TunError {
+    /// The core lacks the privileges Tun needs; grant them (`throne_sys::privileges`) and restart the core.
+    NeedsPrivileges,
 }
 
 impl Engine {
@@ -137,12 +149,19 @@ impl Engine {
             notices,
             core_up,
             system_proxy: Arc::new(AtomicBool::new(false)),
+            tun: Arc::new(AtomicBool::new(false)),
+            privileged: Arc::new(AtomicBool::new(false)),
         };
         let e = engine.clone();
         tokio::spawn(async move {
             while let Some(event) = events.recv().await {
                 match event {
-                    supervisor::Event::Started { client, resume, .. } => {
+                    supervisor::Event::Started {
+                        client,
+                        resume,
+                        privileged,
+                    } => {
+                        e.privileged.store(privileged, Ordering::SeqCst);
                         e.shared.lock().await.client = Some(client);
                         let _ = core_up_tx.send(true);
                         if let Some(id) = resume {
@@ -255,10 +274,35 @@ impl Engine {
         true
     }
 
+    pub fn tun(&self) -> bool {
+        self.tun.load(Ordering::SeqCst)
+    }
+
+    /// Whether the connected core runs with the privileges Tun needs.
+    pub fn core_privileged(&self) -> bool {
+        self.privileged.load(Ordering::SeqCst)
+    }
+
+    /// `setTun`: switches Tun mode, restarting the running profile with it. Ok(true) when a profile restarted.
+    pub async fn set_tun(&self, enable: bool) -> Result<bool, TunError> {
+        if enable == self.tun() {
+            return Ok(false);
+        }
+        if enable && !self.core_privileged() {
+            return Err(TunError::NeedsPrivileges);
+        }
+        self.tun.store(enable, Ordering::SeqCst);
+        let running = self.shared.lock().await.running;
+        match running {
+            Some(id) => Ok(self.start(id).await == StartOutcome::Started),
+            None => Ok(false),
+        }
+    }
+
     /// `requestStart`: builds the profile and starts it, replacing the running one.
     pub async fn start(&self, profile_id: i64) -> StartOutcome {
         let _op = self.ops.lock().await;
-        let req = match self.builder.build(profile_id) {
+        let req = match self.builder.build(profile_id, self.tun()) {
             Built::Request(req) => req,
             Built::Refused(outcome) => return outcome,
         };

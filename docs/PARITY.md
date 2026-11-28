@@ -147,7 +147,7 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 ## 5. Runtime features (`src/engine`, `src/sys`, `src/stats`, `src/scanner`)
 
 All ⬜ unless noted: start coordinator (✅ start/stop/switch, resume after a core crash), system proxy (✅ Win/Linux GNOME+KDE/macOS, applied while a profile runs; restore at boot and the reset-on-disable restart not yet),
-Tun mode, privilege flows (Linux pkexec/setuid/setcap, macOS setuid, Windows task-scheduler elevation),
+Tun mode (✅ engine switch and restart, refused without core privileges; untested live), privilege flows (✅ Linux pkexec setuid, macOS setuid through Terminal; Windows task-scheduler elevation not yet),
 kill switch, tests (latency, exit IP/country, speed, service check, chain hop-by-hop, offline "unknown"),
 traffic looper + stats DB, connections list/close, auto-selector monitor, OpenVPN/OpenConnect sign-in
 challenges + OTP auto-answer, WARP register/toggle/find endpoint, resolver scanner, IP lists, rule tester,

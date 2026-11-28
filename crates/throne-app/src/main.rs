@@ -37,6 +37,14 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("create data dir {}", data_dir.display()))?;
     let core = args.core_launch(&data_dir)?;
+    if args.grant_core {
+        throne_sys::privileges::grant_core(&core.core_path).map_err(anyhow::Error::msg)?;
+        println!(
+            "{} is now setuid root; restart Throne to use Tun mode",
+            core.core_path.display()
+        );
+        return Ok(());
+    }
     let mut db =
         throne_db::Database::open(&data_dir.join("throne.db")).context("open throne.db")?;
     if let Some(file) = &args.import {
@@ -72,6 +80,7 @@ fn main() -> Result<()> {
             data_dir.join("throne.db"),
             id,
             args.system_proxy,
+            args.tun,
         ));
     }
     if let Some(dir) = &args.check_dump {

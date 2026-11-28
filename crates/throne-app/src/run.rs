@@ -15,7 +15,7 @@ pub struct DbBuilder {
 }
 
 impl Builder for DbBuilder {
-    fn build(&self, profile_id: i64) -> Built {
+    fn build(&self, profile_id: i64, tun: bool) -> Built {
         let db = match throne_db::Database::open(&self.db_path) {
             Ok(db) => db,
             Err(e) => return Built::Refused(StartOutcome::BuildFailed(e.to_string())),
@@ -33,9 +33,10 @@ impl Builder for DbBuilder {
         {
             return Built::Refused(StartOutcome::GroupUnavailable);
         }
-        match crate::assemble::build_profile(&db, &settings, &profile, None, false) {
+        match crate::assemble::build_profile(&db, &settings, &profile, None, tun) {
             Ok(built) => Built::Request(Box::new(pb::LoadConfigReq {
                 core_config: Some(built.config.to_string()),
+                tun_ipv4_cidr: Some(built.tun_ipv4_cidr),
                 ..Default::default()
             })),
             Err(e) => Built::Refused(StartOutcome::BuildFailed(e.to_string())),
@@ -71,6 +72,7 @@ pub async fn run(
     db_path: PathBuf,
     profile_id: i64,
     system_proxy: bool,
+    tun: bool,
 ) -> Result<()> {
     let engine = Engine::new(core, Arc::new(DbBuilder { db_path }), None);
     if system_proxy && !engine.set_system_proxy(true).await {
@@ -85,6 +87,16 @@ pub async fn run(
             }
         }
     });
+    if tun {
+        // The privilege probe answers once the core connects.
+        let _ = engine
+            .client(throne_engine::supervisor::CONNECT_TIMEOUT)
+            .await;
+        if engine.set_tun(true).await.is_err() {
+            engine.shutdown().await;
+            bail!("Tun mode needs the core to have privileges: run Throne --grant-core once");
+        }
+    }
     let outcome = engine.start(profile_id).await;
     println!("start: {outcome:?}");
     if outcome != StartOutcome::Started {

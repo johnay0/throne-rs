@@ -20,6 +20,7 @@ throne-engine = { version = "0.1.0", path = "../throne-engine" }
 throne-db = { version = "0.1.0", path = "../throne-db" }
 throne-ipc = { version = "0.1.0", path = "../throne-ipc" }
 throne-model = { version = "0.1.0", path = "../throne-model" }
+throne-sys = { version = "0.1.0", path = "../throne-sys" }
 throne-sub = { version = "0.1.0", path = "../throne-sub" }
 throne-proto = { version = "0.1.0", path = "../throne-proto" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }

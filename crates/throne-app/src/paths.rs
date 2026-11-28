@@ -23,6 +23,10 @@ pub struct Args {
     pub run: Option<i64>,
     /// `--system-proxy`: with `--run`, set the system proxy while the profile runs.
     pub system_proxy: bool,
+    /// `--tun`: with `--run`, run the profile in Tun mode (the core needs privileges).
+    pub tun: bool,
+    /// `--grant-core`: make the core setuid root after the system's prompt, for Tun mode.
+    pub grant_core: bool,
     /// `--export-links`: print every profile's share link as JSON (`{"id": "link"}`), headless.
     pub export_links: bool,
     /// `--sub-add URL [--name NAME] [--no-update] [--no-auto-update]`: add a subscription group, headless.
@@ -54,6 +58,8 @@ impl Args {
                 "--import" => a.import = Some(value("--import")?.into()),
                 "--export-links" => a.export_links = true,
                 "--system-proxy" => a.system_proxy = true,
+                "--tun" => a.tun = true,
+                "--grant-core" => a.grant_core = true,
                 "--run" => {
                     a.run = Some(
                         value("--run")?
