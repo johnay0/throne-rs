@@ -106,7 +106,8 @@ jobs:
           # Release cores only accept a parent named Throne in their own directory.
           mkdir smoke && cp ref/Throne/ThroneCore smoke/ && cp target/debug/Throne smoke/
           microsocks -i 127.0.0.1 -p 11080 &
-          THRONE_SMOKE_HOLD=3 smoke/Throne --smoke 'socks5://127.0.0.1:11080#ci' &
-          sleep 2
+          THRONE_SMOKE_HOLD=5 smoke/Throne --smoke 'socks5://127.0.0.1:11080#ci' &
+          # The mixed inbound listens once the core has started the profile.
+          for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/2080) 2>/dev/null && break; sleep 0.2; done
           curl -fsS --max-time 5 -o /dev/null -w '%{http_code}\n' -x socks5h://127.0.0.1:2080 https://www.gstatic.com/generate_204
           wait %2
