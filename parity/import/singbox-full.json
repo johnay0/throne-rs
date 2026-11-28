@@ -1,0 +1,39 @@
+{
+  "log": {"level": "info"},
+  "dns": {"servers": [{"tag": "google", "address": "tls://8.8.8.8"}]},
+  "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}],
+  "outbounds": [
+    {"type": "selector", "tag": "select", "outbounds": ["sb-socks", "sb-trojan-ws"]},
+    {"type": "urltest", "tag": "auto", "outbounds": ["sb-socks"]},
+    {"type": "direct", "tag": "direct"},
+    {"type": "block", "tag": "block"},
+    {"type": "dns", "tag": "dns-out"},
+    {"type": "socks", "tag": "sb-socks", "server": "10.0.0.1", "server_port": 1080, "version": "5", "username": "u", "password": "p", "udp_over_tcp": {"enabled": true, "version": 2}},
+    {"type": "socks", "tag": "sb-socks4a", "server": "proxy.example.com", "server_port": 1080, "version": "4a"},
+    {"type": "http", "tag": "sb-http-tls", "server": "h.example.com", "server_port": 443, "username": "a", "password": "b", "path": "/proxy", "headers": {"X-Test": "1"}, "tls": {"enabled": true, "server_name": "h.example.com", "alpn": ["h2", "http/1.1"]}},
+    {"type": "shadowsocks", "tag": "sb-ss", "server": "203.0.113.7", "server_port": 8388, "method": "AES-256-GCM", "password": "secret", "plugin": "simple-obfs", "plugin_opts": "obfs=http;obfs-host=www.bing.com", "udp_over_tcp": true},
+    {"type": "shadowsocks", "tag": "sb-ss-mux", "server": "203.0.113.8", "server_port": 8388, "method": "chacha20-ietf-poly1305", "password": "secret", "multiplex": {"enabled": true, "protocol": "h2mux", "max_connections": 4, "padding": true, "brutal": {"enabled": true, "up_mbps": 50, "down_mbps": 100}}},
+    {"type": "trojan", "tag": "sb-trojan-ws", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com", "utls": {"enabled": true, "fingerprint": "chrome"}}, "transport": {"type": "ws", "path": "/ws?ed=2048", "headers": {"Host": "cdn.example.com"}}},
+    {"type": "trojan", "tag": "sb-trojan-grpc", "server": "t2.example.com", "server_port": 443, "password": "pw2", "tls": {"enabled": true, "insecure": true}, "transport": {"type": "grpc", "service_name": "TunService", "idle_timeout": "15s", "ping_timeout": "15s"}},
+    {"type": "vless", "tag": "sb-vless-reality", "server": "v.example.com", "server_port": 443, "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "flow": "xtls-rprx-vision", "tls": {"enabled": true, "server_name": "www.microsoft.com", "utls": {"enabled": true, "fingerprint": "firefox"}, "reality": {"enabled": true, "public_key": "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0", "short_id": "0123abcd"}}},
+    {"type": "vless", "tag": "sb-vless-httpupgrade", "server": "v2.example.com", "server_port": 80, "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "packet_encoding": "packetaddr", "transport": {"type": "httpupgrade", "host": "v2.example.com", "path": "/up"}},
+    {"type": "vmess", "tag": "sb-vmess", "server": "m.example.com", "server_port": 10086, "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "security": "aes-128-gcm", "alter_id": 0, "global_padding": true, "authenticated_length": true, "transport": {"type": "http", "host": ["a.example.com", "b.example.com"], "path": "/h", "method": "PUT"}, "tls": {"enabled": true}},
+    {"type": "vmess", "tag": "sb-vmess-quic", "server": "m2.example.com", "server_port": 443, "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "transport": {"type": "quic"}, "tls": {"enabled": true, "server_name": "m2.example.com"}, "packet_encoding": "xudp"},
+    {"type": "tuic", "tag": "sb-tuic", "server": "q.example.com", "server_port": 443, "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "password": "tp", "congestion_control": "bbr", "udp_relay_mode": "quic", "zero_rtt_handshake": true, "heartbeat": "10s", "tls": {"enabled": true, "server_name": "q.example.com", "alpn": ["h3"]}},
+    {"type": "hysteria2", "tag": "sb-hy2", "server": "y.example.com", "server_port": 443, "server_ports": ["20000:30000"], "hop_interval": "30s", "up_mbps": 100, "down_mbps": 200, "obfs": {"type": "salamander", "password": "ob"}, "password": "hp", "tls": {"enabled": true, "server_name": "y.example.com", "alpn": ["h3"]}},
+    {"type": "hysteria", "tag": "sb-hy1", "server": "y1.example.com", "server_port": 443, "up_mbps": 10, "down_mbps": 50, "obfs": "fuzzy", "auth_str": "hello", "tls": {"enabled": true, "server_name": "y1.example.com", "alpn": ["hysteria"]}},
+    {"type": "anytls", "tag": "sb-anytls", "server": "any.example.com", "server_port": 443, "password": "ap", "idle_session_check_interval": "30s", "idle_session_timeout": "1m", "min_idle_session": 2, "tls": {"enabled": true, "server_name": "any.example.com"}},
+    {"type": "shadowtls", "tag": "sb-shadowtls", "server": "st.example.com", "server_port": 443, "version": 3, "password": "sp", "tls": {"enabled": true, "server_name": "www.apple.com"}},
+    {"type": "ssh", "tag": "sb-ssh", "server": "ssh.example.com", "server_port": 22, "user": "root", "password": "rp", "host_key": ["ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg="], "client_version": "SSH-2.0-OpenSSH_9.6"},
+    {"type": "naive", "tag": "sb-naive", "server": "n.example.com", "server_port": 443, "username": "u", "password": "p", "tls": {"enabled": true}},
+    {"type": "socks", "tag": "sb-noserver", "server_port": 1080},
+    {"type": "trojan", "tag": "sb-trojan-nopw", "server": "t3.example.com", "server_port": 443},
+    {"type": "mystery", "tag": "sb-mystery", "server": "x.example.com", "server_port": 1},
+    {"tag": "sb-notype", "server": "x.example.com", "server_port": 1},
+    {}
+  ],
+  "endpoints": [
+    {"type": "wireguard", "tag": "sb-wg", "address": ["172.16.0.2/32", "fd01::2/128"], "private_key": "eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=", "mtu": 1280, "peers": [{"address": "162.159.192.1", "port": 2408, "public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", "allowed_ips": ["0.0.0.0/0", "::/0"], "reserved": [1, 2, 3], "persistent_keepalive_interval": 25}]}
+  ],
+  "route": {"final": "select"}
+}

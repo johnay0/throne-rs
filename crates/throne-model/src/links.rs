@@ -511,7 +511,7 @@ fn parse_shadowsocks(link: &str) -> Result<Outbound, LinkError> {
 }
 
 /// Shadowsocks 2022 takes base64 keys of the cipher's exact size (each of a multi-user `key:key` pair).
-fn shadowsocks_2022_key_problem(method: &str, password: &str) -> Option<String> {
+pub(crate) fn shadowsocks_2022_key_problem(method: &str, password: &str) -> Option<String> {
     let bytes: usize = match method {
         "2022-blake3-aes-128-gcm" => 16,
         "2022-blake3-aes-256-gcm" | "2022-blake3-chacha20-poly1305" => 32,

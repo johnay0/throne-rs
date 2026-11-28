@@ -1,15 +1,19 @@
 //! Subscription and file import, ported from `src/configs/sub/SubscriptionParser.cpp` (`ParseDocument`,
 //! `Parser::document`, `documentBody`, `link`) and `include/configs/sub/SubscriptionScan.hpp`.
 //!
-//! Status: share-link lists (plain, base64, wrapped base64, base64 per line) are ported. JSON (sing-box,
-//! Xray, SIP008), Clash YAML, WireGuard/OpenVPN/OpenConnect files and json:// / throne:// / vpn:// links
-//! are recognised and reported as unported, never misread as links.
+//! Status: share-link lists (plain, base64, wrapped base64, base64 per line) and sing-box JSON (full
+//! configs, outbound arrays, single outbounds) are ported. Xray and SIP008 JSON, Clash YAML,
+//! WireGuard/OpenVPN/OpenConnect files and json:// / throne:// / vpn:// links are recognised and reported
+//! as unported, never misread as links.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
+use serde_json::{Map, Value};
+
 use crate::Outbound;
 use crate::links::{LinkError, parse_link};
+use crate::singbox;
 
 /// What one import produced, counted the way Throne's import report counts.
 #[derive(Debug, Default)]
@@ -154,16 +158,100 @@ fn document(
         return;
     }
     if (text.starts_with('{') || text.starts_with('['))
-        && serde_json::from_str::<serde_json::Value>(text).is_ok()
+        && let Ok(doc) = serde_json::from_str::<Value>(text)
     {
-        out.unported.push((
-            "json".into(),
-            String::new(),
-            "sing-box, Xray or SIP008 JSON documents".into(),
-        ));
+        json(out, &doc, text);
         return;
     }
     document_body(out, text, need_parse, depth);
+}
+
+/// `getXraySubType`: Xray tags outbounds with `protocol` where sing-box uses `type`.
+fn is_xray(doc: &Value) -> bool {
+    let has_protocol_outbound = |o: &Map<String, Value>| {
+        o.get("outbounds")
+            .and_then(Value::as_array)
+            .is_some_and(|a| a.iter().any(|i| i.get("protocol").is_some()))
+    };
+    match doc {
+        Value::Object(o) => has_protocol_outbound(o) || o.contains_key("protocol"),
+        Value::Array(a) => a
+            .first()
+            .and_then(Value::as_object)
+            .is_some_and(|o| o.contains_key("protocol") || has_protocol_outbound(o)),
+        _ => false,
+    }
+}
+
+/// `Parser::json`: Xray first (it shares the `outbounds` wrapper), then sing-box, then SIP008.
+fn json(out: &mut ImportOutcome, doc: &Value, text: &str) {
+    if is_xray(doc) {
+        out.unported
+            .push(("json".into(), String::new(), "Xray JSON documents".into()));
+        return;
+    }
+    match doc {
+        Value::Object(o) if o.contains_key("outbounds") || o.contains_key("endpoints") => {
+            let list = |key| {
+                o.get(key)
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            sing_box(out, &list("outbounds"), false);
+            sing_box(out, &list("endpoints"), true);
+        }
+        Value::Object(o) if o.contains_key("type") => {
+            let source = sing_box_source(false, singbox_tag(doc), 1);
+            accept(
+                out,
+                singbox::custom_outbound(text, o),
+                source,
+                String::new(),
+            );
+        }
+        Value::Array(a) if a.first().is_some_and(|f| f.get("type").is_some()) => {
+            sing_box(out, a, false);
+        }
+        _ => {
+            if text.contains("version") && text.contains("servers") {
+                out.unported
+                    .push(("json".into(), String::new(), "SIP008 JSON documents".into()));
+            }
+        }
+    }
+}
+
+fn singbox_tag(v: &Value) -> &str {
+    v.get("tag").and_then(Value::as_str).unwrap_or_default()
+}
+
+/// `singBoxSource`: how the import report names an entry.
+fn sing_box_source(endpoint: bool, tag: &str, index: usize) -> String {
+    let what = if endpoint { "endpoint" } else { "outbound" };
+    if tag.trim().is_empty() {
+        format!("sing-box {what} #{index}")
+    } else {
+        format!("sing-box {what} \"{}\"", tag.trim())
+    }
+}
+
+/// `Parser::singBox` over one list.
+fn sing_box(out: &mut ImportOutcome, items: &[Value], endpoint: bool) {
+    for (index, item) in items.iter().enumerate() {
+        let tag = singbox_tag(item).to_owned();
+        let source = sing_box_source(endpoint, &tag, index + 1);
+        accept(out, singbox::entry(item), source, tag);
+    }
+}
+
+fn accept(out: &mut ImportOutcome, entry: singbox::Entry, source: String, name: String) {
+    match entry {
+        singbox::Entry::Profile(o) => out.outbounds.push(o),
+        singbox::Entry::Refused(reason) => out.failed.push((source, reason)),
+        singbox::Entry::Unported(kind, what) => out.unported.push((kind, name, what)),
+        singbox::Entry::Skip => {}
+    }
 }
 
 /// `Parser::documentBody`.

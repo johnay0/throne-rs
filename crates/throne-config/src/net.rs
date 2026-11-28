@@ -34,22 +34,7 @@ pub fn is_ipv6_literal(text: &str, allow_zone: bool) -> bool {
 }
 
 /// `toAceHost`: IDNA for non-ASCII names, each item of a comma list on its own.
-pub fn to_ace_host(host: &str) -> String {
-    if host.contains(',') {
-        return host
-            .split(',')
-            .map(|p| to_ace_host(p.trim()))
-            .collect::<Vec<_>>()
-            .join(",");
-    }
-    if host.is_ascii() {
-        return host.to_owned();
-    }
-    match idna::domain_to_ascii(host) {
-        Ok(ace) if !ace.is_empty() => ace,
-        _ => host.to_owned(),
-    }
-}
+pub use throne_model::to_ace_host;
 
 /// The hostname check `ParseDnsAddress` applies (letters, digits, `_` and inner `-`; labels up to 63;
 /// up to 253 characters plus an optional root dot).

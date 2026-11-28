@@ -20,7 +20,7 @@ Legend: ✅ done · 🟡 partial · ⬜ not started · ➖ kept as is (Go core, 
 5. **Same UI surface.** Every window, menu action and setting listed in §5 exists and behaves the same,
    checked by a manual test script per release plus screenshot tests.
 
-Status of the proofs: **2 (same config) and 3 (same import, for share-link lists) are automated** by `throne-parity` against the official 1.4.5
+Status of the proofs: **2 (same config) and 3 (same import, for share-link lists and sing-box JSON) are automated** by `throne-parity` against the official 1.4.5
 release in CI, with ratchet baselines ([parity/README.md](../parity/README.md)). 1, 4 and 5 are not yet.
 
 ## 1. Core IPC and process (`src/api/RPC.cpp`, `src/engine/supervisor`, `src/sys/Process.cpp`)
@@ -67,23 +67,23 @@ release in CI, with ratchet baselines ([parity/README.md](../parity/README.md)).
 
 Each type needs: JSON load/save, share-link import **and export**, Clash import, editor, build.
 
-| Type | Link import | Link export | Clash | Build | Editor |
-|---|---|---|---|---|---|
-| socks (`socks5://`, `socks4://`, `socks4a://`, `socks://`) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
-| http/https | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
-| shadowsocks (SIP002, legacy, plugins, UoT) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
-| trojan | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
-| vmess (v2rayN JSON) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
-| vless (sing-box; links Throne sends to Xray are reported unported) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
-| xrayvless (xhttp, kcp, xdrive, …) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| hysteria / hysteria2 (+ realm) | 🟡 (hy2) | ⬜ | ⬜ | ✅ | ⬜ |
-| tuic, anytls, shadowtls | ⬜ | ⬜ | ⬜ | ✅ | ⬜ |
-| naive, trusttunnel, mieru, snell | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| wireguard / AmneziaWG (+ `.conf`) | ⬜ | ⬜ | ⬜ | ✅ (endpoint) | ⬜ |
-| masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| ssh | ⬜ | ⬜ | ⬜ | ✅ | ⬜ |
-| dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | — | — | ⬜ | ⬜ |
+| Type | Link import | sing-box JSON import | Link export | Clash | Build | Editor |
+|---|---|---|---|---|---|---|
+| socks (`socks5://`, `socks4://`, `socks4a://`, `socks://`) | ✅ | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| http/https | ✅ | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| shadowsocks (SIP002, legacy, plugins, UoT) | ✅ | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| trojan | ✅ | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| vmess (v2rayN JSON) | ✅ | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| vless (sing-box; links Throne sends to Xray are reported unported) | ✅ | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| xrayvless (xhttp, kcp, xdrive, …) | ⬜ | — | ⬜ | ⬜ | ⬜ | ⬜ |
+| hysteria / hysteria2 (+ realm) | 🟡 (hy2) | 🟡 (hy2 without realm or gecko) | ⬜ | ⬜ | ✅ | ⬜ |
+| tuic, anytls, shadowtls | ⬜ | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| naive, trusttunnel, mieru, snell | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| wireguard / AmneziaWG (+ `.conf`) | ⬜ | 🟡 (WireGuard endpoints) | ⬜ | ⬜ | ✅ (endpoint) | ⬜ |
+| masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| ssh | ⬜ | 🟡 (typed host keys) | ⬜ | ⬜ | ✅ | ⬜ |
+| dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom) | — | — | ⬜ | ⬜ |
 
 | Common block | Source | Status |
 |---|---|---|
@@ -97,9 +97,10 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | xray stream settings (2.8k lines) | `xrayStreamSetting.cpp` | ⬜ |
 | Parse diagnostics (errors/warnings per field, translated) | `ParseDiagnostics.cpp` | 🟡 (hard errors only) |
 | Subscription: `ParseDocument` decoding (base64, wrapped base64, base64 per line), line items, comments, unknown-scheme refusals, case-sensitive schemes | `SubscriptionParser.cpp`, `SubscriptionScan.hpp` | ✅ |
-| Import validation: server address, Shadowsocks 2022 key size, Hysteria pin format | per-type `Validate` | 🟡 (these three) |
+| Import sanitizers and validation: values sing-box refuses dropped on import (durations, TLS versions/suites/curves/fingerprints, mux protocol, flows, packet encodings, …); server, port, required keys, UUIDs, Shadowsocks methods and 2022 keys, WireGuard keys/addresses refuse | `ParseFromJson`, per-type `Validate` | 🟡 (ported types) |
 | `profiles.type` as the registry id (`hysteria` for both versions), bean type kept apart | `ProfilesRepo.cpp` | ✅ |
-| Subscription: sing-box JSON, xray JSON, SIP008, Clash YAML, WG INI, ovpn/OpenConnect, `json://`, `throne://`, `vpn://`, `happ://` | `SubscriptionParser.cpp`, `clash.cpp`, `vpnFileImport.cpp` | ⬜ |
+| Subscription: sing-box JSON (full configs with endpoints, outbound arrays, single outbound as custom; infra types skipped) | `SubscriptionParser.cpp` | ✅ |
+| Subscription: xray JSON, SIP008, Clash YAML, WG INI, ovpn/OpenConnect, `json://`, `throne://`, `vpn://`, `happ://` | `SubscriptionParser.cpp`, `clash.cpp`, `vpnFileImport.cpp` | ⬜ |
 | Subscription update: headers (userinfo, interval, title, support, announce, HWID), reconcile keeping ids/results, filters, import report | `GroupUpdater.cpp`, `SubscriptionFilter.cpp` | ⬜ |
 | Remote routing profiles | `RouteUpdater.cpp` | ⬜ |
 

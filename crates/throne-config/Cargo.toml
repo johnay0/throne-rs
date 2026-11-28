@@ -8,7 +8,6 @@ rust-version.workspace = true
 
 [dependencies]
 base64 = "0.23.1"
-idna = "1.1.0"
 serde_json = "1.0.154"
 thiserror = "2.0.21"
 throne-model = { version = "0.1.0", path = "../throne-model" }

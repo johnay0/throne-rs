@@ -1,0 +1,7 @@
+[
+  {"type": "socks", "tag": "arr-socks", "server": "192.0.2.10", "server_port": 1080},
+  {"type": "vless", "tag": "arr-vless", "server": "arr.example.com", "server_port": 443, "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "tls": {"enabled": true, "server_name": "arr.example.com"}, "transport": {"type": "websocket", "path": "/a", "headers": {"Host": ["h1.example.com", "h2.example.com"], "User-Agent": "x"}}, "multiplex": {"enabled": false}},
+  {"type": "direct", "tag": "arr-direct"},
+  {"type": "trojan", "server": "untagged.example.com", "server_port": 443, "password": "pw"},
+  {"type": "shadowsocks", "tag": "arr-ss-2022", "server": "198.51.100.4", "server_port": 443, "method": "2022-blake3-aes-128-gcm", "password": "AAECAwQFBgcICQoLDA0ODw=="}
+]

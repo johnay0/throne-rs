@@ -6,6 +6,8 @@
 
 pub mod import;
 pub mod links;
+mod singbox;
+pub use singbox::to_ace_host;
 pub mod route;
 pub mod settings;
 

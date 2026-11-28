@@ -1,0 +1,12 @@
+{
+  "outbounds": [
+    {"type": "wireguard", "tag": "wg-legacy-outbound", "server": "198.51.100.9", "server_port": 51820, "local_address": ["10.1.0.2/32"], "private_key": "eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=", "peer_public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="}
+  ],
+  "endpoints": [
+    {"type": "wireguard", "tag": "wg-bare", "address": ["10.0.0.2", "fd00::2", "300.1.1.1/32", "10.0.0.3/33"], "private_key": "eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=", "workers": 2, "udp_timeout": "5m", "system": true, "peers": [{"address": "engage.cloudflareclient.com", "port": 2408, "public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", "pre_shared_key": "eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=", "reserved": "AQID", "persistent_keepalive_interval": "10-20"}, {"address": "192.0.2.1", "port": 1}]},
+    {"type": "wireguard", "tag": "wg-string-addr", "address": "172.16.0.2/32", "mtu": 0, "private_key": "eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=", "peers": [{"address": "162.159.192.1", "port": 2408, "public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", "reserved": [1, 300, 3], "persistent_keepalive_interval": "abc"}]},
+    {"type": "wireguard", "tag": "wg-nokey", "address": ["172.16.0.2/32"], "peers": [{"address": "162.159.192.1", "port": 2408, "public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="}]},
+    {"type": "wireguard", "tag": "wg-noaddr", "private_key": "eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=", "peers": [{"address": "162.159.192.1", "port": 2408, "public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="}]},
+    {"type": "wireguard", "tag": "wg-amnezia", "address": ["172.16.0.2/32"], "private_key": "eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=", "amnezia_wg": {"jc": 4, "jmin": 40, "jmax": 70, "s1": 0, "s2": 0, "h1": "1", "h2": "2", "h3": "3", "h4": "4"}, "peers": [{"address": "162.159.192.1", "port": 2408, "public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="}]}
+  ]
+}
