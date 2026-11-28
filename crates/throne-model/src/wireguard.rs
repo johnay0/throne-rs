@@ -403,9 +403,7 @@ pub(crate) fn amnezia_problem(a: &Obj) -> Option<String> {
 fn signature_problem(spec: &str) -> Option<String> {
     let mut rest = spec;
     loop {
-        let Some(start) = rest.find('<') else {
-            return None;
-        };
+        let start = rest.find('<')?;
         let Some(end_rel) = rest[start..].find('>') else {
             return Some("A tag is missing its closing >.".into());
         };
@@ -617,7 +615,7 @@ pub(crate) fn noise_on(wnoise: &str) -> bool {
         return true;
     }
     let head: String = wnoise.chars().take(100).collect();
-    !head.is_empty() && head.len() % 2 == 0 && head.bytes().all(|c| c.is_ascii_hexdigit())
+    !head.is_empty() && head.len().is_multiple_of(2) && head.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
 /// `wireguardNoiseRange`: `n` or `lo-hi` in either order, capped; anything else is the default.
