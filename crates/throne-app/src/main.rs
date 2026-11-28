@@ -4,6 +4,7 @@
 mod assemble;
 mod controller;
 mod dump;
+mod headless;
 mod import;
 mod paths;
 mod run;
@@ -73,6 +74,27 @@ fn main() -> Result<()> {
         .worker_threads(2)
         .build()?;
 
+    if args.print_connection {
+        let listen = args
+            .api_listen
+            .as_deref()
+            .unwrap_or(headless::DEFAULT_LISTEN);
+        println!("export THRONE_ADDR={listen}");
+        println!(
+            "export THRONE_KEY_FILE={}",
+            data_dir.join("api.key").display()
+        );
+        return Ok(());
+    }
+    if args.headless {
+        drop(db);
+        let listen = headless::parse_listen(
+            args.api_listen
+                .as_deref()
+                .unwrap_or(headless::DEFAULT_LISTEN),
+        )?;
+        return rt.block_on(headless::run(core, data_dir, listen, args.api_admin_lan));
+    }
     if let Some(id) = args.run {
         drop(db);
         return rt.block_on(run::run(

@@ -25,7 +25,7 @@ database 8k, sys 6k, API 5k, other 14k, headers/forms 43k). The Go core (~25k li
 | **0.5** runtime | ✅ Core supervisor (backoff, give-up, fatal-line cause, resume after a crash) and the start/stop lifecycle (`throne-engine`, `Throne --run`); ✅ system proxy (`throne-sys`); next — Tun, elevation on all three OSes, kill switch, all tests, stats, connections, auto-selector, VPN sign-in + OTP, WARP, scanner, rule tester, assets, dashboard | Manual runtime script passes on Linux, Windows, macOS |
 | **0.6** UI I | Main window at full fidelity, tray, menus, profile editors, group dialogs | UI checklist sections 1–3 |
 | **0.7** UI II | Settings dialogs, route editor, rule tester, stats dialogs, IP lists, WARP finder, JSON editor, QR | UI checklist complete |
-| **0.8** integration | Throne API server (wire-compatible with thronectl and ThroneForAndroid), headless mode and service units, backup/restore + WebDAV, autorun, URL scheme, hotkeys, updater | thronectl and Android app pass against throne-rs |
+| **0.8** integration | 🟡 Throne API server (wire protocol v1, verified with the released thronectl; status, groups, profiles, connection, latency tests, import, subscriptions, deletes, profile config — other endpoints answer 501) and headless mode (`--headless`, `--api-listen`, `--print-connection`); next — the remaining endpoints, ThroneForAndroid, service units and service units, backup/restore + WebDAV, autorun, URL scheme, hotkeys, updater | thronectl and Android app pass against throne-rs |
 | **0.9** release candidate | i18n (zh_CN, ru_RU), themes, packaging for every 1.4.5 channel, migration testing from 1.4.5 installs | Every PARITY.md row ✅ |
 | **1.0.0** | Same feature set as Throne 1.4.5 | RC soak with no parity bugs open |
 

@@ -13,8 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
+fancy-regex = "0.20.2"
 serde_json = "1.0.154"
 slint = "1.16.1"
+throne-api = { version = "0.1.0", path = "../throne-api" }
 throne-config = { version = "0.1.0", path = "../throne-config" }
 throne-engine = { version = "0.1.0", path = "../throne-engine" }
 throne-db = { version = "0.1.0", path = "../throne-db" }

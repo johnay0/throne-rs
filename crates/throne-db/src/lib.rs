@@ -472,6 +472,18 @@ impl Database {
         Ok(id)
     }
 
+    /// Deletes a group with its profiles.
+    pub fn delete_group(&mut self, id: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM profiles WHERE gid = ?", [id])?;
+        tx.execute("DELETE FROM groups_order WHERE group_id = ?", [id])?;
+        if tx.execute("DELETE FROM groups WHERE id = ?", [id])? == 0 {
+            return Err(DbError::NoSuchGroup(id));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Writes a group's subscription state: metadata, the legacy info text, options and last update.
     pub fn save_group_subscription(&self, g: &Group) -> Result<()> {
         let n = self.conn.execute(
@@ -913,7 +925,7 @@ impl Database {
 }
 
 const PROFILE_SELECT: &str = "SELECT id, gid, latency, COALESCE(dl_speed, ''), COALESCE(ul_speed, ''), COALESCE(test_country, ''), \
-    COALESCE(ip_out, ''), outbound_json, traffic_dl, traffic_up, type, COALESCE(name, '') FROM profiles";
+    COALESCE(ip_out, ''), outbound_json, traffic_dl, traffic_up, type, COALESCE(name, ''), latency_at FROM profiles";
 
 type RawProfile = (Profile, String, String, String);
 
@@ -924,6 +936,7 @@ fn profile_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawProfile> {
         profile_type: String::new(),
         outbound: Outbound::new(""),
         latency: r.get(2)?,
+        latency_at: r.get(12)?,
         dl_speed: r.get(3)?,
         ul_speed: r.get(4)?,
         test_country: r.get(5)?,

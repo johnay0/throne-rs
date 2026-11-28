@@ -27,6 +27,14 @@ pub struct Args {
     pub tun: bool,
     /// `--grant-core`: make the core setuid root after the system's prompt, for Tun mode.
     pub grant_core: bool,
+    /// `--headless`: run without a window, driven through the Throne API.
+    pub headless: bool,
+    /// `--api-listen ADDR` (headless).
+    pub api_listen: Option<String>,
+    /// `--api-admin-lan`: LAN clients may use the management endpoints.
+    pub api_admin_lan: bool,
+    /// `--print-connection`: print THRONE_ADDR and THRONE_KEY_FILE for thronectl.
+    pub print_connection: bool,
     /// `--export-links`: print every profile's share link as JSON (`{"id": "link"}`), headless.
     pub export_links: bool,
     /// `--sub-add URL [--name NAME] [--no-update] [--no-auto-update]`: add a subscription group, headless.
@@ -57,6 +65,15 @@ impl Args {
                 "--check-dump" => a.check_dump = Some(value("--check-dump")?.into()),
                 "--import" => a.import = Some(value("--import")?.into()),
                 "--export-links" => a.export_links = true,
+                "--headless" => a.headless = true,
+                "--api-listen" => a.api_listen = Some(value("--api-listen")?),
+                "--api-admin-lan" => a.api_admin_lan = true,
+                "--print-connection" => a.print_connection = true,
+                // Accepted for 1.4.5 command lines; throne-rs has no resume or log format choice yet.
+                "--no-resume" => {}
+                "--log-format" => {
+                    value("--log-format")?;
+                }
                 "--system-proxy" => a.system_proxy = true,
                 "--tun" => a.tun = true,
                 "--grant-core" => a.grant_core = true,
@@ -97,8 +114,9 @@ impl Args {
     /// `--data-dir`, then `-appdata DIR` (`DIR/config`), then `THRONE_DATA_DIR`, then portable
     /// `<app dir>/config` like Throne's default.
     pub fn data_dir(&self) -> Result<PathBuf> {
+        // 1.4.5's --data-dir names the directory holding config/.
         if let Some(d) = &self.data_dir {
-            return Ok(d.clone());
+            return Ok(d.join("config"));
         }
         if let Some(d) = &self.appdata {
             return Ok(d.join("config"));

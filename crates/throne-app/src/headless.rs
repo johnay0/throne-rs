@@ -1,0 +1,1039 @@
+//! Headless mode (`--headless`, `src/engine/headless`) with the Throne API (`src/api/remote/Router*.cpp`):
+//! the engine runs without a window and thronectl (or ThroneForAndroid) drives it.
+//!
+//! Served so far: status, groups, profiles, connection, latency tests, import, subscription groups, group and
+//! profile deletion, profile configs and links, shutdown. Every other 1.4.5 endpoint answers 501 `not_ported`.
+
+use std::future::Future;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use serde_json::{Map, Value, json};
+use throne_api::{Request, Response, ServerConfig};
+use throne_engine::{ConnectionState, Engine, StartOutcome};
+use throne_ipc::CoreLaunch;
+use tokio::sync::{Mutex, watch};
+
+use crate::run::DbBuilder;
+
+/// `--api-listen` default.
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:9095";
+
+/// `<config>/api.key`: created owner-only on first start, as `LoadKeyFile(createIfMissing)` does.
+pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
+    let path = data_dir.join("api.key");
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        if let Some(key) = throne_api::protocol::key_from_text(&text) {
+            return Ok(key);
+        }
+        if !text
+            .trim_matches(|c: char| c.is_whitespace() || c == '\0')
+            .is_empty()
+        {
+            anyhow::bail!("{} does not hold a Throne API key", path.display());
+        }
+    }
+    let key = throne_api::protocol::generate_key();
+    let text = format!("{}\n", throne_api::protocol::key_to_text(&key));
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let tmp = path.with_extension("key.new");
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    #[cfg(not(unix))]
+    std::fs::write(&path, text)?;
+    tracing::info!("[API] Created the key file {} (owner only)", path.display());
+    Ok(key)
+}
+
+/// One test job (`Router::Job`).
+#[derive(Clone)]
+struct Job {
+    id: i64,
+    kind: String,
+    state: String,
+    profile_ids: Vec<i64>,
+    started_at: i64,
+    finished_at: i64,
+}
+
+struct Router {
+    engine: Engine,
+    db_path: PathBuf,
+    data_dir: PathBuf,
+    shutdown: watch::Sender<bool>,
+    jobs: Arc<Mutex<Vec<Job>>>,
+    /// Database writes from different requests run one at a time.
+    db_lock: Mutex<()>,
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn state_name(s: ConnectionState) -> &'static str {
+    match s {
+        ConnectionState::Idle => "idle",
+        ConnectionState::Connecting => "connecting",
+        ConnectionState::Running => "running",
+        ConnectionState::Stopping => "stopping",
+    }
+}
+
+/// `present`: the key is there and not null.
+fn present(body: &Map<String, Value>, key: &str) -> bool {
+    body.get(key).is_some_and(|v| !v.is_null())
+}
+
+fn read_id(body: &Map<String, Value>, key: &str) -> Result<Option<i64>, Response> {
+    match body.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .filter(|f| f.fract() == 0.0 && f.abs() <= f64::from(i32::MAX))
+            .map(|f| Some(f as i64))
+            .ok_or_else(|| Response::bad_request(format!("\"{key}\" must be a whole number"))),
+    }
+}
+
+fn read_str<'a>(body: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, Response> {
+    match body.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        Some(_) => Err(Response::bad_request(format!("\"{key}\" must be a string"))),
+    }
+}
+
+fn read_bool(body: &Map<String, Value>, key: &str) -> Result<Option<bool>, Response> {
+    match body.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(Response::bad_request(format!(
+            "\"{key}\" must be true or false"
+        ))),
+    }
+}
+
+fn body_object(r: &Request, required: bool) -> Result<Map<String, Value>, Response> {
+    match &r.body {
+        Value::Object(o) => Ok(o.clone()),
+        Value::Null if !required => Ok(Map::new()),
+        _ => Err(Response::bad_request(if required {
+            "The request needs a JSON object body"
+        } else {
+            "The body must be a JSON object"
+        })),
+    }
+}
+
+/// `matchPath`: `{id}` segments match integers.
+fn match_path(pattern: &str, path: &str) -> Option<i64> {
+    let (want, got): (Vec<&str>, Vec<&str>) =
+        (pattern.split('/').collect(), path.split('/').collect());
+    if want.len() != got.len() {
+        return None;
+    }
+    let mut id = -1;
+    for (w, g) in want.iter().zip(&got) {
+        if *w == "{id}" {
+            id = g.parse().ok()?;
+        } else if w != g {
+            return None;
+        }
+    }
+    Some(id)
+}
+
+impl Router {
+    fn db(&self) -> Result<throne_db::Database, Response> {
+        throne_db::Database::open(&self.db_path)
+            .map_err(|e| Response::error(500, "internal", e.to_string()))
+    }
+
+    async fn profile_json(&self, p: &throne_model::Profile) -> Value {
+        let running = self.engine.running_profile().await;
+        let latency = if p.latency < 0 && p.latency != -2 {
+            -1
+        } else {
+            p.latency
+        };
+        json!({
+            "id": p.id,
+            "group": p.gid,
+            "name": p.name(),
+            "type": p.profile_type,
+            "address": p.outbound.address(),
+            "latency_ms": latency,
+            "latency_at": p.latency_at,
+            "download_bps": Value::Null,
+            "upload_bps": Value::Null,
+            "country": p.test_country,
+            "ip_out": p.ip_out,
+            "service_checks": {},
+            "traffic_up": p.traffic_up,
+            "traffic_down": p.traffic_dl,
+            "running": running == Some(p.id),
+        })
+    }
+
+    fn group_json(g: &throne_model::Group) -> Value {
+        let subscription = !g.url.is_empty();
+        let unique: std::collections::HashSet<i64> = g.profile_order.iter().copied().collect();
+        json!({
+            "id": g.id,
+            "name": g.name,
+            "subscription": subscription,
+            "archived": g.archive,
+            "profile_count": unique.len(),
+            "updated_at": if subscription { g.sub_last_update } else { 0 },
+            "route_id": g.route_id,
+            "import_route": subscription && g.import_sub_route,
+        })
+    }
+
+    async fn status_json(&self) -> Value {
+        let db = self.db().ok();
+        let settings = db
+            .as_ref()
+            .map(crate::assemble::settings)
+            .unwrap_or_default();
+        let running = match (self.engine.running_profile().await, &db) {
+            (Some(id), Some(db)) => db.profile(id).ok().flatten(),
+            _ => None,
+        };
+        let profile = match &running {
+            Some(p) => self.profile_json(p).await,
+            None => Value::Null,
+        };
+        json!({
+            "state": state_name(self.engine.state()),
+            "profile": profile,
+            "last_profile_id": running.as_ref().map_or(-1, |p| p.id),
+            "tun": self.engine.tun(),
+            "tun_conflict": Value::Null,
+            "system_proxy": self.engine.system_proxy(),
+            "route": Value::Null,
+            "kill_switch": "off",
+            "kill_switch_error": Value::Null,
+            "core": self.engine.core_state() == throne_engine::CoreState::Connected,
+            "inbound": {
+                "enabled": !settings.disable_mixed_inbound,
+                "address": settings.inbound_address,
+                "port": settings.inbound_socks_port,
+            },
+            "capabilities": {"tun": self.engine.core_privileged(), "kill_switch": false, "headless": true},
+            "restart_needed": false,
+            "degraded": Value::Null,
+            "version": "1.4.5",
+        })
+    }
+
+    async fn dispatch(&self, r: Request) -> Response {
+        const ENDPOINTS: &[(&str, &str, bool)] = &[
+            ("GET", "/v1/status", false),
+            ("GET", "/v1/groups", false),
+            ("GET", "/v1/profiles", false),
+            ("GET", "/v1/profiles/{id}", false),
+            ("PUT", "/v1/connection", false),
+            ("DELETE", "/v1/connection", false),
+            ("PUT", "/v1/modes", false),
+            ("GET", "/v1/routes", false),
+            ("PUT", "/v1/routes/active", false),
+            ("POST", "/v1/tests", false),
+            ("GET", "/v1/tests", false),
+            ("GET", "/v1/tests/{id}", false),
+            ("DELETE", "/v1/tests/{id}", false),
+            ("DELETE", "/v1/results", false),
+            ("GET", "/v1/stats/live", false),
+            ("GET", "/v1/stats/traffic", false),
+            ("POST", "/v1/import", true),
+            ("POST", "/v1/groups", true),
+            ("POST", "/v1/groups/update", false),
+            ("POST", "/v1/groups/{id}/update", false),
+            ("DELETE", "/v1/groups/{id}", true),
+            ("DELETE", "/v1/profiles", true),
+            ("GET", "/v1/settings", false),
+            ("PUT", "/v1/settings", true),
+            ("POST", "/v1/backups", true),
+            ("GET", "/v1/backups/{id}", true),
+            ("DELETE", "/v1/backups/{id}", true),
+            ("POST", "/v1/restores", true),
+            ("PUT", "/v1/restores/{id}", true),
+            ("GET", "/v1/restores/{id}", true),
+            ("DELETE", "/v1/restores/{id}", true),
+            ("POST", "/v1/restores/{id}/apply", true),
+            ("POST", "/v1/rule-sets/update", false),
+            ("GET", "/v1/geo-assets", false),
+            ("POST", "/v1/geo-assets/update", false),
+            ("POST", "/v1/restart", true),
+            ("POST", "/v1/shutdown", true),
+            ("GET", "/v1/logs", true),
+            ("GET", "/v1/events", false),
+            ("GET", "/v1/profiles/{id}/config", true),
+            ("PUT", "/v1/profiles/{id}/config", true),
+            ("GET", "/v1/routes/schema", false),
+            ("GET", "/v1/routes/{id}", false),
+            ("POST", "/v1/routes", true),
+            ("PUT", "/v1/routes/{id}", true),
+            ("DELETE", "/v1/routes/{id}", true),
+            ("GET", "/v1/connections", true),
+            ("DELETE", "/v1/connections", true),
+            ("GET", "/v1/warp", false),
+            ("PUT", "/v1/warp", true),
+            ("POST", "/v1/warp/register", true),
+        ];
+        let mut known = false;
+        for (method, pattern, admin) in ENDPOINTS {
+            let Some(id) = match_path(pattern, &r.path) else {
+                continue;
+            };
+            known = true;
+            if r.method != *method {
+                continue;
+            }
+            if *admin && !r.admin {
+                return Response::error(
+                    403,
+                    "forbidden",
+                    "Management requests are accepted only from this device. Start Throne with --api-admin-lan (or THRONE_API_ADMIN_LAN=1) to accept them from the local network.",
+                );
+            }
+            if r.method != "GET" {
+                tracing::info!("[API] {} {} from {}", r.method, r.path, r.peer);
+            }
+            return self.route(method, pattern, id, &r).await;
+        }
+        if known {
+            Response::error(
+                405,
+                "method_not_allowed",
+                format!("{} is not allowed on {}", r.method, r.path),
+            )
+        } else {
+            Response::not_found(format!("Unknown path {}", r.path))
+        }
+    }
+
+    async fn route(&self, method: &str, pattern: &str, id: i64, r: &Request) -> Response {
+        let result = match (method, pattern) {
+            ("GET", "/v1/status") => Ok(Response::ok(self.status_json().await)),
+            ("GET", "/v1/groups") => self.get_groups(),
+            ("GET", "/v1/profiles") => self.get_profiles(r).await,
+            ("GET", "/v1/profiles/{id}") => self.get_profile(id).await,
+            ("PUT", "/v1/connection") => self.put_connection(r).await,
+            ("DELETE", "/v1/connection") => self.delete_connection(r).await,
+            ("POST", "/v1/tests") => self.post_test(r).await,
+            ("GET", "/v1/tests") => self.get_tests().await,
+            ("GET", "/v1/tests/{id}") => self.get_test(id).await,
+            ("POST", "/v1/import") => self.post_import(r).await,
+            ("POST", "/v1/groups") => self.post_group(r).await,
+            ("POST", "/v1/groups/update") => self.post_groups_update(r).await,
+            ("POST", "/v1/groups/{id}/update") => self.post_group_update(id).await,
+            ("DELETE", "/v1/groups/{id}") => self.delete_group(id).await,
+            ("DELETE", "/v1/profiles") => self.delete_profiles(r).await,
+            ("GET", "/v1/profiles/{id}/config") => self.get_profile_config(id),
+            ("POST", "/v1/shutdown") => {
+                let _ = self.shutdown.send(true);
+                Ok(Response::ok(json!({"shutting_down": true})))
+            }
+            _ => Ok(Response::not_ported(&format!("{method} {pattern}"))),
+        };
+        result.unwrap_or_else(|e| e)
+    }
+
+    fn get_groups(&self) -> Result<Response, Response> {
+        let db = self.db()?;
+        let groups: Vec<Value> = db
+            .groups()
+            .unwrap_or_default()
+            .iter()
+            .map(Self::group_json)
+            .collect();
+        Ok(Response::ok(json!({"groups": groups})))
+    }
+
+    async fn get_profiles(&self, r: &Request) -> Result<Response, Response> {
+        let db = self.db()?;
+        let name = r.query.get("name").map(String::as_str).unwrap_or_default();
+        let filter = fancy_regex::RegexBuilder::new(name)
+            .case_insensitive(true)
+            .build()
+            .map_err(|e| {
+                Response::bad_request(format!("\"name\" is not a valid regular expression: {e}"))
+            })?;
+        let mut profiles = match r.query.get("group") {
+            Some(g) => {
+                let gid: i64 = g
+                    .parse()
+                    .map_err(|_| Response::bad_request("\"group\" must be a group id"))?;
+                if db.group(gid).ok().flatten().is_none() {
+                    return Err(Response::not_found(format!("Unknown group {gid}")));
+                }
+                db.profiles_in_group(gid).unwrap_or_default()
+            }
+            None => {
+                let mut all = Vec::new();
+                for g in db.groups().unwrap_or_default() {
+                    all.extend(db.profiles_in_group(g.id).unwrap_or_default());
+                }
+                all
+            }
+        };
+        if let Some(ids) = r.query.get("ids") {
+            let wanted: Result<Vec<i64>, _> = ids
+                .split(',')
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().parse())
+                .collect();
+            let wanted = wanted.map_err(|_| {
+                Response::bad_request("\"ids\" must be comma-separated profile ids")
+            })?;
+            profiles.retain(|p| wanted.contains(&p.id));
+        }
+        profiles.retain(|p| filter.is_match(p.name()).unwrap_or(false));
+        let mut out = Vec::new();
+        for p in &profiles {
+            out.push(self.profile_json(p).await);
+        }
+        Ok(Response::ok(json!({"profiles": out})))
+    }
+
+    async fn get_profile(&self, id: i64) -> Result<Response, Response> {
+        let db = self.db()?;
+        match db.profile(id).ok().flatten() {
+            Some(p) => Ok(Response::ok(self.profile_json(&p).await)),
+            None => Err(Response::not_found(format!("Unknown profile {id}"))),
+        }
+    }
+
+    async fn put_connection(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        let profile = read_id(&body, "profile")?;
+        let select = read_str(&body, "select")?;
+        let restart = read_bool(&body, "restart")?.unwrap_or(false);
+        if profile.is_some() == select.is_some() {
+            return Err(Response::bad_request(
+                "Name the profile with either \"profile\" or \"select\"",
+            ));
+        }
+        let id = match (profile, select) {
+            (Some(id), _) => {
+                if self.db()?.profile(id).ok().flatten().is_none() {
+                    return Err(Response::not_found(format!("Unknown profile {id}")));
+                }
+                id
+            }
+            (None, Some("last")) => self
+                .engine
+                .running_profile()
+                .await
+                .ok_or_else(|| Response::not_found("Throne has no profile to resume"))?,
+            (None, Some("lowest_latency")) => {
+                return Ok(Response::not_ported("\"select\": \"lowest_latency\""));
+            }
+            (None, Some(other)) => {
+                return Err(Response::bad_request(format!(
+                    "Unknown \"select\": {other}"
+                )));
+            }
+            (None, None) => unreachable!(),
+        };
+        if !matches!(
+            self.engine.state(),
+            ConnectionState::Idle | ConnectionState::Running
+        ) {
+            return Err(Response::error(
+                409,
+                "busy",
+                "A profile is starting or stopping",
+            ));
+        }
+        if !restart && self.engine.running_profile().await == Some(id) {
+            return Ok(Response::ok(self.status_json().await));
+        }
+        match self.engine.start(id).await {
+            StartOutcome::Started => Ok(Response::ok(self.status_json().await)),
+            failure => {
+                let (status, message) = match &failure {
+                    StartOutcome::NotFound => (404, "The profile does not exist".to_owned()),
+                    StartOutcome::GroupUnavailable => {
+                        (409, "The profile's group is archived".to_owned())
+                    }
+                    StartOutcome::Busy => {
+                        (409, "Another profile is starting or stopping".to_owned())
+                    }
+                    StartOutcome::Exiting => (503, "Throne is shutting down".to_owned()),
+                    StartOutcome::CoreUnavailable(e) => (
+                        503,
+                        if e.is_empty() {
+                            "Throne's core process is not reachable".to_owned()
+                        } else {
+                            e.clone()
+                        },
+                    ),
+                    StartOutcome::BuildFailed(e)
+                    | StartOutcome::TunFailed(e)
+                    | StartOutcome::StrictRouteUnavailable(e)
+                    | StartOutcome::StartFailed(e) => (422, e.clone()),
+                    StartOutcome::Started => unreachable!(),
+                };
+                Err(Response::error(status, failure.code(), message))
+            }
+        }
+    }
+
+    async fn delete_connection(&self, r: &Request) -> Result<Response, Response> {
+        body_object(r, false)?;
+        match self.engine.state() {
+            ConnectionState::Connecting | ConnectionState::Stopping => Err(Response::error(
+                409,
+                "busy",
+                "A profile is starting or stopping",
+            )),
+            _ => {
+                self.engine.stop().await;
+                Ok(Response::ok(self.status_json().await))
+            }
+        }
+    }
+
+    /// `readSelection`: `profiles` (ids) or `group` (+ `name`).
+    fn read_selection(&self, body: &Map<String, Value>) -> Result<Vec<i64>, Response> {
+        let by_list = present(body, "profiles");
+        if by_list == present(body, "group") {
+            return Err(Response::bad_request(
+                "Select the profiles with either \"profiles\" or \"group\"",
+            ));
+        }
+        let db = self.db()?;
+        if by_list {
+            let Some(list) = body.get("profiles").and_then(Value::as_array) else {
+                return Err(Response::bad_request(
+                    "\"profiles\" must be an array of profile ids",
+                ));
+            };
+            let mut ids = Vec::new();
+            for v in list {
+                let id = v
+                    .as_f64()
+                    .filter(|f| f.fract() == 0.0 && *f >= 0.0)
+                    .ok_or_else(|| {
+                        Response::bad_request("\"profiles\" must be an array of profile ids")
+                    })? as i64;
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            for id in &ids {
+                if db.profile(*id).ok().flatten().is_none() {
+                    return Err(Response::not_found(format!("Unknown profile {id}")));
+                }
+            }
+            return Ok(ids);
+        }
+        let gid = read_id(body, "group")?.unwrap_or(-1);
+        if db.group(gid).ok().flatten().is_none() {
+            return Err(Response::not_found(format!("Unknown group {gid}")));
+        }
+        let name = read_str(body, "name")?.unwrap_or_default();
+        let filter = fancy_regex::RegexBuilder::new(name)
+            .case_insensitive(true)
+            .build()
+            .map_err(|e| {
+                Response::bad_request(format!("\"name\" is not a valid regular expression: {e}"))
+            })?;
+        Ok(db
+            .profiles_in_group(gid)
+            .unwrap_or_default()
+            .iter()
+            .filter(|p| filter.is_match(p.name()).unwrap_or(false))
+            .map(|p| p.id)
+            .collect())
+    }
+
+    async fn job_json(&self, job: &Job, with_results: bool) -> Value {
+        let mut v = json!({
+            "id": job.id,
+            "kind": job.kind,
+            "state": job.state,
+            "profile_ids": job.profile_ids,
+            "started_at": job.started_at,
+            "finished_at": job.finished_at,
+        });
+        if with_results && job.state != "running" {
+            let mut results = Vec::new();
+            if let Ok(db) = self.db() {
+                for id in &job.profile_ids {
+                    if let Some(p) = db.profile(*id).ok().flatten() {
+                        results.push(self.profile_json(&p).await);
+                    }
+                }
+            }
+            v["results"] = Value::Array(results);
+        }
+        v
+    }
+
+    async fn post_test(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        let kind = read_str(&body, "kind")?.unwrap_or_default().to_owned();
+        if !matches!(kind.as_str(), "latency" | "ip" | "speed" | "services") {
+            return Err(Response::bad_request(
+                "\"kind\" must be latency, ip, speed or services",
+            ));
+        }
+        if kind != "latency" {
+            return Ok(Response::not_ported(&format!("the {kind} test")));
+        }
+        let ids = self.read_selection(&body)?;
+        let wait = read_bool(&body, "wait")?.unwrap_or(false);
+        let db = self.db()?;
+        let ids: Vec<i64> = ids
+            .into_iter()
+            .filter(|id| {
+                db.profile(*id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|p| p.profile_type != "autoselector")
+            })
+            .collect();
+        if ids.is_empty() {
+            return Err(Response::error(
+                400,
+                "no_profiles",
+                "The selection matched no profile",
+            ));
+        }
+        let mut jobs = self.jobs.lock().await;
+        if jobs.iter().any(|j| j.state == "running") {
+            return Err(Response::error(409, "busy", "A test is already running"));
+        }
+        let job = Job {
+            id: jobs.first().map_or(1, |j| j.id + 1),
+            kind,
+            state: "running".into(),
+            profile_ids: ids.clone(),
+            started_at: now(),
+            finished_at: 0,
+        };
+        jobs.insert(0, job.clone());
+        jobs.truncate(32);
+        drop(jobs);
+        let task = {
+            let (engine, db_path, jobs, id) = (
+                self.engine.clone(),
+                self.db_path.clone(),
+                self.jobs.clone(),
+                job.id,
+            );
+            async move {
+                let _ = crate::testrunner::url_test(&engine, &db_path, &ids).await;
+                let mut jobs = jobs.lock().await;
+                if let Some(j) = jobs.iter_mut().find(|j| j.id == id) {
+                    j.state = "done".into();
+                    j.finished_at = now();
+                }
+            }
+        };
+        if wait {
+            task.await;
+            let finished = self
+                .jobs
+                .lock()
+                .await
+                .iter()
+                .find(|j| j.id == job.id)
+                .cloned()
+                .unwrap_or(job);
+            return Ok(Response::ok(self.job_json(&finished, true).await));
+        }
+        // The job runs on; its result is read from GET /v1/tests/{id}.
+        tokio::spawn(task);
+        Ok(Response::ok_with(202, self.job_json(&job, false).await))
+    }
+
+    async fn get_tests(&self) -> Result<Response, Response> {
+        let jobs = self.jobs.lock().await.clone();
+        let mut out = Vec::new();
+        for j in &jobs {
+            out.push(self.job_json(j, false).await);
+        }
+        Ok(Response::ok(json!({"jobs": out})))
+    }
+
+    async fn get_test(&self, id: i64) -> Result<Response, Response> {
+        let job = self.jobs.lock().await.iter().find(|j| j.id == id).cloned();
+        match job {
+            Some(j) => Ok(Response::ok(self.job_json(&j, true).await)),
+            None => Err(Response::not_found(format!("Unknown test {id}"))),
+        }
+    }
+
+    async fn post_import(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        let group = read_id(&body, "group")?;
+        let text = read_str(&body, "text")?;
+        let url = read_str(&body, "url")?;
+        if text.is_some() == url.is_some() {
+            return Err(Response::bad_request(
+                "Send exactly one of \"text\" and \"url\"",
+            ));
+        }
+        let _guard = self.db_lock.lock().await;
+        let mut db = self.db()?;
+        if let Some(g) = group
+            && db.group(g).ok().flatten().is_none()
+        {
+            return Err(Response::not_found(format!("Unknown group {g}")));
+        }
+        let text = match (text, url) {
+            (Some(t), _) => {
+                if t.trim().is_empty() {
+                    return Err(Response::bad_request(
+                        "\"text\" is required and must not be empty",
+                    ));
+                }
+                t.to_owned()
+            }
+            (None, Some(u)) => {
+                let settings = crate::assemble::settings(&db);
+                let identity = throne_model::subscription::resolve_identity(
+                    &settings,
+                    throne_sub::DEFAULT_USER_AGENT,
+                    throne_sub::device_details(&self.data_dir),
+                    None,
+                );
+                let options = throne_sub::FetchOptions {
+                    insecure: settings.net_insecure,
+                    proxy: None,
+                };
+                let url = u.to_owned();
+                let fetched = tokio::task::spawn_blocking(move || {
+                    throne_sub::fetch(&url, &identity, &options)
+                })
+                .await
+                .map_err(|e| Response::error(500, "internal", e.to_string()))?
+                .map_err(|e| {
+                    Response::error(502, "fetch_failed", format!("Failed to download: {e}"))
+                })?;
+                String::from_utf8_lossy(&fetched.body).into_owned()
+            }
+            _ => unreachable!(),
+        };
+        let report = crate::import::import_text(&mut db, &text, group)
+            .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+        if let Some(e) = report.get("error") {
+            return Err(Response::error(
+                422,
+                e.as_str().unwrap_or("nothing_imported"),
+                "Imported 0 profile(s).",
+            ));
+        }
+        Ok(Response::ok(report))
+    }
+
+    /// `GroupUpdater::refresh` on a blocking thread: the download uses a blocking HTTP client.
+    async fn refresh(&self, gid: i64) -> throne_sub::UpdateOutcome {
+        let (db_path, data_dir) = (self.db_path.clone(), self.data_dir.clone());
+        let running = self.engine.running_profile().await;
+        tokio::task::spawn_blocking(move || {
+            let mut db = match throne_db::Database::open(&db_path) {
+                Ok(db) => db,
+                Err(e) => {
+                    return throne_sub::UpdateOutcome {
+                        gid,
+                        failure: Some(throne_sub::Failure::Database),
+                        error: e.to_string(),
+                        ..Default::default()
+                    };
+                }
+            };
+            let settings = crate::assemble::settings(&db);
+            let ctx = throne_sub::Context {
+                settings: &settings,
+                config_dir: &data_dir,
+                mixed_proxy: None,
+                running_profile: running,
+                now: now(),
+            };
+            throne_sub::refresh(&mut db, &ctx, gid)
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    fn update_json(o: &throne_sub::UpdateOutcome) -> Value {
+        if o.ok() {
+            json!({"ok": true, "added": o.added, "updated": o.updated, "removed": o.removed, "kept": o.kept})
+        } else {
+            json!({"ok": false, "error": o.error})
+        }
+    }
+
+    async fn post_group(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        let name = read_str(&body, "name")?
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if name.is_empty() {
+            return Err(Response::bad_request(
+                "\"name\" is required and must not be empty",
+            ));
+        }
+        let url = read_str(&body, "url")?.map(|u| u.trim().to_owned());
+        let auto_update = read_bool(&body, "auto_update")?.unwrap_or(true);
+        let update = read_bool(&body, "update")?.unwrap_or(true);
+        let _guard = self.db_lock.lock().await;
+        let db = self.db()?;
+        let gid = match &url {
+            Some(u) => {
+                if !(u.starts_with("http://") || u.starts_with("https://")) {
+                    return Err(Response::bad_request(
+                        "\"url\" must be an http or https URL",
+                    ));
+                }
+                db.add_subscription_group(&name, u, auto_update, -1, false)
+            }
+            None => db.add_group(&name, ""),
+        }
+        .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+        let update_result = if url.is_some() && update {
+            Self::update_json(&self.refresh(gid).await)
+        } else {
+            Value::Null
+        };
+        let group = db
+            .group(gid)
+            .ok()
+            .flatten()
+            .map_or(Value::Null, |g| Self::group_json(&g));
+        Ok(Response::ok(
+            json!({"group": group, "update": update_result}),
+        ))
+    }
+
+    async fn post_group_update(&self, gid: i64) -> Result<Response, Response> {
+        let _guard = self.db_lock.lock().await;
+        let db = self.db()?;
+        let group = db
+            .group(gid)
+            .ok()
+            .flatten()
+            .ok_or_else(|| Response::not_found(format!("Unknown group {gid}")))?;
+        if group.url.is_empty() {
+            return Err(Response::error(
+                409,
+                "not_subscription",
+                "The group has no subscription",
+            ));
+        }
+        if group.archive {
+            return Err(Response::error(
+                409,
+                "group_archived",
+                "The group is archived",
+            ));
+        }
+        drop(db);
+        let outcome = self.refresh(gid).await;
+        let mut row = json!({"id": gid});
+        if let (Value::Object(r), Value::Object(u)) = (&mut row, Self::update_json(&outcome)) {
+            r.extend(u);
+        }
+        Ok(Response::ok(json!({"results": [row]})))
+    }
+
+    async fn post_groups_update(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, false)?;
+        let ids: Vec<i64> = match body.get("groups").and_then(Value::as_array) {
+            Some(list) => list.iter().filter_map(Value::as_i64).collect(),
+            None => self
+                .db()?
+                .groups()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|g| !g.url.is_empty() && !g.archive)
+                .map(|g| g.id)
+                .collect(),
+        };
+        let mut results = Vec::new();
+        for gid in ids {
+            match self.post_group_update(gid).await {
+                Ok(resp) => {
+                    results.extend(resp.body["results"].as_array().cloned().unwrap_or_default())
+                }
+                Err(e) => results.push(json!({"id": gid, "ok": false, "error": e.error_message})),
+            }
+        }
+        Ok(Response::ok(json!({"results": results})))
+    }
+
+    async fn delete_group(&self, gid: i64) -> Result<Response, Response> {
+        let _guard = self.db_lock.lock().await;
+        let mut db = self.db()?;
+        if db.group(gid).ok().flatten().is_none() {
+            return Err(Response::not_found(format!("Unknown group {gid}")));
+        }
+        let running = self.engine.running_profile().await;
+        if let Some(r) = running
+            && db.profile(r).ok().flatten().is_some_and(|p| p.gid == gid)
+        {
+            self.engine.stop().await;
+        }
+        db.delete_group(gid)
+            .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+        Ok(Response::ok(json!({"deleted": gid})))
+    }
+
+    async fn delete_profiles(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        let ids = self.read_selection(&body)?;
+        if ids.is_empty() {
+            return Err(Response::error(
+                400,
+                "no_profiles",
+                "The selection matched no profile",
+            ));
+        }
+        let _guard = self.db_lock.lock().await;
+        let mut db = self.db()?;
+        if let Some(run) = self.engine.running_profile().await
+            && ids.contains(&run)
+        {
+            self.engine.stop().await;
+        }
+        let deleted = db
+            .delete_profiles(&ids)
+            .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+        Ok(Response::ok(json!({"deleted": deleted})))
+    }
+
+    fn get_profile_config(&self, id: i64) -> Result<Response, Response> {
+        let db = self.db()?;
+        let p = db
+            .profile(id)
+            .ok()
+            .flatten()
+            .ok_or_else(|| Response::not_found(format!("Unknown profile {id}")))?;
+        Ok(Response::ok(json!({
+            "id": id,
+            "type": p.profile_type,
+            "name": p.name(),
+            "outbound": Value::Object(p.outbound.json().clone()),
+            "link": throne_model::export_link(&p.outbound).unwrap_or_default(),
+            "editable": true,
+            "reason": "",
+        })))
+    }
+}
+
+struct Api(Arc<Router>);
+
+impl throne_api::Handler for Api {
+    fn handle(&self, request: Request) -> Pin<Box<dyn Future<Output = Response> + Send + '_>> {
+        Box::pin(self.0.dispatch(request))
+    }
+}
+
+/// `ParseListen`: `PORT`, `IPv4:PORT`, `[IPv6]:PORT`, `*:PORT` / `:PORT` (every address), `off`.
+pub fn parse_listen(text: &str) -> Result<Option<SocketAddr>> {
+    let t = text.trim();
+    if t.eq_ignore_ascii_case("off") || t.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    if let Ok(port) = t.parse::<u16>() {
+        return Ok(Some(SocketAddr::from(([127, 0, 0, 1], port))));
+    }
+    if let Some(port) = t.strip_prefix("*:").or_else(|| t.strip_prefix(':')) {
+        return Ok(Some(SocketAddr::from((
+            [0, 0, 0, 0],
+            port.parse::<u16>().context("listen port")?,
+        ))));
+    }
+    t.parse::<SocketAddr>()
+        .map(Some)
+        .with_context(|| format!("not a listen address: {t}"))
+}
+
+/// Runs headless until `POST /v1/shutdown` or Ctrl-C.
+pub async fn run(
+    core: CoreLaunch,
+    data_dir: PathBuf,
+    listen: Option<SocketAddr>,
+    admin_lan: bool,
+) -> Result<()> {
+    let db_path = data_dir.join("throne.db");
+    let key = load_or_create_key(&data_dir)?;
+    let engine = Engine::new(
+        core,
+        Arc::new(DbBuilder {
+            db_path: db_path.clone(),
+        }),
+        None,
+    );
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let router = Arc::new(Router {
+        engine: engine.clone(),
+        db_path,
+        data_dir: data_dir.clone(),
+        shutdown,
+        jobs: Arc::default(),
+        db_lock: Mutex::new(()),
+    });
+    let mut log = engine.subscribe();
+    tokio::spawn(async move {
+        while let Ok(n) = log.recv().await {
+            match n {
+                throne_engine::Notice::CoreLog(line) => tracing::info!("core: {line}"),
+                other => tracing::info!("engine: {other:?}"),
+            }
+        }
+    });
+    let server = match listen {
+        Some(addr) => {
+            let listener = tokio::net::TcpListener::bind(addr)
+                .await
+                .with_context(|| format!("listen on {addr}"))?;
+            tracing::info!("[API] Listening on {addr}");
+            let config = ServerConfig {
+                key,
+                admin_lan,
+                allow: Vec::new(),
+            };
+            Some(tokio::spawn(throne_api::serve(
+                listener,
+                config,
+                Arc::new(Api(router.clone())),
+                shutdown_rx.clone(),
+            )))
+        }
+        None => None,
+    };
+    let mut stop = shutdown_rx.clone();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = stop.wait_for(|s| *s) => {}
+    }
+    tracing::info!("EXIT 0: shutdown requested");
+    let _ = router.shutdown.send(true);
+    engine.shutdown().await;
+    if let Some(s) = server {
+        let _ = s.await;
+    }
+    Ok(())
+}

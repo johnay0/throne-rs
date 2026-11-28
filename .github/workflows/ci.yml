@@ -77,6 +77,22 @@ jobs:
             target/parity/report.md
             target/parity-import/report.md
             target/parity-sub/report.md
+      - name: Throne API against the released thronectl (headless throne-rs)
+        run: |
+          mkdir -p apitest && cp ref/Throne/ThroneCore apitest/ && cp target/debug/Throne apitest/
+          microsocks -i 127.0.0.1 -p 11082 &
+          apitest/Throne --headless --api-listen 127.0.0.1:19095 --data-dir apitest/data &
+          sleep 3
+          ctl() { ref/Throne/thronectl --addr 127.0.0.1:19095 --key-file apitest/data/config/api.key "$@"; }
+          ctl status
+          printf 'socks5://127.0.0.1:11082#ci\n' > apitest/links.txt
+          ctl import apitest/links.txt
+          ctl profiles
+          ctl connect 1
+          curl -fsS --max-time 5 -o /dev/null -w '%{http_code}\n' -x socks5h://127.0.0.1:2080 https://www.gstatic.com/generate_204
+          ctl test latency --group 1
+          ctl disconnect
+          ctl shutdown --yes
       - name: Smoke test against the released ThroneCore
         run: |
           # Release cores only accept a parent named Throne in their own directory.

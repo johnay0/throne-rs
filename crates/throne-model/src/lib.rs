@@ -129,6 +129,8 @@ pub struct Profile {
     pub outbound: Outbound,
     /// Milliseconds; 0 = untested, negative = failed (Throne's convention).
     pub latency: i64,
+    /// Epoch seconds of the latency result; 0 when never measured.
+    pub latency_at: i64,
     pub dl_speed: String,
     pub ul_speed: String,
     pub test_country: String,
@@ -145,6 +147,7 @@ impl Profile {
             profile_type: registry_id(outbound.kind()).to_owned(),
             outbound,
             latency: 0,
+            latency_at: 0,
             dl_speed: String::new(),
             ul_speed: String::new(),
             test_country: String::new(),

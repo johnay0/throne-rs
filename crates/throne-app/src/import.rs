@@ -25,8 +25,18 @@ fn target_group(db: &Database) -> Result<i64> {
 
 pub fn run(db: &mut Database, file: &Path) -> Result<()> {
     let text = std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
-    let gid = target_group(db)?;
-    let outcome = throne_model::parse_subscription(&text);
+    let report = import_text(db, &text, None)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+/// Imports `text` into `group` (or the current group), answering like `importJson`.
+pub fn import_text(db: &mut Database, text: &str, group: Option<i64>) -> Result<serde_json::Value> {
+    let gid = match group {
+        Some(g) => g,
+        None => target_group(db)?,
+    };
+    let outcome = throne_model::parse_subscription(text);
     let mut ids = Vec::new();
     for outbound in outcome.outbounds {
         ids.push(db.add_profile(&mut Profile::new(gid, outbound))?);
@@ -51,6 +61,5 @@ pub fn run(db: &mut Database, file: &Path) -> Result<()> {
             "unported": unported,
         })
     };
-    println!("{}", serde_json::to_string_pretty(&report)?);
-    Ok(())
+    Ok(report)
 }
