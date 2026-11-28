@@ -767,12 +767,21 @@ pub const BUILT_TYPES: &[&str] = &[
     "anytls",
     "shadowtls",
     "ssh",
+    "wireguard",
 ];
+
+/// Types sing-box runs as endpoints (`IsEndpoint`): they go in `endpoints` and resolve server names via DNS rules.
+pub fn is_endpoint(kind: &str) -> bool {
+    kind == "wireguard"
+}
 
 /// The outbound sing-box gets for a stored bean (`<type>::Build()`).
 pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
     let bean = outbound.json();
     let kind = outbound.kind();
+    if kind == "wireguard" {
+        return Ok(wireguard(bean));
+    }
     let mut out = Obj::new();
     out.insert("type".into(), kind.into());
     out.extend(base(bean));
@@ -1275,6 +1284,273 @@ pub fn realm_active(outbound: &Outbound) -> bool {
     outbound.kind() == "hysteria2" && outbound.json().get("realm").is_some_and(Value::is_object)
 }
 
+// ---- WireGuard -----------------------------------------------------------------------------------
+
+/// Reads a JSON number the way `QJsonValue::toInt` does.
+fn int_of(v: &Value) -> i64 {
+    v.as_f64()
+        .filter(|f| f.fract() == 0.0 && f.abs() < 2_147_483_648.0)
+        .map_or(0, |f| f as i64)
+}
+
+/// `wireguard::ParseFromJson` + `Build`: an endpoint whose single peer carries the server.
+fn wireguard(bean: &Obj) -> Obj {
+    let mut out = Obj::new();
+    out.insert("type".into(), "wireguard".into());
+    // Dial fields only: an endpoint has no server of its own and no outbound-level fragment.
+    for (k, v) in base(bean) {
+        if k != "server" && k != "server_port" {
+            out.insert(k, v);
+        }
+    }
+    put_str(&mut out, "private_key", &s(bean, "private_key"));
+    // FixAddress: a bare address gets its full prefix length.
+    let address: Vec<String> = list(bean.get("address"))
+        .iter()
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty())
+        .map(|a| {
+            if a.contains('/') {
+                a.to_owned()
+            } else if a.contains(':') {
+                format!("{a}/128")
+            } else {
+                format!("{a}/32")
+            }
+        })
+        .collect();
+    put_list(&mut out, "address", &address);
+    let mtu = if bean.contains_key("mtu") {
+        i(bean, "mtu")
+    } else {
+        1420
+    };
+    if mtu > 0 {
+        out.insert("mtu".into(), mtu.into());
+    }
+    if b(bean, "system") {
+        out.insert("system".into(), true.into());
+    }
+    let workers = if bean.contains_key("workers") {
+        i(bean, "workers")
+    } else {
+        i(bean, "worker_count")
+    };
+    if workers > 0 {
+        out.insert("workers".into(), workers.into());
+    }
+    put_str(&mut out, "udp_timeout", s(bean, "udp_timeout").trim());
+    let amnezia = obj(bean, "amnezia_wg");
+    if !amnezia.is_empty() {
+        let a = amnezia_object(&amnezia);
+        if !a.is_empty() {
+            out.insert("amnezia_wg".into(), a.into());
+        }
+    }
+    let peer = bean
+        .get("peers")
+        .and_then(Value::as_array)
+        .and_then(|p| p.first())
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let reserved = match peer.get("reserved") {
+        Some(Value::String(text)) => base64_reserved(text).unwrap_or_default(),
+        Some(Value::Array(a)) => a.iter().map(int_of).collect(),
+        _ => Vec::new(),
+    };
+    let keepalive = match peer.get("persistent_keepalive_interval") {
+        Some(Value::String(t)) => t.clone(),
+        Some(v) => int_of(v).to_string(),
+        None => String::new(),
+    };
+    let peer_obj = wireguard_peer(
+        &s(&peer, "address"),
+        i(&peer, "port"),
+        &s(&peer, "public_key"),
+        &s(&peer, "pre_shared_key"),
+        &reserved,
+        &keepalive,
+    );
+    out.insert("peers".into(), json!([peer_obj]));
+    out
+}
+
+/// Go decodes a JSON string into []uint8 as base64; Throne keeps it only when it is exactly three bytes.
+fn base64_reserved(text: &str) -> Option<Vec<i64>> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(text.trim())
+        .ok()?;
+    (bytes.len() == 3).then(|| bytes.into_iter().map(i64::from).collect())
+}
+
+/// `Peer::Build`: always all traffic; the keepalive as seconds, or a "lo-hi" range as text.
+fn wireguard_peer(
+    address: &str,
+    port: i64,
+    public_key: &str,
+    psk: &str,
+    reserved: &[i64],
+    keepalive: &str,
+) -> Obj {
+    let mut out = Obj::new();
+    put_str(&mut out, "address", address);
+    if port > 0 {
+        out.insert("port".into(), port.into());
+    }
+    put_str(&mut out, "public_key", public_key);
+    put_str(&mut out, "pre_shared_key", psk);
+    if !reserved.is_empty() {
+        out.insert("reserved".into(), reserved.to_vec().into());
+    }
+    if !keepalive.is_empty() {
+        if let Ok(seconds) = keepalive.parse::<i32>() {
+            if seconds > 0 {
+                out.insert("persistent_keepalive_interval".into(), seconds.into());
+            }
+        } else {
+            let parts: Vec<&str> = keepalive.split('-').collect();
+            if parts.len() == 2
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+            {
+                out.insert("persistent_keepalive_interval".into(), keepalive.into());
+            }
+        }
+    }
+    out.insert("allowed_ips".into(), json!(["0.0.0.0/0", "::/0"]));
+    out
+}
+
+/// `AmneziaFromJson` + `AmneziaToJson`.
+fn amnezia_object(a: &Obj) -> Obj {
+    let range = |k: &str| match a.get(k) {
+        Some(Value::String(t)) => t.clone(),
+        Some(v) => int_of(v).to_string(),
+        None => String::new(),
+    };
+    let mut out = Obj::new();
+    for k in ["jc", "jmin", "jmax", "s1", "s2", "s3", "s4"] {
+        let v = i(a, k);
+        if v > 0 {
+            out.insert(k.into(), v.into());
+        }
+    }
+    for k in ["h1", "h2", "h3", "h4"] {
+        put_str(&mut out, k, s(a, k).trim());
+    }
+    for k in ["i1", "i2", "i3", "i4", "i5", "header_protection_key"] {
+        put_str(&mut out, k, &s(a, k));
+    }
+    for k in [
+        "content_padding_addition",
+        "rekey_after_time",
+        "rekey_timeout",
+        "reject_after_time",
+        "keepalive_timeout",
+        "max_handshake_attempts",
+    ] {
+        put_str(&mut out, k, &range(k));
+    }
+    for k in ["random_trailers", "disable_cookies"] {
+        if b(a, k) {
+            out.insert(k.into(), true.into());
+        }
+    }
+    out
+}
+
+/// `splitWarpEndpoint`: host, host:port, [v6] and [v6]:port; a bare IPv6 address takes the default port.
+fn split_warp_endpoint(endpoint: &str, default_port: i64) -> (String, i64) {
+    let ep = endpoint.trim();
+    let (host, port_text) = if let Some(rest) = ep.strip_prefix('[') {
+        match rest.find(']') {
+            Some(close) => (
+                rest[..close].to_owned(),
+                rest[close + 1..].strip_prefix(':').unwrap_or("").to_owned(),
+            ),
+            None => return (ep.to_owned(), default_port),
+        }
+    } else if ep.matches(':').count() == 1 {
+        let (h, p) = ep.rsplit_once(':').expect("one colon");
+        (h.to_owned(), p.to_owned())
+    } else {
+        (ep.to_owned(), String::new())
+    };
+    let port = port_text
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|p| (1..=65535).contains(p))
+        .unwrap_or(default_port);
+    (host, port)
+}
+
+/// `WarpConfigured(mode)`.
+pub fn warp_configured(st: &Settings) -> bool {
+    if st.warp_mode == "masque" {
+        return !st.warp_masque_private_key.is_empty()
+            && !st.warp_masque_peer_public_key.is_empty()
+            && !st.warp_masque_ep.is_empty()
+            && !st.warp_masque_ifc_addrs.is_empty();
+    }
+    !st.warp_private_key.is_empty()
+        && !st.warp_public_key.is_empty()
+        && !st.warp_ep.is_empty()
+        && !st.warp_ifc_addrs.is_empty()
+        && !(st.warp_mode == "amnezia" && st.warp_amnezia_packets.is_empty())
+}
+
+/// `warpExitProfile` built: the WARP WireGuard (or AmneziaWG) endpoint from the saved identity.
+pub fn warp_exit(st: &Settings) -> Result<Obj, BuildError> {
+    if st.warp_mode == "masque" {
+        return Err(BuildError::NotPorted("the WARP exit over MASQUE".into()));
+    }
+    let (host, port) = split_warp_endpoint(&st.warp_ep, 2408);
+    let mut out = Obj::new();
+    out.insert("type".into(), "wireguard".into());
+    put_str(&mut out, "private_key", &st.warp_private_key);
+    put_list(&mut out, "address", &st.warp_ifc_addrs);
+    out.insert("mtu".into(), 1280.into());
+    if st.warp_mode == "amnezia" {
+        let mut a = Obj::new();
+        a.insert("jc".into(), 4.into());
+        a.insert("jmin".into(), 40.into());
+        a.insert("jmax".into(), 70.into());
+        // Cloudflare expects the standard WireGuard headers.
+        for (k, v) in [("h1", "1"), ("h2", "2"), ("h3", "3"), ("h4", "4")] {
+            a.insert(k.into(), v.into());
+        }
+        for (idx, k) in ["i1", "i2", "i3", "i4", "i5"].iter().enumerate() {
+            put_str(
+                &mut a,
+                k,
+                st.warp_amnezia_packets.get(idx).map_or("", String::as_str),
+            );
+        }
+        out.insert("amnezia_wg".into(), a.into());
+    }
+    let reserved: Vec<i64> = st
+        .warp_reserved
+        .iter()
+        .map(|r| r.trim().parse::<i32>().map_or(0, i64::from))
+        .collect();
+    out.insert(
+        "peers".into(),
+        json!([wireguard_peer(
+            &host,
+            port,
+            &st.warp_public_key,
+            "",
+            &reserved,
+            "10"
+        )]),
+    );
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1320,5 +1596,35 @@ mod tests {
         assert_eq!(speed_mbps(&json!("50 MBps")), Some(400));
         assert_eq!(speed_mbps(&json!(12_500_000)), Some(100));
         assert_eq!(speed_mbps(&json!("fast")), None);
+    }
+
+    #[test]
+    fn warp_endpoints_and_keepalive() {
+        assert_eq!(
+            split_warp_endpoint("engage.cloudflareclient.com:2408", 2408),
+            ("engage.cloudflareclient.com".into(), 2408)
+        );
+        assert_eq!(
+            split_warp_endpoint("[2606:4700:d0::a29f:c001]:500", 2408),
+            ("2606:4700:d0::a29f:c001".into(), 500)
+        );
+        assert_eq!(
+            split_warp_endpoint("2606:4700:d0::a29f:c001", 2408),
+            ("2606:4700:d0::a29f:c001".into(), 2408)
+        );
+        assert_eq!(
+            split_warp_endpoint("162.159.192.1:99999", 2408),
+            ("162.159.192.1".into(), 2408)
+        );
+        let peer = |k: &str| Value::Object(wireguard_peer("a", 1, "", "", &[], k));
+        assert_eq!(peer("25")["persistent_keepalive_interval"], json!(25));
+        assert_eq!(
+            peer("10-20")["persistent_keepalive_interval"],
+            json!("10-20")
+        );
+        assert!(peer("soon").get("persistent_keepalive_interval").is_none());
+        assert!(peer("0").get("persistent_keepalive_interval").is_none());
+        assert_eq!(base64_reserved("AQID"), Some(vec![1, 2, 3]));
+        assert_eq!(base64_reserved("AQ=="), None);
     }
 }

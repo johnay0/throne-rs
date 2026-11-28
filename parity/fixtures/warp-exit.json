@@ -1,0 +1,23 @@
+{
+  "description": "The WARP exit (WireGuard mode) in front of a profile, a chain and a fronted group; warp-bypass rules and a warp-bypass default outbound; Tun.",
+  "settings": {
+    "exit_through": "warp", "warp_mode": "wireguard",
+    "warp_private_key": "d2FycC1wcml2YXRl", "warp_public_key": "bmNmLXB1YmxpYw==", "warp_ifc_addrs": ["172.16.0.2/32", "2606:4700:110:8a36::1/128"],
+    "warp_ep": "engage.cloudflareclient.com:2408", "warp_reserved": ["12", "x", "200"],
+    "current_route_id": "2"
+  },
+  "routes": [{"name": "Bypass WARP", "default_outbound_id": -5, "rules": [
+    {"action": "route", "outbound_id": -5, "domain_suffix": ["bank.example"]},
+    {"action": "route", "outbound_id": -2, "domain_suffix": ["lan"]}
+  ]}],
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "trojan", "tag": "behind warp", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}},
+      {"type": "socks", "tag": "hop", "server": "192.0.2.1", "server_port": 1080, "version": "4"},
+      {"type": "chain", "tag": "chain behind warp", "name": "chain behind warp", "list": [2, 1]}
+    ]},
+    {"name": "Fronted", "front_proxy_id": 2, "profiles": [
+      {"type": "vless", "tag": "fronted behind warp", "server": "v.example.com", "server_port": 443, "uuid": "11111111-2222-3333-4444-555555555555", "tls": {"enabled": true, "server_name": "v.example.com"}}
+    ]}
+  ]
+}

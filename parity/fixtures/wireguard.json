@@ -1,0 +1,19 @@
+{
+  "description": "WireGuard/AmneziaWG endpoints: bean shapes (reserved as array and base64, keepalive number/range/junk, bare and prefixed addresses, workers aliases, dial fields), as a chain hop (the hop before it resolves directly), as a group front proxy, and behind a routing rule.",
+  "settings": {"current_route_id": "2"},
+  "routes": [{"name": "To WG", "rules": [{"action": "route", "outbound_id": 1, "domain_suffix": ["via-wg.example"]}]}],
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "wireguard", "tag": "wg full", "private_key": "cGs=", "address": ["10.0.0.2", "fd00::2", "10.9.0.0/24", " "], "mtu": 1380, "workers": 2, "system": true, "udp_timeout": " 1m ", "reuse_addr": true, "connect_timeout": "5s", "peers": [{"address": "wg.example.com", "port": 51820, "public_key": "cHVi", "pre_shared_key": "cHNr", "reserved": [1, 2, 3], "persistent_keepalive_interval": 25}, {"address": "ignored.example.com"}]},
+      {"type": "wireguard", "tag": "wg b64 reserved + range", "private_key": "cGs=", "address": "172.16.0.2/32", "worker_count": 4, "peers": [{"address": "203.0.113.30", "port": 2408, "public_key": "cHVi", "reserved": "AQID", "persistent_keepalive_interval": "10-20"}]},
+      {"type": "wireguard", "tag": "wg junk keepalive", "private_key": "cGs=", "address": [], "mtu": 0, "peers": [{"address": "203.0.113.31", "port": 0, "public_key": "cHVi", "reserved": "not-base64", "persistent_keepalive_interval": "soon"}]},
+      {"type": "wireguard", "tag": "awg", "private_key": "cGs=", "address": ["10.8.0.2/32"], "peers": [{"address": "awg.example.com", "port": 443, "public_key": "cHVi"}], "amnezia_wg": {"jc": 4, "jmin": 40, "jmax": 70, "s1": 15, "s2": 0, "h1": " 1234 ", "h2": "5678", "i1": "<b 0x01>", "header_protection_key": "k", "content_padding_addition": 16, "rekey_timeout": "5-10", "random_trailers": true}},
+      {"type": "trojan", "tag": "trojan exit", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}},
+      {"type": "chain", "tag": "trojan over wg", "name": "trojan over wg", "list": [1, 5]},
+      {"type": "chain", "tag": "wg over trojan", "name": "wg over trojan", "list": [5, 2]}
+    ]},
+    {"name": "Behind WG", "front_proxy_id": 2, "profiles": [
+      {"type": "shadowsocks", "tag": "ss via wg front", "server": "ss.example.com", "server_port": 8388, "method": "aes-128-gcm", "password": "pw"}
+    ]}
+  ]
+}

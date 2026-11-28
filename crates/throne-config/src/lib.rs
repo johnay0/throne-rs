@@ -139,6 +139,10 @@ pub(crate) struct Ctx<'a> {
     /// Every built hop in order: the started profile's chain (`proxy`, `config-N`), then the
     /// `route-N` outbounds routing rules send traffic to.
     pub route_outbounds: Vec<Map<String, Value>>,
+    /// The built hops sing-box runs as endpoints, in the same order.
+    pub endpoints: Vec<Map<String, Value>>,
+    /// The WARP exit wraps the started profile (`exitWrapperOn`).
+    pub warp_wrap: bool,
     pub needed_rule_sets: Vec<String>,
     /// DNS selectors of rules to direct, and to proxy (`DNSDeps`).
     pub dns_direct: Option<rules::Selectors>,
@@ -190,8 +194,12 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     if !route.endpoint_profile_ids.is_empty() {
         return Err(BuildError::NotPorted("routing profile endpoints".into()));
     }
-    if settings.exit_through != "server" {
-        return Err(BuildError::NotPorted("the WARP exit".into()));
+    // The exit in front of every profile; its refusal comes before anything else is built (`exitError`).
+    let warp_wrap = settings.exit_through == "warp";
+    if warp_wrap && !beans::warp_configured(settings) {
+        return Err(BuildError::Refused(
+            "WARP is enabled but its config has not been generated. Please generate the WARP config first in Routing Settings.".into(),
+        ));
     }
     if tun && host.os == Os::Darwin {
         return Err(BuildError::NotPorted("Tun mode on macOS".into()));
@@ -208,8 +216,16 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     let mut outbound_map: BTreeMap<i64, String> = BTreeMap::new();
     outbound_map.insert(PROXY_ID, tags::PROXY.into());
     outbound_map.insert(DIRECT_ID, tags::DIRECT.into());
-    // No exit wraps the proxy (exit_through is server), so warp-bypass is the proxy itself.
-    outbound_map.insert(WARP_BYPASS_ID, tags::PROXY.into());
+    // With the exit in front, rules can name the profile behind it; otherwise warp-bypass is the proxy.
+    outbound_map.insert(
+        WARP_BYPASS_ID,
+        if warp_wrap {
+            tags::WARP_BYPASS
+        } else {
+            tags::PROXY
+        }
+        .into(),
+    );
     let direct_resolver = direct_domain_resolver_for(settings, &dns, route_owns_dns);
     let mut route_groups: Vec<Vec<i64>> = Vec::new();
     for id in route.used_outbounds().into_iter().filter(|id| *id >= 0) {
@@ -222,33 +238,41 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         route_groups.push(hop_ids);
     }
     // buildOutboundsSection: the started profile's chain under "proxy", then each rule target's.
-    let main_hops = chain::resolve_hops(&env, &chain::main_hop_ids(profile_id, outbound, group))?;
-    let mut main_outbounds = chain::build_sing_chain(
+    let mut main_ids = chain::main_hop_ids(profile_id, outbound, group);
+    if warp_wrap {
+        main_ids.insert(0, chain::WARP_PROFILE_ID);
+    }
+    let main_hops = chain::resolve_hops(&env, &main_ids, settings)?;
+    let mut built = chain::build_sing_chain(
         &main_hops,
         "config",
         true,
         true,
         0,
+        warp_wrap,
         &direct_resolver,
         settings,
     )?;
-    let mut route_outbounds = Vec::new();
     let mut suffix = 0;
     for hop_ids in &route_groups {
-        let hops = chain::resolve_hops(&env, hop_ids)?;
-        route_outbounds.extend(chain::build_sing_chain(
+        let hops = chain::resolve_hops(&env, hop_ids, settings)?;
+        built.extend(chain::build_sing_chain(
             &hops,
             "route",
             false,
             hop_ids.len() > 1,
             suffix,
+            false,
             &direct_resolver,
             settings,
         )?);
         suffix += hop_ids.len();
     }
-    main_outbounds.extend(route_outbounds);
-    let route_outbounds = main_outbounds;
+    let (endpoint_hops, outbound_hops): (Vec<_>, Vec<_>) =
+        built.into_iter().partition(|h| h.endpoint);
+    let route_outbounds: Vec<Map<String, Value>> =
+        outbound_hops.into_iter().map(|h| h.object).collect();
+    let endpoints: Vec<Map<String, Value>> = endpoint_hops.into_iter().map(|h| h.object).collect();
     let mut needed_rule_sets: Vec<String> = Vec::new();
     for name in route.used_rule_sets() {
         if !needed_rule_sets.contains(&name) {
@@ -304,6 +328,8 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         private_ranges_as_rule_set,
         outbound_map,
         route_outbounds,
+        endpoints,
+        warp_wrap,
         needed_rule_sets,
         dns_direct,
         dns_proxy,
@@ -348,7 +374,15 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         outbounds
             .push(json!({"type": "bridge", "tag": tags::L3_DIRECT, "bridge_name": "throne-br"}));
     }
-    config.insert("endpoints".into(), json!([]));
+    config.insert(
+        "endpoints".into(),
+        ctx.endpoints
+            .iter()
+            .cloned()
+            .map(Value::Object)
+            .collect::<Vec<_>>()
+            .into(),
+    );
     config.insert("outbounds".into(), outbounds.into());
     config.insert("dns".into(), dns::build_dns_section(&ctx));
     config.insert("route".into(), build_route(&ctx));
@@ -552,8 +586,12 @@ fn build_route(ctx: &Ctx) -> Value {
     let def_out = ctx.route.default_outbound_id;
     let final_tag = match def_out {
         BLOCK_ID => tags::DIRECT.to_owned(),
-        // No exit wraps the proxy here (exit_through is server).
-        WARP_BYPASS_ID => tags::PROXY.to_owned(),
+        WARP_BYPASS_ID => if ctx.warp_wrap {
+            tags::WARP_BYPASS
+        } else {
+            tags::PROXY
+        }
+        .to_owned(),
         id => outbound_id_to_string(id).to_owned(),
     };
     if ctx.l3_bridge && final_tag == tags::DIRECT && def_out == DIRECT_ID {
@@ -790,11 +828,11 @@ mod tests {
         let mut b = input(&settings, &o, &group, &route, false);
         b.route = None;
         assert!(matches!(build(&b), Err(BuildError::Refused(_))));
-        let wg = Outbound::new("wireguard");
+        let wg = Outbound::new("masque");
         let r = RouteProfile::default_chain();
         assert_eq!(
             build(&input(&settings, &wg, &Group::default(), &r, false)),
-            Err(BuildError::NotPorted("wireguard profiles".into()))
+            Err(BuildError::NotPorted("masque profiles".into()))
         );
     }
 

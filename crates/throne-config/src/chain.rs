@@ -69,10 +69,41 @@ fn missing_hop_error(env: &ChainEnv, id: i64) -> BuildError {
     BuildError::Refused("A proxy in the chain can no longer be found.".into())
 }
 
-/// `entIDListtoEntList` for sing-box-only hops.
-pub(crate) fn resolve_hops(env: &ChainEnv, ids: &[i64]) -> Result<Vec<Outbound>, BuildError> {
+/// `warpProfileID`: the WARP exit in a hop list.
+pub const WARP_PROFILE_ID: i64 = -2408;
+
+/// A resolved hop: a profile's bean, or the WARP exit built from settings.
+pub(crate) enum Hop {
+    Profile(Outbound),
+    Warp(Map<String, Value>),
+}
+
+impl Hop {
+    fn kind(&self) -> &str {
+        match self {
+            Hop::Profile(o) => o.kind(),
+            Hop::Warp(_) => "wireguard",
+        }
+    }
+}
+
+/// `entIDListtoEntList` for sing-box hops.
+pub(crate) fn resolve_hops(
+    env: &ChainEnv,
+    ids: &[i64],
+    settings: &Settings,
+) -> Result<Vec<Hop>, BuildError> {
     let mut hops = Vec::with_capacity(ids.len());
     for &id in ids {
+        if id == WARP_PROFILE_ID {
+            if !beans::warp_configured(settings) {
+                return Err(BuildError::Refused(
+                    "WARP is enabled but its config has not been generated. Please generate the WARP config first in Routing Settings.".into(),
+                ));
+            }
+            hops.push(Hop::Warp(beans::warp_exit(settings)?));
+            continue;
+        }
         let hop = env.profile(id).ok_or_else(|| missing_hop_error(env, id))?;
         match hop.kind() {
             "chain" => return Err(BuildError::Refused("Chain in Chain is not allowed".into())),
@@ -88,15 +119,20 @@ pub(crate) fn resolve_hops(env: &ChainEnv, ids: &[i64]) -> Result<Vec<Outbound>,
             _ => {}
         }
         unported_bean_features(&hop)?;
-        hops.push(hop);
+        hops.push(Hop::Profile(hop));
     }
     Ok(hops)
 }
 
-/// `resolvesHostnamesViaDnsRules`: the hop takes the server hostname unresolved.
-fn resolves_via_dns(hop: &Outbound) -> bool {
-    // Endpoints (WireGuard, Tailscale, …) do too; none is ported yet.
-    hop.kind() == "socks" && socks_version(hop).as_deref() == Some("4")
+/// `resolvesHostnamesViaDnsRules`: endpoints and SOCKS4 take the server hostname unresolved.
+fn resolves_via_dns(hop: &Hop) -> bool {
+    match hop {
+        Hop::Warp(_) => true,
+        Hop::Profile(o) => {
+            beans::is_endpoint(o.kind())
+                || (o.kind() == "socks" && socks_version(o).as_deref() == Some("4"))
+        }
+    }
 }
 
 /// `parseSocksVersion`: "4", "4a", or SOCKS5 (`None`) for anything else.
@@ -109,29 +145,46 @@ pub(crate) fn socks_version(hop: &Outbound) -> Option<String> {
     matches!(raw.as_str(), "4" | "4a").then_some(raw)
 }
 
-/// `buildSingboxChain`: hop 0 is the exit; each hop detours through the next when linked.
+/// One built hop and whether sing-box takes it as an endpoint.
+pub(crate) struct BuiltHop {
+    pub object: Map<String, Value>,
+    pub endpoint: bool,
+}
+
+/// `buildSingboxChain`: hop 0 is the exit; each hop detours through the next when linked. With the
+/// WARP exit in front (`warpWrap`), hop 0 is WARP under "proxy" and hop 1 the profile under "warp-bypass".
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_sing_chain(
-    hops: &[Outbound],
+    hops: &[Hop],
     prefix: &str,
     include_proxy: bool,
     link: bool,
     start_suffix: usize,
+    warp_wrap: bool,
     direct_resolver: &Value,
     settings: &Settings,
-) -> Result<Vec<Map<String, Value>>, BuildError> {
+) -> Result<Vec<BuiltHop>, BuildError> {
     let hop_tag = |i: usize| format!("{prefix}-{i}");
     let mut out = Vec::with_capacity(hops.len());
     for (idx, hop) in hops.iter().enumerate() {
-        let tag = if include_proxy && idx == 0 {
+        let mut tag = if include_proxy && idx == 0 {
             crate::tags::PROXY.to_owned()
         } else {
             hop_tag(start_suffix + idx)
         };
+        if warp_wrap && idx == 1 {
+            tag = crate::tags::WARP_BYPASS.to_owned();
+        }
         let next_tag = (idx + 1 < hops.len()).then(|| hop_tag(start_suffix + idx + 1));
-        let mut object = beans::build(hop, settings)?;
+        let mut object = match hop {
+            Hop::Profile(o) => beans::build(o, settings)?,
+            Hop::Warp(built) => built.clone(),
+        };
         object.insert("tag".into(), tag.into());
         // Realm reads its STUN resolver off this key only.
-        if beans::realm_active(hop) {
+        if let Hop::Profile(o) = hop
+            && beans::realm_active(o)
+        {
             object.insert(
                 "domain_resolver".into(),
                 serde_json::json!({"server": crate::tags::DNS_DIRECT}),
@@ -140,13 +193,18 @@ pub(crate) fn build_sing_chain(
         if let Some(next) = next_tag.as_ref().filter(|_| link) {
             object.insert("detour".into(), next.clone().into());
         }
-        // A detour gets the server hostname unresolved; a hop that resolves via DNS rules would loop.
+        if warp_wrap && idx == 0 {
+            object.insert("detour".into(), crate::tags::WARP_BYPASS.into());
+        }
+        let endpoint = beans::is_endpoint(hop.kind());
+        // A detour gets the server hostname unresolved; endpoints look it up via DNS rules, which end at
+        // dns-remote over the proxy.
         let detour_resolves_via_dns =
             next_tag.is_some() && link && resolves_via_dns(&hops[idx + 1]);
-        if detour_resolves_via_dns && !object.contains_key("domain_resolver") {
+        if detour_resolves_via_dns && !endpoint && !object.contains_key("domain_resolver") {
             object.insert("domain_resolver".into(), direct_resolver.clone());
         }
-        out.push(object);
+        out.push(BuiltHop { object, endpoint });
     }
     Ok(out)
 }
@@ -262,20 +320,26 @@ mod tests {
     #[test]
     fn hop_before_socks4_resolves_directly() {
         let hops = [
-            bean(json!({"type": "trojan", "server": "t"})),
-            bean(json!({"type": "socks", "server": "s", "version": "4"})),
+            Hop::Profile(bean(json!({"type": "trojan", "server": "t"}))),
+            Hop::Profile(bean(
+                json!({"type": "socks", "server": "s", "version": "4"}),
+            )),
         ];
         let resolver = json!({"server": "dns-direct", "strategy": ""});
-        let out = build_sing_chain(
+        let out: Vec<_> = build_sing_chain(
             &hops,
             "config",
             true,
             true,
             0,
+            false,
             &resolver,
             &Settings::default(),
         )
-        .unwrap();
+        .unwrap()
+        .into_iter()
+        .map(|h| h.object)
+        .collect();
         assert_eq!(
             (
                 out[0]["tag"].clone(),

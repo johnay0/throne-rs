@@ -1,0 +1,7 @@
+{
+  "description": "WARP chosen as the exit without a generated identity: every full build is refused; test builds are unaffected.",
+  "settings": {"exit_through": "warp", "warp_mode": "amnezia", "warp_private_key": "a", "warp_public_key": "b", "warp_ifc_addrs": ["172.16.0.2/32"], "warp_ep": "1.1.1.1:2408"},
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "socks", "tag": "s", "server": "192.0.2.1", "server_port": 1080}
+  ]}]
+}

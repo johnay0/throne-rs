@@ -1,0 +1,7 @@
+{
+  "description": "The WARP exit over MASQUE: a declared gap until MASQUE is ported.",
+  "settings": {"exit_through": "warp", "warp_mode": "masque", "warp_masque_private_key": "a", "warp_masque_peer_public_key": "b", "warp_masque_ep": "162.159.198.1:443", "warp_masque_ifc_addrs": ["172.16.0.2/32"]},
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "socks", "tag": "s", "server": "192.0.2.1", "server_port": 1080}
+  ]}]
+}

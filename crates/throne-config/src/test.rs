@@ -105,6 +105,8 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
         private_ranges_as_rule_set: false,
         outbound_map: BTreeMap::new(),
         route_outbounds: Vec::new(),
+        endpoints: Vec::new(),
+        warp_wrap: false,
         needed_rule_sets: Vec::new(),
         dns_direct: None,
         dns_proxy: None,
@@ -112,6 +114,7 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
     };
 
     let mut outbounds: Vec<Value> = Vec::new();
+    let mut endpoints: Vec<Value> = Vec::new();
     let mut outbound_tags = Vec::new();
     let mut tag_profiles = BTreeMap::new();
     let mut skipped = Vec::new();
@@ -133,7 +136,7 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
         let prefix = format!("{}-{suffix}", tags::PROXY);
         suffix += 1;
         // A batch marks a profile that fails to build as failed and tests the rest.
-        let hops = match resolve_hops(&env, &hop_ids) {
+        let hops = match resolve_hops(&env, &hop_ids, settings) {
             Ok(hops) => hops,
             Err(BuildError::Refused(why)) => {
                 skipped.push((p.id, why));
@@ -141,20 +144,34 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
             }
             Err(gap) => return Err(gap),
         };
-        let built =
-            match build_sing_chain(&hops, &prefix, false, true, 0, &direct_resolver, settings) {
-                Ok(built) => built,
-                Err(BuildError::Refused(why)) => {
-                    skipped.push((p.id, why));
-                    continue;
-                }
-                Err(gap) => return Err(gap),
-            };
+        let built = match build_sing_chain(
+            &hops,
+            &prefix,
+            false,
+            true,
+            0,
+            false,
+            &direct_resolver,
+            settings,
+        ) {
+            Ok(built) => built,
+            Err(BuildError::Refused(why)) => {
+                skipped.push((p.id, why));
+                continue;
+            }
+            Err(gap) => return Err(gap),
+        };
         // The ingress tag is listed even when the chain has no hops (an empty chain builds nothing).
         let ingress = format!("{prefix}-0");
         outbound_tags.push(ingress.clone());
         tag_profiles.insert(ingress, p.id);
-        outbounds.extend(built.into_iter().map(Value::Object));
+        for hop in built {
+            if hop.endpoint {
+                endpoints.push(Value::Object(hop.object));
+            } else {
+                outbounds.push(Value::Object(hop.object));
+            }
+        }
     }
     outbounds.push(json!({"type": "direct", "tag": tags::DIRECT}));
 
@@ -179,7 +196,7 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
         );
     }
     config.insert("outbounds".into(), outbounds.into());
-    config.insert("endpoints".into(), json!([]));
+    config.insert("endpoints".into(), endpoints.into());
     config.insert(
         "route".into(),
         json!({"auto_detect_interface": true, "default_domain_resolver": direct_resolver}),

@@ -80,7 +80,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | hysteria / hysteria2 (+ realm) | 🟡 (hy2) | ⬜ | ⬜ | ✅ | ⬜ |
 | tuic, anytls, shadowtls | ⬜ | ⬜ | ⬜ | ✅ | ⬜ |
 | naive, trusttunnel, mieru, snell | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| wireguard / AmneziaWG (+ `.conf`) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| wireguard / AmneziaWG (+ `.conf`) | ⬜ | ⬜ | ⬜ | ✅ (endpoint) | ⬜ |
 | masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | ssh | ⬜ | ⬜ | ⬜ | ✅ | ⬜ |
 | dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -104,7 +104,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 
 ## 4. Config generation (`src/configs/generate*.cpp`)
 
-✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun, route and test dumps, 24 fixtures) and the
+✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun, route and test dumps, 29 fixtures) and the
 full config was started on a real 1.4.5 ThroneCore with traffic and DNS through it.
 
 | Item | Status |
@@ -126,7 +126,9 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | Raw JSON routes, endpoints | ⬜ (reported as gaps) |
 | Chain profiles (exit first, `config-N` hops, detours), group front/landing proxies around profiles and chains, SOCKS4 hops' direct resolver, 1.4.5's hop refusals and deleted-hop messages | ✅ |
 | Chains and group proxies behind routing rules (`route-N` numbering across multi-hop targets) | ✅ |
-| WARP exit, endpoint overrides, chains with an auto-selector hop, Xray or extra-core hops | ⬜ (reported as gaps) |
+| Endpoints (WireGuard) as profiles, chain hops (the hop before resolves directly), group proxies and rule targets | ✅ |
+| WARP exit in WireGuard and AmneziaWG modes (identity from settings, `warp-bypass` rules and default, refusal when not generated) | ✅ |
+| WARP exit over MASQUE, endpoint overrides, chains with an auto-selector hop, Xray or extra-core hops | ⬜ (reported as gaps) |
 | xray bridge (socks pairs, port allocation, lazy start, full configs), extra core | ⬜ |
 | Auto-selector pools and tiers | ⬜ |
 | Test configs: batch box with `proxy-<n>-<hop>` chains, group proxies, test DNS policy (direct only, as if Tun), skip/fail numbering, `outbound_tags`/`tag_profiles` | ✅ |

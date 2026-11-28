@@ -1,0 +1,11 @@
+{
+  "description": "The WARP exit in AmneziaWG mode with two of five decoy packets, an IPv6 endpoint with a port, and a bare IPv6 endpoint.",
+  "settings": {
+    "exit_through": "warp", "warp_mode": "amnezia",
+    "warp_private_key": "d2FycC1wcml2YXRl", "warp_public_key": "bmNmLXB1YmxpYw==", "warp_ifc_addrs": ["172.16.0.2/32"],
+    "warp_ep": "[2606:4700:d0::a29f:c001]:500", "warp_amnezia_packets": ["<b 0xc0ff>", "<r 32>"]
+  },
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "hysteria2", "tag": "hy2 behind awg warp", "server": "h.example.com", "server_port": 443, "password": "p", "tls": {"enabled": true, "server_name": "h.example.com"}}
+  ]}]
+}
