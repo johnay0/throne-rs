@@ -77,20 +77,24 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | vmess (v2rayN JSON) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
 | vless (sing-box) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
 | xrayvless (xhttp, kcp, xdrive, …) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| hysteria / hysteria2 (+ realm) | 🟡 (hy2) | ⬜ | ⬜ | 🟡 (hy2) | ⬜ |
-| tuic, naive, trusttunnel, anytls, mieru, snell, shadowtls | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| hysteria / hysteria2 (+ realm) | 🟡 (hy2) | ⬜ | ⬜ | ✅ | ⬜ |
+| tuic, anytls, shadowtls | ⬜ | ⬜ | ⬜ | ✅ | ⬜ |
+| naive, trusttunnel, mieru, snell | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | wireguard / AmneziaWG (+ `.conf`) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| ssh, dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| ssh | ⬜ | ⬜ | ⬜ | ✅ | ⬜ |
+| dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | — | — | ⬜ | ⬜ |
 
 | Common block | Source | Status |
 |---|---|---|
 | TLS link params: security, sni/peer, insecure, alpn, fp (uTLS), Reality pbk/sid | `TLS.cpp` | ✅ |
-| TLS: versions, ciphers, curves, certs/pins, client certs, ECH, fragment, record fragment, spoof, tricks | `TLS.cpp` | ⬜ |
+| TLS build: versions, ciphers, curves, certs/pins (PEM lines), client certs, ECH, fragment (built-in and dialer-level custom), record fragment, spoof with the global preset, tricks, uTLS default fingerprint and `unsafe`, Reality (forced random uTLS, short-ID check), `skip_cert` | `TLS.cpp`, `Outbound.cpp` | ✅ |
+| TLS link params beyond the common ones | `TLS.cpp` | ⬜ |
 | Transports: ws (+early data), grpc, http/h2, httpupgrade, quic, raw http header | `transport.cpp` | ✅ |
-| Transports: headers, method validation, idle/ping timeouts | `transport.cpp` | ⬜ |
-| Multiplex, dial fields, QUIC fields, DnsTunnel, ResolverSource | `common/*.cpp` | ⬜ |
+| Transport build: headers, WebSocket Host, `?ed=` paths, http host lists, per-type key filtering, `websocket` alias, uTLS dropped on QUIC | `transport.cpp` | ✅ |
+| Multiplex (tri-state with the global preset, custom settings, brutal), dial fields, QUIC fields with the HTTP/2 & QUIC preset | `common/*.cpp` | ✅ |
+| DnsTunnel, ResolverSource | `common/*.cpp` | ⬜ |
 | xray stream settings (2.8k lines) | `xrayStreamSetting.cpp` | ⬜ |
 | Parse diagnostics (errors/warnings per field, translated) | `ParseDiagnostics.cpp` | 🟡 (hard errors only) |
 | Subscription: base64/plain link lists | `SubscriptionParser.cpp` | ✅ |
@@ -100,7 +104,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 
 ## 4. Config generation (`src/configs/generate*.cpp`)
 
-✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun, route and test dumps, 21 fixtures) and the
+✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun, route and test dumps, 24 fixtures) and the
 full config was started on a real 1.4.5 ThroneCore with traffic and DNS through it.
 
 | Item | Status |

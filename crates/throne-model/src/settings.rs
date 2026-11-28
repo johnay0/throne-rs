@@ -40,6 +40,40 @@ pub struct Settings {
     pub test_latency_url: String,
     pub url_test_timeout_ms: i64,
     pub test_concurrent: i64,
+
+    // TLS presets (Preset Settings > TLS) and per-profile defaults.
+    pub skip_cert: bool,
+    /// `utlsFingerprint` in the database.
+    pub utls_fingerprint: String,
+    pub fragment_implementation: String,
+    pub fragment_default_on: bool,
+    pub fragment_size: String,
+    pub fragment_sleep: String,
+    pub tls_tricks_default_on: bool,
+    pub tls_spoof: String,
+    pub tls_spoof_method: String,
+    pub tls_spoof_default_on: bool,
+
+    // Multiplex preset.
+    pub mux_protocol: String,
+    pub mux_padding: bool,
+    pub mux_mode: String,
+    pub mux_concurrency: i64,
+    pub mux_max_connections: i64,
+    pub mux_min_streams: i64,
+    pub mux_brutal: bool,
+    pub mux_brutal_up_mbps: i64,
+    pub mux_brutal_down_mbps: i64,
+    pub mux_default_on: bool,
+
+    // HTTP/2 & QUIC preset.
+    pub h2_idle_timeout: String,
+    pub h2_keep_alive_period: String,
+    pub h2_stream_receive_window: String,
+    pub h2_connection_receive_window: String,
+    pub h2_max_concurrent_streams: i64,
+    pub quic_initial_packet_size: i64,
+    pub quic_disable_path_mtu_discovery: bool,
     pub enable_stats: bool,
     pub use_mozilla_certs: bool,
     pub kill_switch: bool,
@@ -123,6 +157,33 @@ impl Default for Settings {
             test_latency_url: "http://cp.cloudflare.com/".into(),
             url_test_timeout_ms: 3000,
             test_concurrent: 10,
+            skip_cert: false,
+            utls_fingerprint: String::new(),
+            fragment_implementation: "built-in".into(),
+            fragment_default_on: false,
+            fragment_size: "10-100".into(),
+            fragment_sleep: "2-5".into(),
+            tls_tricks_default_on: false,
+            tls_spoof: String::new(),
+            tls_spoof_method: String::new(),
+            tls_spoof_default_on: false,
+            mux_protocol: "smux".into(),
+            mux_padding: false,
+            mux_mode: "max_streams".into(),
+            mux_concurrency: 8,
+            mux_max_connections: 4,
+            mux_min_streams: 4,
+            mux_brutal: false,
+            mux_brutal_up_mbps: 0,
+            mux_brutal_down_mbps: 0,
+            mux_default_on: false,
+            h2_idle_timeout: String::new(),
+            h2_keep_alive_period: String::new(),
+            h2_stream_receive_window: String::new(),
+            h2_connection_receive_window: String::new(),
+            h2_max_concurrent_streams: 0,
+            quic_initial_packet_size: 0,
+            quic_disable_path_mtu_discovery: false,
             enable_stats: true,
             use_mozilla_certs: false,
             kill_switch: false,
@@ -239,7 +300,13 @@ impl Settings {
             (@ list $t:expr, $raw:expr) => { if let Some(v) = parse_list($raw) { $t = v } };
         }
         load! {
-            str log_level, int url_test_timeout_ms, int test_concurrent, bool enable_stats, bool use_mozilla_certs, bool kill_switch, int remember_id, int current_route_id,
+            str log_level, int url_test_timeout_ms, int test_concurrent, bool enable_stats,
+            bool skip_cert, str fragment_implementation, bool fragment_default_on, str fragment_size, str fragment_sleep,
+            bool tls_tricks_default_on, str tls_spoof, str tls_spoof_method, bool tls_spoof_default_on,
+            str mux_protocol, bool mux_padding, str mux_mode, int mux_concurrency, int mux_max_connections, int mux_min_streams,
+            bool mux_brutal, int mux_brutal_up_mbps, int mux_brutal_down_mbps, bool mux_default_on,
+            str h2_idle_timeout, str h2_keep_alive_period, str h2_stream_receive_window, str h2_connection_receive_window,
+            int h2_max_concurrent_streams, int quic_initial_packet_size, bool quic_disable_path_mtu_discovery, bool use_mozilla_certs, bool kill_switch, int remember_id, int current_route_id,
             str remote_dns, bool remote_dns_disable_ipv6, str direct_dns, bool direct_dns_disable_ipv6,
             int dns_cache_capacity, bool dns_disable_cache, bool dns_disable_expire, bool dns_persist_cache,
             bool dns_reverse_mapping, bool enable_dns_routing, bool use_dns_object, str dns_object, str dns_final_out,
@@ -262,6 +329,9 @@ impl Settings {
         }
         if let Some(v) = get("outbound_domain_strategy") {
             s.default_domain_strategy = v.to_owned();
+        }
+        if let Some(v) = get("utlsFingerprint") {
+            s.utls_fingerprint = v.to_owned();
         }
         if let Some(v) = get("test_url") {
             s.test_latency_url = v.to_owned();

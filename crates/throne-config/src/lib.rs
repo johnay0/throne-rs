@@ -6,6 +6,7 @@
 //! [`BuildError::NotPorted`] rather than a config that differs from Throne's; the parity harness
 //! (`tools/throne-parity`) checks the rest against the 1.4.5 release.
 
+mod beans;
 mod chain;
 mod dns;
 pub mod net;
@@ -43,16 +44,8 @@ pub mod tags {
 /// `apiDashboardDir`.
 pub const API_DASHBOARD_DIR: &str = "sb-dashboard";
 
-/// Outbound types this generator builds (their stored bean is a sing-box outbound).
-pub const SUPPORTED_TYPES: &[&str] = &[
-    "socks",
-    "http",
-    "shadowsocks",
-    "trojan",
-    "vless",
-    "vmess",
-    "hysteria2",
-];
+/// Outbound types this generator builds.
+pub const SUPPORTED_TYPES: &[&str] = beans::BUILT_TYPES;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum BuildError {
@@ -230,8 +223,15 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     }
     // buildOutboundsSection: the started profile's chain under "proxy", then each rule target's.
     let main_hops = chain::resolve_hops(&env, &chain::main_hop_ids(profile_id, outbound, group))?;
-    let mut main_outbounds =
-        chain::build_sing_chain(&main_hops, "config", true, true, 0, &direct_resolver);
+    let mut main_outbounds = chain::build_sing_chain(
+        &main_hops,
+        "config",
+        true,
+        true,
+        0,
+        &direct_resolver,
+        settings,
+    )?;
     let mut route_outbounds = Vec::new();
     let mut suffix = 0;
     for hop_ids in &route_groups {
@@ -243,7 +243,8 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
             hop_ids.len() > 1,
             suffix,
             &direct_resolver,
-        ));
+            settings,
+        )?);
         suffix += hop_ids.len();
     }
     main_outbounds.extend(route_outbounds);
@@ -377,53 +378,7 @@ pub(crate) fn unported_bean_features(outbound: &Outbound) -> Result<(), BuildErr
     {
         return Err(BuildError::NotPorted("ECH configs fetched over DNS".into()));
     }
-    // Hysteria realm reads its STUN resolver off domain_resolver.
-    if json.get("realm").is_some_and(Value::is_object) {
-        return Err(BuildError::NotPorted("Hysteria realm".into()));
-    }
     Ok(())
-}
-
-/// Per-type `Build()` differences from the stored bean (`src/configs/outbounds/*.cpp`).
-pub(crate) fn build_outbound(outbound: &Outbound) -> Map<String, Value> {
-    let mut o = outbound.json().clone();
-    if matches!(outbound.kind(), "vless" | "vmess") {
-        // Always emitted; the bean defaults to xudp.
-        let enc = o
-            .get("packet_encoding")
-            .and_then(Value::as_str)
-            .unwrap_or("xudp")
-            .to_owned();
-        o.insert("packet_encoding".into(), enc.into());
-        if outbound.kind() == "vmess"
-            && o.get("security")
-                .and_then(Value::as_str)
-                .is_none_or(|s| s == "auto")
-        {
-            o.remove("security");
-        }
-    }
-    if outbound.kind() == "socks" {
-        // socks::Build: version only for 4/4a; the bean's uot (or udp_over_tcp) becomes udp_over_tcp: true.
-        match chain::socks_version(outbound) {
-            Some(v) => o.insert("version".into(), v.into()),
-            None => o.remove("version"),
-        };
-        let uot = o.get("uot").and_then(Value::as_bool).unwrap_or(false)
-            | match o.get("udp_over_tcp") {
-                Some(Value::Bool(b)) => *b,
-                Some(Value::Object(u)) => {
-                    u.get("enabled").and_then(Value::as_bool).unwrap_or(false)
-                }
-                _ => false,
-            };
-        o.remove("uot");
-        o.remove("udp_over_tcp");
-        if uot {
-            o.insert("udp_over_tcp".into(), true.into());
-        }
-    }
-    o
 }
 
 /// `buildInboundSection`; also returns the Tun's IPv4 CIDR.

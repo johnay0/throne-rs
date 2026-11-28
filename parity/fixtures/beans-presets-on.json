@@ -1,0 +1,21 @@
+{
+  "description": "Every outbound preset on: mux by default (max_connections mode, padding, brutal), uTLS default fingerprint, skip_cert, built-in fragment by default, TLS tricks, spoof preset with a method, QUIC/HTTP2 preset fields; profiles that keep, override or opt out of each.",
+  "settings": {
+    "mux_default_on": "true", "mux_protocol": "h2mux", "mux_mode": "max_connections", "mux_max_connections": "6", "mux_min_streams": "2", "mux_padding": "true", "mux_brutal": "true", "mux_brutal_up_mbps": "0", "mux_brutal_down_mbps": "100",
+    "utlsFingerprint": "firefox", "skip_cert": "true",
+    "fragment_default_on": "true", "tls_tricks_default_on": "true",
+    "tls_spoof": "decoy.example.org", "tls_spoof_method": "wrong-sequence", "tls_spoof_default_on": "true",
+    "h2_idle_timeout": "45s", "h2_keep_alive_period": "15s", "h2_stream_receive_window": "8388608", "h2_connection_receive_window": "20m", "h2_max_concurrent_streams": "64", "quic_initial_packet_size": "1350", "quic_disable_path_mtu_discovery": "true"
+  },
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "trojan", "tag": "keeps defaults", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}},
+    {"type": "vless", "tag": "opts out", "server": "v.example.com", "server_port": 443, "uuid": "u", "tls": {"enabled": true, "server_name": "v.example.com", "fragment": false, "spoof_enabled": false, "tls_tricks": {"mixedcase_sni": false}, "utls": {"enabled": true, "fingerprint": "unsafe"}}, "multiplex": {"enabled": false}},
+    {"type": "vmess", "tag": "own mux and spoof", "server": "198.51.100.7", "server_port": 443, "uuid": "u", "security": "", "alter-id": 4, "global_padding": true, "authenticated_length": true, "tls": {"enabled": true, "server_name": "vm.example.com", "spoof": "own-decoy.example", "spoof_enabled": true, "fragment_fallback_delay": "300ms"}, "multiplex": {"enabled": true, "protocol": "yamux", "max_streams": 16, "brutal": {"enabled": true, "up_mbps": 20, "down_mbps": 0}}},
+    {"type": "vless", "tag": "reality, preset spoof refused", "server": "r.example.com", "server_port": 443, "uuid": "u", "flow": "xtls-rprx-vision", "tls": {"enabled": true, "server_name": "www.apple.com", "reality": {"enabled": true, "public_key": " SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc ", "short_id": "0123456789abcdef"}}},
+    {"type": "trojan", "tag": "ip SNI, preset spoof refused", "server": "203.0.113.5", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "203.0.113.5"}},
+    {"type": "tuic", "tag": "tuic with presets", "server": "tu.example.com", "server_port": 443, "uuid": "u", "password": "p", "congestion_control": "BBR", "udp_relay_mode": "нативный", "heartbeat": " 10s ", "tls": {"enabled": true, "server_name": "tu.example.com", "alpn": "h3", "utls": {"enabled": true, "fingerprint": "chrome"}}, "max_concurrent_streams": 8, "disable_path_mtu_discovery": false},
+    {"type": "hysteria2", "tag": "hy2 own quic", "server": "h.example.com", "server_port": 443, "password": "p", "idle_timeout": "30s", "stream_receive_window": 1048576, "connection_receive_window": "4m", "tls": {"enabled": true, "server_name": "h.example.com"}},
+    {"type": "shadowsocks", "tag": "ss mux default", "server": "1.2.3.4", "server_port": 8388, "method": "aes-128-gcm", "password": "pw", "multiplex": {}},
+    {"type": "anytls", "tag": "anytls fragment + fast open", "server": "a.example.com", "server_port": 443, "password": "pw", "tcp_fast_open": true, "tls": {"enabled": true, "server_name": "a.example.com"}}
+  ]}]
+}

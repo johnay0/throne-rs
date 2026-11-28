@@ -40,6 +40,9 @@ fn main() -> Result<()> {
         .worker_threads(2)
         .build()?;
 
+    if let Some(dir) = &args.check_dump {
+        return rt.block_on(smoke::check_dump(core, dir));
+    }
     if let Some(ids) = args.url_test {
         return rt.block_on(smoke::url_test(core, db, &ids));
     }

@@ -141,7 +141,15 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
             }
             Err(gap) => return Err(gap),
         };
-        let built = build_sing_chain(&hops, &prefix, false, true, 0, &direct_resolver);
+        let built =
+            match build_sing_chain(&hops, &prefix, false, true, 0, &direct_resolver, settings) {
+                Ok(built) => built,
+                Err(BuildError::Refused(why)) => {
+                    skipped.push((p.id, why));
+                    continue;
+                }
+                Err(gap) => return Err(gap),
+            };
         // The ingress tag is listed even when the chain has no hops (an empty chain builds nothing).
         let ingress = format!("{prefix}-0");
         outbound_tags.push(ingress.clone());

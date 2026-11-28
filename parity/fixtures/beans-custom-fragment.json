@@ -1,0 +1,11 @@
+{
+  "description": "The custom (dialer-level) TLS fragment: emitted beside tls on TCP dials, not on QUIC transports or QUIC protocols; drops tcp_fast_open.",
+  "settings": {"fragment_implementation": "custom", "fragment_default_on": "true", "fragment_size": " 20-200 ", "fragment_sleep": ""},
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "trojan", "tag": "tcp", "server": "t.example.com", "server_port": 443, "password": "pw", "tcp_fast_open": true, "tls": {"enabled": true, "server_name": "t.example.com", "fragment_fallback_delay": "1s"}},
+    {"type": "vless", "tag": "quic transport", "server": "v.example.com", "server_port": 443, "uuid": "u", "tls": {"enabled": true, "server_name": "v.example.com", "utls": {"enabled": true, "fingerprint": "chrome"}}, "transport": {"type": "quic"}},
+    {"type": "http", "tag": "https proxy", "server": "p.example.com", "server_port": 443, "tls": {"enabled": true}},
+    {"type": "hysteria2", "tag": "quic protocol", "server": "h.example.com", "server_port": 443, "password": "p", "tls": {"enabled": true, "server_name": "h.example.com"}},
+    {"type": "trojan", "tag": "fragment off", "server": "t2.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "fragment": false}}
+  ]}]
+}

@@ -4,7 +4,9 @@
 use serde_json::{Map, Value};
 use throne_model::{Group, Outbound};
 
-use crate::{BuildError, SUPPORTED_TYPES, build_outbound, unported_bean_features};
+use throne_model::Settings;
+
+use crate::{BuildError, SUPPORTED_TYPES, beans, unported_bean_features};
 
 /// What the chain builder needs to know about the profile being built.
 pub(crate) struct ChainEnv<'a> {
@@ -115,7 +117,8 @@ pub(crate) fn build_sing_chain(
     link: bool,
     start_suffix: usize,
     direct_resolver: &Value,
-) -> Vec<Map<String, Value>> {
+    settings: &Settings,
+) -> Result<Vec<Map<String, Value>>, BuildError> {
     let hop_tag = |i: usize| format!("{prefix}-{i}");
     let mut out = Vec::with_capacity(hops.len());
     for (idx, hop) in hops.iter().enumerate() {
@@ -125,8 +128,15 @@ pub(crate) fn build_sing_chain(
             hop_tag(start_suffix + idx)
         };
         let next_tag = (idx + 1 < hops.len()).then(|| hop_tag(start_suffix + idx + 1));
-        let mut object = build_outbound(hop);
+        let mut object = beans::build(hop, settings)?;
         object.insert("tag".into(), tag.into());
+        // Realm reads its STUN resolver off this key only.
+        if beans::realm_active(hop) {
+            object.insert(
+                "domain_resolver".into(),
+                serde_json::json!({"server": crate::tags::DNS_DIRECT}),
+            );
+        }
         if let Some(next) = next_tag.as_ref().filter(|_| link) {
             object.insert("detour".into(), next.clone().into());
         }
@@ -138,7 +148,7 @@ pub(crate) fn build_sing_chain(
         }
         out.push(object);
     }
-    out
+    Ok(out)
 }
 
 /// The hop ids of a profile started on its own (`buildOutboundsSection`): landing proxy, the
@@ -256,7 +266,16 @@ mod tests {
             bean(json!({"type": "socks", "server": "s", "version": "4"})),
         ];
         let resolver = json!({"server": "dns-direct", "strategy": ""});
-        let out = build_sing_chain(&hops, "config", true, true, 0, &resolver);
+        let out = build_sing_chain(
+            &hops,
+            "config",
+            true,
+            true,
+            0,
+            &resolver,
+            &Settings::default(),
+        )
+        .unwrap();
         assert_eq!(
             (
                 out[0]["tag"].clone(),

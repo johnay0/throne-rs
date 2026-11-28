@@ -15,6 +15,8 @@ pub struct Args {
     pub smoke_link: Option<String>,
     /// `--url-test ID[,ID…]`: URL-test saved profiles through the core, headless.
     pub url_test: Option<Vec<i64>>,
+    /// `--check-dump DIR`: CheckConfig every config of a dump through the core.
+    pub check_dump: Option<PathBuf>,
     /// `-dump-configs OUT`: write every generated config offline, like Throne's flag of the same name.
     pub dump_configs: Option<PathBuf>,
     /// `-appdata DIR`: the data dir's parent; the database lives in `DIR/config` (Throne's layout).
@@ -33,6 +35,7 @@ impl Args {
                 "--data-dir" => a.data_dir = Some(value("--data-dir")?.into()),
                 "--core" => a.core = Some(value("--core")?.into()),
                 "--smoke" => a.smoke_link = Some(value("--smoke")?),
+                "--check-dump" => a.check_dump = Some(value("--check-dump")?.into()),
                 "--url-test" => {
                     let ids = value("--url-test")?
                         .split(',')

@@ -1,0 +1,1324 @@
+//! Outbound `Build()` per type, ported from `src/configs/outbounds/*.cpp` and the shared blocks in
+//! `src/configs/common` (Outbound, DialFields, TLS/uTLS/Reality/ECH, Transport, Multiplex, QUICFields).
+//!
+//! Each builder reads the stored bean the way the bean's `ParseFromJson` does (so keys a bean does not
+//! know are dropped, defaults apply, and Qt's lenient conversions hold) and emits what its `Build()`
+//! emits, global presets included.
+
+use serde_json::{Map, Value, json};
+use throne_model::{Outbound, Settings};
+
+use crate::BuildError;
+use crate::net::to_ace_host;
+
+type Obj = Map<String, Value>;
+
+// ---- Qt-style readers: a missing or mistyped value reads as the type's default -------------------
+
+fn s(o: &Obj, k: &str) -> String {
+    o.get(k)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn b(o: &Obj, k: &str) -> bool {
+    o.get(k).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// `QJsonValue::toInt`: integral numbers only, else 0.
+fn i(o: &Obj, k: &str) -> i64 {
+    o.get(k)
+        .and_then(Value::as_f64)
+        .filter(|f| f.fract() == 0.0 && f.abs() < 2_147_483_648.0)
+        .map_or(0, |f| f as i64)
+}
+
+fn obj(o: &Obj, k: &str) -> Obj {
+    o.get(k)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// `JsonStringList`: a bare string is one item; non-string items are dropped.
+fn list(v: Option<&Value>) -> Vec<String> {
+    match v {
+        Some(Value::String(s)) => vec![s.clone()],
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `tlsPemLines`: every item split into its non-empty lines.
+fn pem_lines(v: Option<&Value>) -> Vec<String> {
+    list(v)
+        .iter()
+        .flat_map(|item| {
+            item.split('\n')
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn put_str(out: &mut Obj, k: &str, v: &str) {
+    if !v.is_empty() {
+        out.insert(k.into(), v.into());
+    }
+}
+
+fn put_list(out: &mut Obj, k: &str, v: &[String]) {
+    if !v.is_empty() {
+        out.insert(k.into(), v.to_vec().into());
+    }
+}
+
+// ---- outbound base + dial fields -------------------------------------------------------------------
+
+/// `outbound::ParseFromJson` + `outbound::Build` (the custom TLS fragment is added by the caller).
+fn base(bean: &Obj) -> Obj {
+    let mut out = Obj::new();
+    put_str(&mut out, "server", &to_ace_host(&s(bean, "server")));
+    let port = i(bean, "server_port");
+    if port > 0 {
+        out.insert("server_port".into(), port.into());
+    }
+    // DialFields: flags written when on, text when set.
+    for k in [
+        "reuse_addr",
+        "tcp_fast_open",
+        "tcp_multi_path",
+        "udp_fragment",
+        "quic_opener",
+    ] {
+        if b(bean, k) {
+            out.insert(k.into(), true.into());
+        }
+    }
+    put_str(
+        &mut out,
+        "connect_timeout",
+        s(bean, "connect_timeout").trim(),
+    );
+    put_str(&mut out, "bind_interface", &s(bean, "bind_interface"));
+    put_str(
+        &mut out,
+        "inet4_bind_address",
+        s(bean, "inet4_bind_address").trim(),
+    );
+    put_str(
+        &mut out,
+        "inet6_bind_address",
+        s(bean, "inet6_bind_address").trim(),
+    );
+    out
+}
+
+// ---- TLS ---------------------------------------------------------------------------------------------
+
+/// `TLS` after `ParseFromJson` (absent object = defaults), enough to build it and to decide the fragment.
+struct Tls {
+    obj: Obj,
+    enabled: bool,
+    fragment: bool,
+    fragment_unspecified: bool,
+    spoof_enabled: bool,
+    spoof_unspecified: bool,
+    tls_tricks: bool,
+    tls_tricks_unspecified: bool,
+}
+
+impl Tls {
+    fn parse(bean: &Obj) -> Self {
+        let present = bean
+            .get("tls")
+            .and_then(Value::as_object)
+            .filter(|o| !o.is_empty());
+        let obj = present.cloned().unwrap_or_default();
+        let has = |k: &str| present.is_some() && obj.contains_key(k);
+        Tls {
+            enabled: b(&obj, "enabled"),
+            fragment: b(&obj, "fragment"),
+            fragment_unspecified: !has("fragment"),
+            spoof_enabled: b(&obj, "spoof_enabled"),
+            spoof_unspecified: !has("spoof_enabled"),
+            tls_tricks: obj
+                .get("tls_tricks")
+                .and_then(Value::as_object)
+                .is_some_and(|t| b(t, "mixedcase_sni")),
+            tls_tricks_unspecified: !has("tls_tricks"),
+            obj,
+        }
+    }
+
+    fn fragment_effectively_on(&self, st: &Settings) -> bool {
+        self.fragment || (self.fragment_unspecified && st.fragment_default_on)
+    }
+
+    fn spoof_effectively_on(&self, st: &Settings) -> bool {
+        if !self.spoof_unspecified {
+            return self.spoof_enabled;
+        }
+        // A profile that carries its own SNI predates the tri-state and stays on.
+        !s(&self.obj, "spoof").is_empty() || st.tls_spoof_default_on
+    }
+
+    /// `TLS::Build`; empty when TLS is off.
+    fn build(&self, st: &Settings, utls_supported: bool) -> Result<Obj, BuildError> {
+        if !self.enabled {
+            return Ok(Obj::new());
+        }
+        let t = &self.obj;
+        let mut out = Obj::new();
+        out.insert("enabled".into(), true.into());
+        let disable_sni = b(t, "disable_sni");
+        if disable_sni {
+            out.insert("disable_sni".into(), true.into());
+        }
+        let server_name = s(t, "server_name");
+        put_str(&mut out, "server_name", &to_ace_host(&server_name));
+        if b(t, "insecure") || st.skip_cert {
+            out.insert("insecure".into(), true.into());
+        }
+        put_list(&mut out, "alpn", &list(t.get("alpn")));
+        put_str(&mut out, "min_version", s(t, "min_version").trim());
+        put_str(&mut out, "max_version", s(t, "max_version").trim());
+        for k in ["cipher_suites", "curve_preferences"] {
+            put_list(&mut out, k, &list(t.get(k)));
+        }
+        put_list(&mut out, "certificate", &pem_lines(t.get("certificate")));
+        put_str(&mut out, "certificate_path", &s(t, "certificate_path"));
+        for k in ["certificate_sha256", "certificate_public_key_sha256"] {
+            put_list(&mut out, k, &list(t.get(k)));
+        }
+        put_list(
+            &mut out,
+            "client_certificate",
+            &pem_lines(t.get("client_certificate")),
+        );
+        put_str(
+            &mut out,
+            "client_certificate_path",
+            &s(t, "client_certificate_path"),
+        );
+        put_list(&mut out, "client_key", &pem_lines(t.get("client_key")));
+        put_str(&mut out, "client_key_path", &s(t, "client_key_path"));
+        // The "custom" implementation is emitted at the dialer level instead.
+        if self.fragment_effectively_on(st) && st.fragment_implementation != "custom" {
+            out.insert("fragment".into(), true.into());
+            put_str(
+                &mut out,
+                "fragment_fallback_delay",
+                s(t, "fragment_fallback_delay").trim(),
+            );
+        }
+        if b(t, "record_fragment") {
+            out.insert("record_fragment".into(), true.into());
+        }
+        let reality = obj(t, "reality");
+        let reality_enabled = b(&reality, "enabled");
+        let public_key = s(&reality, "public_key").trim().to_owned();
+        let spoof = s(t, "spoof");
+        let preset = st.tls_spoof.trim();
+        // The global preset stays off where the core would refuse it.
+        let preset_refused = reality_enabled
+            || !public_key.is_empty()
+            || disable_sni
+            || (!server_name.is_empty()
+                && spoof_server_name_problem(preset, &to_ace_host(&server_name)));
+        if self.spoof_effectively_on(st) && (!spoof.is_empty() || !preset_refused) {
+            let sni = if spoof.is_empty() {
+                preset.to_owned()
+            } else {
+                spoof
+            };
+            if !sni.is_empty() {
+                out.insert("spoof".into(), sni.into());
+                let own = s(t, "spoof_method").trim().to_owned();
+                let method = if own.is_empty() {
+                    st.tls_spoof_method.trim().to_owned()
+                } else {
+                    own
+                };
+                put_str(&mut out, "spoof_method", &method);
+            }
+        }
+        if self.tls_tricks || (self.tls_tricks_unspecified && st.tls_tricks_default_on) {
+            out.insert("tls_tricks".into(), json!({"mixedcase_sni": true}));
+        }
+        // ECH: everything but the resolver.
+        let ech = obj(t, "ech");
+        if b(&ech, "enabled") {
+            let mut e = Obj::new();
+            e.insert("enabled".into(), true.into());
+            put_list(&mut e, "config", &ech_config(ech.get("config")));
+            put_str(&mut e, "config_path", &s(&ech, "config_path"));
+            put_str(
+                &mut e,
+                "query_server_name",
+                &to_ace_host(&s(&ech, "query_server_name")),
+            );
+            out.insert("ech".into(), e.into());
+        }
+        // uTLS, with the global default fingerprint; "unsafe" turns it off.
+        let utls = obj(t, "utls");
+        if let Some(u) = build_utls(&utls, st, utls_supported) {
+            out.insert("utls".into(), u.into());
+        } else if reality_enabled {
+            out.insert(
+                "utls".into(),
+                json!({"enabled": true, "fingerprint": "random"}),
+            );
+        }
+        // Reality: the key always, the short ID only when it is even-length hex of at most 8 bytes.
+        if !public_key.is_empty() || reality_enabled {
+            let short_id = s(&reality, "short_id").trim().to_owned();
+            let mut r = Obj::new();
+            r.insert("enabled".into(), true.into());
+            r.insert("public_key".into(), public_key.into());
+            let valid = short_id.len() <= 16
+                && short_id.len().is_multiple_of(2)
+                && short_id.bytes().all(|c| c.is_ascii_hexdigit());
+            if !valid {
+                return Err(BuildError::Refused(
+                    "The REALITY short ID is invalid: it must be at most 16 hexadecimal characters, an even number of them.".into(),
+                ));
+            }
+            put_str(&mut r, "short_id", &short_id);
+            out.insert("reality".into(), r.into());
+        }
+        Ok(out)
+    }
+}
+
+/// `ECH::NormalizeConfig` keeps PEM text as it is; anything else is left for the core to decode.
+fn ech_config(v: Option<&Value>) -> Vec<String> {
+    pem_lines(v)
+}
+
+/// `Checks::SpoofServerName`: the preset is refused when the SNI is not a domain or equals the spoof.
+fn spoof_server_name_problem(spoof: &str, server_name: &str) -> bool {
+    let fake = spoof.trim();
+    if fake.is_empty() {
+        return false;
+    }
+    let mut name = server_name.trim();
+    if let Some(inner) = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
+        name = inner;
+    }
+    let is_ip = name
+        .split_once('%')
+        .map_or(name, |(a, _)| a)
+        .parse::<std::net::IpAddr>()
+        .is_ok();
+    name.is_empty() || is_ip || fake.eq_ignore_ascii_case(name)
+}
+
+/// `uTLS::Build`.
+fn build_utls(utls: &Obj, st: &Settings, supported: bool) -> Option<Obj> {
+    if !supported {
+        return None;
+    }
+    let enabled = b(utls, "enabled");
+    let fingerprint = s(utls, "fingerprint");
+    let mut out = Obj::new();
+    if enabled {
+        out.insert("enabled".into(), true.into());
+        put_str(&mut out, "fingerprint", &fingerprint);
+    }
+    if (!enabled || fingerprint.is_empty()) && !st.utls_fingerprint.is_empty() {
+        out.insert("enabled".into(), true.into());
+        out.insert("fingerprint".into(), st.utls_fingerprint.clone().into());
+    }
+    if out.get("fingerprint").and_then(Value::as_str) == Some("unsafe") || out.is_empty() {
+        return None;
+    }
+    Some(out)
+}
+
+/// `TlsForTransport`: sing-quic refuses a uTLS config unless REALITY needs it.
+fn tls_for_transport(mut tls: Obj, transport_type: &str) -> Obj {
+    if transport_type == "quic" && !tls.contains_key("reality") {
+        tls.remove("utls");
+    }
+    tls
+}
+
+// ---- transport ---------------------------------------------------------------------------------------
+
+/// `Transport::ParseFromJson` + `Build`; returns the transport type and its object (empty for none).
+fn transport(bean: &Obj) -> (String, Obj) {
+    let t = obj(bean, "transport");
+    if t.is_empty() {
+        return (String::new(), Obj::new());
+    }
+    let kind = {
+        let k = s(&t, "type").trim().to_lowercase();
+        if k == "websocket" { "ws".to_owned() } else { k }
+    };
+    let mut host = match t.get("host") {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| v.as_str().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join(","),
+        Some(v) => v.as_str().unwrap_or_default().to_owned(),
+        None => String::new(),
+    };
+    let path = s(&t, "path");
+    let method = s(&t, "method").trim().to_owned();
+    // Headers as name/value pairs; a WebSocket Host header is the host.
+    let mut headers: Vec<(String, String)> = Vec::new();
+    if let Some(Value::Object(h)) = t.get("headers") {
+        let mut h = h.clone();
+        if kind == "ws"
+            && let Some(hv) = h.remove("Host")
+        {
+            match hv {
+                Value::String(v) => host = v,
+                Value::Array(a) => {
+                    if let Some(first) = a.iter().find_map(Value::as_str) {
+                        host = first.to_owned();
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut keys: Vec<_> = h.keys().cloned().collect();
+        keys.sort();
+        headers = keys
+            .into_iter()
+            .map(|k| (k.clone(), h[&k].as_str().unwrap_or_default().to_owned()))
+            .collect();
+    }
+    let idle_timeout = s(&t, "idle_timeout").trim().to_owned();
+    let ping_timeout = s(&t, "ping_timeout").trim().to_owned();
+    let max_early_data = i(&t, "max_early_data");
+    let early_data_header_name = s(&t, "early_data_header_name");
+    let service_name = s(&t, "service_name");
+    if kind.is_empty() || kind == "tcp" {
+        return (kind, Obj::new());
+    }
+    // ExportToJson
+    let mut out = Obj::new();
+    out.insert("type".into(), kind.clone().into());
+    if let Some((p, ed)) = path
+        .split_once("?ed=")
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+    {
+        out.insert("path".into(), p.clone().into());
+        out.insert(
+            "max_early_data".into(),
+            ed.trim().parse::<i32>().unwrap_or(0).into(),
+        );
+        out.insert(
+            "early_data_header_name".into(),
+            "Sec-WebSocket-Protocol".into(),
+        );
+    } else {
+        put_str(&mut out, "path", &path);
+        if max_early_data > 0 {
+            out.insert("max_early_data".into(), max_early_data.into());
+        }
+        put_str(&mut out, "early_data_header_name", &early_data_header_name);
+    }
+    put_str(&mut out, "method", &method);
+    if !headers.is_empty() {
+        out.insert(
+            "headers".into(),
+            headers
+                .iter()
+                .map(|(k, v)| (k.clone(), Value::from(v.clone())))
+                .collect::<Obj>()
+                .into(),
+        );
+    }
+    if !host.is_empty() {
+        if kind == "http" || kind == "httpupgrade" {
+            out.insert("host".into(), to_ace_host(&host).into());
+        }
+        if kind == "ws" {
+            let mut h = out
+                .get("headers")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            h.insert("Host".into(), to_ace_host(&host).into());
+            out.insert("headers".into(), h.into());
+        }
+    }
+    put_str(&mut out, "idle_timeout", &idle_timeout);
+    put_str(&mut out, "ping_timeout", &ping_timeout);
+    put_str(&mut out, "service_name", &service_name);
+    // Build: http takes a host list; each type keeps only the keys the core decodes for it.
+    if kind == "http"
+        && let Some(h) = out
+            .get("host")
+            .and_then(Value::as_str)
+            .filter(|h| h.contains(','))
+    {
+        let hosts: Vec<String> = h
+            .split(',')
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .map(str::to_owned)
+            .collect();
+        out.insert("host".into(), hosts.into());
+    }
+    let allowed: Option<&[&str]> = match kind.as_str() {
+        "http" => Some(&[
+            "host",
+            "path",
+            "method",
+            "headers",
+            "idle_timeout",
+            "ping_timeout",
+        ]),
+        "ws" => Some(&[
+            "path",
+            "headers",
+            "max_early_data",
+            "early_data_header_name",
+        ]),
+        "quic" => Some(&[]),
+        "grpc" => Some(&[
+            "service_name",
+            "idle_timeout",
+            "ping_timeout",
+            "permit_without_stream",
+        ]),
+        "httpupgrade" => Some(&["host", "path", "headers"]),
+        _ => None,
+    };
+    if let Some(keys) = allowed {
+        out.retain(|k, _| k == "type" || keys.contains(&k.as_str()));
+    }
+    (kind, out)
+}
+
+// ---- multiplex ---------------------------------------------------------------------------------------
+
+/// `Multiplex::Build`: the profile's own settings over the preset, or the preset when it keeps the default.
+fn multiplex(bean: &Obj, st: &Settings) -> Option<Obj> {
+    let m = bean
+        .get("multiplex")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let unspecified = m.is_empty() || !m.contains_key("enabled");
+    let enabled = b(&m, "enabled");
+    if !(enabled || (unspecified && st.mux_default_on)) {
+        return None;
+    }
+    let protocol = s(&m, "protocol");
+    let (max_connections, min_streams, max_streams) = (
+        i(&m, "max_connections"),
+        i(&m, "min_streams"),
+        i(&m, "max_streams"),
+    );
+    let padding = b(&m, "padding");
+    let brutal = obj(&m, "brutal");
+    let brutal_on = b(&brutal, "enabled");
+    // MuxSettings::Preset
+    let mut proto = st.mux_protocol.clone();
+    let mut by_connections = st.mux_mode == "max_connections";
+    let (mut p_streams, mut p_conns, mut p_min) = (
+        st.mux_concurrency,
+        st.mux_max_connections,
+        st.mux_min_streams,
+    );
+    let (mut p_padding, mut p_brutal, mut up, mut down) = (
+        st.mux_padding,
+        st.mux_brutal,
+        st.mux_brutal_up_mbps,
+        st.mux_brutal_down_mbps,
+    );
+    let has_own = !protocol.is_empty()
+        || max_connections > 0
+        || min_streams > 0
+        || max_streams > 0
+        || padding
+        || brutal_on;
+    if !unspecified && enabled && has_own {
+        // CustomSettings
+        if !protocol.is_empty() {
+            proto = protocol;
+        }
+        if max_connections > 0 {
+            by_connections = true;
+            p_conns = max_connections;
+            p_min = min_streams;
+        } else if max_streams > 0 {
+            by_connections = false;
+            p_streams = max_streams;
+        }
+        p_padding = padding;
+        p_brutal = brutal_on;
+        if brutal_on {
+            up = i(&brutal, "up_mbps");
+            down = i(&brutal, "down_mbps");
+        }
+    }
+    let mut out = Obj::new();
+    out.insert("enabled".into(), true.into());
+    put_str(&mut out, "protocol", &proto);
+    if by_connections {
+        if p_conns > 0 {
+            out.insert("max_connections".into(), p_conns.into());
+        }
+        if p_min > 0 {
+            out.insert("min_streams".into(), p_min.into());
+        }
+    } else if p_streams > 0 {
+        out.insert("max_streams".into(), p_streams.into());
+    }
+    if p_padding {
+        out.insert("padding".into(), true.into());
+    }
+    if p_brutal {
+        out.insert("brutal".into(), json!({"enabled": true, "up_mbps": if up <= 0 { 1 } else { up }, "down_mbps": if down <= 0 { 1 } else { down }}));
+    }
+    Some(out)
+}
+
+// ---- QUIC fields -------------------------------------------------------------------------------------
+
+/// `memoryBytesText`.
+fn memory_bytes_text(o: &Obj, k: &str) -> String {
+    match o.get(k) {
+        Some(Value::Number(n)) => n
+            .as_f64()
+            .filter(|f| *f >= 0.0)
+            .map(|f| format!("{}", f as i64))
+            .unwrap_or_default(),
+        Some(v) => v.as_str().unwrap_or_default().to_owned(),
+        None => String::new(),
+    }
+}
+
+/// `memoryBytesJson`: a plain byte count as a number, a size such as 8m as text.
+fn memory_bytes_json(text: &str) -> Value {
+    if !text.is_empty()
+        && text.bytes().all(|c| c.is_ascii_digit())
+        && let Ok(n) = text.parse::<i64>()
+    {
+        return n.into();
+    }
+    text.into()
+}
+
+#[derive(Default)]
+struct Quic {
+    idle_timeout: String,
+    keep_alive_period: String,
+    stream_receive_window: String,
+    connection_receive_window: String,
+    max_concurrent_streams: i64,
+    initial_packet_size: i64,
+    disable_path_mtu_discovery: bool,
+    disable_path_mtu_discovery_unspecified: bool,
+}
+
+impl Quic {
+    fn parse(bean: &Obj) -> Self {
+        Quic {
+            idle_timeout: s(bean, "idle_timeout").trim().to_owned(),
+            keep_alive_period: s(bean, "keep_alive_period").trim().to_owned(),
+            stream_receive_window: memory_bytes_text(bean, "stream_receive_window"),
+            connection_receive_window: memory_bytes_text(bean, "connection_receive_window"),
+            max_concurrent_streams: i(bean, "max_concurrent_streams"),
+            initial_packet_size: i(bean, "initial_packet_size"),
+            disable_path_mtu_discovery: b(bean, "disable_path_mtu_discovery"),
+            disable_path_mtu_discovery_unspecified: !bean
+                .contains_key("disable_path_mtu_discovery"),
+        }
+    }
+
+    /// `QUICFields::Build`: own values, else the HTTP/2 & QUIC preset; merged into the outbound.
+    fn build_into(&self, out: &mut Obj, st: &Settings) {
+        let pick = |own: &str, preset: &str| {
+            if own.is_empty() {
+                preset.trim().to_owned()
+            } else {
+                own.to_owned()
+            }
+        };
+        put_str(
+            out,
+            "idle_timeout",
+            &pick(&self.idle_timeout, &st.h2_idle_timeout),
+        );
+        put_str(
+            out,
+            "keep_alive_period",
+            &pick(&self.keep_alive_period, &st.h2_keep_alive_period),
+        );
+        for (k, own, preset) in [
+            (
+                "stream_receive_window",
+                &self.stream_receive_window,
+                &st.h2_stream_receive_window,
+            ),
+            (
+                "connection_receive_window",
+                &self.connection_receive_window,
+                &st.h2_connection_receive_window,
+            ),
+        ] {
+            let v = pick(own, preset);
+            if !v.is_empty() {
+                out.insert(k.into(), memory_bytes_json(v.trim()));
+            }
+        }
+        let streams = if self.max_concurrent_streams > 0 {
+            self.max_concurrent_streams
+        } else {
+            st.h2_max_concurrent_streams
+        };
+        if streams > 0 {
+            out.insert("max_concurrent_streams".into(), streams.into());
+        }
+        let packet = if self.initial_packet_size > 0 {
+            self.initial_packet_size
+        } else {
+            st.quic_initial_packet_size
+        };
+        if packet > 0 {
+            out.insert("initial_packet_size".into(), packet.into());
+        }
+        if !self.disable_path_mtu_discovery_unspecified {
+            out.insert(
+                "disable_path_mtu_discovery".into(),
+                self.disable_path_mtu_discovery.into(),
+            );
+        } else if st.quic_disable_path_mtu_discovery {
+            out.insert("disable_path_mtu_discovery".into(), true.into());
+        }
+    }
+}
+
+// ---- custom (dialer-level) TLS fragment ----------------------------------------------------------------
+
+/// `Validation::IntOrRange`: "n" or "a-b" with a ≤ b, all ≥ 0.
+fn int_or_range(spec: &str) -> Option<(u64, u64)> {
+    let t = spec.trim();
+    let (a, c) = t.split_once('-').unwrap_or((t, t));
+    let (a, c) = (a.trim().parse::<u64>().ok()?, c.trim().parse::<u64>().ok()?);
+    (a <= c).then_some((a, c))
+}
+
+/// `outbound::Build`'s custom fragment: a sibling of "tls" on TCP dials when the profile's fragment is on.
+fn custom_fragment(
+    out: &mut Obj,
+    tls: &Tls,
+    dials_tcp: bool,
+    st: &Settings,
+) -> Result<(), BuildError> {
+    if st.fragment_implementation != "custom"
+        || !tls.enabled
+        || !tls.fragment_effectively_on(st)
+        || !dials_tcp
+    {
+        return Ok(());
+    }
+    let size = if st.fragment_size.trim().is_empty() {
+        "10-100".to_owned()
+    } else {
+        st.fragment_size.trim().to_owned()
+    };
+    let sleep = if st.fragment_sleep.trim().is_empty() {
+        "2-5".to_owned()
+    } else {
+        st.fragment_sleep.trim().to_owned()
+    };
+    if !int_or_range(&size).is_some_and(|(_, max)| max >= 1) || int_or_range(&sleep).is_none() {
+        return Err(BuildError::NotPorted(
+            "the custom TLS fragment with these Preset Settings values".into(),
+        ));
+    }
+    // The core rejects tls_fragment combined with tcp_fast_open.
+    out.remove("tcp_fast_open");
+    out.insert(
+        "tls_fragment".into(),
+        json!({"enabled": true, "size": size, "sleep": sleep}),
+    );
+    Ok(())
+}
+
+// ---- per type --------------------------------------------------------------------------------------
+
+/// Types with a ported `Build()`.
+pub const BUILT_TYPES: &[&str] = &[
+    "socks",
+    "http",
+    "shadowsocks",
+    "trojan",
+    "vless",
+    "vmess",
+    "hysteria",
+    "hysteria2",
+    "tuic",
+    "anytls",
+    "shadowtls",
+    "ssh",
+];
+
+/// The outbound sing-box gets for a stored bean (`<type>::Build()`).
+pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
+    let bean = outbound.json();
+    let kind = outbound.kind();
+    let mut out = Obj::new();
+    out.insert("type".into(), kind.into());
+    out.extend(base(bean));
+    let tls = Tls::parse(bean);
+    match kind {
+        "socks" => {
+            put_str(&mut out, "username", &s(bean, "username"));
+            put_str(&mut out, "password", &s(bean, "password"));
+            if let Some(v) = crate::chain::socks_version(outbound) {
+                out.insert("version".into(), v.into());
+            }
+            let uot = b(bean, "uot")
+                | match bean.get("udp_over_tcp") {
+                    Some(Value::Bool(v)) => *v,
+                    Some(Value::Object(u)) => b(u, "enabled"),
+                    _ => false,
+                };
+            if uot {
+                out.insert("udp_over_tcp".into(), true.into());
+            }
+        }
+        "http" => {
+            put_str(&mut out, "username", &s(bean, "username"));
+            put_str(&mut out, "password", &s(bean, "password"));
+            put_str(&mut out, "path", &s(bean, "path"));
+            if let Some(Value::Object(h)) = bean.get("headers")
+                && !h.is_empty()
+            {
+                out.insert(
+                    "headers".into(),
+                    h.iter()
+                        .map(|(k, v)| (k.clone(), Value::from(v.as_str().unwrap_or_default())))
+                        .collect::<Obj>()
+                        .into(),
+                );
+            }
+            custom_fragment(&mut out, &tls, true, st)?;
+            let t = tls.build(st, true)?;
+            if !t.is_empty() {
+                out.insert("tls".into(), t.into());
+            }
+        }
+        "shadowsocks" => {
+            let mut plugin = s(bean, "plugin");
+            let mut plugin_opts = s(bean, "plugin_opts");
+            if let Some((p, opts)) = plugin.clone().split_once(';') {
+                plugin_opts = opts.to_owned();
+                plugin = p.to_owned();
+            }
+            put_str(&mut out, "method", &s(bean, "method"));
+            put_str(&mut out, "password", &s(bean, "password"));
+            put_str(&mut out, "plugin", &plugin);
+            put_str(&mut out, "plugin_opts", &plugin_opts);
+            let uot = match bean.get("udp_over_tcp") {
+                Some(Value::Bool(v)) => *v,
+                Some(Value::Object(u)) => b(u, "enabled"),
+                _ => false,
+            };
+            if uot {
+                out.insert("udp_over_tcp".into(), true.into());
+            }
+            if let Some(m) = multiplex(bean, st) {
+                out.insert("multiplex".into(), m.into());
+            }
+        }
+        "trojan" | "vless" | "vmess" => {
+            match kind {
+                "trojan" => put_str(&mut out, "password", &s(bean, "password")),
+                "vless" => {
+                    put_str(&mut out, "uuid", &s(bean, "uuid"));
+                    put_str(&mut out, "flow", &s(bean, "flow"));
+                }
+                _ => {
+                    put_str(&mut out, "uuid", &s(bean, "uuid"));
+                    let security = if bean.contains_key("security") {
+                        s(bean, "security")
+                    } else {
+                        "auto".into()
+                    };
+                    if security != "auto" {
+                        out.insert("security".into(), security.into());
+                    }
+                    let alter_id = if bean.contains_key("alter-id") {
+                        i(bean, "alter-id")
+                    } else {
+                        i(bean, "alter_id")
+                    };
+                    if alter_id > 0 {
+                        out.insert("alter_id".into(), alter_id.into());
+                    }
+                    if b(bean, "global_padding") || b(bean, "global-padding") {
+                        out.insert("global_padding".into(), true.into());
+                    }
+                    if b(bean, "authenticated_length") {
+                        out.insert("authenticated_length".into(), true.into());
+                    }
+                }
+            }
+            if kind != "trojan" {
+                // Always emitted; the bean defaults to xudp.
+                let enc = if bean.contains_key("packet_encoding") {
+                    s(bean, "packet_encoding")
+                } else {
+                    "xudp".into()
+                };
+                out.insert("packet_encoding".into(), enc.into());
+            }
+            let (transport_type, transport_obj) = transport(bean);
+            custom_fragment(&mut out, &tls, transport_type != "quic", st)?;
+            let t = tls.build(st, true)?;
+            if !t.is_empty() {
+                out.insert("tls".into(), tls_for_transport(t, &transport_type).into());
+            }
+            if !transport_obj.is_empty() {
+                out.insert("transport".into(), transport_obj.into());
+            }
+            if let Some(m) = multiplex(bean, st) {
+                out.insert("multiplex".into(), m.into());
+            }
+        }
+        "hysteria" | "hysteria2" => hysteria(bean, kind == "hysteria", &tls, st, &mut out)?,
+        "tuic" => {
+            put_str(&mut out, "uuid", &s(bean, "uuid"));
+            put_str(&mut out, "password", &s(bean, "password"));
+            put_str(
+                &mut out,
+                "congestion_control",
+                &legacy_combo(
+                    &s(bean, "congestion_control"),
+                    &["cubic", "new_reno", "bbr"],
+                ),
+            );
+            let relay = legacy_combo(&s(bean, "udp_relay_mode"), &["native", "quic"]);
+            let udp_over_stream = b(bean, "udp_over_stream");
+            if !udp_over_stream && matches!(relay.as_str(), "native" | "quic") {
+                out.insert("udp_relay_mode".into(), relay.into());
+            }
+            if udp_over_stream {
+                out.insert("udp_over_stream".into(), true.into());
+            }
+            if b(bean, "zero_rtt_handshake") {
+                out.insert("zero_rtt_handshake".into(), true.into());
+            }
+            put_str(&mut out, "heartbeat", s(bean, "heartbeat").trim());
+            if tls.enabled {
+                out.insert("tls".into(), tls.build(st, false)?.into());
+            }
+            Quic::parse(bean).build_into(&mut out, st);
+        }
+        "anytls" => {
+            // The core refuses an AnyTLS outbound with tcp_fast_open.
+            out.remove("tcp_fast_open");
+            put_str(&mut out, "password", &s(bean, "password"));
+            let interval = if bean.contains_key("idle_session_check_interval") {
+                s(bean, "idle_session_check_interval")
+            } else {
+                "30s".into()
+            };
+            let timeout = if bean.contains_key("idle_session_timeout") {
+                s(bean, "idle_session_timeout")
+            } else {
+                "30s".into()
+            };
+            put_str(&mut out, "idle_session_check_interval", &interval);
+            put_str(&mut out, "idle_session_timeout", &timeout);
+            let min_idle = if bean.contains_key("min_idle_session") {
+                i(bean, "min_idle_session")
+            } else {
+                5
+            };
+            if min_idle > 0 {
+                out.insert("min_idle_session".into(), min_idle.into());
+            }
+            custom_fragment(&mut out, &tls, true, st)?;
+            if st.fragment_implementation == "custom" && out.contains_key("tls_fragment") {
+                // The custom fragment drops tcp_fast_open itself; nothing else to adjust.
+            }
+            out.insert("tls".into(), tls.build(st, true)?.into());
+        }
+        "shadowtls" => {
+            let version = match bean.get("version") {
+                Some(Value::Number(n)) => n.as_f64().map_or(0, |f| f as i64),
+                Some(Value::String(v)) => v.trim().parse().unwrap_or(0),
+                Some(Value::Bool(v)) => i64::from(*v),
+                _ => 1,
+            };
+            out.insert("version".into(), version.into());
+            let password = s(bean, "password");
+            if version > 1 && !password.is_empty() {
+                out.insert("password".into(), password.into());
+            }
+            custom_fragment(&mut out, &tls, true, st)?;
+            if tls.enabled {
+                out.insert("tls".into(), tls.build(st, true)?.into());
+            }
+        }
+        "ssh" => {
+            put_str(&mut out, "user", &s(bean, "user"));
+            put_str(&mut out, "password", &s(bean, "password"));
+            put_str(
+                &mut out,
+                "private_key",
+                &list(bean.get("private_key")).join("\n"),
+            );
+            put_str(&mut out, "private_key_path", &s(bean, "private_key_path"));
+            put_str(
+                &mut out,
+                "private_key_passphrase",
+                &s(bean, "private_key_passphrase"),
+            );
+            for k in ["host_key", "host_key_algorithms"] {
+                let items: Vec<String> = list(bean.get(k))
+                    .iter()
+                    .map(|x| x.trim().to_owned())
+                    .filter(|x| !x.is_empty())
+                    .collect();
+                put_list(&mut out, k, &items);
+            }
+            put_str(&mut out, "client_version", &s(bean, "client_version"));
+        }
+        other => return Err(BuildError::NotPorted(format!("{other} profiles"))),
+    }
+    Ok(out)
+}
+
+/// `LegacyComboValue`: translated combo labels saved by older builds back to identifiers.
+fn legacy_combo(value: &str, identifiers: &[&str]) -> String {
+    let folded = value.trim().to_lowercase();
+    let translated = match folded.as_str() {
+        "нативный" => "native".to_owned(),
+        "bbr v2" => "bbr2".to_owned(),
+        "вариант bbr" | "bbr变体" => "bbr_variant".to_owned(),
+        "标准bbr" => "bbr_standard".to_owned(),
+        _ => folded.clone(),
+    };
+    for candidate in [
+        translated,
+        folded.replace(' ', "_"),
+        folded.replace(' ', ""),
+    ] {
+        if identifiers.contains(&candidate.as_str()) {
+            return candidate;
+        }
+    }
+    value.trim().to_owned()
+}
+
+/// `portsToPorts`: "a-b" or "a:b" ranges, a single port as "p:p".
+fn ports_to_ports(ports: &[String]) -> Vec<String> {
+    ports
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let parts: Vec<&str> = p.split([':', '-']).collect();
+            if parts.len() == 2 {
+                format!("{}:{}", parts[0], parts[1])
+            } else {
+                format!("{p}:{p}")
+            }
+        })
+        .collect()
+}
+
+/// `hysteriaSpeedUnit`.
+fn speed_unit(unit: &str) -> f64 {
+    const PREFIXES: &str = "KMGTPE";
+    if unit == "Bps" {
+        return 1.0;
+    }
+    let chars: Vec<char> = unit.chars().collect();
+    if chars.len() == 4
+        && unit.ends_with("ps")
+        && let Some(idx) = PREFIXES.find(chars[0])
+    {
+        let scale = 1000f64.powi(idx as i32 + 1);
+        if chars[1] == 'B' {
+            return scale;
+        }
+        if chars[1] == 'b' {
+            return scale / 8.0;
+        }
+    }
+    let lower = unit.to_lowercase();
+    if lower == "b" {
+        return 1.0;
+    }
+    let Some(first) = lower.chars().next() else {
+        return 0.0;
+    };
+    let Some(idx) = PREFIXES.find(first.to_ascii_uppercase()) else {
+        return 0.0;
+    };
+    let power = idx as i32 + 1;
+    match &lower[first.len_utf8()..] {
+        "" | "b" => 1000f64.powi(power),
+        "i" | "ib" => 1024f64.powi(power),
+        _ => 0.0,
+    }
+}
+
+/// `hysteriaJsonSpeedMbps`: a speed in bytes per second (number) or with a unit (text), as whole Mbps.
+fn speed_mbps(v: &Value) -> Option<i64> {
+    let bytes = match v {
+        Value::Number(n) => {
+            let f = n.as_f64()?;
+            if f < 0.0 || f.fract() != 0.0 {
+                return None;
+            }
+            f
+        }
+        Value::String(t) => {
+            let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 || digits == t.len() {
+                return None;
+            }
+            let number: u64 = t[..digits].parse().ok()?;
+            let unit = speed_unit(t[digits..].trim());
+            if unit == 0.0 {
+                return None;
+            }
+            number as f64 * unit
+        }
+        _ => return None,
+    };
+    if bytes <= 0.0 {
+        return Some(0);
+    }
+    let mbps = (bytes / 125_000.0).min(i32::MAX as f64);
+    Some((mbps.round() as i64).max(1))
+}
+
+fn hysteria(
+    bean: &Obj,
+    v1: bool,
+    tls: &Tls,
+    st: &Settings,
+    out: &mut Obj,
+) -> Result<(), BuildError> {
+    let server_ports = list(bean.get("server_ports"));
+    let hop_interval = s(bean, "hop_interval").trim().to_owned();
+    let mut up = i(bean, "up_mbps");
+    let mut down = i(bean, "down_mbps");
+    let mut quic = Quic::parse(bean);
+    let realm = !v1 && bean.get("realm").is_some_and(Value::is_object);
+    if !server_ports.is_empty() {
+        out.insert("server_ports".into(), ports_to_ports(&server_ports).into());
+    }
+    if !hop_interval.is_empty() && !realm {
+        out.insert("hop_interval".into(), hop_interval.clone().into());
+    }
+    if v1 {
+        // The core prefers up/down over up_mbps/down_mbps.
+        for (key, target) in [("up", &mut up), ("down", &mut down)] {
+            if let Some(v) = bean.get(key)
+                && let Some(mbps) = speed_mbps(v)
+                && mbps > 0
+            {
+                *target = mbps;
+            }
+        }
+        // QUIC windows and MTU discovery of a v1 bean fold into the shared QUIC fields.
+        let window = |k: &str| {
+            bean.get(k)
+                .and_then(Value::as_f64)
+                .map(|f| f as i64)
+                .filter(|n| *n > 0)
+                .map(|n| n.to_string())
+                .unwrap_or_default()
+        };
+        if !window("recv_window_conn").is_empty()
+            && quic.connection_receive_window.trim().is_empty()
+        {
+            quic.connection_receive_window = window("recv_window_conn");
+        }
+        if !window("recv_window").is_empty() && quic.stream_receive_window.trim().is_empty() {
+            quic.stream_receive_window = window("recv_window");
+        }
+        if b(bean, "disable_mtu_discovery") {
+            quic.disable_path_mtu_discovery = true;
+            quic.disable_path_mtu_discovery_unspecified = false;
+        }
+    }
+    if up > 0 || v1 {
+        out.insert("up_mbps".into(), (if up > 0 { up } else { 10 }).into());
+    }
+    if down > 0 || v1 {
+        out.insert(
+            "down_mbps".into(),
+            (if down > 0 { down } else { 50 }).into(),
+        );
+    }
+    if v1 {
+        put_str(out, "obfs", &s(bean, "obfs"));
+        if bean.contains_key("auth_str") {
+            put_str(out, "auth_str", &s(bean, "auth_str"));
+        } else if bean.contains_key("auth") {
+            put_str(out, "auth", &s(bean, "auth"));
+        }
+    } else {
+        let mut obfs = String::new();
+        let mut obfs_type = "salamander".to_owned();
+        let (mut min_packet, mut max_packet) = (0, 0);
+        if bean.contains_key("obfs") {
+            let o = obj(bean, "obfs");
+            obfs = s(&o, "password");
+            obfs_type = if o.contains_key("type") {
+                let t = s(&o, "type").trim().to_lowercase();
+                if t == "none" || t == "plain" {
+                    String::new()
+                } else {
+                    t
+                }
+            } else {
+                "salamander".into()
+            };
+            min_packet = i(&o, "min_packet_size");
+            max_packet = i(&o, "max_packet_size");
+        }
+        if bean.contains_key("obfsPassword") {
+            obfs = s(bean, "obfsPassword");
+        }
+        if !obfs.is_empty() && !obfs_type.trim().is_empty() {
+            let t = obfs_type.trim().to_lowercase();
+            let value = match t.as_str() {
+                "gecko" => {
+                    json!({"type": t, "password": obfs, "min_packet_size": min_packet, "max_packet_size": max_packet})
+                }
+                "salamander" => json!({"type": t, "password": obfs}),
+                _ => json!({"type": "salamander", "password": obfs}),
+            };
+            out.insert("obfs".into(), value);
+        }
+        put_str(out, "password", &s(bean, "password"));
+        let hop_max = s(bean, "hop_interval_max").trim().to_owned();
+        if !hop_max.is_empty() && !hop_interval.is_empty() && !realm {
+            out.insert("hop_interval_max".into(), hop_max.into());
+        }
+        let bbr = s(bean, "bbr_profile").trim().to_owned();
+        if matches!(bbr.as_str(), "standard" | "conservative" | "aggressive") {
+            out.insert("bbr_profile".into(), bbr.into());
+        }
+        if b(bean, "disable_chrome_parrot") {
+            out.insert("disable_chrome_parrot".into(), true.into());
+        }
+        if realm {
+            // realm replaces the server address; the core refuses a config carrying both.
+            out.remove("server");
+            out.remove("server_port");
+            out.remove("server_ports");
+            out.insert("realm".into(), realm_object(&obj(bean, "realm")).into());
+        }
+    }
+    out.insert("tls".into(), tls.build(st, false)?.into());
+    quic.build_into(out, st);
+    Ok(())
+}
+
+/// `buildRealmObject` from the stored realm.
+fn realm_object(r: &Obj) -> Obj {
+    let mut out = Obj::new();
+    out.insert("server_url".into(), s(r, "server_url").trim().into());
+    put_str(&mut out, "token", &s(r, "token"));
+    out.insert("realm_id".into(), s(r, "realm_id").into());
+    let stun: Vec<String> = match r.get("stun_servers") {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| v.as_str().unwrap_or_default().trim().to_owned())
+            .collect(),
+        Some(v) => vec![v.as_str().unwrap_or_default().trim().to_owned()],
+        None => Vec::new(),
+    };
+    put_list(&mut out, "stun_servers", &stun);
+    let ip_version = i(r, "ip_version");
+    let ip_version = if matches!(ip_version, 0 | 4 | 6) {
+        ip_version
+    } else {
+        0
+    };
+    if ip_version == 4 || ip_version == 6 {
+        out.insert("ip_version".into(), ip_version.into());
+    }
+    let pm = obj(r, "port_mapping");
+    if b(&pm, "enabled") && ip_version != 6 {
+        let mut m = Obj::new();
+        m.insert("enabled".into(), true.into());
+        put_str(&mut m, "timeout", s(&pm, "timeout").trim());
+        put_str(&mut m, "lifetime", s(&pm, "lifetime").trim());
+        out.insert("port_mapping".into(), m.into());
+    }
+    let http_client = obj(r, "http_client");
+    if !http_client.is_empty() {
+        out.insert("http_client".into(), http_client.into());
+    }
+    out
+}
+
+/// Whether a hysteria2 bean runs Hysteria realm (`RealmActive`).
+pub fn realm_active(outbound: &Outbound) -> bool {
+    outbound.kind() == "hysteria2" && outbound.json().get("realm").is_some_and(Value::is_object)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bean(v: Value) -> Outbound {
+        Outbound::from_json(v.as_object().unwrap().clone())
+    }
+
+    #[test]
+    fn unknown_keys_are_dropped_and_presets_apply() {
+        let st = Settings {
+            mux_default_on: true,
+            utls_fingerprint: "chrome".into(),
+            skip_cert: true,
+            ..Settings::default()
+        };
+        let o = bean(
+            json!({"type": "trojan", "tag": "x", "server": "t", "server_port": 443, "password": "p", "junk": 1,
+            "tls": {"enabled": true, "server_name": "t"}}),
+        );
+        assert_eq!(
+            Value::Object(build(&o, &st).unwrap()),
+            json!({"type": "trojan", "server": "t", "server_port": 443, "password": "p",
+                "tls": {"enabled": true, "server_name": "t", "insecure": true, "utls": {"enabled": true, "fingerprint": "chrome"}},
+                "multiplex": {"enabled": true, "protocol": "smux", "max_streams": 8}})
+        );
+    }
+
+    #[test]
+    fn reality_refuses_bad_short_id() {
+        let o = bean(
+            json!({"type": "vless", "server": "v", "server_port": 443, "tls": {"enabled": true, "reality": {"enabled": true, "public_key": "k", "short_id": "abc"}}}),
+        );
+        assert!(matches!(
+            build(&o, &Settings::default()),
+            Err(BuildError::Refused(_))
+        ));
+    }
+
+    #[test]
+    fn hysteria_speeds() {
+        assert_eq!(speed_mbps(&json!("100 Mbps")), Some(100));
+        assert_eq!(speed_mbps(&json!("50 MBps")), Some(400));
+        assert_eq!(speed_mbps(&json!(12_500_000)), Some(100));
+        assert_eq!(speed_mbps(&json!("fast")), None);
+    }
+}

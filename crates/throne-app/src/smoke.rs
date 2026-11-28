@@ -148,3 +148,45 @@ pub async fn url_test(core: CoreLaunch, db: throne_db::Database, ids: &[i64]) ->
     }
     Ok(())
 }
+
+/// `--check-dump DIR`: the core's `CheckConfig` on every sing-box config of a `-dump-configs` directory.
+pub async fn check_dump(core: CoreLaunch, dir: &std::path::Path) -> Result<()> {
+    let running = throne_ipc::launch(&core)
+        .await
+        .with_context(|| format!("launch {}", core.core_path.display()))?;
+    let mut entries: Vec<_> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+    let (mut checked, mut failed) = (0, 0);
+    for path in entries {
+        if path.extension().is_none_or(|x| x != "json")
+            || path.file_name().is_some_and(|n| n == "manifest.json")
+        {
+            continue;
+        }
+        let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+        let Some(config) = doc.get("singbox") else {
+            continue;
+        };
+        checked += 1;
+        let req = pb::LoadConfigReq {
+            core_config: Some(config.to_string()),
+            ..Default::default()
+        };
+        let resp = running.client.check_config(&req).await?;
+        if !resp.error().is_empty() {
+            failed += 1;
+            println!(
+                "{}: {}",
+                path.file_name().unwrap_or_default().to_string_lossy(),
+                resp.error()
+            );
+        }
+    }
+    println!("checked {checked} configs, {failed} refused by the core");
+    if failed > 0 {
+        bail!("{failed} config(s) refused");
+    }
+    Ok(())
+}
