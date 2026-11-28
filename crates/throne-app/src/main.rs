@@ -66,7 +66,12 @@ fn main() -> Result<()> {
 
     if let Some(id) = args.run {
         drop(db);
-        return rt.block_on(run::run(core, data_dir.join("throne.db"), id));
+        return rt.block_on(run::run(
+            core,
+            data_dir.join("throne.db"),
+            id,
+            args.system_proxy,
+        ));
     }
     if let Some(dir) = &args.check_dump {
         return rt.block_on(smoke::check_dump(core, dir));

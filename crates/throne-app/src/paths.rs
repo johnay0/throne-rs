@@ -21,6 +21,8 @@ pub struct Args {
     pub import: Option<PathBuf>,
     /// `--run ID`: run a saved profile through the supervised engine until interrupted, headless.
     pub run: Option<i64>,
+    /// `--system-proxy`: with `--run`, set the system proxy while the profile runs.
+    pub system_proxy: bool,
     /// `--export-links`: print every profile's share link as JSON (`{"id": "link"}`), headless.
     pub export_links: bool,
     /// `--sub-add URL [--name NAME] [--no-update] [--no-auto-update]`: add a subscription group, headless.
@@ -51,6 +53,7 @@ impl Args {
                 "--check-dump" => a.check_dump = Some(value("--check-dump")?.into()),
                 "--import" => a.import = Some(value("--import")?.into()),
                 "--export-links" => a.export_links = true,
+                "--system-proxy" => a.system_proxy = true,
                 "--run" => {
                     a.run = Some(
                         value("--run")?

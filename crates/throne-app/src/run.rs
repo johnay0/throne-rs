@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use throne_engine::{Builder, Built, Engine, Notice, StartOutcome};
+use throne_engine::{Builder, Built, Engine, Notice, ProxyTarget, StartOutcome};
 use throne_ipc::CoreLaunch;
 use throne_proto as pb;
 
@@ -41,10 +41,41 @@ impl Builder for DbBuilder {
             Err(e) => Built::Refused(StartOutcome::BuildFailed(e.to_string())),
         }
     }
+
+    fn proxy_target(&self) -> Option<ProxyTarget> {
+        let db = throne_db::Database::open(&self.db_path).ok()?;
+        let s = crate::assemble::settings(&db);
+        if s.disable_mixed_inbound {
+            return None;
+        }
+        // InboundConnectHost: the wildcard addresses are reached through loopback.
+        let host = match s.inbound_address.trim() {
+            "" | "0.0.0.0" | "::" => "127.0.0.1".to_owned(),
+            a => a.to_owned(),
+        };
+        let format = db
+            .setting("proxy_scheme")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "{ip}:{port}".into());
+        Some(ProxyTarget {
+            host,
+            port: u16::try_from(s.inbound_socks_port).unwrap_or(2080),
+            windows_format: format,
+        })
+    }
 }
 
-pub async fn run(core: CoreLaunch, db_path: PathBuf, profile_id: i64) -> Result<()> {
+pub async fn run(
+    core: CoreLaunch,
+    db_path: PathBuf,
+    profile_id: i64,
+    system_proxy: bool,
+) -> Result<()> {
     let engine = Engine::new(core, Arc::new(DbBuilder { db_path }), None);
+    if system_proxy && !engine.set_system_proxy(true).await {
+        bail!("the system proxy needs the mixed inbound");
+    }
     let mut notices = engine.subscribe();
     tokio::spawn(async move {
         while let Ok(n) = notices.recv().await {

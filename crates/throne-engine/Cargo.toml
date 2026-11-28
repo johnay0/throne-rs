@@ -11,6 +11,7 @@ rust-version.workspace = true
 thiserror = "2.0.21"
 throne-ipc = { version = "0.1.0", path = "../throne-ipc" }
 throne-proto = { version = "0.1.0", path = "../throne-proto" }
+throne-sys = { version = "0.1.0", path = "../throne-sys" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "process"] }
 tracing = "0.1.44"
 

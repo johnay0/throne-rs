@@ -5380,6 +5380,7 @@ dependencies = [
  "thiserror 2.0.21",
  "throne-ipc",
  "throne-proto",
+ "throne-sys",
  "tokio",
  "tracing",
 ]
@@ -5442,6 +5443,13 @@ dependencies = [
  "throne-db",
  "throne-model",
  "uuid",
+]
+
+[[package]]
+name = "throne-sys"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

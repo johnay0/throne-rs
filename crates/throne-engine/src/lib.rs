@@ -8,6 +8,7 @@
 pub mod supervisor;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use throne_ipc::{CoreClient, CoreLaunch, LogLine};
@@ -64,9 +65,23 @@ pub enum Built {
     Refused(StartOutcome),
 }
 
+/// Where the system proxy points: the mixed inbound (`InboundConnectHost`, `inbound_socks_port`) and the
+/// Windows Proxy Format (`proxy_scheme`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxyTarget {
+    pub host: String,
+    pub port: u16,
+    pub windows_format: String,
+}
+
 /// Builds the `Start` request of a profile (`Configs::BuildSingBoxConfig` plus the request fields).
 pub trait Builder: Send + Sync + 'static {
     fn build(&self, profile_id: i64) -> Built;
+
+    /// The system proxy's target; `None` when the mixed inbound is disabled.
+    fn proxy_target(&self) -> Option<ProxyTarget> {
+        None
+    }
 }
 
 /// What the engine reports as it runs.
@@ -98,6 +113,8 @@ pub struct Engine {
     ops: Arc<Mutex<()>>,
     notices: broadcast::Sender<Notice>,
     core_up: watch::Receiver<bool>,
+    /// `spmode_system_proxy`.
+    system_proxy: Arc<AtomicBool>,
 }
 
 impl Engine {
@@ -119,6 +136,7 @@ impl Engine {
             ops: Arc::new(Mutex::new(())),
             notices,
             core_up,
+            system_proxy: Arc::new(AtomicBool::new(false)),
         };
         let e = engine.clone();
         tokio::spawn(async move {
@@ -203,6 +221,40 @@ impl Engine {
         self.shared.lock().await.client.clone()
     }
 
+    /// `applySystemProxy`: off clears only what this process set.
+    fn apply_system_proxy(&self, enable: bool) {
+        let result = if enable {
+            match self.builder.proxy_target() {
+                Some(t) => throne_sys::system_proxy::apply(&t.host, t.port, &t.windows_format),
+                None => Err("the mixed inbound is disabled".into()),
+            }
+        } else {
+            throne_sys::system_proxy::clear()
+        };
+        if let Err(e) = result {
+            tracing::warn!("System proxy: {e}");
+            let _ = self
+                .notices
+                .send(Notice::CoreLog(format!("System proxy: {e}")));
+        }
+    }
+
+    pub fn system_proxy(&self) -> bool {
+        self.system_proxy.load(Ordering::SeqCst)
+    }
+
+    /// `setSystemProxy`: the mode; applied at once while a profile runs. False when it cannot be on.
+    pub async fn set_system_proxy(&self, enable: bool) -> bool {
+        if enable && self.builder.proxy_target().is_none() {
+            return false;
+        }
+        self.system_proxy.store(enable, Ordering::SeqCst);
+        if self.shared.lock().await.running.is_some() {
+            self.apply_system_proxy(enable);
+        }
+        true
+    }
+
     /// `requestStart`: builds the profile and starts it, replacing the running one.
     pub async fn start(&self, profile_id: i64) -> StartOutcome {
         let _op = self.ops.lock().await;
@@ -239,6 +291,9 @@ impl Engine {
         };
         if outcome == StartOutcome::Started {
             self.shared.lock().await.running = Some(profile_id);
+            if self.system_proxy() {
+                self.apply_system_proxy(true);
+            }
             self.set_state(ConnectionState::Running);
             let _ = self.notices.send(Notice::Running(Some(profile_id)));
         } else {
@@ -259,6 +314,9 @@ impl Engine {
         drop(s);
         self.supervisor.set_resume(None);
         self.set_state(ConnectionState::Stopping);
+        if self.system_proxy() {
+            self.apply_system_proxy(false);
+        }
         if let Some(client) = client
             && let Err(e) = client.stop(&pb::EmptyReq {}).await
         {
