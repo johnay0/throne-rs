@@ -75,7 +75,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | trojan | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ |
 | vmess (v2rayN JSON) | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ |
 | vless (sing-box; sing-box flavour; Xray-flavoured profiles are xrayvless) | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ |
-| xrayvless (raw, xhttp, ws, httpupgrade, grpc, kcp/XDNS, xdrive; REALITY, Vision, VLESS encryption, mux) | ✅ (and Xray JSON) | — | ⬜ | ✅ | ✅ (XDNS resolver lists ⬜) | ⬜ |
+| xrayvless (raw, xhttp, ws, httpupgrade, grpc, kcp/XDNS, xdrive; REALITY, Vision, VLESS encryption, mux) | ✅ (and Xray JSON) | — | ✅ (XDRIVE: `throne://add/` JSON link) | ✅ | ✅ (XDNS resolver lists ⬜) | ⬜ |
 | hysteria / hysteria2 (+ realm) | 🟡 (v1 and v2 without gecko) | 🟡 (v1, v2 without realm or gecko) | ✅ | 🟡 (v1, v2 without gecko) | ✅ | ⬜ |
 | tuic, anytls, shadowtls | ✅ | ✅ | ✅ | ✅ (tuic, anytls) | ✅ | ⬜ |
 | naive (`naive+https://`, `naive+quic://`) | ✅ | ✅ | ✅ | — | ✅ | ⬜ |
