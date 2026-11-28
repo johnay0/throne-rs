@@ -552,6 +552,23 @@ impl Ctx {
         });
     }
 
+    /// `runSpeedTests`: download/upload speed of `ids`.
+    fn speed_test(&self, ids: Vec<i64>) {
+        let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
+        self.rt.spawn(async move {
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let result =
+                crate::testrunner::speed_test_cancellable(&engine, &db_path, &ids, &stop).await;
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                match result {
+                    Ok(_) => push_log(&ui, "Speed test finished!".into()),
+                    Err(e) => push_log(&ui, format!("[ERROR] Speed test failed: {e}")),
+                }
+                ui.invoke_action("reload_profiles".into());
+            });
+        });
+    }
+
     /// `runIpTests`: exit IP and country of `ids`.
     fn ip_test(&self, ids: Vec<i64>) {
         let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
@@ -673,6 +690,15 @@ impl Ctx {
                     self.url_test(vec![p.id]);
                 }
             }
+            "actionSpeedtest_Selected" => {
+                if let Some(p) = self.current_profile() {
+                    self.speed_test(vec![p.id]);
+                }
+            }
+            "actionSpeedtest_Group" => {
+                let ids = self.view.borrow().profiles.iter().map(|p| p.id).collect();
+                self.speed_test(ids);
+            }
             "actionResolve_Selected_Out_IP" => {
                 if let Some(p) = self.current_profile() {
                     self.ip_test(vec![p.id]);
@@ -792,7 +818,7 @@ impl Ctx {
                 | "menu_integration_settings" => "The settings dialogs",
                 "menu_edit" => "The profile editor",
                 "menu_find_warp_endpoint" => "The WARP endpoint finder",
-                "actionSpeedtest_Selected" | "actionSpeedtest_Group" | "actionSpeedtest_Current" => "The speed test",
+                "actionSpeedtest_Current" => "Testing the running connection's speed",
                 "actionService_Check_Selected" | "actionService_Check_Group" => "The service check",
                 "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
                 "menu_stop_testing" => "Stopping a test",

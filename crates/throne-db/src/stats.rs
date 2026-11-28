@@ -73,6 +73,19 @@ impl StatsDb {
         Ok(())
     }
 
+    /// `UpsertAppMinuteBatch` for one process name.
+    pub fn add_app_minute(&self, bucket: i64, process: &str, up: i64, down: i64) -> Result<()> {
+        if up == 0 && down == 0 {
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO app_traffic_minute (bucket_start, process_name, up, down) VALUES (?, ?, ?, ?)
+             ON CONFLICT(bucket_start, process_name) DO UPDATE SET up = up + excluded.up, down = down + excluded.down",
+            params![bucket, process, up, down],
+        )?;
+        Ok(())
+    }
+
     /// `UpsertConfigMeta`: the first sighting is kept, the rest refreshed.
     pub fn upsert_config_meta(
         &self,

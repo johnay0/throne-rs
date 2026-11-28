@@ -597,6 +597,15 @@ impl Database {
         Ok(())
     }
 
+    /// A speed test result (`dl_speed`, `ul_speed`, e.g. "12.3 Mbps" or "N/A").
+    pub fn set_speed(&self, id: i64, dl: &str, ul: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET dl_speed = ?, ul_speed = ? WHERE id = ?",
+            params![dl, ul, id],
+        )?;
+        Ok(())
+    }
+
     /// An exit IP result (`testRunnerIpUpdate`): empty strings clear it.
     pub fn set_exit_ip(&self, id: i64, ip: &str, country: &str) -> Result<()> {
         self.conn.execute(
