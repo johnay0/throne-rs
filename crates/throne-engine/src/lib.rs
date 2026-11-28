@@ -5,6 +5,7 @@
 //! The engine does not build configs itself: the app hands it a [`Builder`], so the engine stays free of the
 //! database and the generator.
 
+pub mod connections;
 pub mod supervisor;
 pub mod traffic;
 
@@ -16,6 +17,7 @@ use throne_ipc::{CoreClient, CoreLaunch, LogLine};
 use throne_proto as pb;
 use tokio::sync::{Mutex, broadcast, watch};
 
+pub use connections::{AppDelta, Connection};
 pub use supervisor::{CoreState, Supervisor};
 pub use traffic::{Deltas, LiveRates, TrafficGroup};
 
@@ -63,9 +65,17 @@ impl StartOutcome {
 
 /// Why a profile cannot be built, or its `Start` request.
 pub enum Built {
-    /// The request, and whose traffic each counted tag is.
-    Request(Box<pb::LoadConfigReq>, Vec<TrafficGroup>),
+    /// The request, and what the statistics need to know about it.
+    Request(Box<pb::LoadConfigReq>, StartInfo),
     Refused(StartOutcome),
+}
+
+/// What a start tells the statistics: whose traffic each counted tag is, and each outbound's display
+/// name (`outboundNames`).
+#[derive(Debug, Clone, Default)]
+pub struct StartInfo {
+    pub traffic: Vec<TrafficGroup>,
+    pub outbound_names: std::collections::HashMap<String, String>,
 }
 
 /// Where the system proxy points: the mixed inbound (`InboundConnectHost`, `inbound_socks_port`) and the
@@ -89,6 +99,14 @@ pub trait Builder: Send + Sync + 'static {
 
     /// Traffic moved since the last call, per credited profile (`PersistTraffic`, the stats repo).
     fn persist_traffic(&self, _deltas: Deltas) {}
+
+    /// Traffic per process since the last call (`AddAppDelta`).
+    fn persist_app_traffic(&self, _deltas: Vec<AppDelta>) {}
+
+    /// `enable_stats`: whether the connection lister polls.
+    fn stats_enabled(&self) -> bool {
+        true
+    }
 }
 
 /// What the engine reports as it runs.
@@ -129,6 +147,7 @@ pub struct Engine {
     /// What the connected core's privilege probe answered.
     privileged: Arc<AtomicBool>,
     traffic: Arc<std::sync::Mutex<traffic::State>>,
+    connections: Arc<std::sync::Mutex<connections::State>>,
     /// True while a looper should run; replaced for every started profile.
     traffic_alive: Arc<std::sync::Mutex<Option<watch::Sender<bool>>>>,
 }
@@ -178,6 +197,7 @@ impl Engine {
             tun: Arc::new(AtomicBool::new(false)),
             privileged: Arc::new(AtomicBool::new(false)),
             traffic: Arc::default(),
+            connections: Arc::default(),
             traffic_alive: Arc::default(),
         };
         let e = engine.clone();
@@ -241,8 +261,15 @@ impl Engine {
     }
 
     /// `SetChainGroups` and the looper for the started profile.
-    fn start_traffic(&self, client: CoreClient, groups: Vec<TrafficGroup>) {
-        self.traffic.lock().expect("traffic").set_groups(groups);
+    fn start_traffic(&self, client: CoreClient, info: StartInfo) {
+        self.traffic
+            .lock()
+            .expect("traffic")
+            .set_groups(info.traffic);
+        self.connections
+            .lock()
+            .expect("connections")
+            .reset(info.outbound_names);
         let (alive_tx, alive_rx) = watch::channel(true);
         if let Some(previous) = self
             .traffic_alive
@@ -256,7 +283,20 @@ impl Engine {
             builder: self.builder.clone(),
             notices: self.notices.clone(),
         });
-        tokio::spawn(traffic::run(client, self.traffic.clone(), sink, alive_rx));
+        tokio::spawn(traffic::run(
+            client.clone(),
+            self.traffic.clone(),
+            sink,
+            alive_rx.clone(),
+        ));
+        let (enabled, apps) = (self.builder.clone(), self.builder.clone());
+        tokio::spawn(connections::run(
+            client,
+            self.connections.clone(),
+            Arc::new(move || enabled.stats_enabled()),
+            Arc::new(move |deltas| apps.persist_app_traffic(deltas)),
+            alive_rx,
+        ));
     }
 
     /// Ends the looper; what it counted so far is persisted.
@@ -274,6 +314,28 @@ impl Engine {
             self.builder.persist_traffic(pending);
         }
         let _ = self.notices.send(Notice::Traffic(LiveRates::default()));
+    }
+
+    /// `connectionSnapshot` (and `watchConnections`): when it was taken and the rows, open ones first.
+    pub fn connections(&self) -> (i64, Vec<Connection>) {
+        let mut c = self.connections.lock().expect("connections");
+        c.watch();
+        c.snapshot()
+    }
+
+    /// `closeConnections`: how many closed, or why the core could not.
+    pub async fn close_connections(&self, ids: Vec<String>) -> Result<i32, String> {
+        let Some(client) = self.client(Duration::from_secs(5)).await else {
+            return Err("the core is not running".into());
+        };
+        match client
+            .close_connections(&pb::CloseConnectionsRequest { ids })
+            .await
+        {
+            Ok(r) if r.error().is_empty() => Ok(r.closed()),
+            Ok(r) => Err(r.error().to_owned()),
+            Err(e) => Err(format!("rpc:{e}")),
+        }
     }
 
     /// `freshLiveRates`: the last second's rates, zero when none are fresh.
@@ -400,8 +462,8 @@ impl Engine {
     /// `requestStart`: builds the profile and starts it, replacing the running one.
     pub async fn start(&self, profile_id: i64) -> StartOutcome {
         let _op = self.ops.lock().await;
-        let (req, groups) = match self.builder.build(profile_id, self.tun()) {
-            Built::Request(req, groups) => (req, groups),
+        let (req, info) = match self.builder.build(profile_id, self.tun()) {
+            Built::Request(req, info) => (req, info),
             Built::Refused(outcome) => return outcome,
         };
         let Some(client) = self.client(supervisor::CONNECT_TIMEOUT).await else {
@@ -434,7 +496,7 @@ impl Engine {
         };
         if outcome == StartOutcome::Started {
             self.shared.lock().await.running = Some(profile_id);
-            self.start_traffic(client.clone(), groups);
+            self.start_traffic(client.clone(), info);
             if self.system_proxy() {
                 self.apply_system_proxy(true);
             }

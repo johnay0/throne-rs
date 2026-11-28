@@ -371,6 +371,49 @@
    "GET",
    "/v1/profiles/5/config",
    null
+  ],
+  [
+   "GET",
+   "/v1/connections",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/connections",
+   {
+    "all": true
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/connections",
+   {
+    "ids": [
+     "a"
+    ],
+    "all": true
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/connections",
+   {
+    "all": false
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/connections",
+   {
+    "ids": [
+     1
+    ]
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/connections",
+   null
   ]
  ],
  "mask": [

@@ -86,6 +86,16 @@ impl StatsDb {
         Ok(())
     }
 
+    /// `UpsertAppMeta`.
+    pub fn upsert_app_meta(&self, process: &str, path: &str, now: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO app_meta (process_name, last_path, first_seen, last_seen) VALUES (?, ?, ?, ?)
+             ON CONFLICT(process_name) DO UPDATE SET last_path = excluded.last_path, last_seen = excluded.last_seen",
+            params![process, path, now, now],
+        )?;
+        Ok(())
+    }
+
     /// `UpsertConfigMeta`: the first sighting is kept, the rest refreshed.
     pub fn upsert_config_meta(
         &self,

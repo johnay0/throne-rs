@@ -117,7 +117,28 @@ impl Builder for DbBuilder {
                 credited.sort_unstable();
                 credited.dedup();
                 self.snapshot_meta(&db, &credited);
-                Built::Request(Box::new(req), groups)
+                // `outboundNames`: the connections list shows profiles, not tags.
+                let display = |id: i64| {
+                    db.profile(id)
+                        .ok()
+                        .flatten()
+                        .map(|p| throne_model::subscription::display_name(&p.outbound))
+                        .unwrap_or_default()
+                };
+                let mut outbound_names = std::collections::HashMap::new();
+                outbound_names.insert("proxy".to_owned(), display(profile_id));
+                for g in &built.traffic {
+                    if let Some(id) = g.route_profile {
+                        outbound_names.insert(g.watch_tag.clone(), display(id));
+                    }
+                }
+                Built::Request(
+                    Box::new(req),
+                    throne_engine::StartInfo {
+                        traffic: groups,
+                        outbound_names,
+                    },
+                )
             }
             Err(e) => Built::Refused(StartOutcome::BuildFailed(e.to_string())),
         }
@@ -160,6 +181,33 @@ impl Builder for DbBuilder {
             let _ = stats.rollup_minute_to_hour(now - throne_db::stats::MINUTE_WINDOW_SECS);
             let _ = stats.prune_hour(now - days * 86400);
         }
+    }
+
+    /// `AddAppDelta` / `UpsertAppMeta`: per-process traffic in the minute bucket.
+    fn persist_app_traffic(&self, deltas: Vec<throne_engine::AppDelta>) {
+        let Ok(db) = throne_db::Database::open(&self.db_path) else {
+            return;
+        };
+        if Self::aggregation_disabled(&db) {
+            return;
+        }
+        let Ok(stats) = throne_db::stats::StatsDb::open(&self.stats_path()) else {
+            return;
+        };
+        let now = Self::now();
+        let bucket = throne_db::stats::align_minute(now);
+        for (name, path, up, down) in deltas {
+            let _ = stats.add_app_minute(bucket, &name, up, down);
+            if !path.is_empty() {
+                let _ = stats.upsert_app_meta(&name, &path, now);
+            }
+        }
+    }
+
+    fn stats_enabled(&self) -> bool {
+        throne_db::Database::open(&self.db_path)
+            .map(|db| crate::assemble::settings(&db).enable_stats)
+            .unwrap_or(true)
     }
 
     fn proxy_target(&self) -> Option<ProxyTarget> {

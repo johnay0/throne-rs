@@ -451,6 +451,8 @@ impl Router {
             ("GET", "/v1/logs") => self.get_logs(r).await,
             ("GET", "/v1/events") => self.get_events(r).await,
             ("GET", "/v1/stats/live") => Ok(self.get_live_stats()),
+            ("GET", "/v1/connections") => self.get_connections().await,
+            ("DELETE", "/v1/connections") => self.delete_connections(r).await,
             ("GET", "/v1/stats/traffic") => self.get_traffic_stats(r).await,
             ("GET", "/v1/settings") => self
                 .db()
@@ -1097,6 +1099,114 @@ impl Router {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
         Ok(Response::ok(self.events_json(after, false)))
+    }
+
+    /// `getConnections`: the running profile's connections, open ones first, then the recently closed.
+    async fn get_connections(&self) -> Result<Response, Response> {
+        let (updated_at, rows) = self.engine.connections();
+        if self.engine.running_profile().await.is_none() {
+            return Ok(Response::ok(
+                json!({"running": false, "updated_at": 0, "connections": []}),
+            ));
+        }
+        if !crate::assemble::settings(&self.db()?).enable_stats {
+            return Err(Response::error(
+                409,
+                "stats_disabled",
+                "Statistics are turned off in Throne",
+            ));
+        }
+        let connections: Vec<Value> = rows
+            .iter()
+            .map(|c| {
+                json!({
+                    "id": c.id,
+                    "created_at": c.created_at_ms,
+                    "closed_at": c.closed_at_ms,
+                    "network": c.network,
+                    "protocol": c.protocol,
+                    "source": c.source,
+                    "source_name": if c.source_local { "Local".to_owned() } else { c.source_host.clone() },
+                    "destination": c.destination,
+                    "domain": c.domain,
+                    "process": c.process,
+                    "process_path": c.process_path,
+                    "outbound": c.outbound_name,
+                    "outbound_tag": c.outbound_tag,
+                    "rule": c.rule,
+                    "rule_item": c.rule_item,
+                    "upload": c.upload,
+                    "download": c.download,
+                    "upload_speed": c.upload_speed,
+                    "download_speed": c.download_speed,
+                })
+            })
+            .collect();
+        Ok(Response::ok(json!({
+            "running": true,
+            "updated_at": updated_at,
+            "connections": connections,
+        })))
+    }
+
+    /// `deleteConnections`: by `ids`, or every open one with `all: true`.
+    async fn delete_connections(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        let all = read_bool(&body, "all")?;
+        let by_ids = body.contains_key("ids");
+        if by_ids == all.is_some() || all == Some(false) {
+            return Err(Response::bad_request(
+                "Name the connections with either \"ids\" or \"all\": true",
+            ));
+        }
+        let mut ids: Vec<String> = Vec::new();
+        if by_ids {
+            let mistyped =
+                || Response::bad_request("\"ids\" must be a non-empty array of connection ids");
+            let list = body["ids"]
+                .as_array()
+                .filter(|a| !a.is_empty())
+                .ok_or_else(mistyped)?;
+            for item in list {
+                let id = item
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(mistyped)?;
+                if !ids.iter().any(|x| x == id) {
+                    ids.push(id.to_owned());
+                }
+            }
+        }
+        let not_running = || {
+            Response::error(
+                409,
+                "not_running",
+                "No profile runs, so there is no connection to close",
+            )
+        };
+        if self.engine.running_profile().await.is_none() {
+            return Err(not_running());
+        }
+        if !by_ids {
+            ids = self
+                .engine
+                .connections()
+                .1
+                .into_iter()
+                .filter(|c| c.closed_at_ms == 0)
+                .map(|c| c.id)
+                .collect();
+        }
+        match self.engine.close_connections(ids).await {
+            Ok(closed) => Ok(Response::ok(json!({"closed": closed}))),
+            Err(e) if e.trim() == "no instance is running" => Err(not_running()),
+            Err(e) if e.starts_with("rpc:") => Err(Response::error(
+                503,
+                "core_unavailable",
+                format!("Throne's core process is not reachable: {}", &e[4..]),
+            )),
+            Err(e) => Err(Response::error(503, "core_unavailable", e)),
+        }
     }
 
     /// `getLiveStats`: bytes per second over the last probes; zero when none are fresh.
