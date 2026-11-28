@@ -56,6 +56,22 @@ pub async fn url_test(
     db_path: &Path,
     ids: &[i64],
 ) -> Result<Vec<(i64, UrlResult)>> {
+    url_test_cancellable(
+        engine,
+        db_path,
+        ids,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await
+}
+
+/// `url_test` that stops before the next batch once `stop` is set (`stopRequested_`).
+pub async fn url_test_cancellable(
+    engine: &Engine,
+    db_path: &Path,
+    ids: &[i64],
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<(i64, UrlResult)>> {
     let db = throne_db::Database::open(db_path)?;
     let settings = crate::assemble::settings(&db);
     let client = engine
@@ -73,6 +89,9 @@ pub async fn url_test(
     }
     let mut out = Vec::new();
     for batch in profiles.chunks(BATCH_SIZE) {
+        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
         let built = match crate::assemble::build_test(&db, &settings, batch) {
             Ok(b) => b,
             Err(e) => {

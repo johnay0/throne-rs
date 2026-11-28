@@ -2,7 +2,7 @@
 //! the engine runs without a window and thronectl (or ThroneForAndroid) drives it.
 //!
 //! Served so far: status, groups, profiles, connection, latency tests, import, subscription groups, group and
-//! profile deletion, profile configs and links, shutdown. Every other 1.4.5 endpoint answers 501 `not_ported`.
+//! profile deletion, profile configs and links, modes, routing profiles, test cancel and clearing, shutdown. Every other 1.4.5 endpoint answers 501 `not_ported`.
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -67,6 +67,8 @@ struct Job {
     profile_ids: Vec<i64>,
     started_at: i64,
     finished_at: i64,
+    /// `cancelRequested`: DELETE /v1/tests/{id} stops it; it ends "cancelled".
+    cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
 struct Router {
@@ -339,6 +341,11 @@ impl Router {
             ("POST", "/v1/tests") => self.post_test(r).await,
             ("GET", "/v1/tests") => self.get_tests().await,
             ("GET", "/v1/tests/{id}") => self.get_test(id).await,
+            ("DELETE", "/v1/tests/{id}") => self.delete_test(id).await,
+            ("DELETE", "/v1/results") => self.delete_results(r).await,
+            ("PUT", "/v1/modes") => self.put_modes(r).await,
+            ("GET", "/v1/routes") => self.get_routes().await,
+            ("PUT", "/v1/routes/active") => self.put_active_route(r).await,
             ("POST", "/v1/import") => self.post_import(r).await,
             ("POST", "/v1/groups") => self.post_group(r).await,
             ("POST", "/v1/groups/update") => self.post_groups_update(r).await,
@@ -629,22 +636,29 @@ impl Router {
             profile_ids: ids.clone(),
             started_at: now(),
             finished_at: 0,
+            cancel: Arc::default(),
         };
         jobs.insert(0, job.clone());
         jobs.truncate(32);
         drop(jobs);
         let task = {
-            let (engine, db_path, jobs, id) = (
+            let (engine, db_path, jobs, id, cancel) = (
                 self.engine.clone(),
                 self.db_path.clone(),
                 self.jobs.clone(),
                 job.id,
+                job.cancel.clone(),
             );
             async move {
-                let _ = crate::testrunner::url_test(&engine, &db_path, &ids).await;
+                let _ =
+                    crate::testrunner::url_test_cancellable(&engine, &db_path, &ids, &cancel).await;
                 let mut jobs = jobs.lock().await;
                 if let Some(j) = jobs.iter_mut().find(|j| j.id == id) {
-                    j.state = "done".into();
+                    j.state = if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                        "cancelled".into()
+                    } else {
+                        "done".into()
+                    };
                     j.finished_at = now();
                 }
             }
@@ -673,6 +687,178 @@ impl Router {
             out.push(self.job_json(j, false).await);
         }
         Ok(Response::ok(json!({"jobs": out})))
+    }
+
+    /// `deleteTest`: asks the core to stop and waits up to 10 s for the job to end.
+    async fn delete_test(&self, id: i64) -> Result<Response, Response> {
+        let job = self.jobs.lock().await.iter().find(|j| j.id == id).cloned();
+        let Some(job) = job else {
+            return Err(Response::not_found(format!("Unknown test {id}")));
+        };
+        if job.state != "running" {
+            return Ok(Response::ok(self.job_json(&job, true).await));
+        }
+        job.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(client) = self.engine.client(std::time::Duration::from_secs(1)).await
+            && let Err(e) = client.stop_test(&throne_proto::EmptyReq {}).await
+        {
+            tracing::warn!("Failed to stop tests: {e}");
+        }
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let current = self.jobs.lock().await.iter().find(|j| j.id == id).cloned();
+            match current {
+                Some(j) if j.state == "running" && tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                Some(j) => return Ok(Response::ok(self.job_json(&j, true).await)),
+                None => return Err(Response::not_found(format!("Unknown test {id}"))),
+            }
+        }
+    }
+
+    /// `deleteResults`: clears every test result of the selected profiles.
+    async fn delete_results(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        let ids = self.read_selection(&body)?;
+        if ids.is_empty() {
+            return Err(Response::error(
+                400,
+                "no_profiles",
+                "The selection matched no profile",
+            ));
+        }
+        let _guard = self.db_lock.lock().await;
+        let db = self.db()?;
+        let mut cleared = 0;
+        for id in ids {
+            if db.profile(id).ok().flatten().is_some() && db.clear_test_results(id).is_ok() {
+                cleared += 1;
+            }
+        }
+        Ok(Response::ok(json!({"cleared": cleared})))
+    }
+
+    /// `putModes`: Tun (saved as the remembered mode); headless never sets the system proxy.
+    async fn put_modes(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, false)?;
+        let tun = read_bool(&body, "tun")?;
+        let system_proxy = read_bool(&body, "system_proxy")?;
+        if system_proxy == Some(true) {
+            return Err(Response::error(
+                409,
+                "system_proxy_unsupported",
+                "Headless Throne does not set the system proxy; point applications at its inbound",
+            ));
+        }
+        let Some(tun) = tun.filter(|t| *t != self.engine.tun()) else {
+            return Ok(Response::ok(self.status_json().await));
+        };
+        if tun && !self.engine.core_privileged() {
+            return Err(Response::error(
+                412,
+                "needs_privileges",
+                "Tun needs privileges that Throne does not have; grant them in Throne once",
+            ));
+        }
+        if !matches!(
+            self.engine.state(),
+            ConnectionState::Idle | ConnectionState::Running
+        ) {
+            return Err(Response::error(
+                409,
+                "busy",
+                "A profile is starting or stopping",
+            ));
+        }
+        match self.engine.set_tun(tun).await {
+            Ok(_) => {
+                let _guard = self.db_lock.lock().await;
+                let _ = self
+                    .db()?
+                    .set_setting("tun_mode_enabled", if tun { "true" } else { "false" });
+                Ok(Response::ok(self.status_json().await))
+            }
+            Err(_) => Err(Response::error(
+                412,
+                "needs_privileges",
+                "Tun needs privileges that Throne does not have; grant them in Throne once",
+            )),
+        }
+    }
+
+    /// `ActiveRouteId`: the running profile's route (its group's override), else the global choice.
+    fn route_in_use(db: &throne_db::Database, running: Option<i64>, current: i64) -> i64 {
+        if let Some(id) = running
+            && let Some(p) = db.profile(id).ok().flatten()
+            && let Some(g) = db.group(p.gid).ok().flatten()
+            && g.route_id >= 0
+            && db.route_profile(g.route_id).ok().flatten().is_some()
+        {
+            return g.route_id;
+        }
+        current
+    }
+
+    async fn get_routes(&self) -> Result<Response, Response> {
+        let running = self.engine.running_profile().await;
+        let db = self.db()?;
+        let current = crate::assemble::settings(&db).current_route_id;
+        let in_use = Self::route_in_use(&db, running, current);
+        let routes: Vec<Value> = db
+            .route_summaries()
+            .map_err(|e| Response::error(500, "internal", e.to_string()))?
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "id": r.id,
+                    "name": r.name,
+                    "active": r.id == current,
+                    "in_use": r.id == in_use,
+                    "source_group_id": r.source_gid,
+                    "kind": if r.is_raw { "raw" } else if r.is_remote { "remote" } else { "rules" },
+                })
+            })
+            .collect();
+        Ok(Response::ok(json!({"routes": routes})))
+    }
+
+    /// `putActiveRoute`: the global routing profile; the running profile restarts with it.
+    async fn put_active_route(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        let Some(id) = read_id(&body, "id")? else {
+            return Err(Response::bad_request("\"id\" is required"));
+        };
+        let unchanged = {
+            let db = self.db()?;
+            if db.route_profile(id).ok().flatten().is_none() {
+                return Err(Response::not_found(format!("Unknown routing profile {id}")));
+            }
+            crate::assemble::settings(&db).current_route_id == id
+        };
+        if unchanged {
+            return Ok(Response::ok(self.status_json().await));
+        }
+        if !matches!(
+            self.engine.state(),
+            ConnectionState::Idle | ConnectionState::Running
+        ) {
+            return Err(Response::error(
+                409,
+                "busy",
+                "A profile is starting or stopping",
+            ));
+        }
+        {
+            let _guard = self.db_lock.lock().await;
+            self.db()?
+                .set_setting("current_route_id", &id.to_string())
+                .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+        }
+        if let Some(running) = self.engine.running_profile().await {
+            let _ = self.engine.start(running).await;
+        }
+        Ok(Response::ok(self.status_json().await))
     }
 
     async fn get_test(&self, id: i64) -> Result<Response, Response> {

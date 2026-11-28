@@ -253,6 +253,16 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("route_rules", "disabled", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
+/// One row of `route_summaries`.
+#[derive(Debug, Clone)]
+pub struct RouteSummary {
+    pub id: i64,
+    pub name: String,
+    pub is_raw: bool,
+    pub is_remote: bool,
+    pub source_gid: i64,
+}
+
 pub struct Database {
     conn: Connection,
 }
@@ -733,6 +743,24 @@ impl Database {
     }
 
     /// Routing profile ids in id order (`GetAllRouteProfileIds`, sorted as the dump sorts them).
+    /// A routing profile as the route list shows it (`GetAllRouteProfiles` order).
+    pub fn route_summaries(&self) -> Result<Vec<RouteSummary>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, is_raw, is_remote, source_gid FROM route_profiles ORDER BY display_order, id",
+        )?;
+        Ok(stmt
+            .query_map([], |r| {
+                Ok(RouteSummary {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    is_raw: r.get::<_, i64>(2)? != 0,
+                    is_remote: r.get::<_, i64>(3)? != 0,
+                    source_gid: r.get(4)?,
+                })
+            })?
+            .collect::<std::result::Result<_, _>>()?)
+    }
+
     pub fn route_profile_ids(&self) -> Result<Vec<i64>> {
         let mut stmt = self
             .conn

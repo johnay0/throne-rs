@@ -91,6 +91,10 @@ jobs:
           ctl connect 1
           curl -fsS --max-time 5 -o /dev/null -w '%{http_code}\n' -x socks5h://127.0.0.1:2080 https://www.gstatic.com/generate_204
           ctl test latency --group 1
+          ctl clear 1
+          ctl routes
+          ctl route 1
+          ctl tun off
           ctl disconnect
           ctl shutdown --yes
       - name: Smoke test against the released ThroneCore
