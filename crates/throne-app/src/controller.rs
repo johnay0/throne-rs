@@ -15,7 +15,7 @@ use throne_ipc::CoreLaunch;
 use throne_model::{Group, Profile};
 use tokio::runtime::Handle;
 
-use crate::{GroupItem, MainWindow};
+use crate::{GroupDialogData, GroupItem, MainWindow};
 
 const MAX_LOG_LINES: usize = 2000;
 
@@ -28,6 +28,18 @@ struct View {
     log_filter: String,
     /// The connection ids of the Connections tab's rows.
     connection_ids: Vec<String>,
+    /// The open group editor.
+    group_dialog: Option<GroupDialogState>,
+    /// Why the running profile needs a restart (`restartReasons`): "Group", …
+    restart_reasons: Vec<&'static str>,
+}
+
+/// What `DialogEditGroup` keeps beside its widgets.
+struct GroupDialogState {
+    group: Group,
+    /// The ids behind the proxy and routing combo boxes' rows.
+    proxy_ids: Vec<i64>,
+    route_ids: Vec<i64>,
 }
 
 pub struct App {
@@ -220,6 +232,24 @@ impl App {
         {
             let ctx = ctx.clone();
             ui.on_action(move |name| ctx.action(name.as_str()));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_group_dialog_accepted(move || ctx.group_dialog_accepted());
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_group_dialog_button(move |b| ctx.group_dialog_button(b.as_str()));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_group_dialog_url_edited(move |text| {
+                if let Some(ui) = ctx.ui.upgrade() {
+                    let mut d = ui.get_group_dialog();
+                    d.url_error = group_url_problem(text.as_str()).unwrap_or_default().into();
+                    ui.set_group_dialog(d);
+                }
+            });
         }
         let connections_timer = slint::Timer::default();
         {
@@ -676,6 +706,7 @@ impl Ctx {
     }
 
     fn start(&self, id: i64) {
+        self.set_restart_reasons(Vec::new());
         let (engine, weak) = (self.engine.clone(), self.ui.clone());
         if let Some(ui) = self.ui.upgrade() {
             ui.set_busy(true);
@@ -702,6 +733,7 @@ impl Ctx {
     }
 
     fn stop(&self) {
+        self.set_restart_reasons(Vec::new());
         let (engine, weak) = (self.engine.clone(), self.ui.clone());
         self.rt.spawn(async move {
             engine.stop().await;
@@ -789,9 +821,46 @@ impl Ctx {
         let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
         self.rt.spawn(async move {
             let result = crate::testrunner::url_test(&engine, &db_path, &ids).await;
+            // Groups with "Auto clear unavailable profiles" lose the ones the test found unavailable.
+            let clearable: Vec<i64> = match (&result, Database::open(&db_path)) {
+                (Ok(_), Ok(db)) => {
+                    let groups = db.groups().unwrap_or_default();
+                    let profiles = db.all_profiles().unwrap_or_default();
+                    ids.iter()
+                        .copied()
+                        .filter(|id| {
+                            profiles.iter().find(|p| p.id == *id).is_some_and(|p| {
+                                groups
+                                    .iter()
+                                    .any(|g| g.id == p.gid && g.auto_clear_unavailable)
+                            })
+                        })
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 match result {
-                    Ok(_) => push_log(&ui, "URL test finished!".into()),
+                    Ok(_) => {
+                        if !clearable.is_empty() {
+                            push_log(
+                                &ui,
+                                "URL test finished, clearing unavailable profiles...".into(),
+                            );
+                            ui.invoke_action(
+                                format!(
+                                    "remove_unavailable:{}",
+                                    clearable
+                                        .iter()
+                                        .map(i64::to_string)
+                                        .collect::<Vec<_>>()
+                                        .join(",")
+                                )
+                                .into(),
+                            );
+                        }
+                        push_log(&ui, "URL test finished!".into())
+                    }
                     Err(e) => push_log(&ui, format!("[ERROR] URL test failed: {e}")),
                 }
                 ui.invoke_action("reload_profiles".into());
@@ -850,53 +919,236 @@ impl Ctx {
         });
     }
 
-    fn prompt_accepted(&self, kind: &str, a: &str, b: &str) {
+    fn prompt_accepted(&self, kind: &str, a: &str, _b: &str) {
         match kind {
             "new_profile" => self.import_text(a),
             "import_file" => match std::fs::read_to_string(a.trim()) {
                 Ok(text) => self.import_text(&text),
                 Err(e) => self.message(format!("Could not read {}: {e}", a.trim())),
             },
-            "new_group" => {
-                let name = a.trim();
-                if name.is_empty() {
-                    return;
-                }
-                if let Some(db) = self.db()
-                    && let Err(e) = db.add_group(name, "")
-                {
-                    self.message(e.to_string());
-                }
-                self.reload_groups();
-            }
-            "add_subscription" => {
-                let (name, url) = (a.trim(), b.trim());
-                let Some(db) = self.db() else { return };
-                let name = if name.is_empty() {
-                    throne_sub::url_host(url)
-                } else {
-                    name.to_owned()
-                };
-                if !(url.starts_with("http://") || url.starts_with("https://")) {
-                    self.message("The subscription URL must be an http or https URL");
-                    return;
-                }
-                match db.add_subscription_group(&name, url, true, -1, false) {
-                    Ok(gid) => {
-                        self.reload_groups();
-                        self.refresh_groups(vec![gid]);
-                    }
-                    Err(e) => self.message(e.to_string()),
-                }
-            }
-            "rename_group" => {
-                if let (Some(db), Some(gid)) = (self.db(), self.current_gid()) {
-                    let _ = db.rename_group(gid, a.trim());
-                }
-                self.reload_groups();
-            }
             _ => {}
         }
+    }
+
+    /// `DialogEditGroup`'s constructor: the lists, then the group's values.
+    fn open_group_dialog(&self, group: Group, as_subscription: bool) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let groups = db.groups().unwrap_or_default();
+        let profiles = db.all_profiles().unwrap_or_default();
+        let name_of = |id: i64| -> String {
+            match profiles.iter().find(|p| p.id == id) {
+                Some(p) => match groups.iter().find(|g| g.id == p.gid) {
+                    Some(g) => format!("[{}] {}", g.name, p.name()),
+                    None => "INVALID".into(),
+                },
+                None => format!("Missing profile (#{id})"),
+            }
+        };
+        // An auto selector moves server on its own, so it cannot hold a fixed front/landing slot.
+        let mut proxy_ids = vec![-1];
+        let mut proxies = vec![SharedString::from("None")];
+        for g in &groups {
+            for id in &g.profile_order {
+                let Some(p) = profiles.iter().find(|p| p.id == *id && p.gid == g.id) else {
+                    continue;
+                };
+                if p.profile_type == "autoselector" || proxy_ids.len() >= 200 {
+                    continue;
+                }
+                proxy_ids.push(p.id);
+                proxies.push(format!("[{}] {}", g.name, p.name()).into());
+            }
+        }
+        // A stored id of a deleted profile stays listed and selected, so OK keeps it.
+        let mut select = |id: i64| -> i32 {
+            if let Some(i) = proxy_ids.iter().position(|x| *x == id) {
+                return i as i32;
+            }
+            proxy_ids.push(id);
+            proxies.push(name_of(id).into());
+            proxy_ids.len() as i32 - 1
+        };
+        let (front, landing) = (select(group.front_proxy_id), select(group.landing_proxy_id));
+        let settings = crate::assemble::settings(&db);
+        let summaries = db.route_summaries().unwrap_or_default();
+        let global = summaries.iter().find(|r| r.id == settings.current_route_id);
+        let mut route_ids = vec![-1];
+        let mut routes = vec![SharedString::from(match global {
+            Some(r) => format!("Global ({})", r.name),
+            None => "Global".into(),
+        })];
+        for r in &summaries {
+            route_ids.push(r.id);
+            let owned = group.id >= 0 && r.source_gid == group.id;
+            routes.push(
+                if owned {
+                    format!("{} (from this subscription)", r.name)
+                } else {
+                    r.name.clone()
+                }
+                .into(),
+            );
+        }
+        // A dangling id builds with the global routing profile, so it shows as Global.
+        let route = route_ids
+            .iter()
+            .position(|x| *x == group.route_id)
+            .unwrap_or(0) as i32;
+        let editing = group.id >= 0;
+        let kind = i32::from(!group.url.is_empty() || as_subscription);
+        ui.set_group_dialog(GroupDialogData {
+            editing,
+            show_share: editing && !group.profile_order.is_empty(),
+            name: group.name.clone().into(),
+            r#type: kind,
+            url: group.url.clone().into(),
+            // `form->markAll()`: an empty subscription URL shows its problem at once.
+            url_error: if kind == 1 {
+                group_url_problem(&group.url).unwrap_or_default().into()
+            } else {
+                SharedString::new()
+            },
+            proxies: ModelRc::new(VecModel::from(proxies)),
+            front,
+            landing,
+            routes: ModelRc::new(VecModel::from(routes)),
+            route,
+            auto_clear: group.auto_clear_unavailable,
+            skip_update: group.skip_auto_update,
+            import_route: group.import_sub_route,
+        });
+        self.view.borrow_mut().group_dialog = Some(GroupDialogState {
+            group,
+            proxy_ids,
+            route_ids,
+        });
+        ui.set_group_dialog_open(true);
+    }
+
+    /// `DialogEditGroup::accept`, then `GroupService::Add` or `Save`.
+    fn group_dialog_accepted(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let d = ui.get_group_dialog();
+        let subscription = d.r#type == 1;
+        if subscription && let Some(problem) = group_url_problem(&d.url) {
+            let mut d = d;
+            d.url_error = problem.into();
+            ui.set_group_dialog(d);
+            return;
+        }
+        let Some(state) = self.view.borrow_mut().group_dialog.take() else {
+            return;
+        };
+        ui.set_group_dialog_open(false);
+        let Some(db) = self.db() else { return };
+        let mut g = state.group;
+        // A basic group keeps no URL, even one typed before switching the type back.
+        let url = if subscription {
+            d.url.trim().to_owned()
+        } else {
+            String::new()
+        };
+        if g.url != url {
+            g.sub_info = Default::default();
+            g.sub_last_update = 0;
+            g.info.clear();
+        }
+        g.name = d.name.trim().to_owned();
+        g.auto_clear_unavailable = d.auto_clear;
+        g.url = url;
+        g.skip_auto_update = d.skip_update;
+        let route_id = state.route_ids.get(d.route as usize).copied().unwrap_or(-1);
+        // A changed routing profile for the running profile's group needs a restart.
+        let resolve = |id: i64| {
+            if id < 0 {
+                crate::assemble::settings(&db).current_route_id
+            } else {
+                id
+            }
+        };
+        let running = self.rt.block_on(self.engine.running_profile());
+        let running_gid = running
+            .and_then(|id| db.profile(id).ok().flatten())
+            .map(|p| p.gid);
+        let restart =
+            g.id >= 0 && running_gid == Some(g.id) && resolve(route_id) != resolve(g.route_id);
+        g.route_id = route_id;
+        g.import_sub_route = !g.url.is_empty() && d.import_route;
+        g.front_proxy_id = state.proxy_ids.get(d.front as usize).copied().unwrap_or(-1);
+        g.landing_proxy_id = state
+            .proxy_ids
+            .get(d.landing as usize)
+            .copied()
+            .unwrap_or(-1);
+        let saved = if g.id < 0 {
+            db.add_group(&g.name, &g.url).and_then(|id| {
+                g.id = id;
+                db.save_group_settings(&g)
+            })
+        } else {
+            db.save_group_settings(&g)
+        };
+        match saved {
+            Ok(()) if restart => self.set_restart_reasons(vec!["Group"]),
+            Ok(()) => {}
+            Err(throne_db::DbError::NoSuchGroup(_)) => {
+                self.message("This group was deleted while you were editing it.")
+            }
+            Err(e) => self.log(e.to_string()),
+        }
+        self.reload_groups();
+    }
+
+    fn group_dialog_button(&self, which: &str) {
+        let profiles = {
+            let view = self.view.borrow();
+            let Some(state) = view.group_dialog.as_ref() else {
+                return;
+            };
+            if which == "advanced" {
+                drop(view);
+                return self.not_ported("The advanced group options (filters, HWID, user agent, update interval, endpoint)");
+            }
+            let gid = state.group.id;
+            drop(view);
+            self.db()
+                .and_then(|db| db.profiles_in_group(gid).ok())
+                .unwrap_or_default()
+        };
+        let links: Vec<String> = profiles
+            .iter()
+            .map(|p| match which {
+                "copy_links" => throne_model::export_link(&p.outbound)
+                    .unwrap_or_else(|| throne_model::export_json_link(&p.outbound)),
+                _ => throne_model::export_json_link(&p.outbound),
+            })
+            .collect();
+        match arboard::Clipboard::new().and_then(|mut c| c.set_text(links.join("\n"))) {
+            Ok(()) => self.message("Copied"),
+            Err(e) => self.message(format!("Could not set the clipboard: {e}")),
+        }
+    }
+
+    /// `IsUnavailable` among `profiles`, minus the running one (`BatchDeleteProfiles` keeps the resume target).
+    fn unavailable(&self, profiles: &[Profile]) -> Vec<i64> {
+        let running = self.rt.block_on(self.engine.running_profile());
+        profiles
+            .iter()
+            .filter(|p| {
+                p.latency < 0 && p.latency != -2 && p.latency != -3 && Some(p.id) != running
+            })
+            .map(|p| p.id)
+            .collect()
+    }
+
+    /// `showRestartReasons`: the "Settings changed, restart to apply" banner.
+    fn set_restart_reasons(&self, reasons: Vec<&'static str>) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_restart_reasons(reasons.join(", ").into());
+        }
+        self.view.borrow_mut().restart_reasons = reasons;
     }
 
     fn action(&self, name: &str) {
@@ -932,9 +1184,33 @@ impl Ctx {
                 Ok(text) => self.import_text(&text),
                 Err(e) => self.message(format!("Could not read the clipboard: {e}")),
             },
-            "menu_add_subscription" => self.prompt("add_subscription", "Add subscription", "Name", "URL"),
-            "actionAdd_New_Group" => self.prompt("new_group", "New group", "Name", ""),
-            "actionEdit_Group" => self.prompt("rename_group", "Edit group", "Name", ""),
+            "menu_add_subscription" => self.open_group_dialog(Group::default(), true),
+            "actionAdd_New_Group" => self.open_group_dialog(Group::default(), false),
+            "actionEdit_Group" => {
+                let group = self.current_gid().and_then(|gid| self.db()?.group(gid).ok().flatten());
+                if let Some(g) = group {
+                    self.open_group_dialog(g, false);
+                }
+            }
+            // The pending-restart banner (`RestartActionUrl`, `DismissRestartActionUrl`).
+            "restart_pending" => {
+                self.set_restart_reasons(Vec::new());
+                if let Some(id) = self.rt.block_on(self.engine.running_profile()) {
+                    self.start(id);
+                }
+            }
+            "ignore_restart" => self.set_restart_reasons(Vec::new()),
+            // `ProfileService::RemoveUnavailable` after an auto-clearing URL test.
+            ids if ids.starts_with("remove_unavailable:") => {
+                let ids: Vec<i64> = ids["remove_unavailable:".len()..].split(',').filter_map(|i| i.parse().ok()).collect();
+                let Some(mut db) = self.db() else { return };
+                let profiles: Vec<Profile> = db.all_profiles().unwrap_or_default().into_iter().filter(|p| ids.contains(&p.id)).collect();
+                let doomed = self.unavailable(&profiles);
+                if !doomed.is_empty() {
+                    let _ = db.delete_profiles(&doomed);
+                }
+                self.reload_profiles();
+            }
             "actionDelete_Group" => {
                 if let (Some(mut db), Some(gid)) = (self.db(), self.current_gid()) {
                     if db.groups().map(|g| g.len()).unwrap_or(0) <= 1 {
@@ -1052,7 +1328,7 @@ impl Ctx {
                         }
                     }
                 } else {
-                    doomed = profiles.iter().filter(|p| p.latency < 0 && p.latency != -2).map(|p| p.id).collect();
+                    doomed = self.unavailable(&profiles);
                 }
                 if let Some(mut db) = self.db() {
                     let _ = db.delete_profiles(&doomed);
@@ -1184,6 +1460,14 @@ impl Ctx {
             }),
         }
     }
+}
+
+/// The group editor's URL rule: http, https or file, required; a local file needs no host.
+fn group_url_problem(text: &str) -> Option<String> {
+    if url::Url::parse(text.trim()).is_ok_and(|u| u.scheme() == "file") {
+        return None;
+    }
+    throne_model::validation::url(text, &["http", "https", "file"], true)
 }
 
 /// `ReadableSize`: binary units, always two decimals ("0.00 B").

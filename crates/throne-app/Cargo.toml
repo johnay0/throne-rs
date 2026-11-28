@@ -12,6 +12,7 @@ name = "Throne"
 path = "src/main.rs"
 
 [dependencies]
+url = "2.5.9"
 rusqlite = "0.43.0"
 anyhow = "1.0.105"
 fancy-regex = "0.20.2"

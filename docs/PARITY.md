@@ -180,7 +180,7 @@ preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP)
 | Menus: Program, Profile, Groups, context menu, hidden menu | 🟡 (1.4.5's menus and action names; unported actions say so) |
 | Tray icon states and popup (profiles, routing, OTP) | 🟡 Linux (StatusNotifierItem): 1.4.5's menu, icon states, tooltip, profile and routing pickers, click to show/hide, close hides to the tray; CI drives it through `tools/sni-probe` (`parity/tray-test.sh`). OTP codes say not ported; no tray on Windows/macOS yet |
 | Profile editor + 31 per-type editors + xray/xhttp/kcp/xdrive/singbox sub-editors + JSON editor with schema | ⬜ |
-| Group editor, advanced (filters, HWID, UA, interval), manage groups | ⬜ |
+| Group editor, advanced (filters, HWID, UA, interval), manage groups | 🟡 Edit Group dialog (type, URL with 1.4.5's validation, front/landing proxy, routing profile, auto clear unavailable, skip update, subscription routing, copy links) and the pending-restart banner; Advanced and Manage groups say not ported |
 | Settings: Basic (10 tabs), Routing (route editor, DNS, Exit), Tun, Presets, Integration, OTP manager | ⬜ |
 | Rule tester, traffic statistics, auto-selector, endpoint details, IP lists, scan instance, WARP finder | ⬜ |
 | About, update dialog, VPN sign-in dialog, QR share and QR screen scan | ⬜ |

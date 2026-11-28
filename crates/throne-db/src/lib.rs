@@ -448,7 +448,7 @@ impl Database {
         let mut stmt = self.conn.prepare(
             "SELECT g.id, g.name, COALESCE(g.url, ''), g.archive, g.profiles_json, g.route_id, g.front_proxy_id, g.landing_proxy_id,
                     COALESCE(g.info, ''), g.sub_metadata_json, g.sub_options_json, g.sub_last_update, g.skip_auto_update,
-                    g.import_sub_route, g.pinned_json, g.custom_order_json, g.sort_method
+                    g.import_sub_route, g.pinned_json, g.custom_order_json, g.sort_method, g.auto_clear_unavailable
              FROM groups g
              LEFT JOIN groups_order o ON o.group_id = g.id
              ORDER BY o.display_order IS NULL, o.display_order, g.id",
@@ -473,6 +473,7 @@ impl Database {
                 pinned: parse_id_list(&r.get::<_, String>(14)?),
                 custom_order: parse_id_list(&r.get::<_, String>(15)?),
                 sort_method: r.get(16)?,
+                auto_clear_unavailable: r.get::<_, i64>(17)? != 0,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -678,6 +679,35 @@ impl Database {
 
     pub fn group(&self, id: i64) -> Result<Option<Group>> {
         Ok(self.groups()?.into_iter().find(|g| g.id == id))
+    }
+
+    /// What the group editor writes (`GroupsRepo::Save` of `DialogEditGroup`'s fields): name, URL, the
+    /// update and routing options, the chained proxies and the subscription state a URL change clears.
+    pub fn save_group_settings(&self, g: &Group) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE groups SET name = ?, url = ?, auto_clear_unavailable = ?, skip_auto_update = ?, import_sub_route = ?,
+                route_id = ?, front_proxy_id = ?, landing_proxy_id = ?, info = ?, sub_metadata_json = ?,
+                sub_options_json = ?, sub_last_update = ?, updated_at = strftime('%s', 'now') WHERE id = ?",
+            params![
+                g.name,
+                g.url,
+                i64::from(g.auto_clear_unavailable),
+                i64::from(g.skip_auto_update),
+                i64::from(g.import_sub_route),
+                g.route_id,
+                g.front_proxy_id,
+                g.landing_proxy_id,
+                g.info,
+                g.sub_info.to_json().to_string(),
+                g.sub_options.to_json().to_string(),
+                g.sub_last_update,
+                g.id
+            ],
+        )?;
+        if n == 0 {
+            return Err(DbError::NoSuchGroup(g.id));
+        }
+        Ok(())
     }
 
     /// Sets a group's routing profile and front/landing proxies (-1 = none).

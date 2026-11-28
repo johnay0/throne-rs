@@ -2,6 +2,8 @@
 // (Program, Settings, Groups, Routing, Tools), Start/Stop and the Tun / System proxy switches; group tabs
 // over the profiles table; Logs / Connections / Traffic Graph / Runtime Stats below; the status labels last.
 // Every menu item reports its 1.4.5 action name (menu_start, actionUrl_Test_Selected, …) through `action`.
+import { GroupDialog, GroupDialogData } from "group_dialog.slint";
+export { GroupDialogData }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -85,6 +87,14 @@ export component MainWindow inherits Window {
     in-out property <string> prompt-label2: "";
     in-out property <string> prompt-text1: "";
     in-out property <string> prompt-text2: "";
+    // The group editor; closed unless `group-dialog-open`.
+    in-out property <bool> group-dialog-open: false;
+    in-out property <GroupDialogData> group-dialog;
+    callback group-dialog-accepted();
+    callback group-dialog-button(string);
+    callback group-dialog-url-edited(string);
+    // Why the running profile needs a restart ("Group", …); empty when none.
+    in property <string> restart-reasons: "";
     // A message box; empty when none is open.
     in-out property <string> message: "";
 
@@ -363,6 +373,15 @@ export component MainWindow inherits Window {
             }
         }
 
+        // The data view's pending-restart section: "Settings changed, restart to apply · Restart · Ignore".
+        if root.restart-reasons != "": HorizontalBox {
+            padding: 0;
+            alignment: center;
+            Text { text: "Settings changed, restart to apply"; vertical-alignment: center; }
+            Button { text: "Restart"; clicked => { root.action("restart_pending"); } }
+            Button { text: "Ignore"; clicked => { root.action("ignore_restart"); } }
+        }
+
         // label_running, label_inbound, label_speed.
         HorizontalBox {
             padding: 0;
@@ -405,6 +424,14 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.group-dialog-open: GroupDialog {
+        data <=> root.group-dialog;
+        accepted => { root.group-dialog-accepted(); }
+        cancelled => { root.group-dialog-open = false; }
+        button(b) => { root.group-dialog-button(b); }
+        url-edited(t) => { root.group-dialog-url-edited(t); }
     }
 
     // A message box.

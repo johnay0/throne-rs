@@ -34,6 +34,109 @@ pub mod validation {
     pub fn is_ipv6(text: &str) -> bool {
         crate::singbox::is_ipv6(text)
     }
+
+    /// `Validation::Required`.
+    pub const REQUIRED: &str = "This field is required.";
+
+    /// `validationUrlPort`: the port text of `scheme://[user@]host:port/…`, empty when none.
+    fn url_port(t: &str) -> &str {
+        let Some(sep) = t.find("://") else { return "" };
+        let scheme = &t[..sep];
+        let first = scheme.chars().next();
+        if !first.is_some_and(|c| c.is_ascii_alphabetic())
+            || !scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        {
+            return "";
+        }
+        let rest = &t[sep + 3..];
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let host = &rest[..end];
+        let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+        if let Some(bracketed) = host.strip_prefix('[') {
+            return match bracketed.find(']') {
+                Some(close) if bracketed[close + 1..].starts_with(':') => &bracketed[close + 2..],
+                _ => "",
+            };
+        }
+        host.rsplit_once(':').map_or("", |(_, p)| p)
+    }
+
+    /// `Validation::Url(text, schemes, empty)`: the problem, if any.
+    pub fn url(text: &str, schemes: &[&str], required: bool) -> Option<String> {
+        let t = text.trim();
+        if t.is_empty() {
+            return required.then(|| REQUIRED.to_owned());
+        }
+        if t.chars().any(char::is_whitespace) {
+            return Some("Must not contain spaces.".into());
+        }
+        // QUrl keeps the scheme of a URL it cannot otherwise parse.
+        let scheme = t
+            .split_once(':')
+            .map(|(s, _)| s)
+            .filter(|s| {
+                s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+            })
+            .unwrap_or("");
+        if !schemes.is_empty() && !schemes.iter().any(|s| s.eq_ignore_ascii_case(scheme)) {
+            let shown: Vec<String> = schemes
+                .iter()
+                .map(|s| format!("{}://", s.to_lowercase()))
+                .collect();
+            let list = match shown.as_slice() {
+                [one] => one.clone(),
+                [init @ .., last] => format!("{} or {last}", init.join(", ")),
+                [] => String::new(),
+            };
+            return Some(format!("Must be a URL starting with {list}."));
+        }
+        let port = url_port(t);
+        if !port.is_empty() && !port.parse::<i64>().is_ok_and(|p| (1..=65535).contains(&p)) {
+            return Some("Must be a port number from 1 to 65535.".into());
+        }
+        match url::Url::parse(t).ok() {
+            Some(u) if u.host_str().is_some_and(|h| !h.is_empty()) => None,
+            _ => Some("Not a valid URL.".into()),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn url_texts() {
+            let web = ["http", "https", "file"];
+            assert_eq!(
+                super::url(" ", &web, true).as_deref(),
+                Some(super::REQUIRED)
+            );
+            assert_eq!(super::url("", &web, false), None);
+            assert_eq!(
+                super::url("https://a b", &web, true).as_deref(),
+                Some("Must not contain spaces.")
+            );
+            assert_eq!(
+                super::url("example.com/sub", &web, true).as_deref(),
+                Some("Must be a URL starting with http://, https:// or file://.")
+            );
+            assert_eq!(
+                super::url("ftp://x", &["https"], true).as_deref(),
+                Some("Must be a URL starting with https://.")
+            );
+            assert_eq!(
+                super::url("https://x.com:70000/a", &web, true).as_deref(),
+                Some("Must be a port number from 1 to 65535.")
+            );
+            assert_eq!(super::url("https://[::1]:443/a", &web, true), None);
+            assert_eq!(
+                super::url("https://sub.example.com/x?y=1", &web, true),
+                None
+            );
+        }
+    }
 }
 pub mod route;
 pub mod route_edit;
@@ -277,6 +380,8 @@ pub struct Group {
     pub sub_last_update: i64,
     pub skip_auto_update: bool,
     pub import_sub_route: bool,
+    /// Remove the profiles a URL test finds unavailable (`auto_clear_unavailable`).
+    pub auto_clear_unavailable: bool,
     pub pinned: Vec<i64>,
     pub custom_order: Vec<i64>,
     /// `GroupSortMethod`: 0 raw (subscription order) keeps no sort.
@@ -300,6 +405,7 @@ impl Default for Group {
             sub_last_update: 0,
             skip_auto_update: false,
             import_sub_route: false,
+            auto_clear_unavailable: false,
             pinned: Vec::new(),
             custom_order: Vec::new(),
             sort_method: 0,
