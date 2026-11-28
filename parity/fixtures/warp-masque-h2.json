@@ -1,0 +1,30 @@
+{
+ "description": "WARP exit over MASQUE, HTTP/2 mode and a custom SNI.",
+ "settings": {
+  "exit_through": "warp",
+  "warp_mode": "masque",
+  "warp_masque_private_key": "a",
+  "warp_masque_peer_public_key": "b",
+  "warp_masque_ep": "[2606:4700:103::1]",
+  "warp_masque_ifc_addrs": [
+   "172.16.0.2/32"
+  ],
+  "warp_masque_http_mode": "2",
+  "warp_masque_sni": "Sni.Example.com",
+  "fragment_implementation": "custom",
+  "fragment_default_on": "true"
+ },
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "type": "socks",
+     "tag": "s",
+     "server": "192.0.2.1",
+     "server_port": 1080
+    }
+   ]
+  }
+ ]
+}

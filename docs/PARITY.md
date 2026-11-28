@@ -83,7 +83,8 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | mieru (simple `mieru://`/`mierus://` links) | ✅ | ✅ | ✅ | — | ✅ | ⬜ |
 | trusttunnel (`tt://` links and TLV deep links) | ✅ | ✅ | ✅ | — | ✅ | ⬜ |
 | wireguard / AmneziaWG (+ `.conf`) | ✅ (links and `.conf` files) | ✅ | ✅ | ✅ (incl. GFW-knocker noise) | ✅ (endpoint) | ⬜ |
-| masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| masque (endpoint; also the WARP exit over MASQUE) | — | ✅ | — | ✅ | ✅ | ⬜ |
+| openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | ssh | ✅ | 🟡 (typed host keys) | ✅ | 🟡 (typed host keys) | ✅ | ⬜ |
 | dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom; Xray outbounds and full configs → custom Xray) | — | — | 🟡 (custom Xray outbounds and full configs) | ⬜ |

@@ -1,0 +1,90 @@
+{
+ "description": "MASQUE endpoints: TLS always on with REALITY dropped, QUIC preset, custom fragment unless HTTP/3-only.",
+ "settings": {
+  "fragment_implementation": "custom",
+  "fragment_default_on": "true",
+  "skip_cert": "true",
+  "utls_fingerprint": "firefox",
+  "h2_idle_timeout": "45s",
+  "quic_initial_packet_size": "1300"
+ },
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "type": "masque",
+     "tag": "h3 fallback",
+     "server": "162.159.198.1",
+     "server_port": 443,
+     "private_key": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==",
+     "peer_public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE",
+     "address": [
+      "172.16.0.2/32"
+     ],
+     "mtu": 1280,
+     "tls": {
+      "enabled": true,
+      "server_name": "consumer-masque.cloudflareclient.com"
+     }
+    },
+    {
+     "type": "masque",
+     "tag": "h2",
+     "server": "m.example.com",
+     "private_key": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==",
+     "address": [
+      "10.0.0.2/32"
+     ],
+     "http_version": 2,
+     "tcp_fast_open": true,
+     "tls": {
+      "enabled": true,
+      "fragment": true,
+      "reality": {
+       "enabled": true,
+       "public_key": "Z4dJ5i0DBaobvD2Qy3MZNr4hSZhexzkxwPYhUY9z3Ew",
+       "short_id": "zz"
+      }
+     }
+    },
+    {
+     "type": "masque",
+     "tag": "h3 only",
+     "server": "m.example.com",
+     "server_port": 443,
+     "private_key": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==",
+     "address": [
+      "10.0.0.2/32"
+     ],
+     "http_version": 3,
+     "disable_version_fallback": true,
+     "idle_timeout": "20s",
+     "tls": {
+      "enabled": true
+     }
+    },
+    {
+     "type": "masque",
+     "tag": "no key",
+     "server": "m.example.com",
+     "address": [
+      "10.0.0.2/32"
+     ],
+     "tls": {
+      "enabled": true
+     }
+    },
+    {
+     "type": "masque",
+     "tag": "no tls object",
+     "server": "m.example.com",
+     "private_key": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==",
+     "address": [
+      "10.0.0.2/32"
+     ]
+    }
+   ]
+  }
+ ]
+}

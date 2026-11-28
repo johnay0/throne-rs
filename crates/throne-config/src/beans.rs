@@ -772,11 +772,12 @@ pub const BUILT_TYPES: &[&str] = &[
     "snell",
     "mieru",
     "trusttunnel",
+    "masque",
 ];
 
 /// Types sing-box runs as endpoints (`IsEndpoint`): they go in `endpoints` and resolve server names via DNS rules.
 pub fn is_endpoint(kind: &str) -> bool {
-    kind == "wireguard"
+    kind == "wireguard" || kind == "masque"
 }
 
 /// The outbound sing-box gets for a stored bean (`<type>::Build()`).
@@ -785,6 +786,9 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
     let kind = outbound.kind();
     if kind == "wireguard" {
         return Ok(wireguard(bean));
+    }
+    if kind == "masque" {
+        return masque(bean, st);
     }
     let mut out = Obj::new();
     out.insert("type".into(), kind.into());
@@ -1653,6 +1657,80 @@ fn split_warp_endpoint(endpoint: &str, default_port: i64) -> (String, i64) {
     (host, port)
 }
 
+/// `masque::Build`: an endpoint; TLS always on (REALITY dropped), the QUIC fields with the preset.
+fn masque(bean: &Obj, st: &Settings) -> Result<Obj, BuildError> {
+    let name = s(bean, "tag");
+    let shown = if name.is_empty() {
+        String::new()
+    } else {
+        format!(" {name}")
+    };
+    let private_key = s(bean, "private_key");
+    if private_key.is_empty() {
+        return Err(BuildError::Refused(format!(
+            "[MASQUE]{shown}: the private key is empty"
+        )));
+    }
+    let address = list(bean.get("address"));
+    if address.is_empty() {
+        return Err(BuildError::Refused(format!(
+            "[MASQUE]{shown}: no address is set"
+        )));
+    }
+    let mut out = Obj::new();
+    out.insert("type".into(), "masque".into());
+    put_str(&mut out, "tag", &name);
+    let mut b0 = bean.clone();
+    if !b0.contains_key("server_port") {
+        b0.insert("server_port".into(), 443.into());
+    }
+    out.extend(base(&b0));
+    let http_version = i(bean, "http_version");
+    let no_fallback = b(bean, "disable_version_fallback");
+    let mut tls = Tls::parse(bean);
+    tls.enabled = true;
+    if !bean.contains_key("tls") {
+        tls.obj.insert(
+            "server_name".into(),
+            "consumer-masque.cloudflareclient.com".into(),
+        );
+    }
+    // warpmasque falls back to HTTP/2 over TCP unless that is turned off.
+    custom_fragment(&mut out, &tls, http_version == 2 || !no_fallback, st)?;
+    out.insert("private_key".into(), private_key.into());
+    put_str(&mut out, "peer_public_key", &s(bean, "peer_public_key"));
+    put_list(&mut out, "address", &address);
+    let mtu = if bean.contains_key("mtu") {
+        i(bean, "mtu")
+    } else {
+        1280
+    };
+    if mtu > 0 {
+        out.insert("mtu".into(), mtu.into());
+    }
+    if http_version != 0 {
+        out.insert("http_version".into(), http_version.into());
+    }
+    if no_fallback {
+        out.insert("disable_version_fallback".into(), true.into());
+    }
+    let mut t = match tls.build(st, true) {
+        Ok(t) => t,
+        // TLS::Build fails only on the REALITY short ID; its partial object (forced uTLS included) is kept,
+        // and REALITY is dropped below.
+        Err(_) => {
+            if let Some(Value::Object(r)) = tls.obj.get_mut("reality") {
+                r.remove("short_id");
+            }
+            tls.build(st, true)?
+        }
+    };
+    t.remove("reality");
+    out.insert("tls".into(), t.into());
+    Quic::parse(bean).build_into(&mut out, st);
+    Ok(out)
+}
+
 /// `WarpConfigured(mode)`.
 pub fn warp_configured(st: &Settings) -> bool {
     if st.warp_mode == "masque" {
@@ -1671,7 +1749,38 @@ pub fn warp_configured(st: &Settings) -> bool {
 /// `warpExitProfile` built: the WARP WireGuard (or AmneziaWG) endpoint from the saved identity.
 pub fn warp_exit(st: &Settings) -> Result<Obj, BuildError> {
     if st.warp_mode == "masque" {
-        return Err(BuildError::NotPorted("the WARP exit over MASQUE".into()));
+        let (host, port) = split_warp_endpoint(&st.warp_masque_ep, 443);
+        let mut bean = Obj::new();
+        bean.insert("type".into(), "masque".into());
+        bean.insert("tag".into(), "warp".into());
+        put_str(&mut bean, "server", &host);
+        bean.insert("server_port".into(), port.into());
+        put_str(&mut bean, "private_key", &st.warp_masque_private_key);
+        put_str(
+            &mut bean,
+            "peer_public_key",
+            &st.warp_masque_peer_public_key,
+        );
+        put_list(&mut bean, "address", &st.warp_masque_ifc_addrs);
+        bean.insert("mtu".into(), 1280.into());
+        match st.warp_masque_http_mode {
+            1 => {
+                bean.insert("http_version".into(), 3.into());
+                bean.insert("disable_version_fallback".into(), true.into());
+            }
+            2 => {
+                bean.insert("http_version".into(), 2.into());
+            }
+            _ => {}
+        }
+        // An empty setting keeps the constructor's WARP SNI.
+        let sni = if st.warp_masque_sni.is_empty() {
+            "consumer-masque.cloudflareclient.com"
+        } else {
+            st.warp_masque_sni.as_str()
+        };
+        bean.insert("tls".into(), json!({"enabled": true, "server_name": sni}));
+        return masque(&bean, st);
     }
     let (host, port) = split_warp_endpoint(&st.warp_ep, 2408);
     let mut out = Obj::new();

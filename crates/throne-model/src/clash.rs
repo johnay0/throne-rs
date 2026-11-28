@@ -339,12 +339,7 @@ fn proxy(node: &Yaml) -> Entry {
         "ssh" => ssh(h),
         "wireguard" => wireguard(h),
         "snell" => snell(h),
-        "masque" => {
-            return Entry::Unported(
-                crate::registry_id(&kind).into(),
-                format!("Clash {kind} proxies"),
-            );
-        }
+        "masque" => masque(h),
         "" => return Entry::Refused("Missing \"type\".".into()),
         k if is_infra(k) => return Entry::Skip,
         k => return Entry::Refused(format!("Unsupported Clash type \"{k}\".")),
@@ -879,6 +874,52 @@ fn anytls(h: &Hash) -> Parsed {
     };
     out.insert("min_idle_session".into(), min_idle.into());
     out.insert("tls".into(), tls(h, true, true, true)?.into());
+    Ok(out)
+}
+
+/// `masque::ParseFromClash`.
+fn masque(h: &Hash) -> Parsed {
+    use crate::singbox::{MASQUE_DEFAULT_SNI, host_prefixed};
+    let mut out = base(h, "masque");
+    if !out.contains_key("server_port") {
+        out.insert("server_port".into(), 443.into());
+    }
+    let private_key = string(h, "private-key");
+    if private_key.is_empty() {
+        return Err(refuse("Could not be parsed."));
+    }
+    put_str(&mut out, "private_key", &private_key);
+    put_str(&mut out, "peer_public_key", &string(h, "public-key"));
+    put_list(
+        &mut out,
+        "address",
+        &host_prefixed(&[string(h, "ip"), string(h, "ipv6")]),
+    );
+    let mtu = match my_int(h, "mtu") {
+        v if v > 0 => v,
+        _ => 1280,
+    };
+    out.insert("mtu".into(), mtu.into());
+    if string(h, "network") == "h2" {
+        out.insert("http_version".into(), 2.into());
+    } else {
+        out.insert("http_version".into(), 3.into());
+        out.insert("disable_version_fallback".into(), true.into());
+    }
+    let sni = string(h, "sni");
+    let mut tls = Obj::new();
+    tls.insert("enabled".into(), true.into());
+    put_str(
+        &mut tls,
+        "server_name",
+        &to_ace_host(if sni.is_empty() {
+            MASQUE_DEFAULT_SNI
+        } else {
+            &sni
+        }),
+    );
+    put_true(&mut tls, "insecure", my_bool(h, "skip-cert-verify"));
+    out.insert("tls".into(), tls.into());
     Ok(out)
 }
 

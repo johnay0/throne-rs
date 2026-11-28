@@ -902,11 +902,11 @@ mod tests {
         let mut b = input(&settings, &o, &group, &route, false);
         b.route = None;
         assert!(matches!(build(&b), Err(BuildError::Refused(_))));
-        let wg = Outbound::new("masque");
+        let wg = Outbound::new("dnstt");
         let r = RouteProfile::default_chain();
         assert_eq!(
             build(&input(&settings, &wg, &Group::default(), &r, false)),
-            Err(BuildError::NotPorted("masque profiles".into()))
+            Err(BuildError::NotPorted("dnstt profiles".into()))
         );
     }
 

@@ -34,7 +34,6 @@ fn is_infra(kind: &str) -> bool {
 /// `Protocols::ForSingBox` for the types throne-rs does not import yet: their registry ids.
 fn unported_registry_id(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "masque" => "masque",
         "dnstt" => "dnstt",
         "masterdns" => "masterdns",
         _ => return None,
@@ -68,6 +67,7 @@ pub(crate) fn entry(value: &Value) -> Entry {
         "snell" => snell(o),
         "mieru" => mieru(o),
         "trusttunnel" => trusttunnel(o),
+        "masque" => masque(o),
         _ if is_infra(kind) => return Entry::Skip,
         "" => return Entry::Refused("Missing \"type\".".into()),
         _ => match unported_registry_id(kind) {
@@ -1490,6 +1490,85 @@ fn mieru(o: &Obj) -> Parsed {
     Ok(out)
 }
 
+/// The MASQUE constructor's SNI: Cloudflare WARP's.
+pub(crate) const MASQUE_DEFAULT_SNI: &str = "consumer-masque.cloudflareclient.com";
+
+/// `masque::HostPrefixed`: bare addresses get /32 or /128.
+pub(crate) fn host_prefixed(addresses: &[String]) -> Vec<String> {
+    addresses
+        .iter()
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty())
+        .map(|a| {
+            if a.contains('/') {
+                a.to_owned()
+            } else if a.contains(':') {
+                format!("{a}/128")
+            } else {
+                format!("{a}/32")
+            }
+        })
+        .collect()
+}
+
+/// `masque::ParseFromJson` (importing) + `ExportToJson`.
+fn masque(o: &Obj) -> Parsed {
+    let mut out = base(o, "masque");
+    if !o.contains_key("server_port") {
+        out.insert("server_port".into(), 443.into());
+    }
+    put_str(&mut out, "private_key", s(o, "private_key"));
+    put_str(&mut out, "peer_public_key", s(o, "peer_public_key"));
+    if o.contains_key("address") {
+        let kept: Vec<String> = host_prefixed(&listable(o.get("address")))
+            .into_iter()
+            .filter(|a| cidr_ok(a))
+            .collect();
+        put_list(&mut out, "address", &kept);
+    }
+    let mtu = if o.contains_key("mtu") {
+        i(o, "mtu")
+    } else {
+        1280
+    };
+    put_positive(&mut out, "mtu", mtu);
+    if o.contains_key("http_version") {
+        let v = i(o, "http_version");
+        if matches!(v, 2 | 3) {
+            out.insert("http_version".into(), v.into());
+        }
+    }
+    put_true(
+        &mut out,
+        "disable_version_fallback",
+        b(o, "disable_version_fallback"),
+    );
+    let mut tls_obj = match o.get("tls").and_then(Value::as_object) {
+        Some(t) => t.clone(),
+        None if o.contains_key("tls") => Obj::new(),
+        None => {
+            let mut t = Obj::new();
+            t.insert("server_name".into(), MASQUE_DEFAULT_SNI.into());
+            t
+        }
+    };
+    tls_obj.insert("enabled".into(), true.into());
+    let mut wrapped = Obj::new();
+    wrapped.insert("tls".into(), tls_obj.into());
+    out.insert("tls".into(), tls(&wrapped, true).json.into());
+    quic(o, &mut out);
+    Ok(out)
+}
+
+/// `Checks::MasqueKey`: padded standard base64 (Go's StdEncoding).
+fn masque_key_ok(text: &str, required: bool) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return !required;
+    }
+    t.len().is_multiple_of(4) && qt_base64_ok(t)
+}
+
 /// `trustTunnelCongestionControls` without the empty entry.
 pub(crate) const TRUSTTUNNEL_CONGESTION: &[&str] = &[
     "bbr",
@@ -2231,8 +2310,8 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
             }
             return Ok(());
         }
-        // The core dials port 22 when none is set.
-        "ssh" => validate_server(out, true)?,
+        // The core dials port 22 when none is set; MASQUE dials 443.
+        "ssh" | "masque" => validate_server(out, true)?,
         "mieru" => validate_server(out, !string_list(out.get("server_ports")).is_empty())?,
         _ => validate_server(out, false)?,
     }
@@ -2263,6 +2342,33 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
             }
         }
         "trojan" | "anytls" => required("password")?,
+        "masque" => {
+            let key =
+                "Must be the base64 key from WARP registration (standard base64 with = padding).";
+            if s(out, "private_key").trim().is_empty() {
+                return Err(refuse("Required."));
+            }
+            if !masque_key_ok(s(out, "private_key"), true)
+                || !masque_key_ok(s(out, "peer_public_key"), false)
+            {
+                return Err(refuse(key));
+            }
+            let address = string_list(out.get("address"));
+            if address.is_empty() {
+                return Err(refuse(
+                    "At least one local address is required, for example 10.0.0.2/32.",
+                ));
+            }
+            if address
+                .iter()
+                .any(|a| !a.trim().is_empty() && !cidr_ok(a.trim()))
+            {
+                return Err(refuse("Not a CIDR."));
+            }
+            if !matches!(i(out, "http_version"), 0 | 2 | 3) {
+                return Err(refuse("Unknown HTTP version."));
+            }
+        }
         "trusttunnel" => {
             if let Some(problem) = trusttunnel_problem(out) {
                 return Err(Problem::Refused(problem));

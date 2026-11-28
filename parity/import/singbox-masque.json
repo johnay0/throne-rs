@@ -1,0 +1,111 @@
+{
+ "endpoints": [
+  {
+   "type": "masque",
+   "tag": "json basic",
+   "server": "162.159.198.1",
+   "server_port": 443,
+   "private_key": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==",
+   "peer_public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE",
+   "address": [
+    "172.16.0.2",
+    "2606:4700:110:8a36::1/128"
+   ]
+  },
+  {
+   "type": "masque",
+   "tag": "json no port no tls",
+   "server": "engage.cloudflareclient.com",
+   "private_key": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==",
+   "address": "172.16.0.2/32"
+  },
+  {
+   "type": "masque",
+   "tag": "json tls no sni",
+   "server": "engage.cloudflareclient.com",
+   "server_port": 443,
+   "private_key": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==",
+   "address": [
+    "172.16.0.2"
+   ],
+   "tls": {
+    "enabled": false,
+    "insecure": true,
+    "reality": {
+     "enabled": true,
+     "public_key": "Z4dJ5i0DBaobvD2Qy3MZNr4hSZhexzkxwPYhUY9z3Ew"
+    }
+   },
+   "http_version": 2,
+   "mtu": 1400
+  },
+  {
+   "type": "masque",
+   "tag": "json h3 only",
+   "server": "m.example.com",
+   "server_port": 8443,
+   "private_key": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==",
+   "address": [
+    "10.0.0.2/32",
+    "bad"
+   ],
+   "http_version": 3,
+   "disable_version_fallback": true,
+   "idle_timeout": "30s",
+   "tls": {
+    "server_name": "sni.example.com",
+    "utls": {
+     "enabled": true,
+     "fingerprint": "chrome"
+    }
+   }
+  },
+  {
+   "type": "masque",
+   "tag": "json bad http",
+   "server": "m.example.com",
+   "private_key": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==",
+   "address": [
+    "10.0.0.2"
+   ],
+   "http_version": 1,
+   "mtu": 0
+  },
+  {
+   "type": "masque",
+   "tag": "json bad key",
+   "server": "m.example.com",
+   "private_key": "abc",
+   "address": [
+    "10.0.0.2"
+   ]
+  },
+  {
+   "type": "masque",
+   "tag": "json bad peer",
+   "server": "m.example.com",
+   "private_key": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==",
+   "peer_public_key": "!!",
+   "address": [
+    "10.0.0.2"
+   ]
+  },
+  {
+   "type": "masque",
+   "tag": "json no address",
+   "server": "m.example.com",
+   "private_key": "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==",
+   "address": [
+    "bad"
+   ]
+  },
+  {
+   "type": "masque",
+   "tag": "json no key",
+   "server": "m.example.com",
+   "address": [
+    "10.0.0.2"
+   ]
+  }
+ ]
+}

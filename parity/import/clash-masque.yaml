@@ -1,0 +1,5 @@
+proxies:
+  - {name: c-masque, type: masque, server: 162.159.198.1, port: 443, private-key: "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==", public-key: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE", ip: 172.16.0.2, ipv6: "2606:4700:110:8a36::1"}
+  - {name: c-masque-h2, type: masque, server: engage.cloudflareclient.com, private-key: "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==", ip: 172.16.0.2/32, network: h2, sni: Sni.Example.com, skip-cert-verify: true, mtu: 1400}
+  - {name: c-masque-nokey, type: masque, server: engage.cloudflareclient.com, port: 443, ip: 172.16.0.2}
+  - {name: c-masque-noip, type: masque, server: engage.cloudflareclient.com, port: 443, private-key: "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ=="}

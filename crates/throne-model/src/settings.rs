@@ -151,6 +151,9 @@ pub struct Settings {
     pub warp_masque_peer_public_key: String,
     pub warp_masque_ep: String,
     pub warp_masque_ifc_addrs: Vec<String>,
+    pub warp_masque_sni: String,
+    /// 0 = HTTP/3 with fallback, 1 = HTTP/3 only, 2 = HTTP/2.
+    pub warp_masque_http_mode: i64,
 
     // Core APIs
     pub core_box_clash_api: i64,
@@ -287,6 +290,8 @@ impl Default for Settings {
             warp_masque_peer_public_key: String::new(),
             warp_masque_ep: String::new(),
             warp_masque_ifc_addrs: Vec::new(),
+            warp_masque_sni: "consumer-masque.cloudflareclient.com".into(),
+            warp_masque_http_mode: 0,
             core_box_clash_api: -9090,
             core_box_clash_listen_addr: "127.0.0.1".into(),
             core_box_clash_api_secret: String::new(),
@@ -386,7 +391,7 @@ impl Settings {
             bool enable_ntp, str ntp_server_address, int ntp_server_port, str ntp_interval, str ntp_outbound,
             str exit_through, str warp_mode, str warp_private_key, str warp_public_key, list warp_ifc_addrs, str warp_ep,
             list warp_reserved, list warp_amnezia_packets, str warp_masque_private_key, str warp_masque_peer_public_key,
-            str warp_masque_ep, list warp_masque_ifc_addrs,
+            str warp_masque_ep, list warp_masque_ifc_addrs, str warp_masque_sni, int warp_masque_http_mode,
             int core_box_clash_api, str core_box_clash_listen_addr, str core_box_clash_api_secret,
             int core_box_api_port, str core_box_api_secret, str core_box_underlying_dns,
             int core_dns_in_port, bool core_dns_in_lan,
