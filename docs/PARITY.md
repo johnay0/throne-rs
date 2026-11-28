@@ -88,7 +88,8 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | openvpn (`.ovpn`), openconnect (+ AnyConnect XML) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | ssh | ✅ | 🟡 (typed host keys) | ✅ | 🟡 (typed host keys) | ✅ | ⬜ |
 | dnstt (`dnst://` readable and JSON forms, VayDNS knobs, SSH keys as PEM, SlipNet `slipnet://` v16+), masterdns (`dnst://`, yptun `v1?`, WhiteDNS/Hidden-Node profiles, lucx-ui TOML) | ✅ | ✅ | ✅ | — | ✅ (resolver IP lists ⬜) | ⬜ |
-| direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom; Xray outbounds and full configs → custom Xray) | — | — | 🟡 (custom Xray outbounds and full configs) | ⬜ |
+| custom (raw sing-box outbound or full config; Xray outbound or full config) | — | 🟡 (single outbound → custom) | — | — | ✅ (run and test configs) | ⬜ |
+| direct, extracore, chain, autoselector | — | 🟡 (single outbound → custom; Xray outbounds and full configs → custom Xray) | — | — | 🟡 (custom Xray outbounds and full configs) | ⬜ |
 
 | Common block | Source | Status |
 |---|---|---|

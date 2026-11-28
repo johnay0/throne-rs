@@ -195,6 +195,38 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         lookup,
     } = *input;
     let kind = outbound.kind();
+    // A custom sing-box config is the whole config (the Tun address read from its own tun inbound).
+    if kind == "custom" && outbound.str("subtype").trim() == "fullconfig" {
+        let mut config = beans::custom_object(outbound.json());
+        // 1.4.5 reads the inbounds through QJsonObject's mutable operator[], which adds a null one.
+        config.entry("inbounds").or_insert(Value::Null);
+        let tun_ipv4_cidr = config
+            .get("inbounds")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+            .filter(|i| i.get("type").and_then(Value::as_str) == Some("tun"))
+            .find_map(|i| {
+                let list: Vec<String> = match i.get("address") {
+                    Some(Value::String(a)) => vec![a.clone()],
+                    Some(Value::Array(a)) => a
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                list.into_iter().find(|c| !c.contains(':'))
+            })
+            .unwrap_or_default();
+        return Ok(BuildOutput {
+            config: Value::Object(config),
+            traffic: Vec::new(),
+            tun_ipv4_cidr,
+            xray: None,
+            xray_dns_strategy: String::new(),
+        });
+    }
     let runs_on_xray = xray::runs_on_xray(outbound) || xray::is_full_config(outbound);
     if kind != "chain" && !runs_on_xray && !SUPPORTED_TYPES.contains(&kind) {
         return Err(crate::unported_type(kind));

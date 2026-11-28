@@ -103,34 +103,64 @@ pub async fn url_test_cancellable(
             db.set_latency(*id, -1, now())?;
             out.push((*id, UrlResult::Failed(why.clone())));
         }
-        if built.outbound_tags.is_empty() {
-            continue;
+        // Each custom full config is tested on its own through its default outbound (`fullConfigs`).
+        let mut targets: Vec<(pb::TestReq, HashMap<String, i64>, Option<i64>)> = Vec::new();
+        for (id, config) in &built.full_configs {
+            let req = pb::TestReq {
+                config: Some(config.to_string()),
+                use_default_outbound: Some(true),
+                url: Some(settings.test_latency_url.clone()),
+                max_concurrency: Some(settings.test_concurrent as i32),
+                test_timeout_ms: Some(settings.url_test_timeout_ms as i32),
+                ..Default::default()
+            };
+            targets.push((req, HashMap::new(), Some(*id)));
         }
-        let mut req = pb::TestReq {
-            config: Some(built.config.to_string()),
-            outbound_tags: built.outbound_tags.clone(),
-            url: Some(settings.test_latency_url.clone()),
-            max_concurrency: Some(settings.test_concurrent as i32),
-            test_timeout_ms: Some(settings.url_test_timeout_ms as i32),
-            ..Default::default()
-        };
-        // `TestRunner`: the Xray sidecar for tested hops that run on Xray.
-        if let Some(xray) = &built.xray {
-            req.need_xray = Some(true);
-            req.xray_config = Some(xray.to_string());
+        if !built.outbound_tags.is_empty() {
+            let mut req = pb::TestReq {
+                config: Some(built.config.to_string()),
+                outbound_tags: built.outbound_tags.clone(),
+                url: Some(settings.test_latency_url.clone()),
+                max_concurrency: Some(settings.test_concurrent as i32),
+                test_timeout_ms: Some(settings.url_test_timeout_ms as i32),
+                ..Default::default()
+            };
+            // `TestRunner`: the Xray sidecar for tested hops that run on Xray.
+            if let Some(xray) = &built.xray {
+                req.need_xray = Some(true);
+                req.xray_config = Some(xray.to_string());
+            }
+            req.xray_full_configs = built
+                .xray_full_configs
+                .iter()
+                .map(|c| c.to_string())
+                .collect();
+            if !built.xray_dns_strategy.is_empty() {
+                req.xray_outbound_dns_strategy = Some(built.xray_dns_strategy.clone());
+            }
+            targets.push((req, built.tag_profiles.clone().into_iter().collect(), None));
         }
-        req.xray_full_configs = built
-            .xray_full_configs
-            .iter()
-            .map(|c| c.to_string())
-            .collect();
-        if !built.xray_dns_strategy.is_empty() {
-            req.xray_outbound_dns_strategy = Some(built.xray_dns_strategy.clone());
+        for (req, tags, fallback) in targets {
+            run_url_target(&client, db_path, &settings, req, tags, fallback, &mut out).await?;
         }
+    }
+    Ok(out)
+}
+
+/// `runUrlProbe`: one Test request; results resolve by tag, else to `fallback` (`testRunnerResolveEntID`).
+async fn run_url_target(
+    client: &throne_ipc::CoreClient,
+    db_path: &Path,
+    settings: &throne_model::Settings,
+    req: pb::TestReq,
+    tags: HashMap<String, i64>,
+    fallback: Option<i64>,
+    out: &mut Vec<(i64, UrlResult)>,
+) -> Result<()> {
+    {
         // Partial results while the test runs; each tag is claimed once.
         let claimed: Arc<Mutex<HashSet<String>>> = Arc::default();
-        let tags: Arc<HashMap<String, i64>> =
-            Arc::new(built.tag_profiles.clone().into_iter().collect());
+        let tags: Arc<HashMap<String, i64>> = Arc::new(tags);
         let poller = {
             let (client, claimed, tags, path) = (
                 client.clone(),
@@ -152,7 +182,7 @@ pub async fn url_test_cancellable(
                         if !r.error().is_empty() {
                             continue;
                         }
-                        let Some(&id) = tags.get(r.outbound_tag()) else {
+                        let Some(id) = tags.get(r.outbound_tag()).copied().or(fallback) else {
                             continue;
                         };
                         if claimed
@@ -170,7 +200,7 @@ pub async fn url_test_cancellable(
             .call::<_, pb::TestResp>(
                 "Test",
                 &req,
-                batch_timeout(&settings, built.outbound_tags.len()),
+                batch_timeout(settings, req.outbound_tags.len()),
             )
             .await;
         poller.abort();
@@ -178,11 +208,12 @@ pub async fn url_test_cancellable(
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!("URL test failed: {e}");
-                continue;
+                return Ok(());
             }
         };
+        let db = throne_db::Database::open(db_path)?;
         for r in &resp.results {
-            let Some(&id) = tags.get(r.outbound_tag()) else {
+            let Some(id) = tags.get(r.outbound_tag()).copied().or(fallback) else {
                 tracing::warn!("Something is very wrong, the subject ent cannot be found!");
                 continue;
             };
@@ -211,7 +242,7 @@ pub async fn url_test_cancellable(
             out.push((id, result));
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// `runIpProbe`: each profile's exit IP and country through the exit lookup provider; an error clears them.
@@ -251,6 +282,33 @@ pub async fn ip_test_cancellable(
                 continue;
             }
         };
+        // Each custom full config on its own, through its default outbound.
+        for (id, config) in &built.full_configs {
+            let req = pb::IpTestRequest {
+                config: Some(config.to_string()),
+                use_default_outbound: Some(true),
+                max_concurrency: Some(settings.test_concurrent as i32),
+                test_timeout_ms: Some(settings.url_test_timeout_ms as i32),
+                provider: Some(provider.clone()),
+                ..Default::default()
+            };
+            match client
+                .call::<_, pb::IpTestResp>("IPTest", &req, batch_timeout(&settings, 1))
+                .await
+            {
+                Ok(resp) => {
+                    for r in resp.results.iter().filter(|r| !is_aborted(r.error())) {
+                        if r.error().is_empty() {
+                            db.set_exit_ip(*id, r.ip(), r.country_code())?;
+                        } else {
+                            db.set_exit_ip(*id, "", "")?;
+                        }
+                        tested += 1;
+                    }
+                }
+                Err(e) => tracing::warn!("Exit IP test failed: {e}"),
+            }
+        }
         if built.outbound_tags.is_empty() {
             continue;
         }
@@ -437,12 +495,16 @@ pub async fn speed_test_cancellable(
                     continue;
                 }
             };
-        if built.outbound_tags.is_empty() {
-            continue;
-        }
+        // A custom full config is tested through its own default outbound.
+        let (config, outbound_tags, use_default) = match built.full_configs.first() {
+            Some((_, full)) => (full.to_string(), Vec::new(), true),
+            None if built.outbound_tags.is_empty() => continue,
+            None => (built.config.to_string(), built.outbound_tags.clone(), false),
+        };
         let mut req = pb::SpeedTestRequest {
-            config: Some(built.config.to_string()),
-            outbound_tags: built.outbound_tags.clone(),
+            config: Some(config),
+            outbound_tags,
+            use_default_outbound: Some(use_default),
             test_download: Some(mode == 0 || mode == 1),
             test_upload: Some(mode == 0 || mode == 2),
             simple_download: Some(mode == 3),

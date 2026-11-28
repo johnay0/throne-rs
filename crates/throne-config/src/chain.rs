@@ -142,7 +142,7 @@ fn resolves_via_dns(hop: &Hop) -> bool {
     match hop {
         Hop::Warp(_) => true,
         Hop::Profile(o) => {
-            beans::is_endpoint(o.kind())
+            beans::outbound_is_endpoint(o)
                 || (o.kind() == "socks" && socks_version(o).as_deref() == Some("4"))
         }
         Hop::Xray(_) | Hop::XrayFull(_) => false,
@@ -216,7 +216,10 @@ pub(crate) fn build_sing_chain(
         if warp_wrap && idx == 0 {
             object.insert("detour".into(), crate::tags::WARP_BYPASS.into());
         }
-        let endpoint = beans::is_endpoint(hop.kind());
+        let endpoint = match hop {
+            Hop::Profile(o) => beans::outbound_is_endpoint(o),
+            other => beans::is_endpoint(other.kind()),
+        };
         // A detour gets the server hostname unresolved; endpoints look it up via DNS rules, which end at
         // dns-remote over the proxy.
         let detour_resolves_via_dns =

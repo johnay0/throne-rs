@@ -1,0 +1,40 @@
+{
+ "description": "Custom profiles: a sing-box outbound as written (an endpoint when it is one), a full sing-box config as is, tested on its own.",
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "type": "custom",
+     "name": "custom socks",
+     "subtype": "outbound",
+     "config": "{\n  \"type\": \"socks\",\n  \"server\": \"1.2.3.4\",\n  \"server_port\": 1080,\n  \"tag\": \"mine\"\n}"
+    },
+    {
+     "type": "custom",
+     "name": "custom wg endpoint",
+     "subtype": "outbound",
+     "config": "{\"type\": \"wireguard\", \"tag\": \"x\", \"address\": [\"10.0.0.2/32\"], \"private_key\": \"aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==\", \"peers\": [{\"address\": \"1.2.3.4\", \"port\": 51820, \"public_key\": \"aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qga2V5IQ==\", \"allowed_ips\": [\"0.0.0.0/0\"]}]}"
+    },
+    {
+     "type": "custom",
+     "name": "custom bad json",
+     "subtype": "outbound",
+     "config": "{not json"
+    },
+    {
+     "type": "custom",
+     "name": "custom full",
+     "subtype": "fullconfig",
+     "config": "{\"log\": {\"level\": \"warn\"}, \"inbounds\": [{\"type\": \"mixed\", \"tag\": \"in\", \"listen\": \"127.0.0.1\", \"listen_port\": 3080}, {\"type\": \"tun\", \"tag\": \"tun-in\", \"address\": [\"fd00::1/126\", \"172.20.0.1/30\"]}], \"outbounds\": [{\"type\": \"socks\", \"tag\": \"out\", \"server\": \"1.2.3.4\", \"server_port\": 1080}, {\"type\": \"direct\", \"tag\": \"direct\"}], \"route\": {\"final\": \"out\"}}"
+    },
+    {
+     "type": "custom",
+     "name": "custom full bad",
+     "subtype": "fullconfig",
+     "config": "[1,2]"
+    }
+   ]
+  }
+ ]
+}

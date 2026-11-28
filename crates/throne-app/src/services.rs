@@ -291,6 +291,31 @@ pub async fn service_test_cancellable(
                 continue;
             }
         };
+        // Each custom full config on its own, through its default outbound.
+        for (id, config) in &built.full_configs {
+            let req = pb::ServiceTestRequest {
+                config: Some(config.to_string()),
+                use_default_outbound: Some(true),
+                max_concurrency: Some(CONCURRENCY),
+                test_timeout_ms: Some(REQUEST_TIMEOUT_MS),
+                checks: Some(defs.text.clone()),
+                only: only.clone(),
+                ..Default::default()
+            };
+            if let Ok(resp) = client
+                .call::<_, pb::ServiceTestResponse>("ServiceTest", &req, rpc_timeout(1))
+                .await
+            {
+                for r in &resp.results {
+                    let error = r.error();
+                    if error.contains("test aborted") || error.contains("context canceled") {
+                        continue;
+                    }
+                    db.set_service_checks(*id, &result_json(r, &defs.categories, now()))?;
+                    tested += 1;
+                }
+            }
+        }
         if built.outbound_tags.is_empty() {
             continue;
         }

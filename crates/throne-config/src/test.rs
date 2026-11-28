@@ -44,6 +44,9 @@ pub struct TestOutput {
     pub xray_dns_strategy: String,
     /// Custom Xray full configs, each its own Xray instance behind a socks outbound of the box.
     pub xray_full_configs: Vec<Value>,
+    /// Custom sing-box full configs (`fullConfigs`), each tested on its own through its default
+    /// outbound, with its inbounds removed.
+    pub full_configs: Vec<(i64, Value)>,
 }
 
 enum Candidate {
@@ -157,10 +160,17 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
     let mut skipped = Vec::new();
     let mut suffix = 1;
     let mut xray_full_configs = Vec::new();
+    let mut full_configs = Vec::new();
     for p in profiles.iter() {
         let candidate = classify(p, lookup)?;
         if let Candidate::Skip(reason) = candidate {
             skipped.push((p.id, reason.to_owned()));
+            continue;
+        }
+        if p.outbound.kind() == "custom" && p.outbound.str("subtype").trim() == "fullconfig" {
+            let mut obj = crate::beans::custom_object(p.outbound.json());
+            obj.insert("inbounds".into(), Value::Array(Vec::new()));
+            full_configs.push((p.id, Value::Object(obj)));
             continue;
         }
         let env = ChainEnv {
@@ -292,6 +302,7 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
         xray: xray_config,
         xray_dns_strategy,
         xray_full_configs,
+        full_configs,
     })
 }
 

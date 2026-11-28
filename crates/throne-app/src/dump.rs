@@ -60,6 +60,14 @@ pub fn run(out_dir: &Path, appdata: &Path) -> Result<()> {
                     if !out.xray_dns_strategy.is_empty() {
                         doc["xray_dns_strategy"] = out.xray_dns_strategy.into();
                     }
+                    if !out.full_configs.is_empty() {
+                        let full: serde_json::Map<String, Value> = out
+                            .full_configs
+                            .into_iter()
+                            .map(|(id, c)| (id.to_string(), mask_volatile(c)))
+                            .collect();
+                        doc["custom_full_configs"] = Value::Object(full);
+                    }
                     doc
                 }
                 Err(throne_config::BuildError::NotPorted(what)) => not_ported(&what),
@@ -78,8 +86,20 @@ pub fn run(out_dir: &Path, appdata: &Path) -> Result<()> {
     }
 
     // Routes are built with the remembered profile when it builds, else the first one that does.
-    let can_build_routes =
-        |e: &Value| e["config"].get("error").is_none() && e["type"] != "autoselector";
+    // `canBuildRoutes`: a custom full config is the whole config, so it cannot carry the routes.
+    let full_configs: Vec<i64> = db
+        .all_profiles()?
+        .iter()
+        .filter(|p| p.profile_type == "custom" && p.outbound.str("subtype").trim() == "fullconfig")
+        .map(|p| p.id)
+        .collect();
+    let can_build_routes = |e: &Value| {
+        e["config"].get("error").is_none()
+            && e["type"] != "autoselector"
+            && !e["id"]
+                .as_i64()
+                .is_some_and(|id| full_configs.contains(&id))
+    };
     let route_profile_id = entries
         .iter()
         .find(|e| e["id"] == settings.remember_id && can_build_routes(e))

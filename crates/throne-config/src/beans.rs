@@ -776,11 +776,32 @@ pub const BUILT_TYPES: &[&str] = &[
     "tailscale",
     "dnstt",
     "masterdns",
+    "custom",
 ];
 
 /// Types sing-box runs as endpoints (`IsEndpoint`): they go in `endpoints` and resolve server names via DNS rules.
 pub fn is_endpoint(kind: &str) -> bool {
     matches!(kind, "wireguard" | "masque" | "tailscale")
+}
+
+/// `IsEndpoint()` for a profile: its type, or a custom outbound's own type.
+pub fn outbound_is_endpoint(o: &Outbound) -> bool {
+    if o.kind() == "custom" {
+        return o.str("subtype").trim() == "outbound"
+            && matches!(
+                custom_object(o.json()).get("type").and_then(Value::as_str),
+                Some("wireguard" | "tailscale" | "masque")
+            );
+    }
+    is_endpoint(o.kind())
+}
+
+/// `QString2QJsonObject(config)`: the custom profile's JSON text, `{}` unless it is an object.
+pub fn custom_object(bean: &Obj) -> Obj {
+    match serde_json::from_str::<Value>(&s(bean, "config")) {
+        Ok(Value::Object(o)) => o,
+        _ => Obj::new(),
+    }
 }
 
 /// The outbound sing-box gets for a stored bean (`<type>::Build()`).
@@ -795,6 +816,10 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
     }
     if kind == "tailscale" {
         return Ok(tailscale(bean));
+    }
+    // `Custom::Build`: the user's own outbound JSON as written.
+    if kind == "custom" {
+        return Ok(custom_object(bean));
     }
     if kind == "dnstt" || kind == "masterdns" {
         return dns_tunnel(bean, st);
