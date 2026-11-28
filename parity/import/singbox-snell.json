@@ -1,0 +1,12 @@
+{"outbounds":[
+ {"type":"snell","tag":"json v4","server":"snell.example.com","server_port":443,"psk":"k"},
+ {"type":"snell","tag":"json v4 full","server":"Snell.Example.com","server_port":443,"psk":"k","version":4,"userkey":"u","reuse":true,"network":["TCP","udp"],"obfs_mode":" TLS ","obfs_host":"h.example.com","mode":"default"},
+ {"type":"snell","tag":"json v6","server":"snell.example.com","server_port":443,"psk":"k","version":6,"mode":" unsafe-raw ","obfs_mode":"http","network":"udp"},
+ {"type":"snell","tag":"json v6 bad mode","server":"snell.example.com","server_port":443,"psk":"k","version":6,"mode":"turbo"},
+ {"type":"snell","tag":"json v5","server":"snell.example.com","server_port":443,"psk":"k","version":5},
+ {"type":"snell","tag":"json version string","server":"snell.example.com","server_port":443,"psk":"k","version":"4"},
+ {"type":"snell","tag":"json network list one","server":"snell.example.com","server_port":443,"psk":"k","network":["udp"]},
+ {"type":"snell","tag":"json network junk","server":"snell.example.com","server_port":443,"psk":"k","network":"sctp"},
+ {"type":"snell","tag":"json obfs junk","server":"snell.example.com","server_port":443,"psk":"k","obfs_mode":"restls"},
+ {"type":"snell","tag":"json no psk","server":"snell.example.com","server_port":443}
+]}

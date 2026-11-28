@@ -1,0 +1,16 @@
+snell://psk1@snell.example.com:443#v4 default
+snell://psk1@snell.example.com:443?version=4&obfs=HTTP&obfs-host=%20cdn.example.com%20&userkey=k%2By&reuse=&network=TCP#v4 obfs http
+snell://psk1@snell.example.com:443?version=4&obfs=tls&mode=unshaped&reuse=false#v4 with mode
+snell://psk1@snell.example.com:443?version=4&obfs=shadow-tls#v4 bad obfs
+snell://psk1@snell.example.com:443?version=6&mode=unshaped&obfs=http&obfs-host=x#v6 unshaped
+snell://psk1@snell.example.com:443?version=6&mode=turbo#v6 bad mode
+snell://psk1@snell.example.com:443?version=%206%20&reuse=1&network=udp,tcp#v6 spaced version
+snell://psk1@snell.example.com:443?version=3#v3
+snell://psk1@snell.example.com:443?version=x#junk version
+snell://snell.example.com:443?psk=a%2Bb%40c&version=4#psk in query
+snell://snell.example.com:443?version=4#no psk
+snell://psk1@snell.example.com#no port
+snell://psk1@snell.example.com:443?network=quic#unknown network
+snell://psk1@snell.example.com:443?network=udp&tcp_fast_open=true#udp tfo
+snell://psk1@[2001:db8::7]:443#ipv6
+snell://ps%20k@Snell.Example.com:443?reuse=FALSE&userkey=0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345#long userkey

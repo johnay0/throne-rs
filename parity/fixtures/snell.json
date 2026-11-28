@@ -1,0 +1,47 @@
+{
+ "description": "Snell v4 and v6: only the chosen version's options reach the core.",
+ "settings": {
+  "fragment_implementation": "custom",
+  "fragment_default_on": "true"
+ },
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "type": "snell",
+     "tag": "v4",
+     "server": "s.example.com",
+     "server_port": 443,
+     "version": 4,
+     "psk": "k",
+     "obfs_mode": "http",
+     "obfs_host": "h.example.com",
+     "network": "tcp",
+     "reuse": true,
+     "tcp_fast_open": true
+    },
+    {
+     "type": "snell",
+     "tag": "v6",
+     "server": "s.example.com",
+     "server_port": 443,
+     "version": 6,
+     "psk": "k",
+     "userkey": "u",
+     "mode": "unshaped",
+     "obfs_mode": "tls",
+     "obfs_host": "stale.example.com"
+    },
+    {
+     "type": "snell",
+     "tag": "no version",
+     "server": "s.example.com",
+     "server_port": 443,
+     "psk": "k",
+     "mode": "default"
+    }
+   ]
+  }
+ ]
+}

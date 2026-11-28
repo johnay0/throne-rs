@@ -222,6 +222,50 @@ pub(crate) fn parse_naive(link: &str) -> Result<Outbound, LinkError> {
     finish(out, "naive", u.fragment.clone().unwrap_or_default())
 }
 
+/// `snell::ParseFromLink`.
+pub(crate) fn parse_snell(link: &str) -> Result<Outbound, LinkError> {
+    use crate::singbox::{snell_fields, snell_import_network, snell_version_problem};
+    let u = QtUrl::parse(link)?;
+    if u.bad_port.is_some() || u.host.is_empty() {
+        return Err(not_parsed());
+    }
+    let q = &u.query;
+    let mut out = u.base("snell");
+    let mut psk = u.user.clone();
+    if psk.is_empty()
+        && let Some(v) = q.full("psk")
+    {
+        psk = v;
+    }
+    let version = q
+        .get("version")
+        .map_or(4, |v| crate::settings::parse_int(&v));
+    if let Some(Problem::Refused(reason) | Problem::Unported(reason)) =
+        snell_version_problem(version)
+    {
+        return Err(LinkError::Invalid(reason));
+    }
+    let reuse = q
+        .get("reuse")
+        .is_some_and(|raw| raw.is_empty() || (raw != "0" && !raw.eq_ignore_ascii_case("false")));
+    snell_fields(
+        &mut out,
+        version,
+        &psk,
+        &q.full("userkey").unwrap_or_default(),
+        reuse,
+        &q.get("network")
+            .map(|v| snell_import_network(&v))
+            .unwrap_or_default(),
+        &q.get("obfs")
+            .map(|v| v.trim().to_lowercase())
+            .unwrap_or_default(),
+        q.full("obfs-host").unwrap_or_default().trim(),
+        q.get("mode").unwrap_or_default().trim(),
+    );
+    finish(out, "snell", u.fragment.clone().unwrap_or_default())
+}
+
 /// `tuic::ParseFromLink`.
 pub(crate) fn parse_tuic(link: &str) -> Result<Outbound, LinkError> {
     if QtUrl::parse(link)?.bad_port.is_some() {

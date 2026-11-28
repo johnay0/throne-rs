@@ -460,6 +460,7 @@ pub fn export_link(outbound: &Outbound) -> Option<String> {
         "tuic" => tuic(bean),
         "anytls" => anytls(bean),
         "naive" => naive(bean),
+        "snell" => snell(bean),
         "shadowtls" => shadowtls(bean),
         "ssh" => ssh(bean),
         "hysteria" | "hysteria2" => hysteria(bean)?,
@@ -766,6 +767,29 @@ fn naive(bean: &Obj) -> String {
         u.q("tls_fragment", if f { "true" } else { "false" });
     }
     u.query.extend(ech_items(&tls));
+    dial(&mut u, bean);
+    u.finish()
+}
+
+/// `snell::ExportToLink`.
+fn snell(bean: &Obj) -> String {
+    let mut u = UrlOut::new("snell");
+    u.user = Some(s(bean, "psk").to_owned()).filter(|v| !v.is_empty());
+    u.set_server(bean);
+    u.set_name(bean);
+    let version = bean.get("version").and_then(Value::as_i64).unwrap_or(4);
+    u.q("version", version.to_string());
+    u.q_str("userkey", s(bean, "userkey"));
+    if b(bean, "reuse") {
+        u.q("reuse", "1");
+    }
+    u.q_str("network", s(bean, "network"));
+    if version == 6 {
+        u.q_str("mode", s(bean, "mode"));
+    } else {
+        u.q_str("obfs", s(bean, "obfs_mode"));
+        u.q_str("obfs-host", s(bean, "obfs_host"));
+    }
     dial(&mut u, bean);
     u.finish()
 }

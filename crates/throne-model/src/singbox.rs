@@ -36,7 +36,6 @@ fn unported_registry_id(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "trusttunnel" => "trusttunnel",
         "mieru" => "mieru",
-        "snell" => "snell",
         "masque" => "masque",
         "dnstt" => "dnstt",
         "masterdns" => "masterdns",
@@ -68,6 +67,7 @@ pub(crate) fn entry(value: &Value) -> Entry {
         "hysteria" => hysteria1(o),
         "wireguard" => wireguard(o),
         "naive" => naive(o),
+        "snell" => snell(o),
         _ if is_infra(kind) => return Entry::Skip,
         "" => return Entry::Refused("Missing \"type\".".into()),
         _ => match unported_registry_id(kind) {
@@ -1256,6 +1256,94 @@ fn naive(o: &Obj) -> Parsed {
     Ok(out)
 }
 
+/// `snellObfsModes` without the empty entry.
+pub(crate) const SNELL_OBFS_MODES: &[&str] = &["none", "http", "tls"];
+
+/// `supportedVersion`: the core has Snell v4 and v6 clients only.
+pub(crate) fn snell_version_problem(version: i64) -> Option<Problem> {
+    (version != 4 && version != 6).then(|| refuse("Only Snell versions 4 and 6 are supported."))
+}
+
+/// `snellImportNetwork`: tcp, udp, or empty for both (and for anything unknown).
+pub(crate) fn snell_import_network(raw: &str) -> String {
+    let lower = raw.to_lowercase();
+    let items: Vec<&str> = lower
+        .split(',')
+        .map(str::trim)
+        .filter(|i| !i.is_empty())
+        .collect();
+    if items.iter().all(|i| *i == "tcp" || *i == "udp") {
+        if items.contains(&"tcp") && items.contains(&"udp") {
+            String::new()
+        } else {
+            items.first().map(|i| (*i).to_owned()).unwrap_or_default()
+        }
+    } else {
+        String::new()
+    }
+}
+
+/// The fields `snell::ExportToJson` writes after the base: the chosen version's options only.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn snell_fields(
+    out: &mut Obj,
+    version: i64,
+    psk: &str,
+    userkey: &str,
+    reuse: bool,
+    network: &str,
+    obfs_mode: &str,
+    obfs_host: &str,
+    mode: &str,
+) {
+    out.insert("version".into(), version.into());
+    put_str(out, "psk", psk);
+    put_str(out, "userkey", userkey);
+    put_true(out, "reuse", reuse);
+    put_str(out, "network", network);
+    if version == 6 {
+        put_str(out, "mode", mode);
+    } else {
+        put_str(out, "obfs_mode", obfs_mode);
+        put_str(out, "obfs_host", obfs_host);
+    }
+}
+
+/// `snell::ParseFromJson` (importing) + `ExportToJson`.
+fn snell(o: &Obj) -> Parsed {
+    let mut out = base(o, "snell");
+    let version = if o.contains_key("version") {
+        i(o, "version")
+    } else {
+        4
+    };
+    if let Some(p) = snell_version_problem(version) {
+        return Err(p);
+    }
+    let network = match o.get("network") {
+        Some(Value::Array(a)) => {
+            let items: Vec<String> = a
+                .iter()
+                .map(|v| v.as_str().unwrap_or_default().to_owned())
+                .collect();
+            snell_import_network(&items.join(","))
+        }
+        _ => snell_import_network(s(o, "network")),
+    };
+    snell_fields(
+        &mut out,
+        version,
+        s(o, "psk"),
+        s(o, "userkey"),
+        b(o, "reuse"),
+        &network,
+        &s(o, "obfs_mode").trim().to_lowercase(),
+        s(o, "obfs_host"),
+        s(o, "mode").trim(),
+    );
+    Ok(out)
+}
+
 fn shadowtls(o: &Obj) -> Parsed {
     let mut out = base(o, "shadowtls");
     let version = if o.contains_key("version") {
@@ -1868,6 +1956,31 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
             }
         }
         "trojan" | "anytls" => required("password")?,
+        "snell" => {
+            required("psk")?;
+            let userkey = s(out, "userkey").len();
+            if userkey > 255 {
+                return Err(refuse(&format!(
+                    "Must be at most 255 bytes; this one is {userkey} bytes."
+                )));
+            }
+            let unknown = |v: &str| refuse(&format!("Unknown value \"{}\".", v.trim()));
+            let network = s(out, "network");
+            if !one_of(network, &["tcp", "udp"]) {
+                return Err(unknown(network));
+            }
+            if i(out, "version") == 6 {
+                let mode = s(out, "mode");
+                if !one_of(mode, &["default", "unshaped", "unsafe-raw"]) {
+                    return Err(unknown(mode));
+                }
+            } else {
+                let obfs = s(out, "obfs_mode");
+                if !one_of(&obfs.to_lowercase(), SNELL_OBFS_MODES) {
+                    return Err(unknown(obfs));
+                }
+            }
+        }
         "naive" => {
             if b(out, "quic") {
                 let cc = s(out, "quic_congestion_control");
@@ -1968,7 +2081,7 @@ mod tests {
             Entry::Refused(_)
         ));
         assert!(matches!(
-            entry(&json!({"type": "snell", "server": "a", "server_port": 1})),
+            entry(&json!({"type": "mieru", "server": "a", "server_port": 1})),
             Entry::Unported(..)
         ));
         assert!(matches!(entry(&json!({"type": "nope"})), Entry::Refused(_)));

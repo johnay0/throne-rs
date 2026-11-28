@@ -79,7 +79,8 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | hysteria / hysteria2 (+ realm) | 🟡 (v1 and v2 without gecko) | 🟡 (v1, v2 without realm or gecko) | ✅ | 🟡 (v1, v2 without gecko) | ✅ | ⬜ |
 | tuic, anytls, shadowtls | ✅ | ✅ | ✅ | ✅ (tuic, anytls) | ✅ | ⬜ |
 | naive (`naive+https://`, `naive+quic://`) | ✅ | ✅ | ✅ | — | ✅ | ⬜ |
-| trusttunnel, mieru, snell | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| snell (v4, v6) | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ |
+| trusttunnel, mieru | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | wireguard / AmneziaWG (+ `.conf`) | ✅ (links and `.conf` files) | ✅ | ✅ | ✅ (incl. GFW-knocker noise) | ✅ (endpoint) | ⬜ |
 | masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | ssh | ✅ | 🟡 (typed host keys) | ✅ | 🟡 (typed host keys) | ✅ | ⬜ |

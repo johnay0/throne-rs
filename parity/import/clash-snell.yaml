@@ -1,0 +1,9 @@
+proxies:
+  - {name: c-snell, type: snell, server: snell.example.com, port: 443, psk: abc}
+  - {name: c-snell-udp, type: snell, server: snell.example.com, port: 443, psk: abc, version: 4, udp: true, obfs-opts: {mode: HTTP, host: bing.com}}
+  - {name: c-snell-v6, type: snell, server: snell.example.com, port: 443, psk: abc, version: 6, udp: true, obfs-opts: {mode: tls, host: x.com}}
+  - {name: c-snell-v3, type: snell, server: snell.example.com, port: 443, psk: abc, version: 3}
+  - {name: c-snell-shadowtls, type: snell, server: snell.example.com, port: 443, psk: abc, version: 4, obfs-opts: {mode: shadow-tls}}
+  - {name: c-snell-badver, type: snell, server: snell.example.com, port: 443, psk: abc, version: "x"}
+  - {name: c-snell-nopsk, type: snell, server: snell.example.com, port: 443, version: 4}
+  - {name: c-snell-numpsk, type: snell, server: Snell.Example.com, port: "8443", psk: 12345, version: "6", udp: "true"}

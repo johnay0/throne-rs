@@ -306,7 +306,7 @@ fn parse_bool(raw: &str) -> bool {
 }
 
 /// `QString::toInt`: optional surrounding whitespace and sign, decimal digits, 0 on any error or overflow.
-fn parse_int(raw: &str) -> i64 {
+pub(crate) fn parse_int(raw: &str) -> i64 {
     raw.trim().parse::<i32>().map(i64::from).unwrap_or(0)
 }
 

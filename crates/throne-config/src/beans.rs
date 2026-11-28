@@ -769,6 +769,7 @@ pub const BUILT_TYPES: &[&str] = &[
     "ssh",
     "wireguard",
     "naive",
+    "snell",
 ];
 
 /// Types sing-box runs as endpoints (`IsEndpoint`): they go in `endpoints` and resolve server names via DNS rules.
@@ -977,6 +978,26 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
             custom_fragment(&mut out, &tls, true, st)?;
             if tls.enabled {
                 out.insert("tls".into(), tls.build(st, true)?.into());
+            }
+        }
+        "snell" => {
+            let version = if bean.contains_key("version") {
+                i(bean, "version")
+            } else {
+                4
+            };
+            out.insert("version".into(), version.into());
+            put_str(&mut out, "psk", &s(bean, "psk"));
+            put_str(&mut out, "userkey", &s(bean, "userkey"));
+            if b(bean, "reuse") {
+                out.insert("reuse".into(), true.into());
+            }
+            put_str(&mut out, "network", &s(bean, "network"));
+            if version == 6 {
+                put_str(&mut out, "mode", &s(bean, "mode"));
+            } else {
+                put_str(&mut out, "obfs_mode", &s(bean, "obfs_mode"));
+                put_str(&mut out, "obfs_host", &s(bean, "obfs_host"));
             }
         }
         "naive" => {

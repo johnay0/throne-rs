@@ -338,7 +338,8 @@ fn proxy(node: &Yaml) -> Entry {
         "anytls" => anytls(h),
         "ssh" => ssh(h),
         "wireguard" => wireguard(h),
-        "snell" | "masque" => {
+        "snell" => snell(h),
+        "masque" => {
             return Entry::Unported(
                 crate::registry_id(&kind).into(),
                 format!("Clash {kind} proxies"),
@@ -878,6 +879,39 @@ fn anytls(h: &Hash) -> Parsed {
     };
     out.insert("min_idle_session".into(), min_idle.into());
     out.insert("tls".into(), tls(h, true, true, true)?.into());
+    Ok(out)
+}
+
+/// `snell::ParseFromClash`.
+fn snell(h: &Hash) -> Parsed {
+    use crate::singbox::{SNELL_OBFS_MODES, snell_fields, snell_version_problem};
+    let mut out = base(h, "snell");
+    let version = match my_int(h, "version") {
+        v if v > 0 => v,
+        _ => 4,
+    };
+    if let Some(p) = snell_version_problem(version) {
+        return Err(p);
+    }
+    let opts = sub(h, "obfs-opts");
+    let obfs_mode = string(&opts, "mode").trim().to_lowercase();
+    if !obfs_mode.is_empty() && !SNELL_OBFS_MODES.contains(&obfs_mode.as_str()) {
+        return Err(refuse(
+            "Unsupported obfuscation; Snell can use only none, http or tls.",
+        ));
+    }
+    let network = if my_bool(h, "udp") { "" } else { "tcp" };
+    snell_fields(
+        &mut out,
+        version,
+        &string(h, "psk"),
+        "",
+        false,
+        network,
+        &obfs_mode,
+        &string(&opts, "host"),
+        "",
+    );
     Ok(out)
 }
 
