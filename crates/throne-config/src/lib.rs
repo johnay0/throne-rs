@@ -165,6 +165,8 @@ pub(crate) struct Ctx<'a> {
     pub direct_ips: rules::Selectors,
     /// A hop of the proxy path runs on Xray (`proxyUsesXray`): proxied UDP DNS becomes DoH.
     pub proxy_uses_xray: bool,
+    /// The started profile is Tailscale: its `globalDNS` (`accept_default_resolvers`).
+    pub tailscale: Option<bool>,
 }
 
 /// `BuildSingBoxConfig` for a run (not a test) build.
@@ -387,6 +389,13 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         dns_proxy,
         direct_ips,
         proxy_uses_xray,
+        tailscale: (kind == "tailscale").then(|| {
+            outbound
+                .json()
+                .get("globalDNS")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        }),
     };
 
     let mut config = Map::new();

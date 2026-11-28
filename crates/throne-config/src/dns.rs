@@ -416,6 +416,33 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
         obj.insert("detour".into(), tags::PROXY.into());
         servers.push(obj.into());
     }
+    if full && let Some(global_dns) = ctx.tailscale {
+        let mut cond = Map::new();
+        cond.insert(
+            "domain".into(),
+            json!([
+                "controlplane.tailscale.com",
+                "login.tailscale.com",
+                "log.tailscale.io"
+            ]),
+        );
+        cond.insert(
+            "domain_suffix".into(),
+            json!(["tailscale.com", "tailscale.net", "tailscale.io"]),
+        );
+        append_dns_route(&mut rules, &cond, tags::DNS_DIRECT, false, &mut race);
+        servers.push(json!({
+            "type": "tailscale",
+            "tag": "dns-tailscale",
+            "endpoint": tags::PROXY,
+            "accept_default_resolvers": global_dns,
+        }));
+        rules.push(json!({
+            "domain_suffix": ["ts.net", "tailscale.net"],
+            "action": "route",
+            "server": "dns-tailscale",
+        }));
+    }
     let direct_tags = race.members[tags::DNS_DIRECT].clone();
     for (address, tag) in direct_addresses.iter().zip(&direct_tags) {
         let mut obj = build_dns_obj(ctx, address);

@@ -1,0 +1,36 @@
+{
+ "description": "Tailscale endpoints: no server, Tailscale DNS server and rules for the started profile, skipped by tests.",
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "type": "tailscale",
+     "tag": "ts",
+     "auth_key": "tskey-auth-abc",
+     "hostname": "throne",
+     "accept_routes": true,
+     "exit_node": "100.64.0.1",
+     "exit_node_allow_lan_access": true,
+     "advertise_routes": [
+      "10.0.0.0/24",
+      " ",
+      "192.168.1.0/24"
+     ],
+     "globalDNS": true
+    },
+    {
+     "type": "tailscale",
+     "tag": "ts minimal"
+    },
+    {
+     "type": "tailscale",
+     "tag": "ts custom control",
+     "control_url": "https://hs.example.com",
+     "ephemeral": true,
+     "advertise_exit_node": true
+    }
+   ]
+  }
+ ]
+}

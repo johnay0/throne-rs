@@ -84,7 +84,8 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | trusttunnel (`tt://` links and TLV deep links) | ✅ | ✅ | ✅ | — | ✅ | ⬜ |
 | wireguard / AmneziaWG (+ `.conf`) | ✅ (links and `.conf` files) | ✅ | ✅ | ✅ (incl. GFW-knocker noise) | ✅ (endpoint) | ⬜ |
 | masque (endpoint; also the WARP exit over MASQUE) | — | ✅ | — | ✅ | ✅ | ⬜ |
-| openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| tailscale (editor-only in 1.4.5; endpoint, Tailscale DNS) | — | — | ✅ | — | ✅ | ⬜ |
+| openvpn (`.ovpn`), openconnect (+ AnyConnect XML) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | ssh | ✅ | 🟡 (typed host keys) | ✅ | 🟡 (typed host keys) | ✅ | ⬜ |
 | dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom; Xray outbounds and full configs → custom Xray) | — | — | 🟡 (custom Xray outbounds and full configs) | ⬜ |

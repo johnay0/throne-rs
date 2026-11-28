@@ -474,6 +474,7 @@ pub fn export_link(outbound: &Outbound) -> Option<String> {
         "snell" => snell(bean),
         "mieru" => mieru(bean),
         "trusttunnel" => trusttunnel(bean),
+        "tailscale" => tailscale(bean),
         "shadowtls" => shadowtls(bean),
         "ssh" => ssh(bean),
         "hysteria" | "hysteria2" => hysteria(bean)?,
@@ -781,6 +782,42 @@ fn naive(bean: &Obj) -> String {
     }
     u.query.extend(ech_items(&tls));
     dial(&mut u, bean);
+    u.finish()
+}
+
+/// `tailscale::ExportToLink`: `ts://tailscale`, text values pre-encoded.
+fn tailscale(bean: &Obj) -> String {
+    let mut u = UrlOut::new("ts");
+    u.host = "tailscale".into();
+    u.set_name(bean);
+    let enc = |k: &str| to_percent_encoding(s(bean, k));
+    if !s(bean, "auth_key").is_empty() {
+        u.q("auth_key", enc("auth_key"));
+    }
+    let control_url = if bean.contains_key("control_url") {
+        enc("control_url")
+    } else {
+        to_percent_encoding("https://controlplane.tailscale.com")
+    };
+    if !control_url.is_empty() {
+        u.q("control_url", control_url);
+    }
+    u.q_bool("ephemeral", b(bean, "ephemeral"));
+    if !s(bean, "hostname").is_empty() {
+        u.q("hostname", enc("hostname"));
+    }
+    u.q_bool("accept_routes", b(bean, "accept_routes"));
+    u.q_str("exit_node", s(bean, "exit_node"));
+    u.q_bool(
+        "exit_node_allow_lan_access",
+        b(bean, "exit_node_allow_lan_access"),
+    );
+    let routes = list(bean, "advertise_routes");
+    if !routes.is_empty() {
+        u.q("advertise_routes", to_percent_encoding(&routes.join(",")));
+    }
+    u.q_bool("advertise_exit_node", b(bean, "advertise_exit_node"));
+    u.q_bool("global_dns", b(bean, "globalDNS"));
     u.finish()
 }
 

@@ -773,11 +773,12 @@ pub const BUILT_TYPES: &[&str] = &[
     "mieru",
     "trusttunnel",
     "masque",
+    "tailscale",
 ];
 
 /// Types sing-box runs as endpoints (`IsEndpoint`): they go in `endpoints` and resolve server names via DNS rules.
 pub fn is_endpoint(kind: &str) -> bool {
-    kind == "wireguard" || kind == "masque"
+    matches!(kind, "wireguard" | "masque" | "tailscale")
 }
 
 /// The outbound sing-box gets for a stored bean (`<type>::Build()`).
@@ -789,6 +790,9 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
     }
     if kind == "masque" {
         return masque(bean, st);
+    }
+    if kind == "tailscale" {
+        return Ok(tailscale(bean));
     }
     let mut out = Obj::new();
     out.insert("type".into(), kind.into());
@@ -1655,6 +1659,39 @@ fn split_warp_endpoint(endpoint: &str, default_port: i64) -> (String, i64) {
         .filter(|p| (1..=65535).contains(p))
         .unwrap_or(default_port);
     (host, port)
+}
+
+/// `tailscale::Build`: no server or dial fields; the control URL defaults to Tailscale's.
+fn tailscale(bean: &Obj) -> Obj {
+    let mut out = Obj::new();
+    out.insert("type".into(), "tailscale".into());
+    put_str(&mut out, "auth_key", &s(bean, "auth_key"));
+    let control_url = if bean.contains_key("control_url") {
+        s(bean, "control_url")
+    } else {
+        "https://controlplane.tailscale.com".to_owned()
+    };
+    put_str(&mut out, "control_url", &control_url);
+    for k in ["ephemeral", "accept_routes"] {
+        if b(bean, k) {
+            out.insert(k.into(), true.into());
+        }
+    }
+    put_str(&mut out, "hostname", &s(bean, "hostname"));
+    put_str(&mut out, "exit_node", &s(bean, "exit_node"));
+    if b(bean, "exit_node_allow_lan_access") {
+        out.insert("exit_node_allow_lan_access".into(), true.into());
+    }
+    let routes: Vec<String> = list(bean.get("advertise_routes"))
+        .iter()
+        .map(|r| r.trim().to_owned())
+        .filter(|r| !r.is_empty())
+        .collect();
+    put_list(&mut out, "advertise_routes", &routes);
+    if b(bean, "advertise_exit_node") {
+        out.insert("advertise_exit_node".into(), true.into());
+    }
+    out
 }
 
 /// `masque::Build`: an endpoint; TLS always on (REALITY dropped), the QUIC fields with the preset.

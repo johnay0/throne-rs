@@ -134,6 +134,7 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
         dns_proxy: None,
         direct_ips: rules::Selectors::default(),
         proxy_uses_xray: false,
+        tailscale: None,
     };
 
     // Ports for the bridges, assuming every chain switches cores twice.
