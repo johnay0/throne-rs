@@ -4856,6 +4856,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "throne-model",
+ "uuid",
 ]
 
 [[package]]
@@ -4880,6 +4881,16 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "throne-parity"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "throne-db",
+ "throne-model",
 ]
 
 [[package]]

@@ -1,0 +1,15 @@
+{
+  "description": "Several groups, one of them a subscription; profile ids interleave across groups.",
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "socks", "tag": "local socks", "server": "127.0.0.1", "server_port": 1081}
+    ]},
+    {"name": "Subscription A", "url": "https://sub.example.com/a", "profiles": [
+      {"type": "shadowsocks", "tag": "sub ss 1", "server": "1.1.1.10", "server_port": 8388, "method": "chacha20-ietf-poly1305", "password": "pw"},
+      {"type": "vless", "tag": "sub vless ws", "server": "w.example.com", "server_port": 443, "uuid": "11111111-2222-3333-4444-555555555555", "tls": {"enabled": true, "server_name": "w.example.com"}, "transport": {"type": "ws", "path": "/v"}}
+    ]},
+    {"name": "Manual", "profiles": [
+      {"type": "hysteria2", "tag": "hy2", "server": "h2.example.com", "server_port": 8443, "password": "secret", "tls": {"enabled": true, "server_name": "h2.example.com"}}
+    ]}
+  ]
+}

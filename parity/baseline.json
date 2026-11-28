@@ -1,0 +1,18 @@
+[
+  "custom-settings/manifest:profile-1",
+  "multi-group/manifest:profile-1",
+  "multi-group/manifest:profile-2",
+  "multi-group/manifest:profile-3",
+  "multi-group/manifest:profile-4",
+  "supported-types/manifest:profile-1",
+  "supported-types/manifest:profile-2",
+  "supported-types/manifest:profile-3",
+  "supported-types/manifest:profile-4",
+  "supported-types/manifest:profile-5",
+  "supported-types/manifest:profile-6",
+  "supported-types/manifest:profile-7",
+  "supported-types/manifest:profile-8",
+  "unported-types/manifest:profile-1",
+  "unported-types/manifest:profile-2",
+  "unported-types/manifest:profile-3"
+]

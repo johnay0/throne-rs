@@ -20,6 +20,9 @@ Legend: ✅ done · 🟡 partial · ⬜ not started · ➖ kept as is (Go core, 
 5. **Same UI surface.** Every window, menu action and setting listed in §5 exists and behaves the same,
    checked by a manual test script per release plus screenshot tests.
 
+Status of the proofs: **2 (same config) is automated** by `throne-parity` against the official 1.4.5
+release in CI, with a ratchet baseline ([parity/README.md](../parity/README.md)). 1, 3, 4 and 5 are not yet.
+
 ## 1. Core IPC and process (`src/api/RPC.cpp`, `src/engine/supervisor`, `src/sys/Process.cpp`)
 
 | Item | Source | Status |
@@ -108,6 +111,9 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | Tun inbound, L3 bridge twins, macOS system-DNS inbound | ⬜ |
 | Test configs (batch, scan clones, chain hop probes) | ⬜ |
 | `CheckConfig` validation before start | ✅ (smoke path) |
+| Per-type `Build()` rules: vless/vmess `packet_encoding` (default xudp), vmess `security` auto dropped | ✅ |
+| `-dump-configs OUT -appdata DIR` offline dump, same layout and masking as 1.4.5 | 🟡 (full configs; Tun, test and route configs report gaps) |
+| api service secret minted per data dir | ✅ |
 
 ## 5. Runtime features (`src/engine`, `src/sys`, `src/stats`, `src/scanner`)
 

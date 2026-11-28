@@ -1,0 +1,16 @@
+{
+  "description": "Non-default inbound, DNS, log and stats settings with one simple profile.",
+  "settings": {
+    "inbound_address": "0.0.0.0",
+    "inbound_socks_port": "7890",
+    "log_level": "warning",
+    "remote_dns": "tls://1.1.1.1",
+    "direct_dns": "223.5.5.5",
+    "enable_stats": "false"
+  },
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "trojan", "tag": "trojan", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}}
+    ]}
+  ]
+}

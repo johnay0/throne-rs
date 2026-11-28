@@ -1,0 +1,16 @@
+[package]
+name = "throne-parity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+serde_json = "1.0.154"
+throne-db = { version = "0.1.0", path = "../../crates/throne-db" }
+throne-model = { version = "0.1.0", path = "../../crates/throne-model" }
+
+[lints]
+workspace = true

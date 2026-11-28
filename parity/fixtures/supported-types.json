@@ -1,0 +1,18 @@
+{
+  "description": "One profile of each type throne-rs 0.1 can build, with the common TLS/transport options, default settings.",
+  "groups": [
+    {
+      "name": "Default",
+      "profiles": [
+        {"type": "shadowsocks", "tag": "ss aes", "server": "203.0.113.10", "server_port": 8388, "method": "aes-128-gcm", "password": "pw"},
+        {"type": "shadowsocks", "tag": "ss 2022 obfs", "server": "ss.example.com", "server_port": 443, "method": "2022-blake3-aes-128-gcm", "password": "a2V5a2V5a2V5a2V5a2V5aw==", "plugin": "obfs-local", "plugin_opts": "obfs=http;obfs-host=cdn.example.com"},
+        {"type": "trojan", "tag": "trojan ws", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}, "transport": {"type": "ws", "path": "/ws", "headers": {"Host": "cdn.example.com"}}},
+        {"type": "vless", "tag": "vless reality grpc", "server": "v.example.com", "server_port": 443, "uuid": "11111111-2222-3333-4444-555555555555", "flow": "xtls-rprx-vision", "tls": {"enabled": true, "server_name": "www.microsoft.com", "utls": {"enabled": true, "fingerprint": "chrome"}, "reality": {"enabled": true, "public_key": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc", "short_id": "ab"}}, "transport": {"type": "grpc", "service_name": "svc"}},
+        {"type": "vmess", "tag": "vmess ws tls", "server": "198.51.100.7", "server_port": 10086, "uuid": "11111111-2222-3333-4444-555555555555", "security": "auto", "tls": {"enabled": true, "server_name": "vm.example.com"}, "transport": {"type": "ws", "path": "/p", "headers": {"Host": "vm.example.com"}}},
+        {"type": "hysteria2", "tag": "hy2 obfs", "server": "h.example.com", "server_port": 443, "password": "secret", "obfs": {"type": "salamander", "password": "x"}, "tls": {"enabled": true, "server_name": "h.example.com", "insecure": true}},
+        {"type": "socks", "tag": "socks auth", "server": "192.0.2.1", "server_port": 1080, "username": "u", "password": "p"},
+        {"type": "http", "tag": "https proxy", "server": "proxy.example.com", "server_port": 443, "username": "u", "password": "p", "tls": {"enabled": true}}
+      ]
+    }
+  ]
+}

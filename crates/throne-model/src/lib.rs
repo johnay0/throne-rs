@@ -59,6 +59,11 @@ impl Outbound {
         &self.json
     }
 
+    /// Raw access for values that must be stored even when empty.
+    pub fn json_mut(&mut self) -> &mut Map<String, Value> {
+        &mut self.json
+    }
+
     pub fn into_json(self) -> Map<String, Value> {
         self.json
     }

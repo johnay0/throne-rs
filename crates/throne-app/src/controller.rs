@@ -39,6 +39,10 @@ pub fn build_options(db: &Database) -> BuildOptions {
     if let Some(v) = get("enable_stats") {
         o.enable_stats = v == "true" || v == "1";
     }
+    match db.ensure_api_secret() {
+        Ok(secret) => o.api_secret = secret,
+        Err(e) => tracing::error!("api secret: {e}"),
+    }
     o
 }
 

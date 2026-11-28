@@ -13,6 +13,10 @@ pub struct Args {
     pub version: bool,
     /// Headless check: start `link` through the core, report, stop.
     pub smoke_link: Option<String>,
+    /// `-dump-configs OUT`: write every generated config offline, like Throne's flag of the same name.
+    pub dump_configs: Option<PathBuf>,
+    /// `-appdata DIR`: the data dir's parent; the database lives in `DIR/config` (Throne's layout).
+    pub appdata: Option<PathBuf>,
 }
 
 impl Args {
@@ -27,20 +31,28 @@ impl Args {
                 "--data-dir" => a.data_dir = Some(value("--data-dir")?.into()),
                 "--core" => a.core = Some(value("--core")?.into()),
                 "--smoke" => a.smoke_link = Some(value("--smoke")?),
+                "-dump-configs" | "--dump-configs" => {
+                    a.dump_configs = Some(value("-dump-configs")?.into())
+                }
+                "-appdata" | "--appdata" => a.appdata = Some(value("-appdata")?.into()),
                 "-debug" | "--debug" => a.debug = true,
                 "--version" | "-v" => a.version = true,
                 other => bail!(
-                    "unknown argument {other:?}\nusage: Throne [--data-dir DIR] [--core PATH] [--debug] [--smoke LINK] [--version]"
+                    "unknown argument {other:?}\nusage: Throne [--data-dir DIR | -appdata DIR] [--core PATH] [--debug] [--smoke LINK] [-dump-configs OUT -appdata DIR] [--version]"
                 ),
             }
         }
         Ok(a)
     }
 
-    /// `--data-dir`, then `THRONE_DATA_DIR`, then portable `<app dir>/config` like Throne's default.
+    /// `--data-dir`, then `-appdata DIR` (`DIR/config`), then `THRONE_DATA_DIR`, then portable
+    /// `<app dir>/config` like Throne's default.
     pub fn data_dir(&self) -> Result<PathBuf> {
         if let Some(d) = &self.data_dir {
             return Ok(d.clone());
+        }
+        if let Some(d) = &self.appdata {
+            return Ok(d.join("config"));
         }
         if let Some(d) = std::env::var_os("THRONE_DATA_DIR").filter(|d| !d.is_empty()) {
             return Ok(d.into());
@@ -80,6 +92,14 @@ mod tests {
             (a.data_dir.unwrap(), a.core.unwrap(), a.debug),
             (PathBuf::from("/x"), PathBuf::from("/c"), true)
         );
+        let d = Args::parse(
+            ["-dump-configs", "out", "-appdata", "/a"]
+                .map(String::from)
+                .into_iter(),
+        )
+        .unwrap();
+        assert_eq!(d.dump_configs, Some(PathBuf::from("out")));
+        assert_eq!(d.data_dir().unwrap(), PathBuf::from("/a/config"));
         assert!(Args::parse(["--bogus".to_owned()].into_iter()).is_err());
         assert!(Args::parse(["--core".to_owned()].into_iter()).is_err());
     }

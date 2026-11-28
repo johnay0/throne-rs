@@ -2,6 +2,7 @@
 //! accept a parent with that name in their own directory.
 
 mod controller;
+mod dump;
 mod paths;
 mod smoke;
 
@@ -20,6 +21,12 @@ fn main() -> Result<()> {
     if args.version {
         println!("Throne (throne-rs) {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    if let Some(out) = &args.dump_configs {
+        let appdata = args.appdata.as_deref().ok_or_else(|| {
+            anyhow::anyhow!("usage: Throne -dump-configs <outdir> -appdata <dir>   (<dir> should be a copy of a data directory)")
+        })?;
+        return dump::run(out, appdata);
     }
     let data_dir = args.data_dir()?;
     std::fs::create_dir_all(&data_dir)

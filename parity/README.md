@@ -1,0 +1,36 @@
+# Parity harness
+
+Proves "throne-rs = Throne 1.4.5" for generated configs by diffing both implementations' offline dumps.
+
+```sh
+cargo build --workspace
+target/debug/throne-parity run --reference /path/to/Throne-1.4.5/Throne --candidate target/debug/Throne
+```
+
+The reference is the **official** `Throne-1.4.5-linux-amd64.zip` release (sha256 pinned in CI), not a local
+build. For each `fixtures/*.json` the tool builds two identical data dirs, runs
+`Throne -dump-configs OUT -appdata DIR` on each side, and classifies every file:
+
+| Outcome | Meaning |
+|---|---|
+| match | same document (key order ignored) |
+| both error | both refuse to build; counts as a match |
+| gap | throne-rs reports "not ported yet" |
+| mismatch | both built, differently; the report lists JSON paths |
+| candidate / reference error | only one side refused |
+| missing | the reference lists something the candidate does not |
+
+`target/parity/report.md` has the details. `baseline.json` is a ratchet: every listed item must keep matching,
+or the run fails. When a change makes more items match, lock them in with `--update-baseline` and commit the file.
+
+## Fixtures
+
+A fixture describes a data dir: settings, groups and profiles given as stored `outbound_json`, so config
+parity is measured apart from link-import parity. See `tools/throne-parity/src/fixture.rs` for the format.
+Add a fixture for every feature you port, before porting it.
+
+## Environment dependence
+
+Some 1.4.5 output depends on the host: the reference manifest records `systemd_resolved`, which changes the DNS
+setup on Linux. CI runs on Ubuntu 24.04 runners (systemd-resolved is the resolver there); local runs should
+match that or expect DNS differences.

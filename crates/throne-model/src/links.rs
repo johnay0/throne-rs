@@ -306,6 +306,14 @@ fn transport_from_query(p: &Parsed) -> Result<Map<String, Value>, LinkError> {
     Ok(t)
 }
 
+/// `vlessImportPacketEncoding`: only the encodings the core knows survive; `none` is empty.
+fn packet_encoding(raw: &str) -> String {
+    match raw.trim() {
+        v @ ("xudp" | "packetaddr") => v.to_owned(),
+        _ => String::new(),
+    }
+}
+
 fn parse_socks(link: &str) -> Result<Outbound, LinkError> {
     let p = Parsed::new(link)?;
     let mut o = p.base("socks", Some(1080))?;
@@ -430,12 +438,14 @@ fn parse_vless(link: &str) -> Result<Outbound, LinkError> {
     if let Some(flow) = p.q("flow").filter(|f| !f.is_empty() && f != "none") {
         o.set("flow", flow.trim_end_matches("-udp443").to_owned());
     }
-    if let Some(enc) = p
-        .q("packetEncoding")
-        .filter(|e| !e.is_empty() && e != "none")
-    {
-        o.set("packet_encoding", enc);
-    }
+    // `vless::ParseFromLink`: absent means xudp; `none` (Throne's own links) and unknown values mean none.
+    // Stored even when empty, as `ExportToJson` does.
+    let enc = match p.q("packetEncoding").map(|e| e.trim().to_owned()) {
+        None => "xudp".to_owned(),
+        Some(e) if e.is_empty() => "xudp".to_owned(),
+        Some(e) => packet_encoding(&e),
+    };
+    o.json_mut().insert("packet_encoding".into(), enc.into());
     o.set("tls", tls_from_query(&p, false)?);
     o.set("transport", transport_from_query(&p)?);
     Ok(o)
@@ -505,6 +515,8 @@ fn parse_vmess(link: &str) -> Result<Outbound, LinkError> {
     if aid > 0 {
         o.set("alter_id", aid);
     }
+    // v2rayN JSON has no packet encoding; the bean default applies.
+    o.json_mut().insert("packet_encoding".into(), "xudp".into());
     o.set("tls", tls_from_query(&p, false)?);
     o.set("transport", transport_from_query(&p)?);
     Ok(o)
@@ -580,12 +592,14 @@ mod tests {
             j(&o),
             json!({
                 "type":"vless","tag":"R one","server":"example.com","server_port":443,
-                "uuid":"11111111-2222-3333-4444-555555555555","flow":"xtls-rprx-vision",
+                "uuid":"11111111-2222-3333-4444-555555555555","flow":"xtls-rprx-vision","packet_encoding":"xudp",
                 "tls":{"enabled":true,"server_name":"www.microsoft.com","utls":{"enabled":true,"fingerprint":"chrome"},
                        "reality":{"enabled":true,"public_key":"PUBKEY","short_id":"ab"}},
                 "transport":{"type":"grpc","service_name":"svc"}
             })
         );
+        let none = parse_link("vless://u@h:443?packetEncoding=none").unwrap();
+        assert_eq!(none.json()["packet_encoding"], json!(""));
         assert!(matches!(
             parse_link("vless://u@h:443?security=reality"),
             Err(LinkError::Invalid(_))

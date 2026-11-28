@@ -1,0 +1,10 @@
+{
+  "description": "Types throne-rs 0.1 cannot build yet; these must show up as gaps, never as mismatches.",
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "tuic", "tag": "tuic", "server": "tu.example.com", "server_port": 443, "uuid": "11111111-2222-3333-4444-555555555555", "password": "pw", "congestion_control": "bbr", "tls": {"enabled": true, "server_name": "tu.example.com", "alpn": ["h3"]}},
+      {"type": "anytls", "tag": "anytls", "server": "a.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "a.example.com"}},
+      {"type": "shadowtls", "tag": "shadowtls", "server": "st.example.com", "server_port": 443, "version": 3, "password": "pw", "tls": {"enabled": true, "server_name": "www.apple.com"}}
+    ]}
+  ]
+}

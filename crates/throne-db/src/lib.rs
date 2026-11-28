@@ -204,6 +204,20 @@ impl Database {
         Ok(())
     }
 
+    /// `core_box_api_secret`, minted and saved on first use like `SettingsRepo`'s constructor does:
+    /// an empty secret would turn off authentication on the core's api service.
+    pub fn ensure_api_secret(&self) -> Result<String> {
+        if let Some(secret) = self
+            .setting("core_box_api_secret")?
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(secret);
+        }
+        let secret = uuid::Uuid::new_v4().simple().to_string();
+        self.set_setting("core_box_api_secret", &secret)?;
+        Ok(secret)
+    }
+
     // ---- groups ----
 
     /// Groups in tab order (`groups_order.display_order`), unordered ones last by id.
@@ -238,7 +252,28 @@ impl Database {
         Ok(id)
     }
 
+    pub fn rename_group(&self, id: i64, name: &str) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE groups SET name = ?, updated_at = strftime('%s', 'now') WHERE id = ?",
+            params![name, id],
+        )?;
+        if n == 0 {
+            return Err(DbError::NoSuchGroup(id));
+        }
+        Ok(())
+    }
+
     // ---- profiles ----
+
+    /// Every profile, by id.
+    pub fn all_profiles(&self) -> Result<Vec<Profile>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("{PROFILE_SELECT} ORDER BY id"))?;
+        stmt.query_map([], profile_row)?
+            .map(|r| r.map_err(DbError::from).and_then(finish_profile))
+            .collect()
+    }
 
     pub fn profile(&self, id: i64) -> Result<Option<Profile>> {
         self.conn
@@ -429,6 +464,15 @@ mod tests {
         db.delete_profile(ida).unwrap();
         assert_eq!(db.groups().unwrap()[0].profile_order, vec![2]);
         assert!(db.profile(ida).unwrap().is_none());
+    }
+
+    #[test]
+    fn api_secret_is_minted_once() {
+        let db = Database::open_in_memory().unwrap();
+        let first = db.ensure_api_secret().unwrap();
+        assert_eq!(first.len(), 32);
+        assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(db.ensure_api_secret().unwrap(), first);
     }
 
     #[test]

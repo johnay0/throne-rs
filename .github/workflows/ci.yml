@@ -34,3 +34,48 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+
+  # Differential parity against the official Throne 1.4.5 release (docs/PARITY.md, parity/README.md).
+  parity:
+    runs-on: ubuntu-24.04
+    env:
+      THRONE_REF_ZIP: Throne-1.4.5-linux-amd64.zip
+      THRONE_REF_SHA256: 7ef10c8f39c462d3372f2cffc264236ec455e55e9a4c83ec6e666bfbc068cb5f
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dependencies
+        # Build deps for throne-rs, runtime libs for the release's bundled Qt, microsocks for the smoke test.
+        run: >
+          sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libxkbcommon-dev
+          libxkbcommon-x11-0 libgl1 libegl1 libopengl0 libfontconfig1 libdbus-1-3 libglib2.0-0t64 microsocks
+      - uses: Swatinem/rust-cache@v2
+      - name: Fetch the Throne 1.4.5 reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download 1.4.5 -R throneproj/Throne -p "$THRONE_REF_ZIP" -D ref
+          echo "$THRONE_REF_SHA256  ref/$THRONE_REF_ZIP" | sha256sum -c
+          unzip -q "ref/$THRONE_REF_ZIP" -d ref
+      - name: Build
+        run: cargo build --workspace
+      - name: Config parity (ratchet against parity/baseline.json)
+        run: target/debug/throne-parity run --reference ref/Throne/Throne --candidate target/debug/Throne
+      - name: Parity report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-report
+          path: target/parity/report.md
+      - name: Smoke test against the released ThroneCore
+        run: |
+          # Release cores only accept a parent named Throne in their own directory.
+          mkdir smoke && cp ref/Throne/ThroneCore smoke/ && cp target/debug/Throne smoke/
+          microsocks -i 127.0.0.1 -p 11080 &
+          THRONE_SMOKE_HOLD=3 smoke/Throne --smoke 'socks5://127.0.0.1:11080#ci' &
+          sleep 2
+          curl -fsS --max-time 5 -o /dev/null -w '%{http_code}\n' -x socks5h://127.0.0.1:2080 https://www.gstatic.com/generate_204
+          wait %2

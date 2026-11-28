@@ -49,6 +49,8 @@ pub struct BuildOptions {
     /// `enable_stats`: adds the core's `api` service, which is what gives it a traffic tracker
     /// (connections, stats). Matches `buildServicesSection` without the dashboard.
     pub enable_stats: bool,
+    /// `core_box_api_secret`; callers mint one (`Database::ensure_api_secret`) so it is never empty.
+    pub api_secret: String,
 }
 
 impl Default for BuildOptions {
@@ -60,6 +62,7 @@ impl Default for BuildOptions {
             remote_dns: "https://8.8.8.8/dns-query".into(),
             direct_dns: "localhost".into(),
             enable_stats: true,
+            api_secret: String::new(),
         }
     }
 }
@@ -72,7 +75,7 @@ pub fn build(outbound: &Outbound, opts: &BuildOptions) -> Result<Value, BuildErr
     if outbound.server().is_empty() {
         return Err(BuildError::NoServer);
     }
-    let mut proxy = outbound.json().clone();
+    let mut proxy = build_outbound(outbound);
     proxy.insert("tag".into(), tags::PROXY.into());
     proxy.insert("domain_resolver".into(), direct_resolver());
 
@@ -100,10 +103,34 @@ pub fn build(outbound: &Outbound, opts: &BuildOptions) -> Result<Value, BuildErr
         },
     });
     if opts.enable_stats {
-        config["services"] =
-            json!([{"type": "api", "listen": "127.0.0.1", "listen_port": 0, "secret": ""}]);
+        config["services"] = json!([{"type": "api", "listen": "127.0.0.1", "listen_port": 0, "secret": opts.api_secret}]);
     }
     Ok(config)
+}
+
+/// Per-type `Build()` differences from the stored bean (`src/configs/outbounds/*.cpp`).
+fn build_outbound(outbound: &Outbound) -> Map<String, Value> {
+    let mut o = outbound.json().clone();
+    match outbound.kind() {
+        "vless" | "vmess" => {
+            // Always emitted; the bean defaults to xudp.
+            let enc = o
+                .get("packet_encoding")
+                .and_then(Value::as_str)
+                .unwrap_or("xudp")
+                .to_owned();
+            o.insert("packet_encoding".into(), enc.into());
+            if outbound.kind() == "vmess"
+                && o.get("security")
+                    .and_then(Value::as_str)
+                    .is_none_or(|s| s == "auto")
+            {
+                o.remove("security");
+            }
+        }
+        _ => {}
+    }
+    o
 }
 
 fn direct_resolver() -> Value {
