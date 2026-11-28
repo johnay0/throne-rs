@@ -1,0 +1,284 @@
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+dns:
+  enable: true
+  nameserver: [223.5.5.5]
+proxies:
+  - name: "c-socks"
+    type: socks5
+    server: 192.0.2.1
+    port: 1080
+    username: user
+    password: pass
+    udp: true
+  - name: c-http-tls
+    type: http
+    server: h.example.com
+    port: 443
+    username: u
+    password: p
+    tls: true
+    sni: sni.example.com
+    skip-cert-verify: true
+    fingerprint: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  - name: c-ss-obfs
+    type: ss
+    server: 203.0.113.5
+    port: 8388
+    cipher: AES-256-GCM
+    password: "pw"
+    udp-over-tcp: true
+    plugin: obfs
+    plugin-opts:
+      mode: tls
+      host: bing.com
+    smux:
+      enabled: true
+      protocol: h2mux
+      max-connections: 4
+      min-streams: 4
+      padding: true
+  - name: c-ss-v2ray
+    type: ss
+    server: 203.0.113.6
+    port: 443
+    cipher: chacha20-ietf-poly1305
+    password: pw
+    plugin: v2ray-plugin
+    plugin-opts:
+      mode: websocket
+      tls: true
+      host: v2.example.com
+      path: /ray
+      mux: true
+  - name: c-ss-shadowtls
+    type: ss
+    server: 203.0.113.7
+    port: 443
+    cipher: aes-128-gcm
+    password: pw
+    plugin: shadow-tls
+    plugin-opts:
+      host: www.apple.com
+      password: x
+  - name: c-ss-2022
+    type: ss
+    server: 203.0.113.8
+    port: 443
+    cipher: 2022-blake3-aes-128-gcm
+    password: AAECAwQFBgcICQoLDA0ODw==
+    smux:
+      enabled: true
+      max-streams: 16
+  - name: c-trojan-ws
+    type: trojan
+    server: t.example.com
+    port: 443
+    password: tp
+    sni: t.example.com
+    client-fingerprint: Chrome
+    alpn: [h2, "http/1.1 ", ""]
+    network: ws
+    ws-opts:
+      path: /ws?ed=2048
+      headers:
+        host: cdn.example.com
+        User-Agent: Mozilla
+  - name: c-trojan-grpc
+    type: trojan
+    server: t2.example.com
+    port: 443
+    password: tp
+    network: grpc
+    grpc-opts:
+      grpc-service-name: TunService
+    client-fingerprint: none
+  - name: c-vmess-upgrade
+    type: vmess
+    server: m.example.com
+    port: 80
+    uuid: b831381d-6324-4d53-ad4f-8cda48b30811
+    alterId: 0
+    cipher: auto
+    network: ws
+    servername: m.example.com
+    ws-opts:
+      path: /up
+      v2ray-http-upgrade: true
+  - name: c-vmess-h2
+    type: vmess
+    server: m2.example.com
+    port: 443
+    uuid: b831381d-6324-4d53-ad4f-8cda48b30811
+    alterId: 64
+    cipher: AES-128-GCM
+    tls: true
+    servername: m2.example.com
+    network: h2
+    h2-opts:
+      host: [a.example.com, b.example.com]
+      path: /h2
+  - name: c-vmess-http
+    type: vmess
+    server: m3.example.com
+    port: 8080
+    uuid: b831381d-6324-4d53-ad4f-8cda48b30811
+    cipher: zero
+    network: http
+    packet-encoding: packetaddr
+    http-opts:
+      method: GET
+      path: [/a, /b]
+      headers:
+        Host: [x.example.com]
+  - name: c-vless-reality
+    type: vless
+    server: v.example.com
+    port: 443
+    uuid: b831381d-6324-4d53-ad4f-8cda48b30811
+    network: tcp
+    tls: true
+    flow: xtls-rprx-vision
+    servername: www.microsoft.com
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0
+      short-id: 0123abcd
+  - name: c-vless-ws-tls
+    type: vless
+    server: v2.example.com
+    port: 443
+    uuid: b831381d-6324-4d53-ad4f-8cda48b30811
+    tls: true
+    flow: xtls-rprx-vision
+    network: ws
+    ws-opts:
+      path: /vl
+  - name: c-vless-plain
+    type: vless
+    server: v3.example.com
+    port: 80
+    uuid: b831381d-6324-4d53-ad4f-8cda48b30811
+    packet-encoding: xudp
+    smux:
+      enabled: false
+  - name: c-hy2
+    type: hysteria2
+    server: y.example.com
+    port: 443
+    ports: 20000-30000,40000/50000
+    password: hp
+    up: "100 Mbps"
+    down: 50MB/s
+    obfs: salamander
+    obfs-password: ob
+    sni: y.example.com
+    skip-cert-verify: false
+    alpn:
+      - h3
+  - name: c-hy2-lone-obfs-password
+    type: hysteria2
+    server: y2.example.com
+    port: 443
+    password: hp
+    obfs-password: ob
+  - name: c-hy1
+    type: hysteria
+    server: y1.example.com
+    port: 443
+    auth-str: hello
+    up: 10
+    down: 50
+  - name: c-tuic
+    type: tuic
+    server: q.example.com
+    port: 443
+    uuid: b831381d-6324-4d53-ad4f-8cda48b30811
+    password: tp
+    ip: 198.51.100.20
+    congestion-controller: BBR
+    udp-relay-mode: native
+    reduce-rtt: true
+    heartbeat-interval: 10000
+    alpn: [h3]
+    sni: q.example.com
+  - name: c-tuic-v4
+    type: tuic
+    server: q2.example.com
+    port: 443
+    token: abc
+  - name: c-anytls
+    type: anytls
+    server: any.example.com
+    port: 443
+    password: ap
+    idle-session-check-interval: 30
+    idle-session-timeout: 60
+    min-idle-session: 0
+    client-fingerprint: firefox
+  - name: c-ssh
+    type: ssh
+    server: ssh.example.com
+    port: 22
+    username: root
+    password: rp
+    host-key: ["ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg="]
+    host-key-algorithms: "ssh-ed25519"
+  - name: c-wg
+    type: wireguard
+    server: 162.159.192.1
+    port: 2408
+    ip: 172.16.0.2
+    ipv6: "fd01::2/128"
+    private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=
+    public-key: bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
+    reserved: AQID
+    mtu: 1280
+    udp: true
+  - name: c-wg-peers
+    type: wireguard
+    ip: 10.0.0.2/32
+    private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=
+    persistent-keepalive: 25
+    workers: 2
+    reserved: [1, 2, 3]
+    peers:
+      - server: engage.cloudflareclient.com
+        port: 2408
+        public-key: bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
+        allowed-ips: ['0.0.0.0/0']
+  - name: c-wg-nokey
+    type: wireguard
+    server: 162.159.192.1
+    port: 2408
+    ip: 172.16.0.2
+    public-key: bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
+  - name: c-direct
+    type: direct
+  - name: c-reject
+    type: REJECT
+  - name: c-unknown
+    type: foo
+    server: f.example.com
+    port: 1
+  - name: c-notype
+    server: f.example.com
+    port: 1
+  - name: 12345
+    type: socks5
+    server: 192.0.2.2
+    port: "1081"
+  - name: c-bad-alpn
+    type: trojan
+    server: t3.example.com
+    port: 443
+    password: tp
+    alpn: [h2, 1]
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [c-socks, c-trojan-ws]
+rules:
+  - MATCH,PROXY

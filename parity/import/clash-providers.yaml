@@ -1,0 +1,7 @@
+proxy-providers:
+  provider1:
+    type: http
+    url: "https://example.com/sub"
+    interval: 3600
+rules:
+  - MATCH,DIRECT

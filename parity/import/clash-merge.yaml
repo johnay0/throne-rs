@@ -1,0 +1,20 @@
+x-trojan: &trojan
+  type: trojan
+  port: 443
+  password: shared
+  skip-cert-verify: true
+x-tls: &tls
+  sni: merged.example.com
+  client-fingerprint: safari
+proxies:
+  - <<: *trojan
+    name: m-one
+    server: one.example.com
+  - <<: [*tls, *trojan]
+    name: m-two
+    server: two.example.com
+    password: own
+  - name: m-three
+    <<: *trojan
+    server: three.example.com
+    port: 8443

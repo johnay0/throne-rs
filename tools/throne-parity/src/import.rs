@@ -294,13 +294,13 @@ fn compare(r: &Side, c: &Side) -> Vec<Item> {
     items
 }
 
-/// Document kinds throne-rs cannot parse at all yet (JSON, Clash, VPN files): everything in them is a gap.
+/// Document kinds throne-rs cannot parse at all yet (Xray/SIP008 JSON, VPN files): everything in them is a gap.
 fn whole_document_gap(report: &Value) -> Option<String> {
     let entries = report["unported"].as_array()?;
     entries
         .iter()
         .find(|e| {
-            matches!(e["type"].as_str(), Some("json" | "clash" | "openvpn" | ""))
+            matches!(e["type"].as_str(), Some("json" | "openvpn" | ""))
                 || (e["type"] == "wireguard" && e["name"] == "")
         })
         .and_then(|e| e["what"].as_str().map(str::to_owned))

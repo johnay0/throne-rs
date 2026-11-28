@@ -140,16 +140,25 @@ fn use_xray_vless(link: &str) -> bool {
     };
     let raw_http_over_tls =
         (transport.is_empty() || transport == "raw") && q("headerType") == "http" && tls_on;
+    use_xray_vless_traits(&transport, reality, xray_only, raw_http_over_tls)
+}
+
+/// `useXrayVless(VlessTraits)` with the default preference (xhttp and REALITY on Xray).
+pub(crate) fn use_xray_vless_traits(
+    transport: &str,
+    reality: bool,
+    xray_only: bool,
+    raw_http_over_tls: bool,
+) -> bool {
     const XRAY_NETWORKS: &[&str] = &["raw", "xhttp", "ws", "httpupgrade", "grpc", "kcp", "xdrive"];
-    if !transport.is_empty() && !XRAY_NETWORKS.contains(&transport.as_str()) {
+    if !transport.is_empty() && !XRAY_NETWORKS.contains(&transport) {
         return xray_only;
     }
     if transport == "kcp" {
         return true;
     }
     // Xray refuses REALITY over ws and httpupgrade, which sing-box carries.
-    let reality_network_ok =
-        transport.is_empty() || matches!(transport.as_str(), "raw" | "xhttp" | "grpc");
+    let reality_network_ok = transport.is_empty() || matches!(transport, "raw" | "xhttp" | "grpc");
     if !xray_only && reality && !reality_network_ok {
         return false;
     }

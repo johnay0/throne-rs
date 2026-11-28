@@ -1,8 +1,8 @@
 //! Subscription and file import, ported from `src/configs/sub/SubscriptionParser.cpp` (`ParseDocument`,
 //! `Parser::document`, `documentBody`, `link`) and `include/configs/sub/SubscriptionScan.hpp`.
 //!
-//! Status: share-link lists (plain, base64, wrapped base64, base64 per line) and sing-box JSON (full
-//! configs, outbound arrays, single outbounds) are ported. Xray and SIP008 JSON, Clash YAML,
+//! Status: share-link lists (plain, base64, wrapped base64, base64 per line), sing-box JSON (full
+//! configs, outbound arrays, single outbounds) and Clash YAML are ported. Xray and SIP008 JSON,
 //! WireGuard/OpenVPN/OpenConnect files and json:// / throne:// / vpn:// links are recognised and reported
 //! as unported, never misread as links.
 
@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::Outbound;
 use crate::links::{LinkError, parse_link};
-use crate::singbox;
+use crate::{clash, singbox};
 
 /// What one import produced, counted the way Throne's import report counts.
 #[derive(Debug, Default)]
@@ -254,11 +254,30 @@ fn accept(out: &mut ImportOutcome, entry: singbox::Entry, source: String, name: 
     }
 }
 
+/// The proxy name back out of a `Clash proxy "name"` source label.
+fn clash_name(source: &str) -> String {
+    source
+        .strip_prefix("Clash proxy \"")
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// `Parser::documentBody`.
 fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: usize) {
     if text.contains("proxies:") {
-        out.unported
-            .push(("clash".into(), String::new(), "Clash/Mihomo YAML".into()));
+        match clash::document(text) {
+            clash::Document::Proxies(items) => {
+                for (source, entry) in items {
+                    let name = match &entry {
+                        singbox::Entry::Unported(..) => clash_name(&source),
+                        _ => String::new(),
+                    };
+                    accept(out, entry, source, name);
+                }
+            }
+            clash::Document::Refused(reason) => out.failed.push((String::new(), reason)),
+        }
         return;
     }
     let lower = text.to_ascii_lowercase();
