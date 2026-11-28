@@ -1,0 +1,244 @@
+{
+  "description": "Routing-profile endpoints: OpenVPN/OpenConnect tunnels (and a chain ending in one, with its inner VPN hop opened up) built under aux-N, reached only through preferred_by. Endpoint rules the user positioned keep their place and order the tunnels' DNS; the others get a gate after the profile's rules; an orphaned endpoint rule is skipped. Refusals: an endpoint that is not a VPN, one listed twice, a missing one, and profiles that are endpoints and started at once. Ids: 1 main trojan, 2 ep ovpn, 3 ep oc, 4 inner ovpn, 5 mid socks, 6 chain exit oc, 7 ep chain, 8 not vpn, 9 main ovpn. Also: an endpoint chain with an Xray hop, an endpoint that is a group's front proxy, and a routing rule to a profile that is an endpoint. Ids 10 xray hop, 11 xray chain, 12 fronted main (group Fronted, front proxy 2).",
+  "settings": {
+    "current_route_id": "2",
+    "adblock_enable": "true"
+  },
+  "routes": [
+    {
+      "name": "Endpoints",
+      "endpoint_profile_ids": [
+        7,
+        2,
+        3
+      ],
+      "inner_hop_endpoint_ids": [
+        7
+      ],
+      "rules": [
+        {
+          "type": 13,
+          "action": "route",
+          "outbound_id": 3,
+          "name": "oc route prefer"
+        },
+        {
+          "action": "route",
+          "outbound_id": -2,
+          "domain_suffix": [
+            "lan.example"
+          ]
+        },
+        {
+          "type": 13,
+          "action": "route",
+          "outbound_id": 4,
+          "name": "inner route prefer",
+          "disabled": true
+        },
+        {
+          "type": 13,
+          "action": "route",
+          "outbound_id": 99,
+          "name": "orphan"
+        }
+      ]
+    },
+    {
+      "name": "Not a VPN",
+      "endpoint_profile_ids": [
+        8
+      ]
+    },
+    {
+      "name": "Twice",
+      "endpoint_profile_ids": [
+        2,
+        2
+      ]
+    },
+    {
+      "name": "Missing",
+      "endpoint_profile_ids": [
+        404
+      ]
+    },
+    {
+      "name": "Inner without opening",
+      "default_outbound_id": -2,
+      "endpoint_profile_ids": [
+        7
+      ],
+      "rules": [
+        {
+          "type": 13,
+          "action": "route",
+          "outbound_id": 7
+        }
+      ]
+    },
+    {
+      "name": "Xray hop",
+      "endpoint_profile_ids": [
+        11
+      ]
+    },
+    {
+      "name": "Rule target is an endpoint",
+      "endpoint_profile_ids": [
+        2
+      ],
+      "rules": [
+        {
+          "action": "route",
+          "outbound_id": 2,
+          "domain_suffix": [
+            "x.example"
+          ]
+        }
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "name": "Default",
+      "profiles": [
+        {
+          "type": "trojan",
+          "tag": "main",
+          "server": "t.example.com",
+          "server_port": 443,
+          "password": "pw",
+          "tls": {
+            "enabled": true,
+            "server_name": "t.example.com"
+          }
+        },
+        {
+          "type": "openvpn",
+          "tag": "ep ovpn",
+          "server": "ovpn.example.com",
+          "server_port": 1194,
+          "tls": {
+            "certificate": [
+              "-----BEGIN CERTIFICATE-----",
+              "MIIB",
+              "-----END CERTIFICATE-----"
+            ]
+          }
+        },
+        {
+          "type": "openconnect",
+          "tag": "ep oc",
+          "server": "oc.example.com",
+          "flavor": "anyconnect",
+          "tunnel_dns": "none"
+        },
+        {
+          "type": "openvpn",
+          "tag": "inner ovpn",
+          "server": "inner.example.com",
+          "server_port": 1194,
+          "tls": {
+            "peer_fingerprint": [
+              "0011223344556677889900112233445566778899001122334455667788990011"
+            ]
+          },
+          "tunnel_dns": "strict"
+        },
+        {
+          "type": "socks",
+          "tag": "mid",
+          "server": "mid.example.com",
+          "server_port": 1080
+        },
+        {
+          "type": "openconnect",
+          "tag": "chain exit oc",
+          "server": "exit.example.com",
+          "server_port": 8443,
+          "flavor": "gp"
+        },
+        {
+          "type": "chain",
+          "tag": "ep chain",
+          "name": "ep chain",
+          "list": [
+            4,
+            5,
+            6
+          ]
+        },
+        {
+          "type": "trojan",
+          "tag": "not vpn",
+          "server": "nv.example.com",
+          "server_port": 443,
+          "password": "pw",
+          "tls": {
+            "enabled": true
+          }
+        },
+        {
+          "type": "openvpn",
+          "tag": "main ovpn",
+          "server": "main.example.com",
+          "server_port": 1194,
+          "tls": {
+            "certificate": [
+              "-----BEGIN CERTIFICATE-----",
+              "MIIB",
+              "-----END CERTIFICATE-----"
+            ]
+          },
+          "tunnel_dns": "strict"
+        },
+        {
+          "tag": "xray hop",
+          "protocol": "vless",
+          "settings": {
+            "address": "x.example.com",
+            "port": 443,
+            "id": "11111111-2222-3333-4444-555555555555",
+            "encryption": "none"
+          },
+          "streamSettings": {
+            "network": "raw",
+            "security": "reality",
+            "realitySettings": {
+              "serverName": "x.example.com",
+              "publicKey": "Z4dJ5i0DBaobvD2Qy3MZNr4hSZhexzkxwPYhUY9z3Ew",
+              "shortId": "ab",
+              "fingerprint": "chrome"
+            }
+          }
+        },
+        {
+          "type": "chain",
+          "tag": "xray chain",
+          "name": "xray chain",
+          "list": [
+            10,
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Fronted",
+      "front_proxy_id": 2,
+      "profiles": [
+        {
+          "type": "trojan",
+          "tag": "fronted main",
+          "server": "f.example.com",
+          "server_port": 443,
+          "password": "pw",
+          "tls": {
+            "enabled": true
+          }
+        }
+      ]
+    }
+  ]
+}

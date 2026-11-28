@@ -138,6 +138,7 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
         direct_ips: rules::Selectors::default(),
         proxy_uses_xray: false,
         tailscale: None,
+        vpn: crate::chain::VpnNeeds::default(),
     };
 
     // Ports for the bridges, assuming every chain switches cores twice.

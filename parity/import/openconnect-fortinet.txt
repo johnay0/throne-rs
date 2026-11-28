@@ -1,0 +1,1 @@
+openconnect --protocol fortinet 198.51.100.7:10443 --user dave --compression none --token-mode rsa --token-secret 12345678901234567890 --os linux-64

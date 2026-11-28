@@ -1,0 +1,5 @@
+<AnyConnectProfile>
+  <ServerList>
+    <HostEntry><HostName>Only IPsec</HostName><HostAddress>ike.example.com</HostAddress><PrimaryProtocol>ipsec</PrimaryProtocol></HostEntry>
+  </ServerList>
+</AnyConnectProfile>

@@ -1,0 +1,18 @@
+{
+  "description": "OpenVPN and OpenConnect behind the WARP exit: the wrapped profile under warp-bypass gets the tunnel DNS (strict included) and the gate when the default outbound is warp-bypass.",
+  "settings": {
+    "exit_through": "warp", "warp_mode": "wireguard",
+    "warp_private_key": "d2FycC1wcml2YXRl", "warp_public_key": "bmNmLXB1YmxpYw==", "warp_ifc_addrs": ["172.16.0.2/32"],
+    "warp_ep": "engage.cloudflareclient.com:2408",
+    "current_route_id": "2"
+  },
+  "routes": [{"name": "Bypass WARP", "default_outbound_id": -5, "rules": [
+    {"action": "route", "outbound_id": -5, "domain_suffix": ["bank.example"]}
+  ]}],
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "openvpn", "tag": "ovpn behind warp", "server": "vpn.example.com", "server_port": 1194, "tls": {"certificate": ["-----BEGIN CERTIFICATE-----", "MIIB", "-----END CERTIFICATE-----"]}, "tunnel_dns": "strict"},
+      {"type": "openconnect", "tag": "oc behind warp", "server": "oc.example.com", "flavor": "anyconnect", "only_advertised_routes": false}
+    ]}
+  ]
+}

@@ -163,6 +163,72 @@ pub(crate) fn socks_version(hop: &Outbound) -> Option<String> {
 pub(crate) struct BuiltHop {
     pub object: Map<String, Value>,
     pub endpoint: bool,
+    /// An OpenVPN/OpenConnect hop rules can name (`vpnEndpointTags`, `vpnStrictTag`, `vpnGateTags`).
+    pub vpn: Option<VpnHop>,
+}
+
+/// What `buildSingboxChain` records about an addressable VPN endpoint hop.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct VpnHop {
+    pub tag: String,
+    /// The profile type, which names the DNS server type as well.
+    pub kind: String,
+    pub tunnel_dns: String,
+    /// `only_advertised_routes`: unmatched traffic must not leak through the tunnel.
+    pub gated: bool,
+}
+
+/// The VPN needs of every chain (`HopNeeds::vpnEndpointTags`, `vpnStrictTag`, `vpnGateTags`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct VpnNeeds {
+    /// Tag → type; sorted by tag as Qt's `QMap` iterates.
+    pub endpoint_tags: std::collections::BTreeMap<String, String>,
+    pub strict_tag: String,
+    pub gate_tags: Vec<String>,
+    /// The routing profile's endpoint tags (`vpnAuxTags`), in the order of its endpoint rules.
+    pub aux_tags: Vec<String>,
+}
+
+impl VpnNeeds {
+    /// `HopNeeds::merge` of one hop, in build order.
+    pub(crate) fn add(&mut self, hop: &VpnHop) {
+        if hop.tunnel_dns != throne_model::vpn::TUNNEL_DNS_NONE {
+            self.endpoint_tags.insert(hop.tag.clone(), hop.kind.clone());
+        }
+        // Only the main profile owns the remote queries.
+        if hop.tunnel_dns == throne_model::vpn::TUNNEL_DNS_STRICT
+            && (hop.tag == crate::tags::PROXY || hop.tag == crate::tags::WARP_BYPASS)
+        {
+            self.strict_tag = hop.tag.clone();
+        }
+        if hop.gated {
+            self.gate_tags.push(hop.tag.clone());
+        }
+    }
+}
+
+/// The VPN facts of a hop that rules can name: the head hop, or the profile behind the WARP exit.
+fn vpn_hop(hop: &Hop, tag: &str) -> Option<VpnHop> {
+    let Hop::Profile(o) = hop else {
+        return None;
+    };
+    let (tunnel_dns, only_advertised) = match o.kind() {
+        "openvpn" => {
+            let p = throne_model::vpn::OpenVpn::from_json(o.json(), false)?;
+            (p.tunnel_dns, p.only_advertised_routes)
+        }
+        "openconnect" => {
+            let p = throne_model::vpn::OpenConnect::from_json(o.json(), false)?;
+            (p.tunnel_dns, p.only_advertised_routes)
+        }
+        _ => return None,
+    };
+    Some(VpnHop {
+        tag: tag.to_owned(),
+        kind: o.kind().to_owned(),
+        tunnel_dns,
+        gated: only_advertised,
+    })
 }
 
 /// `buildSingboxChain`: hop 0 is the exit; each hop detours through the next when linked. With the
@@ -190,6 +256,13 @@ pub(crate) fn build_sing_chain(
             tag = crate::tags::WARP_BYPASS.to_owned();
         }
         let next_tag = (idx + 1 < hops.len()).then(|| hop_tag(start_suffix + idx + 1));
+        // Only the head hop (and the exit's wrapped outbound) gets a tag rules can name.
+        let addressable = idx == 0 || (warp_wrap && idx == 1);
+        let vpn = if addressable {
+            vpn_hop(hop, &tag)
+        } else {
+            None
+        };
         let mut object = match hop {
             Hop::Profile(o) => beans::build(o, settings)?,
             Hop::Warp(built) => built.clone(),
@@ -227,9 +300,217 @@ pub(crate) fn build_sing_chain(
         if detour_resolves_via_dns && !endpoint && !object.contains_key("domain_resolver") {
             object.insert("domain_resolver".into(), direct_resolver.clone());
         }
-        out.push(BuiltHop { object, endpoint });
+        out.push(BuiltHop {
+            object,
+            endpoint,
+            vpn,
+        });
     }
     Ok(out)
+}
+
+/// `unwrapChain`: a chain's hops exit first, or the profile itself; nothing for a missing profile.
+fn unwrap_chain(env: &ChainEnv, id: i64) -> Vec<i64> {
+    match env.profile(id) {
+        None => Vec::new(),
+        Some(p) if p.kind() == "chain" => chain_list(&p).into_iter().rev().collect(),
+        Some(_) => vec![id],
+    }
+}
+
+fn is_vpn_endpoint(o: &Outbound) -> bool {
+    matches!(o.kind(), "openvpn" | "openconnect")
+}
+
+/// `DisplayTypeAndName` for the endpoint refusals.
+fn type_and_name(o: &Outbound) -> String {
+    let kind = match o.kind() {
+        "openvpn" => "OpenVPN",
+        "openconnect" => "OpenConnect",
+        "chain" => "Proxy Chain",
+        "autoselector" => "Auto Selector",
+        "extracore" => "Extra Core",
+        "direct" => "Direct",
+        "anytls" => "AnyTLS",
+        "http" => "HTTP",
+        "hysteria" | "hysteria2" => "Hysteria",
+        "masque" => "MASQUE",
+        "masterdns" => "MasterDNS",
+        "mieru" => "Mieru",
+        "naive" => "Naive",
+        "shadowsocks" => "Shadowsocks",
+        "shadowtls" => "ShadowTLS",
+        "snell" => "Snell",
+        "socks" => "Socks",
+        "ssh" => "SSH",
+        "tailscale" => "Tailscale",
+        "trojan" => "Trojan",
+        "trusttunnel" => "TrustTunnel",
+        "tuic" => "TUIC",
+        "vless" => "VLESS",
+        "vmess" => "VMess",
+        "wireguard" => "WireGuard",
+        "" => "VLESS (Xray)",
+        other => other,
+    };
+    let name = if o.name().is_empty() {
+        o.address()
+    } else {
+        o.name().to_owned()
+    };
+    format!("[{kind}] {name}")
+}
+
+/// One routing-profile endpoint (`RoutingDeps::AuxEndpointGroup`): its hops exit first, the indexes of the
+/// inner VPN hops opened up to routing, and the endpoint profile.
+pub(crate) struct AuxGroup {
+    pub hop_ids: Vec<i64>,
+    pub inner_indexes: Vec<usize>,
+    pub endpoint_id: i64,
+}
+
+/// `auxEndpointPrefix`.
+pub(crate) const AUX_PREFIX: &str = "aux";
+
+/// `calculatePrerequisites` for the routing profile's endpoints: each must end in an OpenVPN or OpenConnect
+/// hop, run on sing-box without an extra core or a full config, and share no profile with the started one
+/// or the rule targets. Adds the `aux-N` tags to the outbound map; returns the groups and the tags of the
+/// endpoint rules in rule order (`endpointRuleTags`).
+pub(crate) fn plan_aux_endpoints(
+    env: &ChainEnv,
+    route: &throne_model::RouteProfile,
+    route_groups: &[Vec<i64>],
+    outbound_map: &mut std::collections::BTreeMap<i64, String>,
+) -> Result<(Vec<AuxGroup>, Vec<String>), BuildError> {
+    let mut groups = Vec::new();
+    if route.endpoint_profile_ids.is_empty() {
+        return Ok((groups, Vec::new()));
+    }
+    let mut used: Vec<i64> = route_groups.iter().flatten().copied().collect();
+    used.extend(unwrap_chain(env, env.ent_id));
+    if let Some(group) = env.groups.iter().find(|g| g.id == env.ent_gid) {
+        used.extend(
+            [group.front_proxy_id, group.landing_proxy_id]
+                .into_iter()
+                .filter(|id| *id >= 0),
+        );
+    }
+    let mut suffix = 0;
+    for &endpoint_id in &route.endpoint_profile_ids {
+        let endpoint = env.profile(endpoint_id).ok_or_else(|| {
+            BuildError::Refused(format!(
+                "The routing profile lists an endpoint profile (id {endpoint_id}) that no longer exists"
+            ))
+        })?;
+        let endpoint_name = type_and_name(&endpoint);
+        let hop_ids = unwrap_chain(env, endpoint_id);
+        let Some(&exit_id) = hop_ids.first() else {
+            return Err(BuildError::Refused(format!(
+                "{endpoint_name} is listed as a routing profile endpoint but is empty or corrupted"
+            )));
+        };
+        let gone = || {
+            BuildError::Refused(format!(
+                "{endpoint_name} is listed as a routing profile endpoint but a hop of it no longer exists"
+            ))
+        };
+        let exit = env.profile(exit_id).ok_or_else(gone)?;
+        if !is_vpn_endpoint(&exit) {
+            return Err(BuildError::Refused(format!(
+                "{endpoint_name} is listed as a routing profile endpoint, so its last hop must be an OpenVPN or OpenConnect profile"
+            )));
+        }
+        for &hop_id in &hop_ids {
+            let hop = env.profile(hop_id).ok_or_else(gone)?;
+            if matches!(hop.kind(), "extracore" | "chain") || crate::xray::is_full_config(&hop) {
+                return Err(BuildError::Refused(format!(
+                    "Hops of the routing profile endpoint {endpoint_name} cannot use an extra core, a full config, or be a chain"
+                )));
+            }
+            // An auxiliary endpoint is reached only through preferred_by, so there is no ingress to bridge.
+            if crate::xray::runs_on_xray(&hop) {
+                return Err(BuildError::Refused(format!(
+                    "Hops of the routing profile endpoint {endpoint_name} cannot run on the Xray core"
+                )));
+            }
+            if used.contains(&hop_id) {
+                return Err(BuildError::Refused(format!(
+                    "{} is used as an endpoint of the routing profile and by the started profile at the same time, remove it from one of them",
+                    type_and_name(&hop)
+                )));
+            }
+        }
+        if used.contains(&endpoint_id) {
+            return Err(BuildError::Refused(format!(
+                "{endpoint_name} is listed twice in the endpoints of the routing profile"
+            )));
+        }
+        used.push(endpoint_id);
+        used.extend(&hop_ids);
+        let mut inner_indexes = Vec::new();
+        if route.inner_hop_endpoint_ids.contains(&endpoint_id) {
+            // preferred_by needs an outbound that advertises routes; naming any other hop fails core start.
+            for (i, &hop_id) in hop_ids.iter().enumerate().skip(1) {
+                if env.profile(hop_id).is_some_and(|h| is_vpn_endpoint(&h)) {
+                    inner_indexes.push(i);
+                    outbound_map.insert(hop_id, format!("{AUX_PREFIX}-{}", suffix + i));
+                }
+            }
+        }
+        outbound_map.insert(endpoint_id, format!("{AUX_PREFIX}-{suffix}"));
+        suffix += hop_ids.len();
+        groups.push(AuxGroup {
+            hop_ids,
+            inner_indexes,
+            endpoint_id,
+        });
+    }
+    let mut rule_tags = Vec::new();
+    if !route.is_raw {
+        for rule in route.rules.iter().filter(|r| {
+            !r.disabled && r.kind == throne_model::route::rule_type::ENDPOINT_PREFERRED_BY
+        }) {
+            if let Some(tag) = outbound_map.get(&rule.outbound_id) {
+                rule_tags.push(tag.clone());
+            }
+        }
+    }
+    Ok((groups, rule_tags))
+}
+
+/// `buildOutboundChain` for a routing-profile endpoint: `aux-N` hops linked when there are several; its head
+/// and the opened-up inner hops are addressable VPN endpoints that never gate the final outbound.
+pub(crate) fn build_aux_chain(
+    hops: &[Hop],
+    start_suffix: usize,
+    inner_tags: &[String],
+    direct_resolver: &Value,
+    settings: &Settings,
+) -> Result<Vec<BuiltHop>, BuildError> {
+    let mut built = build_sing_chain(
+        hops,
+        AUX_PREFIX,
+        false,
+        hops.len() > 1,
+        start_suffix,
+        false,
+        direct_resolver,
+        settings,
+    )?;
+    for (idx, (hop, b)) in hops.iter().zip(built.iter_mut()).enumerate() {
+        let tag = b
+            .object
+            .get("tag")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        b.vpn = if idx == 0 || inner_tags.contains(&tag) {
+            vpn_hop(hop, &tag).map(|v| VpnHop { gated: false, ..v })
+        } else {
+            None
+        };
+    }
+    Ok(built)
 }
 
 /// The hop ids of a profile started on its own (`buildOutboundsSection`): landing proxy, the
@@ -346,6 +627,48 @@ mod tests {
             main_hop_ids(5, &bean(json!({"type": "trojan"})), &Group::default()),
             [5]
         );
+    }
+
+    #[test]
+    fn vpn_needs_merge_as_hop_needs() {
+        let hop = |tag: &str, tunnel_dns: &str, gated: bool| VpnHop {
+            tag: tag.into(),
+            kind: "openvpn".into(),
+            tunnel_dns: tunnel_dns.into(),
+            gated,
+        };
+        let mut needs = VpnNeeds::default();
+        needs.add(&hop("proxy", "strict", true));
+        needs.add(&hop("route-0", "strict", true));
+        needs.add(&hop("route-1", "none", false));
+        assert_eq!(
+            needs.endpoint_tags.keys().collect::<Vec<_>>(),
+            ["proxy", "route-0"]
+        );
+        assert_eq!(
+            needs.strict_tag, "proxy",
+            "only the main profile owns remote DNS"
+        );
+        assert_eq!(needs.gate_tags, ["proxy", "route-0"]);
+        let built = build_sing_chain(
+            &[Hop::Profile(bean(json!({
+                "type": "openconnect", "server": "oc.example.com", "only_advertised_routes": false
+            })))],
+            "config",
+            true,
+            true,
+            0,
+            false,
+            &json!({}),
+            &Settings::default(),
+        )
+        .unwrap();
+        let vpn = built[0].vpn.clone().unwrap();
+        assert_eq!(
+            (vpn.tag.as_str(), vpn.tunnel_dns.as_str(), vpn.gated),
+            ("proxy", "prefer", false)
+        );
+        assert!(built[0].endpoint);
     }
 
     #[test]

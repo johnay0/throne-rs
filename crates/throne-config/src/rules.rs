@@ -52,6 +52,14 @@ fn as_array(items: &[String], numbers: bool) -> Value {
 
 /// `get_rule_json(false, outboundTag)`.
 pub fn rule_json(rule: &RouteRule, outbound_tag: &str) -> Map<String, Value> {
+    // An endpoint rule persists only the endpoint's id; the gate comes from its resolved tag.
+    if rule.kind == rule_type::ENDPOINT_PREFERRED_BY {
+        let mut obj = Map::new();
+        obj.insert("preferred_by".into(), json!([outbound_tag]));
+        obj.insert("action".into(), "route".into());
+        obj.insert("outbound".into(), outbound_tag.into());
+        return obj;
+    }
     let mut obj = Map::new();
     let action = rule.effective_action().to_owned();
     obj.insert("action".into(), action.clone().into());
@@ -269,6 +277,23 @@ mod tests {
             )
         );
         assert_eq!(rule_set_url("geosite-nonexistent"), None);
+    }
+
+    #[test]
+    fn endpoint_rules_gate_on_their_tag() {
+        let r = RouteRule {
+            kind: rule_type::ENDPOINT_PREFERRED_BY,
+            outbound_id: 7,
+            domain_suffix: vec!["ignored".into()],
+            ..RouteRule::default()
+        };
+        let mut map = BTreeMap::new();
+        map.insert(7, "aux-0".to_owned());
+        assert_eq!(
+            route_rules(std::slice::from_ref(&r), &map, false),
+            [json!({"preferred_by": ["aux-0"], "action": "route", "outbound": "aux-0"})]
+        );
+        assert!(route_rules(&[r], &BTreeMap::new(), false).is_empty());
     }
 
     #[test]

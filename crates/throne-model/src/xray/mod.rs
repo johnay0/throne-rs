@@ -5,7 +5,7 @@
 //! The bean is stored in Xray's own outbound shape (`protocol`, `settings`, `streamSettings`, `mux`), as
 //! 1.4.5's `ExportToJson` writes it; `profiles.type` is `xrayvless`.
 
-mod checks;
+pub(crate) mod checks;
 pub(crate) mod clash;
 pub(crate) mod document;
 mod finalmask;

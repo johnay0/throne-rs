@@ -705,8 +705,8 @@ impl Database {
         let dns_json = route.dns.as_ref().map(route_dns_json).unwrap_or_default();
         self.conn.execute(
             "INSERT INTO route_profiles (id, name, default_outbound_id, is_raw, raw_route, prevent_modifications,
-                endpoint_profile_ids, dns_json, custom_dns, remote_rules, display_order)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', (SELECT COALESCE(MAX(display_order), -1) + 1 FROM route_profiles))",
+                endpoint_profile_ids, inner_hop_endpoint_ids, dns_json, custom_dns, remote_rules, display_order)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', (SELECT COALESCE(MAX(display_order), -1) + 1 FROM route_profiles))",
             params![
                 id,
                 route.name,
@@ -715,6 +715,7 @@ impl Database {
                 route.raw_route,
                 route.prevent_modifications,
                 id_list_json(&route.endpoint_profile_ids),
+                id_list_json(&route.inner_hop_endpoint_ids),
                 dns_json,
                 route.dns.is_some(),
             ],
@@ -852,7 +853,7 @@ impl Database {
             .conn
             .query_row(
                 "SELECT id, name, default_outbound_id, is_raw, raw_route, prevent_modifications, endpoint_profile_ids,
-                        custom_dns, dns_json FROM route_profiles WHERE id = ?",
+                        custom_dns, dns_json, inner_hop_endpoint_ids FROM route_profiles WHERE id = ?",
                 [id],
                 |r| {
                     Ok((
@@ -865,6 +866,7 @@ impl Database {
                         r.get::<_, String>(6)?,
                         r.get::<_, i64>(7)? != 0,
                         r.get::<_, String>(8)?,
+                        r.get::<_, String>(9)?,
                     ))
                 },
             )
@@ -879,6 +881,7 @@ impl Database {
             endpoints,
             custom_dns,
             dns_json,
+            inner_hops,
         )) = row
         else {
             return Ok(None);
@@ -896,6 +899,7 @@ impl Database {
             raw_route,
             prevent_modifications,
             endpoint_profile_ids: parse_id_list(&endpoints),
+            inner_hop_endpoint_ids: parse_id_list(&inner_hops),
             dns,
             rules: self.route_rules(id)?,
         }))

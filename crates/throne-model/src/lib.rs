@@ -12,6 +12,7 @@ pub mod links;
 mod links2;
 mod singbox;
 mod tls;
+pub mod vpn;
 mod wireguard;
 pub mod xray;
 pub use singbox::to_ace_host;
@@ -167,6 +168,7 @@ impl Outbound {
             },
             "chain" => String::new(),
             "dnstt" | "masterdns" => crate::dnstunnel::display_address(&self.json),
+            "openconnect" => crate::vpn::openconnect_display_address(&self.json),
             "custom" => {
                 if self.str("subtype") == "outbound" {
                     let config: Map<String, Value> =

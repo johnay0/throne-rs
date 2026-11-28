@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!DOCTYPE AnyConnectProfile [ <!ENTITY host "evil.example.com"> ]>
+<AnyConnectProfile>
+  <ServerList>
+    <HostEntry><HostName>Evil</HostName><HostAddress>&host;</HostAddress></HostEntry>
+  </ServerList>
+</AnyConnectProfile>

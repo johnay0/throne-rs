@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<AnyConnectProfile xmlns:ac="http://schemas.xmlsoap.org/encoding/">
+  <ac:ServerList>
+    <ac:HostEntry>
+      <ac:HostName>  Spaced Name  </ac:HostName>
+      <ac:HostAddress>ns.example.com/remote</ac:HostAddress>
+      <ac:UserGroup>contractors</ac:UserGroup>
+      <ac:ServerCertificateHash>0123456789ABCDEF</ac:ServerCertificateHash>
+      <ac:HostEntry>
+        <ac:HostName>Nested</ac:HostName>
+        <ac:HostAddress>nested.example.com</ac:HostAddress>
+      </ac:HostEntry>
+      <ac:HostAddress>after-nested.example.com</ac:HostAddress>
+    </ac:HostEntry>
+    <ac:HostEntry>
+      <ac:HostName>Upper.Example.COM</ac:HostName>
+    </ac:HostEntry>
+  </ac:ServerList>
+</AnyConnectProfile>

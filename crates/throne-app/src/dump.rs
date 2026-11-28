@@ -334,7 +334,7 @@ mod tests {
             let ss =
                 throne_model::parse_link("ss://YWVzLTEyOC1nY206dGVzdA@1.2.3.4:8388#A").unwrap();
             db.add_profile(&mut Profile::new(gid, ss)).unwrap();
-            let mut wg = throne_model::Outbound::new("openvpn");
+            let mut wg = throne_model::Outbound::new("extracore");
             wg.set_name("W");
             db.add_profile(&mut Profile::new(gid, wg)).unwrap();
         }

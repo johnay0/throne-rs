@@ -1,0 +1,143 @@
+{
+  "description": "OpenVPN endpoints: one server or a remote list, TLS with the wrap key and OpenVPN cipher spellings normalised, static key mode, every option the core reads, tunnel DNS none/prefer/strict and the legacy checkboxes, the gate for profiles carrying only advertised routes, an OTP binding (not ported).",
+  "settings": {
+    "resolve_domain_strategy": "prefer_ipv4"
+  },
+  "groups": [
+    {
+      "name": "Default",
+      "profiles": [
+        {
+          "type": "openvpn",
+          "tag": "office",
+          "server": "vpn.example.com",
+          "server_port": 1194,
+          "network": "udp",
+          "username": "alice",
+          "password": "pw",
+          "static_challenge": "PIN",
+          "static_challenge_echo": true,
+          "tcp_fast_open": true,
+          "connect_timeout": " 5s ",
+          "tls": {
+            "certificate": ["-----BEGIN CERTIFICATE-----", "MIIB", "  ", "-----END CERTIFICATE-----"],
+            "client_certificate": "-----BEGIN CERTIFICATE-----\nMIIC\n\n-----END CERTIFICATE-----",
+            "client_key": ["-----BEGIN PRIVATE KEY-----", "MIIE", "-----END PRIVATE KEY-----"],
+            "server_name": "server.example.com",
+            "server_name_type": "name",
+            "peer_fingerprint": ["AB:CD:EF:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:ab:cd:ef:01:23:45:67:89", " "],
+            "remote_certificate_ku": ["a0", "88"],
+            "remote_certificate_tls": "server",
+            "certificate_profile": "preferred",
+            "version_min": "1.2",
+            "version_max": "1.3",
+            "cipher": "TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384:ecdhe-rsa-aes128-gcm-sha256",
+            "groups": " x25519:p-256 ",
+            "control_wrap": {"type": "tls_auth", "key": ["-----BEGIN OpenVPN Static key V1-----", "0123", "-----END OpenVPN Static key V1-----"], "direction": "client"}
+          },
+          "data_ciphers": ["aes-256-gcm", " chacha20-poly1305 "],
+          "data_ciphers_fallback": "aes-256-cbc",
+          "auth": "sha256",
+          "mss_fix": 1360,
+          "mss_fix_mode": "mtu",
+          "fragment": 1300,
+          "replay_window": 128,
+          "replay_window_time": "30s",
+          "compression": "lz4-v2",
+          "compression_lzo": "adaptive",
+          "allow_compression": "asym",
+          "pull_filters": [{"action": "ignore", "text": "route-ipv6"}, {}, {"action": "", "text": ""}],
+          "routes": ["10.10.0.0/16", "fd00:1234::/48"],
+          "route_gateway": "10.8.0.1",
+          "route_metric": 5,
+          "redirect_gateway": true,
+          "redirect_gateway_flags": ["def1", "ipv6"],
+          "redirect_private": true,
+          "block_ipv6": true,
+          "ping_interval": "10s",
+          "ping_restart": "60s",
+          "renegotiate_interval": "1h",
+          "renegotiate_bytes": 1048576,
+          "renegotiate_packets": 20000,
+          "tls_timeout": "2s",
+          "handshake_window": "60s",
+          "explicit_exit_notify": 2,
+          "system": true,
+          "name": "tun-office",
+          "mtu": 1400,
+          "udp_timeout": 300,
+          "udp_mapping": "endpoint_independent",
+          "udp_filtering": "address_dependent",
+          "udp_nat_max": 1024,
+          "otp_profile_id": -1,
+          "only_advertised_routes": true,
+          "tunnel_dns": "prefer"
+        },
+        {
+          "type": "openvpn",
+          "tag": "remotes strict",
+          "servers": [
+            {"server": "a.example.net", "server_port": 1194, "network": "udp"},
+            {"server": "b.example.net", "server_port": 443, "network": " tcp "},
+            {},
+            {"server": "2001:db8::5", "server_port": 1195}
+          ],
+          "server": "ignored.example.net",
+          "server_port": 9,
+          "remote_random": true,
+          "mode": "tls",
+          "auth_retry": "interact",
+          "tls": {"certificate_path": "/etc/openvpn/ca.crt", "client_certificate_path": "/etc/openvpn/c.crt", "client_key_path": "/etc/openvpn/c.key", "crl_path": "/etc/openvpn/crl.pem", "control_wrap": {"type": "tls_crypt", "key_path": "/etc/openvpn/tc.key"}, "remote_certificate_eku": "TLS Web Server Authentication", "ns_certificate_type": "server"},
+          "route_no_pull": true,
+          "ping_restart_disabled": true,
+          "renegotiate_disabled": true,
+          "mss_fix_disabled": true,
+          "only_advertised_routes": false,
+          "tunnel_dns": "strict"
+        },
+        {
+          "type": "openvpn",
+          "tag": "static key",
+          "server": "static.example.org",
+          "server_port": 1194,
+          "mode": "static_key",
+          "static_key": "-----BEGIN OpenVPN Static key V1-----\n0123456789abcdef\n-----END OpenVPN Static key V1-----",
+          "key_direction": "client",
+          "cipher": "aes-256-cbc",
+          "auth": "SHA1",
+          "address": ["10.8.0.2/32", "fd00::2/64"],
+          "peer_address": "10.8.0.1",
+          "peer_address_ipv6": "fd00::1",
+          "topology": "p2p",
+          "tunnel_dns": "none"
+        },
+        {
+          "type": "openvpn",
+          "tag": "legacy strict",
+          "server": "legacy.example.com",
+          "server_port": 1194,
+          "tls": {"certificate": ["-----BEGIN CERTIFICATE-----", "MIIB", "-----END CERTIFICATE-----"]},
+          "block_outside_dns": true,
+          "use_tunnel_dns": false
+        },
+        {
+          "type": "openvpn",
+          "tag": "legacy none",
+          "server": "legacy2.example.com",
+          "server_port": 1194,
+          "tls": {"peer_fingerprint": "0011223344556677889900112233445566778899001122334455667788990011"},
+          "use_tunnel_dns": false
+        },
+        {
+          "type": "openvpn",
+          "tag": "otp bound",
+          "server": "otp.example.com",
+          "server_port": 1194,
+          "username": "bob{otp}",
+          "tls": {"certificate": ["-----BEGIN CERTIFICATE-----", "MIIB", "-----END CERTIFICATE-----"]},
+          "otp_profile_id": 3
+        }
+      ]
+    }
+  ]
+}

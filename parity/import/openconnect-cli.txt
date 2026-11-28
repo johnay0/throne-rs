@@ -1,0 +1,7 @@
+openconnect --protocol=gp https://gp.example.com:8443/global-protect \
+  --user=bob --authgroup "Corp VPN" --servercert pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU= \
+  --servercert sha256:0123456789abcdef --os=win --useragent "PAN GlobalProtect" \
+  --no-dtls --dpd=1 --reconnect-timeout 300 --mtu 1300 --base-mtu 1400 --csd-wrapper /usr/libexec/openconnect/hipreport.sh \
+  --form-entry main:secondary_password=hunter2 --form-entry broken --token-mode=totp --token-secret=@/home/bob/totp.txt \
+  -u ignored-later --pfs --no-xmlpost --compression=stateless --queue-len 32 --sni vpn-front.example.com \
+  --proxy http://proxy:8080 --unknown-flag --verbose

@@ -962,6 +962,10 @@ pub fn export_identity(outbound: &Outbound) -> Value {
     if matches!(kind, "dnstt" | "masterdns") {
         return crate::dnstunnel::export_identity(bean);
     }
+    // No common TLS or transport block: the server and port alone.
+    if matches!(kind, "openvpn" | "openconnect") && !outbound.server().is_empty() {
+        return json!({"server": outbound.server(), "server_port": i64::from(outbound.server_port())});
+    }
     if outbound.server().is_empty() {
         return Value::Object(bean.clone());
     }
