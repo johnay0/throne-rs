@@ -18,6 +18,7 @@ mod settings_api;
 mod smoke;
 mod sub;
 mod testrunner;
+mod tray;
 
 use anyhow::{Context, Result};
 
@@ -154,7 +155,16 @@ fn main() -> Result<()> {
     drop(db);
     let ui = MainWindow::new()?;
     let app = controller::App::new(data_dir, core, rt.handle().clone(), &ui)?;
-    ui.run()?;
+    ui.show()?;
+    // The window may hide to the tray; the loop ends on Exit (or on close when there is no tray).
+    slint::run_event_loop_until_quit()?;
+    let _ = ui.hide();
     rt.block_on(app.shutdown());
+    if app.restart_requested() {
+        drop(app);
+        drop(ui);
+        drop(rt);
+        std::process::exit(restart::perform(args.restart_mode));
+    }
     Ok(())
 }

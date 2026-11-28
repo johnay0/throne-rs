@@ -32,9 +32,13 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 arboard = { version = "3", default-features = false }
 sha2 = "0.11"
 base64 = "0.23.1"
+png = "0.18"
 
 [lints]
 workspace = true
 
 [build-dependencies]
 slint-build = "1.16.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = "0.3.8"

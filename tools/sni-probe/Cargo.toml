@@ -1,0 +1,17 @@
+[package]
+name = "sni-probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "A stand-in StatusNotifierWatcher that checks Throne's tray: it waits for the item, prints its icon, tooltip and menu, and can click a menu entry."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow = "1.0.105"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
+
+[lints]
+workspace = true

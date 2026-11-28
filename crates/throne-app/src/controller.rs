@@ -35,6 +35,7 @@ pub struct App {
     db_path: PathBuf,
     /// Refreshes the Connections tab while it shows.
     _connections_timer: slint::Timer,
+    restart: Rc<std::cell::Cell<bool>>,
 }
 
 #[derive(Clone)]
@@ -45,6 +46,9 @@ struct Ctx {
     data_dir: PathBuf,
     view: Rc<RefCell<View>>,
     ui: Weak<MainWindow>,
+    tray: Rc<Option<crate::tray::Handle>>,
+    /// "Restart Program": main restarts once the event loop ends.
+    restart: Rc<std::cell::Cell<bool>>,
 }
 
 fn now() -> i64 {
@@ -70,6 +74,18 @@ impl App {
             crate::session::persist_starts(&engine, db_path.clone());
             engine
         };
+        let tray = {
+            let weak = ui.as_weak();
+            let dispatch: crate::tray::Dispatch = Arc::new(move |name: String| {
+                let _ = weak.upgrade_in_event_loop(move |ui| ui.invoke_action(name.into()));
+            });
+            let spawn = crate::tray::spawn(data_dir.clone(), dispatch);
+            rt.block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(3), spawn).await
+            })
+            .ok()
+            .flatten()
+        };
         let ctx = Ctx {
             engine: engine.clone(),
             rt: rt.clone(),
@@ -77,7 +93,19 @@ impl App {
             data_dir,
             view: Rc::new(RefCell::new(View::default())),
             ui: ui.as_weak(),
+            tray: Rc::new(tray),
+            restart: Rc::new(std::cell::Cell::new(false)),
         };
+        {
+            // With a tray, closing the window hides it (`closeEvent`); without one it quits.
+            let has_tray = ctx.tray.is_some();
+            ui.window().on_close_requested(move || {
+                if !has_tray {
+                    let _ = slint::quit_event_loop();
+                }
+                slint::CloseRequestResponse::HideWindow
+            });
+        }
         ui.set_logs(ModelRc::new(VecModel::<SharedString>::default()));
         if !core.core_path.exists() {
             ctx.log(format!(
@@ -171,6 +199,7 @@ impl App {
                                     .into(),
                             );
                         }
+                        ui.invoke_action("refresh_labels".into());
                     });
                 });
             });
@@ -205,7 +234,13 @@ impl App {
             engine,
             db_path,
             _connections_timer: connections_timer,
+            restart: ctx.restart.clone(),
         })
+    }
+
+    /// "Restart Program" ended the event loop.
+    pub fn restart_requested(&self) -> bool {
+        self.restart.get()
     }
 
     /// `persistSessionState`, then stops the profile and the core before the runtime goes away.
@@ -423,6 +458,129 @@ impl Ctx {
                 .is_some_and(|v| v == "true"),
         );
         self.reload_profiles();
+        self.refresh_tray(db.as_ref(), &settings, running);
+    }
+
+    /// The profile Connect starts (`get_profile_to_start`): the selected row, else the last one started.
+    fn profile_to_start(&self) -> Option<i64> {
+        let ui = self.ui.upgrade()?;
+        let view = self.view.borrow();
+        view.profiles
+            .get(ui.get_current_profile() as usize)
+            .map(|p| p.id)
+            .or_else(|| {
+                self.db()?
+                    .setting("remember_id")
+                    .ok()
+                    .flatten()?
+                    .parse()
+                    .ok()
+                    .filter(|id: &i64| *id >= 0)
+            })
+    }
+
+    /// `refreshTrayMenu`, `refresh_tray_tooltip` and the tray icon.
+    fn refresh_tray(
+        &self,
+        db: Option<&Database>,
+        settings: &throne_model::settings::Settings,
+        running: Option<i64>,
+    ) {
+        let Some(tray) = self.tray.as_ref() else {
+            return;
+        };
+        let Some(db) = db else { return };
+        let state = self.engine.state();
+        let (tun, proxy) = (self.engine.tun(), self.engine.system_proxy());
+        let busy = matches!(
+            state,
+            throne_engine::ConnectionState::Connecting | throne_engine::ConnectionState::Stopping
+        );
+        let icon = if busy {
+            crate::tray::IconStatus::Connecting
+        } else if running.is_none() {
+            crate::tray::IconStatus::None
+        } else if tun {
+            crate::tray::IconStatus::Vpn
+        } else if proxy {
+            crate::tray::IconStatus::SystemProxy
+        } else {
+            crate::tray::IconStatus::Running
+        };
+        let name_of = |id: i64| {
+            db.profile(id)
+                .ok()
+                .flatten()
+                .map(|p| throne_model::subscription::display_name(&p.outbound))
+        };
+        let running_profile = running.and_then(|id| db.profile(id).ok().flatten());
+        let shown = running.or_else(|| self.profile_to_start());
+        let routes: Vec<(i64, String)> = db
+            .route_summaries()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| (r.id, r.name))
+            .collect();
+        let route_name = routes
+            .iter()
+            .find(|(id, _)| *id == settings.current_route_id)
+            .map(|(_, n)| n.clone())
+            .unwrap_or_default();
+        let mut tooltip = Vec::new();
+        match (tun, proxy) {
+            (true, false) => tooltip.push("[Tun]".to_owned()),
+            (false, true) => tooltip.push("[System proxy]".to_owned()),
+            (true, true) => tooltip.push("[Tun+System proxy]".to_owned()),
+            _ => {}
+        }
+        tooltip.push("Throne".to_owned());
+        if !route_name.is_empty() && route_name != "Default" {
+            tooltip.push(format!("[{route_name}]"));
+        }
+        if let Some(p) = &running_profile {
+            let group = db
+                .group(p.gid)
+                .ok()
+                .flatten()
+                .map(|g| g.name)
+                .unwrap_or_default();
+            tooltip.push(format!(
+                "{}@{group}",
+                throne_model::subscription::display_type_and_name(p)
+            ));
+        }
+        tray.update(crate::tray::State {
+            icon,
+            status: match running.and_then(name_of) {
+                Some(n) => format!("Connected · {n}"),
+                None => "Not connected".into(),
+            },
+            running: running.is_some(),
+            busy,
+            profile: match shown.and_then(name_of) {
+                Some(n) => format!("Profile: {n}"),
+                None => "Select profile".into(),
+            },
+            profiles: self
+                .view
+                .borrow()
+                .profiles
+                .iter()
+                .map(|p| (p.id, p.name().to_owned()))
+                .collect(),
+            selected_profile: shown,
+            routes,
+            active_route: settings.current_route_id,
+            system_proxy: proxy,
+            tun,
+            remember_last: db
+                .setting("remember_enable")
+                .ok()
+                .flatten()
+                .is_some_and(|v| v == "true"),
+            allow_lan: matches!(settings.inbound_address.as_str(), "0.0.0.0" | "::"),
+            tooltip: tooltip.join("\n"),
+        });
     }
 
     /// The Connections tab (`ConnectionsTreeModel`, flat): process and destination, source, protocol,
@@ -937,6 +1095,68 @@ impl Ctx {
             )),
             "menu_exit" => {
                 let _ = slint::quit_event_loop();
+            }
+            "actionShow_window" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let _ = ui.show();
+                }
+            }
+            "actionHide_window" if self.tray.is_some() => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let _ = ui.hide();
+                }
+            }
+            // `trayClickEvent`.
+            "tray_toggle_window" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let _ = if ui.window().is_visible() { ui.hide() } else { ui.show() };
+                }
+            }
+            "tray_connect" => {
+                if self.rt.block_on(self.engine.running_profile()).is_some() {
+                    self.stop();
+                } else if let Some(id) = self.profile_to_start() {
+                    self.start(id);
+                }
+            }
+            "tray_system_proxy" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let on = !self.engine.system_proxy();
+                    ui.set_system_proxy(on);
+                    ui.invoke_system_proxy_toggled(on);
+                }
+            }
+            "tray_tun" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let on = !self.engine.tun();
+                    ui.set_tun(on);
+                    self.set_tun(on);
+                }
+            }
+            "actionRestart_Proxy" => {
+                if let Some(id) = self.rt.block_on(self.engine.running_profile()) {
+                    self.start(id);
+                }
+            }
+            "actionRestart_Program" => {
+                self.restart.set(true);
+                let _ = slint::quit_event_loop();
+            }
+            tray if tray.starts_with("tray_profile:") => {
+                if let Ok(id) = tray["tray_profile:".len()..].parse() {
+                    self.start(id);
+                }
+            }
+            tray if tray.starts_with("tray_route:") => {
+                let Ok(id) = tray["tray_route:".len()..].parse::<i64>() else { return };
+                if let Some(db) = self.db() {
+                    let _ = db.set_setting("current_route_id", &id.to_string());
+                }
+                // A new routing profile applies by restarting the running profile (`put_active_route`).
+                if let Some(running) = self.rt.block_on(self.engine.running_profile()) {
+                    self.start(running);
+                }
+                self.refresh_labels();
             }
             other => self.not_ported(match other {
                 "actionHide_window" => "Hiding to the tray",

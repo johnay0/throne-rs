@@ -51,7 +51,7 @@ jobs:
         # Build deps for throne-rs, runtime libs for the release's bundled Qt, microsocks for the smoke test.
         run: >
           sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libxkbcommon-dev
-          libxkbcommon-x11-0 libgl1 libegl1 libopengl0 libfontconfig1 libdbus-1-3 libglib2.0-0t64 microsocks
+          libxkbcommon-x11-0 libgl1 libegl1 libopengl0 libfontconfig1 libdbus-1-3 libglib2.0-0t64 microsocks xvfb dbus
       - uses: Swatinem/rust-cache@v2
       - name: Fetch the Throne 1.4.5 reference
         env:
@@ -85,6 +85,8 @@ jobs:
             target/parity-api/report.md
       - name: Backups between 1.4.5 and throne-rs, both ways
         run: bash parity/backup-interop.sh ref/Throne target/debug/Throne backup-interop
+      - name: Tray (StatusNotifierItem) against a stand-in watcher
+        run: bash parity/tray-test.sh target/debug/Throne target/debug/sni-probe tray-test
       - name: Throne API against the released thronectl (headless throne-rs)
         run: |
           mkdir -p apitest && cp ref/Throne/ThroneCore apitest/ && cp target/debug/Throne apitest/

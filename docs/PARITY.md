@@ -174,7 +174,7 @@ preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP)
 | Profiles table: columns, visibility, reorder, sort, filter, pinning, custom order, multi-select | ⬜ |
 | Subscription info card, connections pane, runtime stats, traffic graph, command palette | ⬜ |
 | Menus: Program, Profile, Groups, context menu, hidden menu | 🟡 (1.4.5's menus and action names; unported actions say so) |
-| Tray icon states and popup (profiles, routing, OTP) | ⬜ |
+| Tray icon states and popup (profiles, routing, OTP) | 🟡 Linux (StatusNotifierItem): 1.4.5's menu, icon states, tooltip, profile and routing pickers, click to show/hide, close hides to the tray; CI drives it through `tools/sni-probe` (`parity/tray-test.sh`). OTP codes say not ported; no tray on Windows/macOS yet |
 | Profile editor + 31 per-type editors + xray/xhttp/kcp/xdrive/singbox sub-editors + JSON editor with schema | ⬜ |
 | Group editor, advanced (filters, HWID, UA, interval), manage groups | ⬜ |
 | Settings: Basic (10 tabs), Routing (route editor, DNS, Exit), Tun, Presets, Integration, OTP manager | ⬜ |
