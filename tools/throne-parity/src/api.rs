@@ -5,6 +5,14 @@
 //!
 //! A scenario (`parity/api/*.json`):
 //! `{"description": "...", "calls": [[METHOD, PATH, BODY-or-null, ["key=value", ...]?], ...], "mask": [KEY, ...]?}`
+//!
+//! Optional keys show what the calls left behind, once both apps have stopped:
+//! - `"sql": ["statement", ...]`: run on a database throne-rs creates before either app starts, for state the
+//!   API cannot make (an OpenVPN profile, a remote routing profile).
+//! - `"db": true`: compares the stored routing profiles and rules and the groups' routing, row for row
+//!   (`db:*` items); the global choice shows in `GET /v1/routes`.
+//! - `"dump": true`: both apps dump every config they would build (`-dump-configs`) and the dumps are
+//!   compared file by file (`dump:*` items), as `throne-parity run` does for fixtures.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -152,8 +160,24 @@ fn mask(v: &mut Value, keys: &[String]) {
     }
 }
 
-fn run_side(bin: &Path, ctl: &Path, dir: &Path, calls: &[Value]) -> Result<Vec<Value>> {
+fn run_side(
+    bin: &Path,
+    ctl: &Path,
+    dir: &Path,
+    calls: &[Value],
+    sql: &[String],
+) -> Result<Vec<Value>> {
     std::fs::create_dir_all(dir)?;
+    if !sql.is_empty() {
+        let config = dir.join("data").join("config");
+        std::fs::create_dir_all(&config)?;
+        drop(throne_db::Database::open(&config.join("throne.db"))?);
+        let conn = rusqlite::Connection::open(config.join("throne.db"))?;
+        for statement in sql {
+            conn.execute_batch(statement)
+                .with_context(|| format!("sql: {statement}"))?;
+        }
+    }
     let server = Server::start(bin, ctl, dir)?;
     let mut out = Vec::new();
     for c in calls {
@@ -231,14 +255,23 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
             })
             .unwrap_or_default();
         let dir = std::path::absolute(o.work.join(&name))?;
+        let sql: Vec<String> = scenario["sql"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|k| k.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
         let reference = run_side(
             &o.reference.join("Throne"),
             &ctl,
             &dir.join("reference"),
             &calls,
+            &sql,
         )
         .with_context(|| format!("{name}: reference"))?;
-        let candidate_out = run_side(&candidate, &ctl, &dir.join("candidate"), &calls)
+        let candidate_out = run_side(&candidate, &ctl, &dir.join("candidate"), &calls, &sql)
             .with_context(|| format!("{name}: candidate"))?;
         std::fs::write(
             dir.join("reference.json"),
@@ -276,6 +309,29 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
                 },
             });
         }
+        if scenario["db"].as_bool() == Some(true) {
+            items.extend(compare_db(
+                &dir.join("reference/data/config/throne.db"),
+                &dir.join("candidate/data/config/throne.db"),
+            )?);
+        }
+        if scenario["dump"].as_bool() == Some(true) {
+            let mut dumps = Vec::new();
+            for (side, bin) in [
+                ("reference", o.reference.join("Throne")),
+                ("candidate", candidate.clone()),
+            ] {
+                let out = dir.join(side).join("dump");
+                crate::dump(&bin, &dir.join(side).join("data"), &out)
+                    .with_context(|| format!("{name}: {side} dump"))?;
+                dumps.push(out);
+            }
+            let report = crate::compare::compare_dumps(&name, &dumps[0], &dumps[1])?;
+            items.extend(report.items.into_iter().map(|mut i| {
+                i.key = format!("dump:{}", i.key);
+                i
+            }));
+        }
         reports.push(Report {
             fixture: name,
             items,
@@ -292,4 +348,68 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
     print!("{}", Report::summary_table(&reports));
     println!("\nfull report: {}", report_path.display());
     crate::ratchet(&reports, &o.baseline, o.update_baseline)
+}
+
+/// Rows of a query as JSON objects, columns by name.
+fn rows(conn: &rusqlite::Connection, sql: &str) -> Result<Value> {
+    let mut stmt = conn.prepare(sql)?;
+    let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
+    let mut out = Vec::new();
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let mut obj = serde_json::Map::new();
+        for (i, name) in names.iter().enumerate() {
+            let v = match row.get_ref(i)? {
+                rusqlite::types::ValueRef::Null => Value::Null,
+                rusqlite::types::ValueRef::Integer(v) => v.into(),
+                rusqlite::types::ValueRef::Real(v) => v.into(),
+                rusqlite::types::ValueRef::Text(v) | rusqlite::types::ValueRef::Blob(v) => {
+                    String::from_utf8_lossy(v).into_owned().into()
+                }
+            };
+            obj.insert(name.clone(), v);
+        }
+        out.push(Value::Object(obj));
+    }
+    Ok(Value::Array(out))
+}
+
+/// The stored routing state of both data directories, row for row (`"db": true`).
+fn compare_db(reference: &Path, candidate: &Path) -> Result<Vec<Item>> {
+    const QUERIES: &[(&str, &str)] = &[
+        (
+            "db:route_profiles",
+            "SELECT id, name, default_outbound_id, is_raw, raw_route, prevent_modifications, is_remote, remote_url,
+                    auto_update, remote_last_update, endpoint_profile_ids, inner_hop_endpoint_ids, dns_json, custom_dns,
+                    source_gid, remote_rules, display_order FROM route_profiles ORDER BY id",
+        ),
+        (
+            "db:route_rules",
+            "SELECT * FROM route_rules ORDER BY route_profile_id, rule_order",
+        ),
+        (
+            "db:groups",
+            "SELECT id, name, route_id, import_sub_route FROM groups ORDER BY id",
+        ),
+        ("db:entity_ids", "SELECT route_profile_last_id FROM entity_ids"),
+    ];
+    let open = |p: &Path| {
+        rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .with_context(|| format!("open {}", p.display()))
+    };
+    let (r, c) = (open(reference)?, open(candidate)?);
+    let mut items = Vec::new();
+    for (key, sql) in QUERIES {
+        let mut d = Vec::new();
+        diff("", &rows(&r, sql)?, &rows(&c, sql)?, &mut d);
+        items.push(Item {
+            key: (*key).to_owned(),
+            outcome: if d.is_empty() {
+                Outcome::Match
+            } else {
+                Outcome::Mismatch(d)
+            },
+        });
+    }
+    Ok(items)
 }

@@ -1,0 +1,250 @@
+{
+ "description": "Routing profiles edited through the API on both sides, then every config both apps would build from them (-dump-configs) and the stored rows compared.",
+ "db": true,
+ "dump": true,
+ "mask": [
+  "core"
+ ],
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "socks5://127.0.0.1:1080#first\nsocks5://u:p@192.0.2.2:1081#second\ntrojan://pw@t.example.com:443?sni=t.example.com#third\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "Edited",
+    "default_outbound": -2,
+    "rules": [
+     {
+      "name": "sniff",
+      "attributes": {
+       "action": "sniff"
+      }
+     },
+     {
+      "name": "dns",
+      "attributes": {
+       "protocol": "dns",
+       "action": "hijack-dns"
+      }
+     },
+     {
+      "name": "ads",
+      "attributes": {
+       "domain_suffix": [
+        ".ads.example"
+       ],
+       "action": "reject",
+       "method": "drop"
+      }
+     },
+     {
+      "name": "to second",
+      "attributes": {
+       "domain": [
+        "two.example"
+       ],
+       "port": [
+        "443",
+        "8443"
+       ],
+       "port_range": [
+        "1000:2000"
+       ],
+       "network": "tcp",
+       "outbound": 2
+      }
+     },
+     {
+      "name": "to third",
+      "attributes": {
+       "ip_cidr": [
+        "203.0.113.0/24"
+       ],
+       "ip_version": "4",
+       "outbound": 3,
+       "override_port": "8443",
+       "tls_fragment": true,
+       "tls_fragment_fallback_delay": "300ms"
+      }
+     },
+     {
+      "name": "options",
+      "attributes": {
+       "action": "route-options",
+       "domain_keyword": [
+        "opt"
+       ],
+       "override_address": "198.51.100.1"
+      }
+     },
+     {
+      "name": "resolve",
+      "attributes": {
+       "action": "resolve",
+       "domain_suffix": [
+        ".res.example"
+       ],
+       "strategy": "ipv4_only"
+      }
+     },
+     {
+      "name": "procs",
+      "attributes": {
+       "process_name": [
+        "curl"
+       ],
+       "process_path": [
+        "/usr/bin/wget"
+       ],
+       "outbound": -1,
+       "invert": true
+      }
+     },
+     {
+      "name": "off",
+      "disabled": true,
+      "attributes": {
+       "domain": [
+        "off.example"
+       ],
+       "outbound": -1
+      }
+     },
+     {
+      "name": "private",
+      "attributes": {
+       "ip_is_private": true,
+       "outbound": -2
+      }
+     },
+     {
+      "name": "rule sets",
+      "attributes": {
+       "rule_set": [
+        "geoip-cn",
+        "geosite-cn"
+       ],
+       "outbound": -2
+      }
+     },
+     {
+      "name": "warp",
+      "attributes": {
+       "domain": [
+        "warp.example"
+       ],
+       "outbound": -5
+      }
+     },
+     {
+      "name": "spoof",
+      "attributes": {
+       "domain": [
+        "spoof.example"
+       ],
+       "tls_spoof": "www.example.com",
+       "tls_spoof_method": "wrong-sequence",
+       "outbound": -1
+      }
+     }
+    ],
+    "simple": {
+     "proxy": "domain:p.example\nprocessName:proxied.exe",
+     "direct": "suffix:cn\nip:192.168.0.0/16",
+     "block": "keyword:tracker"
+    },
+    "dns": {
+     "remote_dns": "tls://1.1.1.1",
+     "direct_dns": "223.5.5.5",
+     "fake_dns": true
+    },
+    "custom_dns": true
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "kind": "raw",
+    "name": "Raw",
+    "raw_route": "{\"rules\": [{\"domain_suffix\": [\".raw.example\"], \"outbound\": 2}, {\"ip_cidr\": [\"10.0.0.0/8\"], \"outbound\": -2}], \"final\": 1}"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "kind": "raw",
+    "name": "Raw verbatim",
+    "prevent_modifications": true,
+    "raw_route": "{\"rules\": [{\"domain\": [\"v.example\"], \"outbound\": \"direct\"}], \"final\": \"proxy\"}"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "Simple",
+    "default_outbound": -3,
+    "simple": {
+     "direct": "domain:only.example"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/2",
+   {
+    "name": "Edited twice",
+    "simple": {
+     "warp_bypass": "suffix:w.example"
+    },
+    "dns": {
+     "fake_dns": false,
+     "dns_final_out": "direct"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/5",
+   {
+    "rules": [
+     {
+      "name": "kept",
+      "attributes": {
+       "domain": [
+        "kept.example"
+       ],
+       "outbound": 1
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/routes/1",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/active",
+   {
+    "id": 2
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ]
+ ]
+}

@@ -19,6 +19,8 @@ use tokio::sync::{Mutex, watch};
 
 use crate::run::DbBuilder;
 
+mod routes_api;
+
 /// `--api-listen` default.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:9095";
 
@@ -533,6 +535,11 @@ impl Router {
             ("GET", "/v1/profiles/{id}/config") => self.get_profile_config(id),
             ("POST", "/v1/shutdown") => self.post_exit(r, false).await,
             ("POST", "/v1/restart") => self.post_exit(r, true).await,
+            ("GET", "/v1/routes/schema") => self.get_route_schema(),
+            ("GET", "/v1/routes/{id}") => self.get_route(id).await,
+            ("POST", "/v1/routes") => self.post_route(r).await,
+            ("PUT", "/v1/routes/{id}") => self.put_route(id, r).await,
+            ("DELETE", "/v1/routes/{id}") => self.delete_route(id, r).await,
             _ => Ok(Response::not_ported(&format!("{method} {pattern}"))),
         };
         result.unwrap_or_else(|e| e)
@@ -652,7 +659,12 @@ impl Router {
             return Ok(Response::ok(self.status_json().await));
         }
         match self.engine.start(id).await {
-            StartOutcome::Started => Ok(Response::ok(self.status_json().await)),
+            StartOutcome::Started => {
+                // The start applied whatever was pending; the notice that says so arrives later.
+                self.restart_pending
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                Ok(Response::ok(self.status_json().await))
+            }
             failure => {
                 let (status, message) = match &failure {
                     StartOutcome::NotFound => (404, "The profile does not exist".to_owned()),
@@ -692,6 +704,8 @@ impl Router {
             )),
             _ => {
                 self.engine.stop().await;
+                self.restart_pending
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
                 Ok(Response::ok(self.status_json().await))
             }
         }

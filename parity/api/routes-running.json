@@ -1,0 +1,147 @@
+{
+ "description": "restart_needed while a profile runs: editing or deleting the routing profile it runs with (its group's override) asks for a restart, editing another one does not.",
+ "sql": [
+  "UPDATE groups SET route_id = 3 WHERE id = 1"
+ ],
+ "db": true,
+ "mask": [
+  "core"
+ ],
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "socks5://127.0.0.1:1#dead\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "Global"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "Group"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "Other"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/active",
+   {
+    "id": 2
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 1
+   }
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/2",
+   {
+    "name": "Global 2"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "New"
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/routes/4",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/3",
+   {
+    "name": "Group 2",
+    "simple": {
+     "direct": "domain:d.example"
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 1,
+    "restart": true
+   }
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/routes/2",
+   null
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/routes/3",
+   null
+  ],
+  [
+   "GET",
+   "/v1/groups",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/connection",
+   null
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ]
+ ]
+}

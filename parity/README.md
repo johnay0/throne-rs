@@ -74,3 +74,16 @@ its ratchet.
 ```sh
 target/debug/throne-parity sub --reference /path/to/Throne-1.4.5-dir --candidate target/debug/Throne
 ```
+
+## API parity
+
+`throne-parity api` sends the same Throne API requests, through the released `thronectl call`, to headless
+1.4.5 and headless throne-rs, each on a fresh data dir, and compares every response body (`api/*.json`,
+format in `tools/throne-parity/src/api.rs`; `api-baseline.json` is its ratchet). A scenario can also seed
+both databases with `"sql"` before the start (state the API cannot create, such as an OpenVPN profile or a
+remote routing profile), compare the stored routing profiles, rules and group routing row for row with
+`"db": true`, and dump and compare every config both apps would then build with `"dump": true`.
+
+```sh
+target/debug/throne-parity api --reference /path/to/Throne-1.4.5-dir --candidate target/debug/Throne
+```
