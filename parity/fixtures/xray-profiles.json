@@ -1,0 +1,27 @@
+{
+  "description": "xrayvless profiles started on their own: REALITY over xhttp, TLS Vision, ws with a bound interface, mKCP with legacy masks, an XHTTP download leg with Custom mux, XDRIVE over S3 (mux forced on), XDNS, and the plain raw network.",
+  "groups": [{"name": "Default", "profiles": [
+    {"tag": "xhttp reality", "protocol": "vless", "settings": {"address": "x.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "xhttp", "security": "reality", "realitySettings": {"serverName": "www.example.com", "password": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc", "shortId": "ab"}, "xhttpSettings": {"mode": "auto", "path": "/x"}}},
+    {"tag": "tls vision", "protocol": "vless", "settings": {"address": "v.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none", "flow": "xtls-rprx-vision"},
+     "streamSettings": {"network": "raw", "security": "tls", "tlsSettings": {"serverName": "v.example.com", "fingerprint": "chrome", "alpn": ["h2"]}}},
+    {"tag": "ws bound", "protocol": "vless", "settings": {"address": "w.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "ws", "security": "tls", "tlsSettings": {"serverName": "w.example.com", "useSystemCA": true}, "wsSettings": {"path": "/ws?ed=2048", "host": "cdn.example.com", "headers": {"User-Agent": "x"}}, "sockopt": {"interface": "eth0", "mark": 7}},
+     "mux": {"enabled": true}},
+    {"tag": "kcp legacy", "protocol": "vless", "settings": {"address": "k.example.com", "port": 4443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "kcp", "security": "none", "kcpSettings": {"mtu": 1200, "tti": 20, "uplinkCapacity": 5, "downlinkCapacity": 20, "cwndMultiplier": 1, "maxSendingWindow": 2097152},
+       "finalmask": {"udp": [{"type": "mkcp-legacy", "settings": {"value": "seed"}}, {"type": "mkcp-legacy", "settings": {"header": "wechat"}}]}}},
+    {"tag": "xhttp download custom mux", "protocol": "vless", "settings": {"address": "d.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "d.example.com"}, "sockopt": {"interface": "wlan0"},
+       "xhttpSettings": {"mode": "packet-up", "path": "/u", "extra": {"downloadSettings": {"address": "dl.example.com", "port": 443, "network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "dl.example.com"}, "xhttpSettings": {"path": "/dl"}}, "xPaddingBytes": "100-1000"}}},
+     "mux": {"enabled": true, "concurrency": 4, "xudpProxyUDP443": "allow"}},
+    {"tag": "xdrive s3", "protocol": "vless", "settings": {"address": "0.0.0.0", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "mlkem768x25519plus.native.0rtt.SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc"},
+     "streamSettings": {"network": "xdrive", "security": "none", "address": "front.example.com", "port": 443, "xdriveSettings": {"service": "s3", "remoteFolder": "t/", "secrets": ["AKID", "SECRET"], "s3": {"endpoint": "https://s3.example.com", "bucket": "b"}}},
+     "mux": {"enabled": true, "concurrency": -1, "xudpConcurrency": -1, "xudpProxyUDP443": "skip"}},
+    {"tag": "kcp xdns", "protocol": "vless", "settings": {"address": "k2.example.com", "port": 53, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "kcp", "security": "none", "finalmask": {"udp": [{"type": "xdns", "settings": {"domains": [{"names": ["t.example.com"]}], "resolvers": [{"addrs": ["udp://8.8.8.8:53"]}]}}]}}},
+    {"tag": "plain raw", "protocol": "vless", "settings": {"address": "192.0.2.4", "port": 8080, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "raw", "security": "none", "rawSettings": {"header": {"type": "http", "request": {"path": ["/a"], "headers": {"Host": ["h.example.com"]}}}}},
+     "mux": {"enabled": false}}
+  ]}]
+}

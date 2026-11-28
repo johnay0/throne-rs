@@ -12,6 +12,7 @@ mod dns;
 pub mod net;
 pub mod rules;
 mod test;
+mod xray;
 
 use std::collections::BTreeMap;
 
@@ -128,6 +129,10 @@ pub struct BuildOutput {
     pub config: Value,
     /// The Tun's IPv4 CIDR when Tun mode is on.
     pub tun_ipv4_cidr: String,
+    /// The Xray sidecar's config when a hop runs on Xray (`xrayConfig`).
+    pub xray: Option<Value>,
+    /// `xrayDnsStrategy`, set with an Xray config: the core's domain strategy for Xray outbounds.
+    pub xray_dns_strategy: String,
 }
 
 /// State shared by the sections, the subset of `BuildContext` the base path uses.
@@ -158,6 +163,8 @@ pub(crate) struct Ctx<'a> {
     pub dns_proxy: Option<rules::Selectors>,
     /// `TunDeps::directIPCIDRs` / `directIPSets`.
     pub direct_ips: rules::Selectors,
+    /// A hop of the proxy path runs on Xray (`proxyUsesXray`): proxied UDP DNS becomes DoH.
+    pub proxy_uses_xray: bool,
 }
 
 /// `BuildSingBoxConfig` for a run (not a test) build.
@@ -175,7 +182,8 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         lookup,
     } = *input;
     let kind = outbound.kind();
-    if kind != "chain" && !SUPPORTED_TYPES.contains(&kind) {
+    let runs_on_xray = xray::runs_on_xray(outbound) || xray::is_full_config(outbound);
+    if kind != "chain" && !runs_on_xray && !SUPPORTED_TYPES.contains(&kind) {
         return Err(crate::unported_type(kind));
     }
     if kind != "chain" {
@@ -251,30 +259,65 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     if warp_wrap {
         main_ids.insert(0, chain::WARP_PROFILE_ID);
     }
+    // calculatePrerequisites decides up front whether any hop runs on Xray (`proxyUsesXray`).
     let main_hops = chain::resolve_hops(&env, &main_ids, settings)?;
-    let mut built = chain::build_sing_chain(
-        &main_hops,
-        "config",
-        true,
-        true,
-        0,
-        warp_wrap,
+    let mut route_hops = Vec::with_capacity(route_groups.len());
+    let uses_xray = |h: &chain::Hop| matches!(h, chain::Hop::Xray(_) | chain::Hop::XrayFull(_));
+    let mut proxy_uses_xray = main_hops.iter().any(uses_xray);
+    for hop_ids in &route_groups {
+        let hops = chain::resolve_hops(&env, hop_ids, settings)?;
+        proxy_uses_xray |= hops.iter().any(uses_xray);
+        route_hops.push(hops);
+    }
+    let mut bridges = xray::Bridges::default();
+    let mut xray_outbounds = Vec::new();
+    // `absorbWithXraySlot`: a chain ending in a custom Xray full config takes the single Xray slot.
+    let mut xray_full_config = None;
+    let mut absorb = |out: xray::ChainOut, built: &mut Vec<chain::BuiltHop>| {
+        built.extend(out.hops);
+        xray_outbounds.extend(out.xray_outbounds);
+        bridges.items.extend(out.bridges);
+        if out.xray_full_config.is_some() {
+            xray_full_config = out.xray_full_config;
+        }
+    };
+    let mut built = Vec::new();
+    let main = xray::build_outbound_chain(
+        main_hops,
+        &xray::ChainRequest {
+            prefix: "config",
+            include_proxy: true,
+            link: true,
+            start_suffix: 0,
+            warp_wrap,
+            sing_to_xray_port: None,
+            xray_to_sing_port: None,
+            xray_full_config_port: None,
+            listeners: true,
+        },
         &direct_resolver,
         settings,
     )?;
+    absorb(main, &mut built);
     let mut suffix = 0;
-    for hop_ids in &route_groups {
-        let hops = chain::resolve_hops(&env, hop_ids, settings)?;
-        built.extend(chain::build_sing_chain(
-            &hops,
-            "route",
-            false,
-            hop_ids.len() > 1,
-            suffix,
-            false,
+    for (hop_ids, hops) in route_groups.iter().zip(route_hops) {
+        let out = xray::build_outbound_chain(
+            hops,
+            &xray::ChainRequest {
+                prefix: "route",
+                include_proxy: false,
+                link: hop_ids.len() > 1,
+                start_suffix: suffix,
+                warp_wrap: false,
+                sing_to_xray_port: None,
+                xray_to_sing_port: None,
+                xray_full_config_port: None,
+                listeners: true,
+            },
             &direct_resolver,
             settings,
-        )?);
+        )?;
+        absorb(out, &mut built);
         suffix += hop_ids.len();
     }
     let (endpoint_hops, outbound_hops): (Vec<_>, Vec<_>) =
@@ -343,6 +386,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         dns_direct,
         dns_proxy,
         direct_ips,
+        proxy_uses_xray,
     };
 
     let mut config = Map::new();
@@ -369,6 +413,11 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         json!({"store": if settings.use_mozilla_certs { "mozilla" } else { "system" }}),
     );
     let (inbounds, tun_ipv4_cidr) = build_inbounds(&ctx);
+    // Xray hands traffic back to sing-box through these.
+    let mut inbounds = inbounds;
+    if let Value::Array(list) = &mut inbounds {
+        list.extend(bridges.sing_inbounds(xray::TagScheme::ByIngress));
+    }
     config.insert("inbounds".into(), inbounds);
 
     let mut outbounds: Vec<Value> = ctx
@@ -394,14 +443,30 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     );
     config.insert("outbounds".into(), outbounds.into());
     config.insert("dns".into(), dns::build_dns_section(&ctx));
-    config.insert("route".into(), build_route(&ctx));
+    let mut route_section = build_route(&ctx);
+    // The bridges' rules lead, so no other rule takes their traffic.
+    if let Some(Value::Array(rules)) = route_section.get_mut("rules") {
+        let bridge_rules = bridges.sing_route_rules(xray::TagScheme::ByIngress);
+        rules.splice(0..0, bridge_rules);
+    }
+    config.insert("route".into(), route_section);
     config.insert("experimental".into(), build_experimental(settings));
     if let Some(services) = build_services(settings) {
         config.insert("services".into(), services);
     }
+    let xray_config = xray::build_config(&xray_outbounds, &bridges, xray_full_config, settings)?;
+    let xray_dns_strategy = if xray_config.is_some() {
+        let direct = direct_domain_resolver_for(settings, &ctx.dns, ctx.route_owns_dns);
+        xray::outbound_domain_strategy(settings, direct["strategy"].as_str().unwrap_or_default())
+            .to_owned()
+    } else {
+        String::new()
+    };
     Ok(BuildOutput {
         config: Value::Object(config),
         tun_ipv4_cidr,
+        xray: xray_config,
+        xray_dns_strategy,
     })
 }
 

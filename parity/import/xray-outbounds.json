@@ -1,0 +1,111 @@
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{"tag": "socks", "port": 10808, "protocol": "socks"}],
+  "outbounds": [
+    {
+      "tag": "vnext tls ws",
+      "protocol": "vless",
+      "settings": {"vnext": [{"address": "w.example.com", "port": 443, "users": [{"id": "11111111-2222-3333-4444-555555555555", "encryption": "none", "flow": ""}]}]},
+      "streamSettings": {"network": "ws", "security": "tls", "tlsSettings": {"serverName": "w.example.com", "alpn": "h2,http/1.1", "fingerprint": "chrome"}, "wsSettings": {"path": "/ws?ed=2048", "host": "cdn.example.com", "headers": {"User-Agent": "x"}, "heartbeatPeriod": 10}},
+      "mux": {"enabled": true, "concurrency": 8}
+    },
+    {
+      "tag": "allow insecure verbatim",
+      "protocol": "vless",
+      "settings": {"vnext": [{"address": "i.example.com", "port": 443, "users": [{"id": "11111111-2222-3333-4444-555555555555", "encryption": "none"}]}]},
+      "streamSettings": {"network": "tcp", "security": "tls", "tlsSettings": {"serverName": "i.example.com", "allowInsecure": true}}
+    },
+    {
+      "tag": "allow insecure typed (no encryption key)",
+      "protocol": "vless",
+      "settings": {"vnext": [{"address": "i2.example.com", "port": 443, "users": [{"id": "11111111-2222-3333-4444-555555555555"}]}]},
+      "streamSettings": {"network": "tcp", "security": "tls", "tlsSettings": {"serverName": "i2.example.com", "allowInsecure": true}}
+    },
+    {
+      "tag": "trojan custom",
+      "protocol": "trojan",
+      "settings": {"servers": [{"address": "t.example.com", "port": 443, "password": "p"}]},
+      "streamSettings": {"network": "tcp", "security": "tls", "tlsSettings": {"serverName": "t.example.com", "masterKeyLog": "/tmp/keys.log"}}
+    },
+    {"tag": "direct", "protocol": "freedom"},
+    {"tag": "block", "protocol": "blackhole"},
+    {
+      "tag": "xhttp download leg",
+      "protocol": "vless",
+      "settings": {"address": "x.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+      "streamSettings": {
+        "network": "xhttp", "security": "reality",
+        "realitySettings": {"serverName": "www.example.com", "publicKey": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc", "shortId": "ab", "fingerprint": "unsafe"},
+        "xhttpSettings": {"path": "/x", "mode": "auto", "xPaddingBytes": "100-1000", "extra": {"downloadSettings": {"address": "dl.example.com", "port": 443, "network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "dl.example.com"}, "sockopt": {"dialerProxy": "other"}, "xhttpSettings": {"path": "/dl"}}}},
+        "sockopt": {"mark": 255, "domainStrategy": "UseIPv4"}
+      }
+    },
+    {
+      "tag": "kcp legacy header",
+      "protocol": "vless",
+      "settings": {"address": "k.example.com", "port": 4443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+      "streamSettings": {"network": "mkcp", "kcpSettings": {"mtu": 1350, "tti": 20, "uplinkCapacity": 12, "downlinkCapacity": 100, "congestion": true, "header": {"type": "dns", "domain": "q.example.com"}, "seed": "abc"}}
+    },
+    {
+      "tag": "xdrive s3",
+      "protocol": "vless",
+      "settings": {"address": "0.0.0.0", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "mlkem768x25519plus.native.0rtt.SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc"},
+      "streamSettings": {"network": "xdrive", "address": "front.example.com", "port": 443, "xdriveSettings": {"service": "s3", "remoteFolder": "tunnel/", "secrets": ["AKID", "SECRET"], "s3": {"endpoint": "https://s3.example.com", "region": "us-east-1", "bucket": "b1"}, "pollIntervalMs": 200}}
+    },
+    {
+      "tag": "xdrive google no encryption",
+      "protocol": "vless",
+      "settings": {"address": "0.0.0.0", "port": 443, "id": "11111111-2222-3333-4444-555555555555"},
+      "streamSettings": {"network": "xdrive", "xdriveSettings": {"service": "Google Drive", "remoteFolder": "f", "secrets": ["a", "b", "c"]}}
+    },
+    {
+      "tag": "quic network custom",
+      "protocol": "vless",
+      "settings": {"address": "q.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+      "streamSettings": {"network": "quic"}
+    },
+    {
+      "tag": "cased security",
+      "protocol": "vless",
+      "settings": {"address": "c.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+      "streamSettings": {"network": "tcp", "Security": "tls", "tlsSettings": {"serverName": "c.example.com"}}
+    },
+    {
+      "tag": "two servers",
+      "protocol": "vless",
+      "settings": {"vnext": [{"address": "a.example.com", "port": 443, "users": [{"id": "11111111-2222-3333-4444-555555555555", "encryption": "none"}]}, {"address": "b.example.com", "port": 443, "users": [{"id": "11111111-2222-3333-4444-555555555555"}]}]},
+      "streamSettings": {"network": "raw", "security": "tls", "tlsSettings": {"serverName": "a.example.com", "minVersion": "1.3"}}
+    },
+    {
+      "tag": "no users",
+      "protocol": "vless",
+      "settings": {"vnext": [{"address": "n.example.com", "port": 443, "users": []}]}
+    },
+    {
+      "tag": "empty protocol",
+      "protocol": "",
+      "settings": {}
+    },
+    {
+      "tag": "vmess with reverse",
+      "protocol": "vmess",
+      "settings": {"vnext": [{"address": "v.example.com", "port": 443, "users": [{"id": "11111111-2222-3333-4444-555555555555"}]}], "reverse": {"tag": "r"}},
+      "streamSettings": {"network": "xhttp", "xhttpSettings": {"downloadSettings": {"address": "", "port": 443}}}
+    },
+    {
+      "tag": "grpc multi mux off",
+      "protocol": "vless",
+      "settings": {"address": "g.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none", "flow": "xtls-rprx-vision"},
+      "streamSettings": {"network": "grpc", "security": "tls", "tlsSettings": {"serverName": "g.example.com", "pinnedPeerCertSha256": "zz"}, "grpcSettings": {"serviceName": "s", "multiMode": true, "authority": "a.example.com"}},
+      "mux": {"enabled": false}
+    },
+    {
+      "tag": "httpupgrade with interface",
+      "protocol": "vless",
+      "settings": {"address": "hu.example.com", "port": 80, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+      "streamSettings": {"network": "httpupgrade", "httpupgradeSettings": {"path": "/u", "host": "hu.example.com"}, "sockopt": {"interface": "eth1", "tcpFastOpen": true}},
+      "mux": {"enabled": true, "xudpConcurrency": 16, "xudpProxyUDP443": "bogus", "concurrency": 70000}
+    }
+  ],
+  "routing": {"rules": [{"inboundTag": ["socks"], "outboundTag": "direct"}]}
+}

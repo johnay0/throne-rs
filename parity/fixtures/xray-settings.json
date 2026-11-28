@@ -1,0 +1,16 @@
+{
+  "description": "Xray presets and the settings Xray builds read: system CA in every TLS block (the download leg too), Mux on by default with a preset, the global uTLS fingerprint, the info log level, a UDP remote DNS that a proxy on Xray upgrades to DoH, and IPv4-only direct DNS for the Xray domain strategy.",
+  "settings": {"xray_use_system_ca": "true", "xray_mux_default_on": "true", "xray_mux_concurrency": "16", "xray_mux_max_connections": "4", "xray_mux_xudp_concurrency": "0", "xray_mux_xudp_proxy_udp443": "allow",
+               "utlsFingerprint": "firefox", "xray_log_level": "info", "remote_dns": "1.1.1.1", "direct_dns_disable_ipv6": "true", "outbound_domain_strategy": "prefer_ipv4"},
+  "groups": [{"name": "Default", "profiles": [
+    {"tag": "tls xhttp leg", "protocol": "vless", "settings": {"address": "x.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "x.example.com"}, "xhttpSettings": {"path": "/x", "extra": {"downloadSettings": {"address": "dl.example.com", "port": 443, "network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "dl.example.com"}}}}}},
+    {"tag": "reality default fp", "protocol": "vless", "settings": {"address": "r.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "grpc", "security": "reality", "realitySettings": {"serverName": "www.example.com", "password": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc"}, "grpcSettings": {"serviceName": "g"}},
+     "mux": {"enabled": false}},
+    {"tag": "own ca setting", "protocol": "vless", "settings": {"address": "o.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "ws", "security": "tls", "tlsSettings": {"serverName": "o.example.com", "fingerprint": "chrome", "useSystemCA": true}, "wsSettings": {"path": "/"}},
+     "mux": {"enabled": true, "maxConnections": 2}},
+    {"type": "trojan", "tag": "sing-box only", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}}
+  ]}]
+}

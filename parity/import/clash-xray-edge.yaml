@@ -1,0 +1,67 @@
+proxies:
+  - name: session names
+    type: vless
+    server: s.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: xhttp
+    tls: true
+    xhttp-opts:
+      mode: packet-up
+      session-id-placement: path
+      session-placement: query
+      session-id-table: hex
+      session-id-length: 8-16
+      x-padding-bytes: 0-10
+      uplink-data-placement: cookie
+      reuse-settings:
+        max-connections: 8
+        c-max-reuse-times: 64-128
+        h-keep-alive-period: abc
+  - name: get upload auto
+    type: vless
+    server: g.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: xhttp
+    xhttp-opts:
+      uplink-http-method: GET
+  - name: download no tls override
+    type: vless
+    server: n.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: xhttp
+    tls: true
+    servername: n.example.com
+    alpn: h2
+    client-fingerprint: randomized
+    xhttp-opts:
+      path: /n
+      headers:
+        X-Up: "1"
+      download-settings:
+        tls: false
+        port: "8443"
+        mode: stream-up
+        reality-opts: ~
+  - name: grpc no tls
+    type: vless
+    server: gr.example.com
+    port: 80
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: grpc
+    flow: xtls-rprx-vision-udp443
+    grpc-opts:
+      grpc-service-name: svc
+  - name: tcp vision encryption
+    type: vless
+    server: t.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: tcp
+    encryption: mlkem768x25519plus.native.1rtt.SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc
+    flow: xtls-rprx-vision
+    smux:
+      enabled: false
+      max-streams: 4

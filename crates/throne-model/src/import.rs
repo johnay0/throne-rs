@@ -9,7 +9,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::Outbound;
 use crate::links::{LinkError, parse_link};
@@ -166,28 +166,12 @@ fn document(
     document_body(out, text, need_parse, depth);
 }
 
-/// `getXraySubType`: Xray tags outbounds with `protocol` where sing-box uses `type`.
-fn is_xray(doc: &Value) -> bool {
-    let has_protocol_outbound = |o: &Map<String, Value>| {
-        o.get("outbounds")
-            .and_then(Value::as_array)
-            .is_some_and(|a| a.iter().any(|i| i.get("protocol").is_some()))
-    };
-    match doc {
-        Value::Object(o) => has_protocol_outbound(o) || o.contains_key("protocol"),
-        Value::Array(a) => a
-            .first()
-            .and_then(Value::as_object)
-            .is_some_and(|o| o.contains_key("protocol") || has_protocol_outbound(o)),
-        _ => false,
-    }
-}
-
 /// `Parser::json`: Xray first (it shares the `outbounds` wrapper), then sing-box, then SIP008.
 fn json(out: &mut ImportOutcome, doc: &Value, text: &str) {
-    if is_xray(doc) {
-        out.unported
-            .push(("json".into(), String::new(), "Xray JSON documents".into()));
+    if let Some(sub) = crate::xray::document::sub_type(doc) {
+        for (source, name, entry) in crate::xray::document::entries(doc, sub) {
+            accept(out, entry, source, name);
+        }
         return;
     }
     match doc {

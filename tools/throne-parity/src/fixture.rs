@@ -10,7 +10,8 @@
 //! ```
 //! Routes get ids from 2 on (1 is the default "Default" profile every database starts with).
 //! A group may also set `front_proxy_id` / `landing_proxy_id`.
-//! Profiles are given as stored `outbound_json` (sing-box outbound shape, `tag` = profile name), not
+//! Profiles are given as stored `outbound_json` (sing-box outbound shape, `tag` = profile name; Xray outbound
+//! shape with `protocol` for xrayvless), not
 //! as links, so config parity is measured independently of link-import parity.
 
 use std::path::Path;
@@ -105,8 +106,10 @@ pub fn build(fixture: &Path, appdata: &Path) -> Result<()> {
             let obj = p
                 .as_object()
                 .with_context(|| format!("{}: profile is not an object", fixture.display()))?;
+            // Xray-format beans (xrayvless) carry "protocol" instead.
             ensure!(
-                obj.get("type").and_then(Value::as_str).is_some(),
+                obj.get("type").and_then(Value::as_str).is_some()
+                    || obj.get("protocol").and_then(Value::as_str).is_some(),
                 "{}: profile without type",
                 fixture.display()
             );

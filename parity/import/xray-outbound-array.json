@@ -1,0 +1,6 @@
+[
+  {"tag": "arr xhttp", "protocol": "vless", "settings": {"address": "x.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"}, "streamSettings": {"network": "splithttp", "security": "tls", "splithttpSettings": {"path": "/s", "mode": "bogus", "headers": {"Host": "h.example.com"}, "x_padding_bytes": "1-2", "sc-max-each-post-bytes": {"from": 1000, "to": 2000}, "extra": "{\"noSSEHeader\": 1}"}}},
+  {"tag": "arr socks", "protocol": "socks", "settings": {"servers": [{"address": "1.2.3.4", "port": 1080}]}},
+  {"protocol": "vless", "settings": {"address": "", "port": 0, "id": "11111111-2222-3333-4444-555555555555"}},
+  {"tag": "arr kcp xdns", "protocol": "vless", "settings": {"address": "k.example.com", "port": 53, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"}, "streamSettings": {"network": "kcp", "finalmask": {"udp": [{"type": "xdns", "settings": {"domains": ["t.example.com"], "resolvers": ["t.example.com+udp://1.1.1.1:53", {"addrs": ["https://dns.example.com/dns-query"], "tlsConfig": {"serverName": "dns.example.com", "masterKeyLog": "/tmp/x"}}]}}]}}}
+]

@@ -96,7 +96,7 @@ pub fn parse_link(link: &str) -> Result<Outbound, LinkError> {
         })
     };
     match (*prefix, *kind) {
-        ("vless://", _) if use_xray_vless(link) => unported("xrayvless"),
+        ("vless://", _) if use_xray_vless(link) => crate::xray::parse_link(link),
         ("dnst://", _) => unported("dnstt"),
         (_, "socks") => parse_socks(link),
         (_, "http") => parse_http(link),
@@ -645,17 +645,22 @@ mod tests {
                 .json()["packet_encoding"],
             json!("")
         );
-        // REALITY, xhttp and Xray-only flows go to the Xray-format bean, not ported yet.
+        // REALITY, xhttp and Xray-only flows go to the Xray-format bean.
         for link in [
-            "vless://u@h:443?security=reality&pbk=k#R",
+            "vless://u@h:443?security=reality&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc#R",
             "vless://u@h:443?type=xhttp#X",
-            "vless://u@h:443?flow=xtls-rprx-vision-udp443#F",
+            "vless://u@h:443?flow=xtls-rprx-vision-udp443&security=tls#F",
         ] {
-            assert!(
-                matches!(parse_link(link), Err(LinkError::Unported { ref kind, .. }) if kind == "xrayvless"),
+            assert_eq!(
+                parse_link(link).unwrap().json()["protocol"],
+                json!("vless"),
                 "{link}"
             );
         }
+        assert!(matches!(
+            parse_link("vless://u@h:443?security=reality&pbk=k#R"),
+            Err(LinkError::Invalid(_))
+        ));
     }
 
     #[test]

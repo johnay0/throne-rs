@@ -268,7 +268,32 @@ fn show(v: Option<&Value>) -> String {
 
 fn read(path: &Path) -> Result<Value> {
     let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("parse {}", path.display()))
+    let mut doc =
+        serde_json::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+    mask_bridge_rule_inbounds(&mut doc);
+    Ok(doc)
+}
+
+/// 1.4.5 masks a test box's `bridge-<port>` inbound tag but not the route rule naming it, whose port is
+/// random on every build; both sides get the placeholder its inbound gets.
+fn mask_bridge_rule_inbounds(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            for (key, item) in o.iter_mut() {
+                if key == "inbound"
+                    && let Some(port) = item.as_str().and_then(|s| s.strip_prefix("bridge-"))
+                    && !port.is_empty()
+                    && port.bytes().all(|c| c.is_ascii_digit())
+                {
+                    *item = "bridge-<port>".into();
+                } else {
+                    mask_bridge_rule_inbounds(item);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(mask_bridge_rule_inbounds),
+        _ => {}
+    }
 }
 
 impl Report {

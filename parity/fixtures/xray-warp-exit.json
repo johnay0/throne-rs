@@ -1,0 +1,10 @@
+{
+  "description": "The WARP exit in front of Xray profiles: a single Xray profile and a chain of a sing-box hop behind an Xray hop.",
+  "settings": {"exit_through": "warp", "warp_mode": "wireguard", "warp_private_key": "d2FycC1wcml2YXRl", "warp_public_key": "bmNmLXB1YmxpYw==", "warp_ifc_addrs": ["172.16.0.2/32", "2606:4700:110:8a36::1/128"], "warp_ep": "engage.cloudflareclient.com:2408", "warp_reserved": ["12", "x", "200"]},
+  "groups": [{"name": "Default", "profiles": [
+    {"tag": "xray behind warp", "protocol": "vless", "settings": {"address": "x.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "x.example.com"}, "xhttpSettings": {"path": "/x"}}},
+    {"type": "shadowsocks", "tag": "ss", "server": "203.0.113.10", "server_port": 8388, "method": "aes-128-gcm", "password": "pw"},
+    {"type": "chain", "tag": "xray then ss", "name": "xray then ss", "list": [1, 2]}
+  ]}]
+}

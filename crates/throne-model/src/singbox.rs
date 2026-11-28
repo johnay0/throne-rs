@@ -255,11 +255,11 @@ fn import_duration(o: &Obj, key: &str) -> Option<String> {
     })
 }
 
-fn is_ipv4(t: &str) -> bool {
+pub(crate) fn is_ipv4(t: &str) -> bool {
     t.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
-fn is_ipv6(t: &str) -> bool {
+pub(crate) fn is_ipv6(t: &str) -> bool {
     let addr = match t.split_once('%') {
         Some((a, zone)) if !zone.is_empty() => a,
         Some(_) => return false,
@@ -269,7 +269,7 @@ fn is_ipv6(t: &str) -> bool {
 }
 
 /// `Validation::Host` (empty is handled by the caller).
-fn host_problem(t: &str) -> Option<&'static str> {
+pub(crate) fn host_problem(t: &str) -> Option<&'static str> {
     const BAD: &str = "Not a valid host name.";
     if t.contains("://") {
         return Some("Enter only the host name, without a scheme.");
@@ -690,7 +690,7 @@ fn tls(o: &Obj, utls_supported: bool) -> Tls {
 }
 
 /// `validationHttpTokenChar` over the whole value.
-fn is_http_token(t: &str) -> bool {
+pub(crate) fn is_http_token(t: &str) -> bool {
     t.bytes()
         .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c))
 }

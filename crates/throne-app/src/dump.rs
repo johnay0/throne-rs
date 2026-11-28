@@ -45,11 +45,23 @@ pub fn run(out_dir: &Path, appdata: &Path) -> Result<()> {
         let tun = write(out_dir, &format!("{base}.tun.json"), full(None, true))?;
         let test_doc =
             match crate::assemble::build_test(&db, &settings, std::slice::from_ref(profile)) {
-                Ok(out) => json!({
-                    "singbox": out.config,
-                    "outbound_tags": out.outbound_tags,
-                    "tag_profiles": out.tag_profiles,
-                }),
+                Ok(out) => {
+                    let mut doc = json!({
+                        "singbox": mask_volatile(out.config),
+                        "outbound_tags": out.outbound_tags,
+                        "tag_profiles": out.tag_profiles,
+                    });
+                    if let Some(xray) = out.xray {
+                        doc["xray"] = mask_volatile(xray);
+                    }
+                    if !out.xray_full_configs.is_empty() {
+                        doc["xray_full_configs"] = mask_volatile(out.xray_full_configs.into());
+                    }
+                    if !out.xray_dns_strategy.is_empty() {
+                        doc["xray_dns_strategy"] = out.xray_dns_strategy.into();
+                    }
+                    doc
+                }
                 Err(throne_config::BuildError::NotPorted(what)) => not_ported(&what),
                 Err(e) => json!({ "error": e.to_string() }),
             };
@@ -144,6 +156,10 @@ fn full_document(
             if !out.tun_ipv4_cidr.is_empty() {
                 doc["tun_ipv4_cidr"] = out.tun_ipv4_cidr.into();
             }
+            if let Some(xray) = out.xray {
+                doc["xray"] = mask_volatile(xray);
+                doc["xray_outbound_dns_strategy"] = out.xray_dns_strategy.into();
+            }
             doc
         }
         Err(throne_config::BuildError::NotPorted(what)) => not_ported(&what),
@@ -155,8 +171,86 @@ fn not_ported(what: &str) -> Value {
     json!({ "error": format!("{NOT_PORTED} {what}") })
 }
 
-/// `MaskSingBoxConfig`: the api service secret is per data dir, and a random mixed port per start.
-fn mask_singbox(mut config: Value, settings: &throne_model::Settings) -> Value {
+/// `IsBridgeSecret`: bridge credentials are `GetRandomString(32)`, used as both user and password.
+fn is_bridge_secret(user: Option<&Value>, pass: Option<&Value>) -> bool {
+    let Some(Value::String(u)) = user else {
+        return false;
+    };
+    pass == user && u.len() == 32 && u.bytes().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// `IsSingleBridgeAccount`.
+fn is_single_bridge_account(accounts: Option<&Value>, user: &str, pass: &str) -> bool {
+    match accounts {
+        Some(Value::Array(list)) if list.len() == 1 => {
+            is_bridge_secret(list[0].get(user), list[0].get(pass))
+        }
+        _ => false,
+    }
+}
+
+/// `MaskVolatile`: bridge ports and credentials are fresh on every build.
+fn mask_volatile(value: Value) -> Value {
+    const PORT: &str = "<port>";
+    match value {
+        Value::Array(items) => Value::Array(items.into_iter().map(mask_volatile).collect()),
+        Value::Object(mut o) => {
+            // sing-box socks outbound into a bridge.
+            if is_bridge_secret(o.get("username"), o.get("password")) {
+                o.insert("username".into(), VOLATILE.into());
+                o.insert("password".into(), VOLATILE.into());
+                if o.contains_key("server_port") {
+                    o.insert("server_port".into(), PORT.into());
+                }
+            }
+            // Settings of an Xray socks outbound into a sing-box bridge.
+            if is_bridge_secret(o.get("user"), o.get("pass")) {
+                o.insert("user".into(), VOLATILE.into());
+                o.insert("pass".into(), VOLATILE.into());
+                if o.contains_key("port") {
+                    o.insert("port".into(), PORT.into());
+                }
+            }
+            // sing-box socks bridge inbound; the test box names it after its port.
+            if is_single_bridge_account(o.get("users"), "username", "password") {
+                o.insert(
+                    "users".into(),
+                    json!([{"username": VOLATILE, "password": VOLATILE}]),
+                );
+                if o.contains_key("listen_port") {
+                    o.insert("listen_port".into(), PORT.into());
+                }
+                let tag = o.get("tag").and_then(Value::as_str).unwrap_or_default();
+                if tag
+                    .strip_prefix("bridge-")
+                    .is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+                {
+                    o.insert("tag".into(), format!("bridge-{PORT}").into());
+                }
+            }
+            // Xray socks bridge inbound.
+            if let Some(Value::Object(settings)) = o.get("settings")
+                && is_single_bridge_account(settings.get("accounts"), "user", "pass")
+            {
+                let mut settings = settings.clone();
+                settings.insert(
+                    "accounts".into(),
+                    json!([{"user": VOLATILE, "pass": VOLATILE}]),
+                );
+                o.insert("settings".into(), settings.into());
+                if o.contains_key("port") {
+                    o.insert("port".into(), PORT.into());
+                }
+            }
+            Value::Object(o.into_iter().map(|(k, v)| (k, mask_volatile(v))).collect())
+        }
+        other => other,
+    }
+}
+
+/// `MaskSingBoxConfig`: bridges, the api service secret per data dir, and a random mixed port per start.
+fn mask_singbox(config: Value, settings: &throne_model::Settings) -> Value {
+    let mut config = mask_volatile(config);
     if let Some(services) = config.get_mut("services").and_then(Value::as_array_mut) {
         for service in services {
             if service.get("type").and_then(Value::as_str) == Some("api")

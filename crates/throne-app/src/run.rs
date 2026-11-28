@@ -7,7 +7,6 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use throne_engine::{Builder, Built, Engine, Notice, ProxyTarget, StartOutcome};
 use throne_ipc::CoreLaunch;
-use throne_proto as pb;
 
 /// Builds from the database at `db_path`, opened per build (the engine calls from any thread).
 pub struct DbBuilder {
@@ -34,11 +33,12 @@ impl Builder for DbBuilder {
             return Built::Refused(StartOutcome::GroupUnavailable);
         }
         match crate::assemble::build_profile(&db, &settings, &profile, None, tun) {
-            Ok(built) => Built::Request(Box::new(pb::LoadConfigReq {
-                core_config: Some(built.config.to_string()),
-                tun_ipv4_cidr: Some(built.tun_ipv4_cidr),
-                ..Default::default()
-            })),
+            Ok(built) => {
+                // The sing-box config, plus the Xray sidecar's when a hop runs on Xray.
+                let mut req = crate::assemble::load_request(&built);
+                req.tun_ipv4_cidr = Some(built.tun_ipv4_cidr);
+                Built::Request(Box::new(req))
+            }
             Err(e) => Built::Refused(StartOutcome::BuildFailed(e.to_string())),
         }
     }

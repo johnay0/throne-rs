@@ -1,0 +1,22 @@
+{
+  "description": "Xray profiles as routing-rule targets and group front/landing proxies: rules send to an Xray profile and to a chain holding one, a group's front proxy runs on Xray, and a UDP remote DNS turns into DoH once the proxy path uses Xray.",
+  "settings": {"remote_dns": "udp://9.9.9.9", "current_route_id": "2"},
+  "routes": [{"name": "To Xray", "rules": [
+    {"action": "route", "outbound_id": 2, "domain_suffix": ["xray.example"]},
+    {"action": "route", "outbound_id": 4, "domain_suffix": ["chain.example"]}
+  ]}],
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "socks", "tag": "plain socks", "server": "192.0.2.5", "server_port": 1080},
+      {"tag": "xray target", "protocol": "vless", "settings": {"address": "x.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+       "streamSettings": {"network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "x.example.com"}, "xhttpSettings": {"path": "/x"}}},
+      {"type": "trojan", "tag": "trojan hop", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}},
+      {"type": "chain", "tag": "trojan via xray", "name": "trojan via xray", "list": [2, 3]}
+    ]},
+    {"name": "Fronted", "front_proxy_id": 2, "landing_proxy_id": 3, "profiles": [
+      {"type": "shadowsocks", "tag": "ss behind xray", "server": "203.0.113.11", "server_port": 8388, "method": "aes-128-gcm", "password": "pw"},
+      {"tag": "xray landing", "protocol": "vless", "settings": {"address": "l.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+       "streamSettings": {"network": "raw", "security": "tls", "tlsSettings": {"serverName": "l.example.com"}}}
+    ]}
+  ]
+}

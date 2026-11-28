@@ -1,0 +1,470 @@
+//! Xray `finalmask`: the upgrades of old spellings (`UpgradeXrayFinalmask`), the mKCP legacy masks, the
+//! XDNS checks and key-log strip (`src/configs/common/xrayStreamSetting.cpp`).
+
+use serde_json::{Value, json};
+
+use super::checks::check;
+use super::checks::{Check, xray_lower};
+use super::json::{Obj, array, keys_named, object, remove_named, text};
+
+/// `xrayStreamValue`: the value Go keeps for `name` across spellings, a null resetting only a pointer field.
+pub(crate) fn stream_value(o: &Obj, name: &str, pointer: bool) -> Option<Value> {
+    let mut result = None;
+    for key in keys_named(o, name) {
+        let value = &o[&key];
+        if value.is_null() && !pointer {
+            continue;
+        }
+        result = Some(value.clone());
+    }
+    result
+}
+
+/// `xrayMaskType`.
+pub(crate) fn mask_type(mask: &Value) -> String {
+    let o = object(Some(mask));
+    xray_lower(&text(stream_value(&o, "type", false).as_ref()))
+}
+
+/// `xrayCanonicalMask`: Go reads a mask's keys case-insensitively, and lower-cases its type.
+fn canonical_mask(mask: &mut Obj) -> bool {
+    let original = mask.clone();
+    let kind = stream_value(mask, "type", false);
+    let settings = stream_value(mask, "settings", true);
+    remove_named(mask, "type");
+    remove_named(mask, "settings");
+    if let Some(kind) = kind {
+        let v = match kind {
+            Value::String(s) => Value::String(xray_lower(&s)),
+            other => other,
+        };
+        mask.insert("type".into(), v);
+    }
+    if let Some(settings) = settings.filter(|s| !s.is_null()) {
+        mask.insert("settings".into(), settings);
+    }
+    *mask != original
+}
+
+/// `xrayUpgradeMkcpMask`: Xray 26.5.29 folded these into mkcp-legacy.
+fn upgrade_mkcp_mask(mask: &mut Obj) -> bool {
+    const HEADERS: &[&str] = &["dns", "dtls", "srtp", "utp", "wechat", "wireguard"];
+    let kind = text(mask.get("type"));
+    let settings = object(mask.get("settings"));
+    let mut legacy = Obj::new();
+    if kind == "mkcp-aes128gcm" {
+        let password = text(stream_value(&settings, "password", false).as_ref());
+        if password.is_empty() {
+            return false;
+        }
+        legacy.insert("value".into(), password.into());
+    } else if let Some(header) = kind.strip_prefix("header-").filter(|h| HEADERS.contains(h)) {
+        legacy.insert("header".into(), header.into());
+        let domain = text(stream_value(&settings, "domain", false).as_ref());
+        if kind == "header-dns" && !domain.is_empty() {
+            legacy.insert("value".into(), domain.into());
+        }
+    } else if kind != "mkcp-original" {
+        return false;
+    }
+    *mask = Obj::new();
+    mask.insert("type".into(), "mkcp-legacy".into());
+    if !legacy.is_empty() {
+        mask.insert("settings".into(), legacy.into());
+    }
+    true
+}
+
+/// `xrayLegacyXdnsDomain`: the "name[:txt|a|aaaa]" spec of the pre-26.9.30 xdns lists.
+fn legacy_xdns_domain(spec: &str) -> Option<Obj> {
+    let mut name = spec.trim().to_owned();
+    let mut method = String::new();
+    if let Some(colon) = name.rfind(':') {
+        method = name[colon + 1..].to_lowercase();
+        name.truncate(colon);
+    }
+    let name = name
+        .trim_start_matches('.')
+        .trim_end_matches('.')
+        .to_owned();
+    let kind = match method.as_str() {
+        "" | "txt" => 16,
+        "a" => 1,
+        "aaaa" => 28,
+        _ => return None,
+    };
+    if name.is_empty() {
+        return None;
+    }
+    Some(
+        json!({"names": [name], "types": [kind], "edns0": 1232})
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+    )
+}
+
+/// `xrayUpgradeXdnsSettings` (3x-ui's maskcompat.UpgradeLegacyXdns).
+fn upgrade_xdns_settings(settings: &mut Obj) -> bool {
+    let raw_domains = array(settings.get("domains"));
+    let raw_resolvers = array(settings.get("resolvers"));
+    let legacy_domain =
+        |v: &Value| v.is_string() || v.as_object().is_some_and(|o| o.contains_key("name"));
+    let legacy_resolver =
+        |v: &Value| v.is_string() || v.as_object().is_some_and(|o| !o.contains_key("addrs"));
+    let legacy = raw_domains.iter().any(legacy_domain) || raw_resolvers.iter().any(legacy_resolver);
+    if !legacy {
+        return false;
+    }
+    let mut domains: Vec<Value> = Vec::new();
+    let mut listed: Vec<String> = Vec::new();
+    let add_domain = |domain: Obj, domains: &mut Vec<Value>, listed: &mut Vec<String>| {
+        for name in array(domain.get("names")) {
+            if let Value::String(s) = name {
+                listed.push(xray_lower(&s));
+            }
+        }
+        domains.push(Value::Object(domain));
+    };
+    let add_legacy = |domain: Obj, domains: &mut Vec<Value>, listed: &mut Vec<String>| {
+        let first = text(array(domain.get("names")).first());
+        if !listed.contains(&xray_lower(&first)) {
+            add_domain(domain, domains, listed);
+        }
+    };
+    for entry in &raw_domains {
+        match entry {
+            Value::Object(o) => {
+                let mut domain = o.clone();
+                if domain.contains_key("name") {
+                    let name = text(domain.remove("name").as_ref()).trim().to_owned();
+                    let mut names = array(domain.get("names"));
+                    if !name.is_empty() && !names.contains(&Value::String(name.clone())) {
+                        names.insert(0, name.into());
+                    }
+                    domain.insert("names".into(), names.into());
+                }
+                add_domain(domain, &mut domains, &mut listed);
+            }
+            Value::String(s) => {
+                if let Some(domain) = legacy_xdns_domain(s) {
+                    add_legacy(domain, &mut domains, &mut listed);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut resolvers: Vec<Value> = Vec::new();
+    for entry in &raw_resolvers {
+        match entry {
+            Value::String(s) => {
+                let Some(cut) = s.find("+udp://") else {
+                    continue;
+                };
+                let addr = s[cut + 7..].trim();
+                let Some(domain) = (!addr.is_empty())
+                    .then(|| legacy_xdns_domain(&s[..cut]))
+                    .flatten()
+                else {
+                    continue;
+                };
+                add_legacy(domain, &mut domains, &mut listed);
+                resolvers.push(json!({"addrs": [format!("udp://{addr}")]}));
+            }
+            Value::Object(_) if legacy_resolver(entry) => {
+                let resolver = object(Some(entry));
+                let kind = text(resolver.get("type")).trim().to_lowercase();
+                let addr = text(object(resolver.get("settings")).get("addr"))
+                    .trim()
+                    .to_owned();
+                if (kind == "udp" || kind == "tcp") && !addr.is_empty() {
+                    resolvers.push(json!({"addrs": [format!("{kind}://{addr}")]}));
+                }
+            }
+            other => resolvers.push(other.clone()),
+        }
+    }
+    settings.insert("domains".into(), domains.into());
+    if resolvers.is_empty() {
+        settings.remove("resolvers");
+    } else {
+        settings.insert("resolvers".into(), resolvers.into());
+    }
+    true
+}
+
+/// `UpgradeXrayFinalmask`; true when anything changed.
+pub(crate) fn upgrade(finalmask: &mut Obj) -> bool {
+    let mut changed = false;
+    for layer in ["tcp", "udp"] {
+        let keys = keys_named(finalmask, layer);
+        if keys.is_empty() {
+            continue;
+        }
+        if keys != [layer] {
+            let value = stream_value(finalmask, layer, true);
+            remove_named(finalmask, layer);
+            if let Some(v) = value.filter(|v| !v.is_null()) {
+                finalmask.insert(layer.into(), v);
+            }
+            changed = true;
+        }
+        let Some(Value::Array(masks)) = finalmask.get(layer).cloned() else {
+            continue;
+        };
+        let mut masks = masks;
+        let mut edited = false;
+        for item in &mut masks {
+            let Value::Object(mask) = item else { continue };
+            let mut mask_changed = canonical_mask(mask);
+            if layer == "udp" {
+                mask_changed |= upgrade_mkcp_mask(mask);
+                if text(mask.get("type")) == "xdns"
+                    && let Some(Value::Object(settings)) = mask.get_mut("settings")
+                    && upgrade_xdns_settings(settings)
+                {
+                    mask_changed = true;
+                }
+            }
+            edited |= mask_changed;
+        }
+        if edited {
+            finalmask.insert(layer.into(), masks.into());
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// `xrayKCPLegacyHeader`: the old mKCP header types; `None` for one Xray never had.
+fn kcp_legacy_header(kind: &str) -> Option<String> {
+    let t = xray_lower(kind.trim());
+    match t.as_str() {
+        "" | "none" => Some(String::new()),
+        "wechat-video" => Some("wechat".into()),
+        "dns" | "dtls" | "srtp" | "utp" | "wireguard" => Some(t),
+        _ => None,
+    }
+}
+
+/// A header type Xray knows (an unknown one is ignored with a warning).
+pub(crate) fn kcp_header_known(kind: &str) -> bool {
+    kcp_legacy_header(kind).is_some()
+}
+
+/// `xrayKCPImportLegacy` (via `xrayKCPLegacyMasks`): the seed's cipher, then the header, before any xdns mask.
+pub(crate) fn kcp_import_legacy(finalmask: &mut Obj, kind: &str, domain: &str, seed: &str) {
+    let header = kcp_legacy_header(kind).unwrap_or_default();
+    let domain = if header == "dns" { domain } else { "" };
+    if header.is_empty() && seed.is_empty() {
+        return;
+    }
+    let mut udp = array(finalmask.get("udp"));
+    let mut at = udp.len();
+    for (i, mask) in udp.iter().enumerate() {
+        let t = mask_type(mask);
+        if t == "mkcp-legacy" {
+            return;
+        }
+        if t == "xdns" && at == udp.len() {
+            at = i;
+        }
+    }
+    let mut cipher = json!({"type": "mkcp-legacy"});
+    if !seed.is_empty() {
+        cipher["settings"] = json!({"value": seed});
+    }
+    udp.insert(at, cipher);
+    at += 1;
+    if !header.is_empty() {
+        let mut settings = json!({"header": header});
+        if !domain.is_empty() {
+            settings["value"] = domain.into();
+        }
+        udp.insert(at, json!({"type": "mkcp-legacy", "settings": settings}));
+    }
+    finalmask.insert("udp".into(), udp.into());
+}
+
+/// `XrayFinalmaskHasXdns`.
+pub(crate) fn has_xdns(finalmask: &Obj) -> bool {
+    array(stream_value(finalmask, "udp", true).as_ref())
+        .iter()
+        .any(|m| mask_type(m) == "xdns")
+}
+
+/// `xrayXdnsNames`.
+pub(crate) fn xdns_names(settings: &Obj) -> Vec<String> {
+    let mut names = Vec::new();
+    for domain in array(stream_value(settings, "domains", true).as_ref()) {
+        let d = object(Some(&domain));
+        for name in array(stream_value(&d, "names", true).as_ref()) {
+            let t = text(Some(&name)).trim().to_owned();
+            if !t.is_empty() {
+                names.push(t);
+            }
+        }
+    }
+    names
+}
+
+/// The errors of `xrayXdnsIssues`.
+fn xdns_errors(mask: &Obj) -> Check {
+    let settings = object(stream_value(mask, "settings", true).as_ref());
+    if xdns_names(&settings).is_empty() {
+        return Some("Add the tunnel domain the server answers for.".into());
+    }
+    for resolver in array(stream_value(&settings, "resolvers", true).as_ref()) {
+        let resolver = object(Some(&resolver));
+        let mut doh = false;
+        for addr in array(stream_value(&resolver, "addrs", true).as_ref()) {
+            let t = text(Some(&addr)).trim().to_owned();
+            if t.is_empty() {
+                continue;
+            }
+            let scheme = match t.find("://") {
+                Some(i) => t[..i].to_lowercase(),
+                None => "udp".into(),
+            };
+            doh |= scheme == "https";
+            if !matches!(scheme.as_str(), "udp" | "tcp" | "https") {
+                return Some("Use udp://, tcp:// or https:// resolver addresses.".into());
+            }
+        }
+        if !doh {
+            continue;
+        }
+        let Some(Value::Object(tls)) = stream_value(&resolver, "tlsConfig", true) else {
+            return Some("A DoH resolver needs \"tlsConfig\".".into());
+        };
+        let alpn = stream_value(&tls, "alpn", true);
+        let h3 = match &alpn {
+            Some(Value::String(s)) => s == "h3",
+            Some(Value::Array(a)) => a.len() == 1 && a[0] == "h3",
+            _ => false,
+        };
+        if h3 {
+            let quic = object(stream_value(&resolver, "quicConfig", true).as_ref());
+            if xray_lower(&text(stream_value(&quic, "congestion", false).as_ref())) == "brutal" {
+                return Some("Over h3 the brutal congestion control crashes Xray.".into());
+            }
+        }
+    }
+    None
+}
+
+/// The errors of `Checks::XrayFinalmask`.
+pub(crate) fn errors(finalmask: &Obj) -> Check {
+    let udp = array(stream_value(finalmask, "udp", true).as_ref());
+    let mut xdns = false;
+    for mask in &udp {
+        let t = mask_type(mask);
+        if xdns && t != "filter" {
+            return Some(
+                "The xdns mask must be the last udp mask: Xray skips the masks after it.".into(),
+            );
+        }
+        if t != "xdns" {
+            continue;
+        }
+        xdns = true;
+        check!(xdns_errors(&object(Some(mask))));
+    }
+    None
+}
+
+/// `xrayStripResolverKeyLog`.
+fn strip_resolver_key_log(resolver: &mut Obj) -> bool {
+    let mut removed = false;
+    for tls_key in keys_named(resolver, "tlsConfig") {
+        let Some(Value::Object(tls)) = resolver.get_mut(&tls_key) else {
+            continue;
+        };
+        for key in keys_named(tls, "masterKeyLog") {
+            let path = text(tls.get(&key)).trim().to_owned();
+            if path.is_empty() || path == "none" {
+                continue;
+            }
+            tls.remove(&key);
+            removed = true;
+        }
+    }
+    removed
+}
+
+/// `StripXrayFinalmaskKeyLog`: masterKeyLog removed from the xdns resolvers' TLS; true when any went.
+pub(crate) fn strip_key_log(finalmask: &mut Obj) -> bool {
+    let mut removed = false;
+    for layer_key in keys_named(finalmask, "udp") {
+        let Some(Value::Array(masks)) = finalmask.get_mut(&layer_key) else {
+            continue;
+        };
+        for mask in masks.iter_mut() {
+            if mask_type(mask) != "xdns" {
+                continue;
+            }
+            let Value::Object(mask) = mask else { continue };
+            for settings_key in keys_named(mask, "settings") {
+                let Some(Value::Object(settings)) = mask.get_mut(&settings_key) else {
+                    continue;
+                };
+                for resolvers_key in keys_named(settings, "resolvers") {
+                    let Some(Value::Array(resolvers)) = settings.get_mut(&resolvers_key) else {
+                        continue;
+                    };
+                    for resolver in resolvers.iter_mut() {
+                        if let Value::Object(r) = resolver {
+                            removed |= strip_resolver_key_log(r);
+                        } else {
+                            // toObject() of a non-object resolver edits an empty copy.
+                        }
+                    }
+                }
+            }
+        }
+    }
+    removed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mkcp_and_xdns_upgrades() {
+        let mut fm = json!({"UDP": [{"Type": "Header-DNS", "settings": {"domain": "d.example"}}, {"type": "mkcp-aes128gcm", "settings": {"password": "pw"}}]})
+            .as_object()
+            .cloned()
+            .unwrap();
+        assert!(upgrade(&mut fm));
+        assert_eq!(
+            Value::Object(fm),
+            json!({"udp": [
+                {"type": "mkcp-legacy", "settings": {"header": "dns", "value": "d.example"}},
+                {"type": "mkcp-legacy", "settings": {"value": "pw"}}
+            ]})
+        );
+        let mut fm = json!({"udp": [{"type": "xdns", "settings": {"domains": ["t.example.com:a"], "resolvers": ["x+udp://8.8.8.8:53"]}}]})
+            .as_object()
+            .cloned()
+            .unwrap();
+        assert!(upgrade(&mut fm));
+        assert_eq!(
+            fm["udp"][0]["settings"],
+            json!({"domains": [{"names": ["t.example.com"], "types": [1], "edns0": 1232}, {"names": ["x"], "types": [16], "edns0": 1232}], "resolvers": [{"addrs": ["udp://8.8.8.8:53"]}]})
+        );
+    }
+
+    #[test]
+    fn legacy_kcp_masks_go_before_xdns() {
+        let mut fm = json!({"udp": [{"type": "xdns"}]})
+            .as_object()
+            .cloned()
+            .unwrap();
+        kcp_import_legacy(&mut fm, "wechat-video", "", "seed");
+        assert_eq!(
+            fm["udp"],
+            json!([{"type": "mkcp-legacy", "settings": {"value": "seed"}}, {"type": "mkcp-legacy", "settings": {"header": "wechat"}}, {"type": "xdns"}])
+        );
+    }
+}

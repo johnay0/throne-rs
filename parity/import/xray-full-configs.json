@@ -1,0 +1,39 @@
+[
+  {
+    "remarks": "Balanced servers",
+    "log": {"loglevel": "warning", "access": "/var/log/xray/access.log", "error": "none"},
+    "api": {"tag": "api", "services": ["StatsService"]},
+    "inbounds": [
+      {"tag": "socks-in", "port": 10808, "listen": "127.0.0.1", "protocol": "socks", "settings": {"udp": true}},
+      {"tag": "http-in", "port": 10809, "listen": "127.0.0.1", "protocol": "http"},
+      {"tag": "dns-in", "port": 53, "protocol": "dokodemo-door", "settings": {"address": "8.8.8.8"}}
+    ],
+    "outbounds": [
+      {"tag": "proxy-a", "protocol": "vless", "settings": {"vnext": [{"address": "a.example.com", "port": 443, "users": [{"id": "11111111-2222-3333-4444-555555555555", "encryption": "none"}]}]}, "streamSettings": {"network": "tcp", "security": "tls", "tlsSettings": {"serverName": "a.example.com", "masterKeyLog": "/tmp/k"}}},
+      {"tag": "proxy-b", "protocol": "trojan", "settings": {"servers": [{"address": "b.example.com", "port": 443, "password": "p"}]}},
+      {"tag": "direct", "protocol": "freedom", "settings": {}}
+    ],
+    "routing": {
+      "balancers": [{"tag": "lb", "selector": ["proxy-"]}],
+      "rules": [
+        {"inboundTag": ["socks-in", "http-in"], "balancerTag": "lb"},
+        {"inboundTag": "dns-in", "outboundTag": "direct"},
+        {"domain": ["geosite:private"], "outboundTag": "direct", "webhook": {"url": "https://hook.example.com"}}
+      ]
+    }
+  },
+  {
+    "outbounds": [
+      {"tag": "only", "protocol": "shadowsocks", "settings": {"servers": [{"address": "s.example.com", "port": 8388, "method": "aes-128-gcm", "password": "p"}]}}
+    ],
+    "env": {"XRAY_X": "1"}
+  },
+  {"no": "outbounds"},
+  "not an object",
+  {
+    "remarks": "Bad leg",
+    "outbounds": [
+      {"tag": "x", "protocol": "vless", "settings": {"address": "x.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555"}, "streamSettings": {"network": "xhttp", "xhttpSettings": {"extra": {"downloadSettings": {"address": "dl.example.com", "network": "ws"}}}}}
+    ]
+  }
+]

@@ -937,6 +937,9 @@ fn tls_identity(tls: &Map<String, Value>) -> Map<String, Value> {
 pub fn export_identity(outbound: &Outbound) -> Value {
     let bean = outbound.json();
     let kind = outbound.kind();
+    if crate::xray::is_xray_bean(bean) {
+        return crate::xray::export_identity(bean);
+    }
     if kind == "wireguard" {
         let peer = bean
             .get("peers")

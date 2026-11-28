@@ -87,7 +87,7 @@ pub async fn url_test(
         if built.outbound_tags.is_empty() {
             continue;
         }
-        let req = pb::TestReq {
+        let mut req = pb::TestReq {
             config: Some(built.config.to_string()),
             outbound_tags: built.outbound_tags.clone(),
             url: Some(settings.test_latency_url.clone()),
@@ -95,6 +95,19 @@ pub async fn url_test(
             test_timeout_ms: Some(settings.url_test_timeout_ms as i32),
             ..Default::default()
         };
+        // `TestRunner`: the Xray sidecar for tested hops that run on Xray.
+        if let Some(xray) = &built.xray {
+            req.need_xray = Some(true);
+            req.xray_config = Some(xray.to_string());
+        }
+        req.xray_full_configs = built
+            .xray_full_configs
+            .iter()
+            .map(|c| c.to_string())
+            .collect();
+        if !built.xray_dns_strategy.is_empty() {
+            req.xray_outbound_dns_strategy = Some(built.xray_dns_strategy.clone());
+        }
         // Partial results while the test runs; each tag is claimed once.
         let claimed: Arc<Mutex<HashSet<String>>> = Arc::default();
         let tags: Arc<HashMap<String, i64>> =
