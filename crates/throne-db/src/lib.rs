@@ -761,6 +761,7 @@ fn profile_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawProfile> {
     let profile = Profile {
         id: r.get(0)?,
         gid: r.get(1)?,
+        profile_type: String::new(),
         outbound: Outbound::new(""),
         latency: r.get(2)?,
         dl_speed: r.get(3)?,
@@ -779,11 +780,16 @@ fn finish_profile((mut profile, json, kind, name): RawProfile) -> Result<Profile
         Ok(_) => return Err(DbError::BadOutbound(profile.id, "not an object".into())),
         Err(e) => return Err(DbError::BadOutbound(profile.id, e.to_string())),
     };
-    // The columns are authoritative for type and name, as in `ProfilesRepo::profileFromJson`.
-    map.insert("type".into(), kind.into());
-    let mut outbound = Outbound::from_json(map);
-    outbound.set_name(&name);
-    profile.outbound = outbound;
+    // The type column is the registry id; the bean keeps its own type (hysteria vs hysteria2, or none for
+    // xrayvless). The name column is authoritative, written where the bean keeps its name.
+    profile.profile_type = kind;
+    let name_key = if !map.contains_key("tag") && map.contains_key("name") {
+        "name"
+    } else {
+        "tag"
+    };
+    map.insert(name_key.into(), name.into());
+    profile.outbound = Outbound::from_json(map);
     Ok(profile)
 }
 

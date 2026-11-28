@@ -17,6 +17,8 @@ pub struct Args {
     pub url_test: Option<Vec<i64>>,
     /// `--check-dump DIR`: CheckConfig every config of a dump through the core.
     pub check_dump: Option<PathBuf>,
+    /// `--import FILE`: import share links or a subscription body into the current group, headless.
+    pub import: Option<PathBuf>,
     /// `-dump-configs OUT`: write every generated config offline, like Throne's flag of the same name.
     pub dump_configs: Option<PathBuf>,
     /// `-appdata DIR`: the data dir's parent; the database lives in `DIR/config` (Throne's layout).
@@ -36,6 +38,7 @@ impl Args {
                 "--core" => a.core = Some(value("--core")?.into()),
                 "--smoke" => a.smoke_link = Some(value("--smoke")?),
                 "--check-dump" => a.check_dump = Some(value("--check-dump")?.into()),
+                "--import" => a.import = Some(value("--import")?.into()),
                 "--url-test" => {
                     let ids = value("--url-test")?
                         .split(',')

@@ -15,81 +15,150 @@ use crate::Outbound;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum LinkError {
+    /// Refused by Throne too: unparsable, or a profile that fails validation.
     #[error("not a valid link: {0}")]
     Invalid(String),
-    #[error("{0} links are not supported by throne-rs yet")]
+    /// A scheme Throne does not import ("Unsupported link type").
+    #[error("Unsupported link type \"{0}://\".")]
     Unsupported(String),
+    /// A profile type Throne imports that throne-rs cannot parse yet.
+    #[error("{kind} links are not supported by throne-rs yet")]
+    Unported { kind: String, name: String },
+    /// No `scheme://`: Throne skips the line silently.
+    #[error("not a link")]
+    NoScheme,
+    /// A routing-profile link, which an import of profiles skips.
+    #[error("routing link")]
+    RoutingLink,
 }
 
-/// Schemes Throne 1.4.5 imports that this crate does not handle yet.
-const KNOWN_UNPORTED: &[&str] = &[
-    "socks4",
-    "socks4a",
-    "hysteria",
-    "tuic",
-    "naive+https",
-    "naive+quic",
-    "tt",
-    "anytls",
-    "mieru",
-    "mierus",
-    "snell",
-    "shadowtls",
-    "wg",
-    "wireguard",
-    "awg",
-    "ssh",
-    "dnst",
-    "slipnet",
-    "slipnet-enc",
-    "slipnet-bundle-enc",
-    "masterdns",
-    "stormdns",
-    "json",
-    "throne",
-    "vpn",
-    "happ",
+/// `Protocols::ForLink`: case-sensitive scheme prefixes and the profile type each imports as.
+const SCHEMES: &[(&str, &str)] = &[
+    ("socks5://", "socks"),
+    ("socks4://", "socks"),
+    ("socks4a://", "socks"),
+    ("socks://", "socks"),
+    ("http://", "http"),
+    ("https://", "http"),
+    ("ss://", "shadowsocks"),
+    ("trojan://", "trojan"),
+    ("vmess://", "vmess"),
+    ("vless://", "vless"),
+    ("hysteria://", "hysteria"),
+    ("hysteria2://", "hysteria"),
+    ("hy2://", "hysteria"),
+    ("tuic://", "tuic"),
+    ("naive+https://", "naive"),
+    ("naive+quic://", "naive"),
+    ("tt://", "trusttunnel"),
+    ("anytls://", "anytls"),
+    ("mierus://", "mieru"),
+    ("mieru://", "mieru"),
+    ("snell://", "snell"),
+    ("shadowtls://", "shadowtls"),
+    ("awg://", "wireguard"),
+    ("wg://", "wireguard"),
+    ("wireguard://", "wireguard"),
+    ("ssh://", "ssh"),
+    ("dnst://", "dnstt"),
+    ("slipnet://", "dnstt"),
+    ("slipnet-enc://", "dnstt"),
+    ("slipnet-bundle-enc://", "dnstt"),
+    ("masterdns://", "masterdns"),
+    ("stormdns://", "masterdns"),
 ];
 
+/// The name a link carries in its fragment.
+fn link_name(link: &str) -> String {
+    link.split_once('#')
+        .map(|(_, f)| decode(f))
+        .unwrap_or_default()
+}
+
+/// One share link (`Parser::link` after the json/throne/vpn special cases).
 pub fn parse_link(link: &str) -> Result<Outbound, LinkError> {
     let link = link.trim();
-    let scheme = link
-        .split_once("://")
-        .map(|(s, _)| s.to_ascii_lowercase())
-        .ok_or_else(|| LinkError::Invalid(link.into()))?;
-    match scheme.as_str() {
-        "socks" | "socks5" | "socks5h" => parse_socks(link),
-        "http" | "https" => parse_http(link),
-        "ss" => parse_shadowsocks(link),
-        "trojan" => parse_trojan(link),
-        "vless" => parse_vless(link),
-        "vmess" => parse_vmess(link),
-        "hysteria2" | "hy2" => parse_hysteria2(link),
-        s if KNOWN_UNPORTED.contains(&s) => Err(LinkError::Unsupported(s.into())),
-        s => Err(LinkError::Invalid(format!("unknown scheme {s}"))),
+    let Some((prefix, kind)) = SCHEMES.iter().find(|(p, _)| link.starts_with(p)) else {
+        let Some((scheme, _)) = link.split_once("://") else {
+            return Err(LinkError::NoScheme);
+        };
+        if scheme.eq_ignore_ascii_case("happ")
+            && link.to_ascii_lowercase().starts_with("happ://routing")
+        {
+            return Err(LinkError::RoutingLink);
+        }
+        return Err(LinkError::Unsupported(scheme.to_owned()));
+    };
+    let unported = |kind: &str| {
+        Err(LinkError::Unported {
+            kind: kind.to_owned(),
+            name: link_name(link),
+        })
+    };
+    match (*prefix, *kind) {
+        ("vless://", _) if use_xray_vless(link) => unported("xrayvless"),
+        ("dnst://", _) => unported("dnstt"),
+        (_, "socks") => parse_socks(link),
+        (_, "http") => parse_http(link),
+        (_, "shadowsocks") => parse_shadowsocks(link),
+        (_, "trojan") => parse_trojan(link),
+        (_, "vless") => parse_vless(link),
+        (_, "vmess") => parse_vmess(link),
+        ("hysteria2://" | "hy2://", _) => parse_hysteria2(link),
+        (_, kind) => unported(kind),
     }
 }
 
-/// A subscription body: a plain or base64-encoded list of links, one per line.
-/// Returns every outbound that parsed plus the errors for lines that did not.
-pub fn parse_subscription(body: &str) -> (Vec<Outbound>, Vec<(String, LinkError)>) {
-    let text = match decode_b64(body.trim()) {
-        Some(decoded) if decoded.contains("://") => decoded,
-        _ => body.to_owned(),
+/// `useXrayVless(link)` with the default VLESS preference (Xray for xhttp and REALITY).
+fn use_xray_vless(link: &str) -> bool {
+    let Ok(p) = Parsed::new(link) else {
+        return false;
     };
-    let mut ok = Vec::new();
-    let mut errors = Vec::new();
-    for line in text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
-        match parse_link(line) {
-            Ok(o) => ok.push(o),
-            Err(e) => errors.push((line.to_owned(), e)),
-        }
+    let q = |k: &str| p.q(k).unwrap_or_default();
+    let transport = match q("type").to_lowercase().as_str() {
+        "tcp" => "raw".to_owned(),
+        "splithttp" => "xhttp".to_owned(),
+        "websocket" => "ws".to_owned(),
+        "mkcp" => "kcp".to_owned(),
+        other => other.to_owned(),
+    };
+    let reality = q("security").trim().to_lowercase() == "reality";
+    let encryption = q("encryption");
+    let xray_only = p.has("fm")
+        || p.has("finalmask")
+        || p.has("vcn")
+        || p.has("cs")
+        || q("flow").trim().to_lowercase() == "xtls-rprx-vision-udp443"
+        || (!encryption.is_empty() && encryption != "none")
+        || !q("extra").is_empty()
+        || (reality && !q("pqv").trim().is_empty());
+    let security = q("security").trim().to_lowercase();
+    let tls_on = match security.as_str() {
+        "tls" | "true" | "1" | "reality" => true,
+        "none" | "false" | "0" => false,
+        _ => !(if p.has("peer") { q("peer") } else { q("sni") }).is_empty(),
+    };
+    let raw_http_over_tls =
+        (transport.is_empty() || transport == "raw") && q("headerType") == "http" && tls_on;
+    const XRAY_NETWORKS: &[&str] = &["raw", "xhttp", "ws", "httpupgrade", "grpc", "kcp", "xdrive"];
+    if !transport.is_empty() && !XRAY_NETWORKS.contains(&transport.as_str()) {
+        return xray_only;
     }
-    (ok, errors)
+    if transport == "kcp" {
+        return true;
+    }
+    // Xray refuses REALITY over ws and httpupgrade, which sing-box carries.
+    let reality_network_ok =
+        transport.is_empty() || matches!(transport.as_str(), "raw" | "xhttp" | "grpc");
+    if !xray_only && reality && !reality_network_ok {
+        return false;
+    }
+    xray_only || raw_http_over_tls || transport == "xhttp" || transport == "xdrive" || reality
+}
+
+/// A subscription body or file (`ParseDocument`); see [`crate::import`].
+pub fn parse_subscription(body: &str) -> crate::import::ImportOutcome {
+    crate::import::parse_document(body)
 }
 
 fn decode_b64(s: &str) -> Option<String> {
@@ -163,10 +232,30 @@ impl Parsed {
     fn base(&self, kind: &str, default_port: Option<u16>) -> Result<Outbound, LinkError> {
         let mut o = Outbound::new(kind);
         o.set_name(&self.name());
-        o.set("server", self.host()?);
+        o.set("server", checked_server(&self.host()?)?);
         o.set("server_port", self.port(default_port)?);
         Ok(o)
     }
+}
+
+/// The server check of `outbound::Validate`: something that looks like IPv4 has to be one.
+fn checked_server(host: &str) -> Result<String, LinkError> {
+    if !host.is_empty() && host.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
+        let octets: Vec<&str> = host.split('.').collect();
+        let canonical = octets.len() == 4
+            && octets.iter().all(|o| {
+                !o.is_empty()
+                    && o.len() <= 3
+                    && !(o.len() > 1 && o.starts_with('0'))
+                    && o.parse::<u16>().is_ok_and(|v| v <= 255)
+            });
+        if !canonical {
+            return Err(LinkError::Invalid(
+                "Not a valid IPv4 address (four numbers from 0 to 255 separated by dots).".into(),
+            ));
+        }
+    }
+    Ok(host.to_owned())
 }
 
 fn truthy(v: &str) -> bool {
@@ -287,14 +376,8 @@ fn transport_from_query(p: &Parsed) -> Result<Map<String, Value>, LinkError> {
             t.insert("headers".into(), json!({"Host": host}));
         }
     } else if matches!(kind, "http" | "httpupgrade") && !host.is_empty() {
-        t.insert(
-            "host".into(),
-            if kind == "http" {
-                Value::Array(list(&host))
-            } else {
-                host.into()
-            },
-        );
+        // Stored as typed; Build splits an http host list.
+        t.insert("host".into(), host.into());
     }
     if kind == "grpc" {
         if let Some(service) = p.q("serviceName").filter(|s| !s.is_empty()) {
@@ -317,6 +400,24 @@ fn packet_encoding(raw: &str) -> String {
 fn parse_socks(link: &str) -> Result<Outbound, LinkError> {
     let p = Parsed::new(link)?;
     let mut o = p.base("socks", Some(1080))?;
+    // `socks::ParseFromLink`: a version parameter wins over the scheme; only 4 and 4a are stored.
+    let scheme = p.url.scheme().to_owned();
+    let version = match p.q("version") {
+        Some(v) => v.trim().to_lowercase(),
+        None => match scheme.as_str() {
+            "socks4" => "4".into(),
+            "socks4a" => "4a".into(),
+            _ => String::new(),
+        },
+    };
+    if version == "4" || version == "4a" {
+        o.set("version", version);
+    }
+    if let Some(uot) = p.q("uot")
+        && (uot == "true" || uot.trim().parse::<i32>().is_ok_and(|n| n > 0))
+    {
+        o.set("uot", true);
+    }
     let (user, pass) = match p.password() {
         Some(pass) => (p.user(), pass),
         // v2rayN style: base64("user:pass") in the user part.
@@ -373,7 +474,7 @@ fn parse_shadowsocks(link: &str) -> Result<Outbound, LinkError> {
     let p = Parsed::new(&normalized)?;
     let mut o = Outbound::new("shadowsocks");
     o.set_name(&frag.map(decode).unwrap_or_default());
-    o.set("server", p.host()?);
+    o.set("server", checked_server(&p.host()?)?);
     o.set("server_port", p.port(None)?);
     let (method, password) = match p.password() {
         Some(pass) => (p.user(), pass),
@@ -386,7 +487,11 @@ fn parse_shadowsocks(link: &str) -> Result<Outbound, LinkError> {
             (m.to_owned(), pw.to_owned())
         }
     };
-    o.set("method", method.trim().to_ascii_lowercase());
+    let method = method.trim().to_ascii_lowercase();
+    if let Some(problem) = shadowsocks_2022_key_problem(&method, &password) {
+        return Err(LinkError::Invalid(problem));
+    }
+    o.set("method", method);
     o.set("password", password);
     if let Some(plugin) = p.q("plugin") {
         let (name, opts) = plugin
@@ -405,6 +510,20 @@ fn parse_shadowsocks(link: &str) -> Result<Outbound, LinkError> {
     Ok(o)
 }
 
+/// Shadowsocks 2022 takes base64 keys of the cipher's exact size (each of a multi-user `key:key` pair).
+fn shadowsocks_2022_key_problem(method: &str, password: &str) -> Option<String> {
+    let bytes: usize = match method {
+        "2022-blake3-aes-128-gcm" => 16,
+        "2022-blake3-aes-256-gcm" | "2022-blake3-chacha20-poly1305" => 32,
+        _ => return None,
+    };
+    let chars = 4 * bytes.div_ceil(3);
+    let bad = password
+        .split(':')
+        .any(|key| STANDARD.decode(key).map_or(true, |k| k.len() != bytes));
+    bad.then(|| format!("Must be a {bytes}-byte key in base64 ({chars} characters)."))
+}
+
 fn encode_userinfo(userinfo: &str) -> String {
     match userinfo.split_once(':') {
         Some((m, p)) => format!(
@@ -421,22 +540,18 @@ fn parse_trojan(link: &str) -> Result<Outbound, LinkError> {
     let p = Parsed::new(link)?;
     let mut o = p.base("trojan", Some(443))?;
     o.set("password", p.user());
-    o.set("tls", tls_from_query(&p, true)?);
+    // TLS only through security= or an SNI; Throne warns that most Trojan servers need it.
+    o.set("tls", tls_from_query(&p, false)?);
     o.set("transport", transport_from_query(&p)?);
     Ok(o)
 }
 
 fn parse_vless(link: &str) -> Result<Outbound, LinkError> {
     let p = Parsed::new(link)?;
-    let ty = p.q("type").unwrap_or_default().to_ascii_lowercase();
-    // Throne switches these to its xray-backed vless bean; not ported yet.
-    if matches!(ty.as_str(), "xhttp" | "splithttp" | "kcp" | "mkcp") || p.has("extra") {
-        return Err(LinkError::Unsupported(format!("vless over {ty} (xray)")));
-    }
     let mut o = p.base("vless", Some(443))?;
     o.set("uuid", p.user());
     if let Some(flow) = p.q("flow").filter(|f| !f.is_empty() && f != "none") {
-        o.set("flow", flow.trim_end_matches("-udp443").to_owned());
+        o.set("flow", flow);
     }
     // `vless::ParseFromLink`: absent means xudp; `none` (Throne's own links) and unknown values mean none.
     // Stored even when empty, as `ExportToJson` does.
@@ -469,7 +584,8 @@ fn parse_vmess(link: &str) -> Result<Outbound, LinkError> {
     let mut q = url::form_urlencoded::Serializer::new(String::new());
     let net = s("net");
     let header = s("type");
-    q.append_pair("type", &net);
+    // v2rayN's h2 is sing-box's http transport, without the raw header's GET.
+    q.append_pair("type", if net == "h2" { "http" } else { &net });
     if net == "tcp" && header == "http" {
         q.append_pair("headerType", "http");
     }
@@ -502,15 +618,11 @@ fn parse_vmess(link: &str) -> Result<Outbound, LinkError> {
     o.set("server", server);
     o.set("server_port", port);
     o.set("uuid", s("id"));
+    // `vmess::ExportToJson` leaves the default "auto" out.
     let security = s("scy");
-    o.set(
-        "security",
-        if security.is_empty() {
-            "auto".to_owned()
-        } else {
-            security
-        },
-    );
+    if !security.is_empty() && security != "auto" {
+        o.set("security", security);
+    }
     let aid: i64 = s("aid").parse().unwrap_or(0);
     if aid > 0 {
         o.set("alter_id", aid);
@@ -534,13 +646,22 @@ fn parse_hysteria2(link: &str) -> Result<Outbound, LinkError> {
         o.set("server_ports", Value::Array(list(&mport.replace('-', ":"))));
     }
     if let Some(obfs) = p.q("obfs").filter(|v| !v.is_empty() && v != "none") {
+        // `hysteria::ExportToJson` keeps the gecko packet sizes, 0 when unset.
         o.set(
             "obfs",
-            json!({"type": obfs, "password": p.q("obfs-password").unwrap_or_default()}),
+            json!({"type": obfs, "password": p.q("obfs-password").unwrap_or_default(), "min_packet_size": 0, "max_packet_size": 0}),
         );
     }
     let mut tls = tls_from_query(&p, true)?;
     if let Some(pin) = p.q("pinSHA256").filter(|v| !v.is_empty()) {
+        let hex = pin.replace(':', "");
+        let ok_hex = hex.len() == 64 && hex.bytes().all(|c| c.is_ascii_hexdigit());
+        let ok_b64 = pin.len() == 44 && STANDARD.decode(&pin).is_ok_and(|b| b.len() == 32);
+        if !ok_hex && !ok_b64 {
+            return Err(LinkError::Invalid(
+                "The certificate pin must be a SHA-256 hash in hex (64 characters) or base64 (44 characters).".into(),
+            ));
+        }
         tls.insert(
             "certificate_sha256".into(),
             Value::Array(list(&pin.replace(':', "").to_ascii_lowercase())),
@@ -558,8 +679,10 @@ mod tests {
         Value::Object(o.json().clone())
     }
 
+    // Expectations below are what Throne 1.4.5 stores for the same links (parity/import corpus).
+
     #[test]
-    fn shadowsocks_sip002_and_legacy() {
+    fn shadowsocks_sip002_legacy_and_2022_keys() {
         let a = parse_link("ss://YWVzLTEyOC1nY206dGVzdA@192.168.100.1:8888#Example1").unwrap();
         assert_eq!(
             j(&a),
@@ -570,55 +693,61 @@ mod tests {
             (b.str("method"), b.str("password"), b.server_port()),
             ("aes-128-gcm", "test", 8888)
         );
-        let c = parse_link("ss://2022-blake3-aes-128-gcm:a%2Bb%3D@[2001:db8::1]:443?plugin=simple-obfs%3Bobfs%3Dhttp#v6").unwrap();
+        let c = parse_link("ss://2022-blake3-aes-128-gcm:AAAAAAAAAAAAAAAAAAAAAA%3D%3D@[2001:db8::1]:443?plugin=simple-obfs%3Bobfs%3Dhttp#v6").unwrap();
         assert_eq!(
-            (
-                c.server(),
-                c.str("password"),
-                c.str("plugin"),
-                c.str("plugin_opts")
-            ),
-            ("2001:db8::1", "a+b=", "obfs-local", "obfs=http")
+            (c.server(), c.str("plugin"), c.str("plugin_opts")),
+            ("2001:db8::1", "obfs-local", "obfs=http")
         );
-    }
-
-    #[test]
-    fn vless_reality_grpc() {
-        let o = parse_link(
-            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=reality&sni=www.microsoft.com&fp=chrome&pbk=PUBKEY&sid=ab&type=grpc&serviceName=svc&flow=xtls-rprx-vision#R%20one",
-        )
-        .unwrap();
-        assert_eq!(
-            j(&o),
-            json!({
-                "type":"vless","tag":"R one","server":"example.com","server_port":443,
-                "uuid":"11111111-2222-3333-4444-555555555555","flow":"xtls-rprx-vision","packet_encoding":"xudp",
-                "tls":{"enabled":true,"server_name":"www.microsoft.com","utls":{"enabled":true,"fingerprint":"chrome"},
-                       "reality":{"enabled":true,"public_key":"PUBKEY","short_id":"ab"}},
-                "transport":{"type":"grpc","service_name":"svc"}
-            })
-        );
-        let none = parse_link("vless://u@h:443?packetEncoding=none").unwrap();
-        assert_eq!(none.json()["packet_encoding"], json!(""));
         assert!(matches!(
-            parse_link("vless://u@h:443?security=reality"),
+            parse_link("ss://2022-blake3-aes-128-gcm:a%2Bb%3D@h:443#short"),
             Err(LinkError::Invalid(_))
         ));
-        assert!(matches!(
-            parse_link("vless://u@h:443?type=xhttp"),
-            Err(LinkError::Unsupported(_))
-        ));
     }
 
     #[test]
-    fn trojan_ws_early_data() {
+    fn vless_sing_box_or_xray() {
+        let o = parse_link("vless://u@example.com:443?security=tls&sni=example.com&type=ws&host=cdn.example.com&path=%2Fv#W").unwrap();
+        assert_eq!(
+            j(&o),
+            json!({"type":"vless","tag":"W","server":"example.com","server_port":443,"uuid":"u","packet_encoding":"xudp",
+                   "tls":{"enabled":true,"server_name":"example.com"},
+                   "transport":{"type":"ws","path":"/v","headers":{"Host":"cdn.example.com"}}})
+        );
+        assert_eq!(
+            parse_link("vless://u@h:443?packetEncoding=none")
+                .unwrap()
+                .json()["packet_encoding"],
+            json!("")
+        );
+        // REALITY, xhttp and Xray-only flows go to the Xray-format bean, not ported yet.
+        for link in [
+            "vless://u@h:443?security=reality&pbk=k#R",
+            "vless://u@h:443?type=xhttp#X",
+            "vless://u@h:443?flow=xtls-rprx-vision-udp443#F",
+        ] {
+            assert!(
+                matches!(parse_link(link), Err(LinkError::Unported { ref kind, .. }) if kind == "xrayvless"),
+                "{link}"
+            );
+        }
+    }
+
+    #[test]
+    fn trojan_tls_only_when_asked() {
         let o = parse_link("trojan://pa%40ss@t.example:8443?type=ws&host=cdn.example&path=%2Fws%3Fed%3D2048&allowInsecure=1#T").unwrap();
         assert_eq!(o.str("password"), "pa@ss");
-        assert_eq!(j(&o)["tls"], json!({"enabled":true,"insecure":true}));
+        assert!(
+            o.json().get("tls").is_none(),
+            "no security and no sni: no TLS"
+        );
         assert_eq!(
             j(&o)["transport"],
             json!({"type":"ws","path":"/ws","max_early_data":2048,"early_data_header_name":"Sec-WebSocket-Protocol","headers":{"Host":"cdn.example"}})
         );
+        let h2 =
+            parse_link("trojan://pw@t:443?security=tls&type=http&host=a.example%2Cb.example#H")
+                .unwrap();
+        assert_eq!(j(&h2)["transport"]["host"], json!("a.example,b.example"));
     }
 
     #[test]
@@ -626,42 +755,51 @@ mod tests {
         let body = r#"{"v":"2","ps":"VM","add":"1.2.3.4","port":"10086","id":"uuid-1","aid":"0","scy":"auto","net":"ws","type":"none","host":"h.example","path":"/p","tls":"tls","sni":"s.example"}"#;
         let o = parse_link(&format!("vmess://{}", STANDARD.encode(body))).unwrap();
         assert_eq!(
-            (
-                o.name(),
-                o.server(),
-                o.server_port(),
-                o.str("uuid"),
-                o.str("security")
-            ),
-            ("VM", "1.2.3.4", 10086, "uuid-1", "auto")
+            (o.name(), o.server(), o.server_port(), o.str("uuid")),
+            ("VM", "1.2.3.4", 10086, "uuid-1")
+        );
+        assert!(
+            o.json().get("security").is_none(),
+            "auto is the default and not stored"
         );
         assert_eq!(
             j(&o)["tls"],
             json!({"enabled":true,"server_name":"s.example"})
         );
-        assert_eq!(
-            j(&o)["transport"],
-            json!({"type":"ws","path":"/p","headers":{"Host":"h.example"}})
-        );
     }
 
     #[test]
-    fn hysteria2_obfs_and_ports() {
+    fn hysteria2_obfs_ports_and_pins() {
         let o = parse_link("hy2://secret@h.example:443?obfs=salamander&obfs-password=x&sni=s&insecure=1&mport=20000-30000#H").unwrap();
         assert_eq!(
             j(&o),
             json!({"type":"hysteria2","tag":"H","server":"h.example","server_port":443,"password":"secret",
-                   "server_ports":["20000:30000"],"obfs":{"type":"salamander","password":"x"},
+                   "server_ports":["20000:30000"],"obfs":{"type":"salamander","password":"x","min_packet_size":0,"max_packet_size":0},
                    "tls":{"enabled":true,"server_name":"s","insecure":true}})
         );
+        assert!(matches!(
+            parse_link("hysteria2://s@h:443?pinSHA256=AB:CD#P"),
+            Err(LinkError::Invalid(_))
+        ));
     }
 
     #[test]
-    fn socks_and_http() {
+    fn socks_versions_and_http() {
         let s = parse_link("socks5://user:pass@127.0.0.1:1080#S").unwrap();
         assert_eq!(
             (s.kind(), s.str("username"), s.str("password")),
             ("socks", "user", "pass")
+        );
+        assert_eq!(
+            parse_link("socks4a://1.2.3.4:1080").unwrap().str("version"),
+            "4a"
+        );
+        assert!(
+            parse_link("socks://1.2.3.4:1080")
+                .unwrap()
+                .json()
+                .get("version")
+                .is_none()
         );
         let h = parse_link("https://proxy.example#H").unwrap();
         assert_eq!(
@@ -671,14 +809,33 @@ mod tests {
     }
 
     #[test]
+    fn schemes() {
+        assert_eq!(parse_link("not a link"), Err(LinkError::NoScheme));
+        assert_eq!(
+            parse_link("ftp://x"),
+            Err(LinkError::Unsupported("ftp".into()))
+        );
+        assert!(
+            matches!(
+                parse_link("TROJAN://pw@t:443"),
+                Err(LinkError::Unsupported(_))
+            ),
+            "schemes are case-sensitive"
+        );
+        assert!(
+            matches!(parse_link("tuic://u:p@t:443#T"), Err(LinkError::Unported { ref kind, ref name }) if kind == "tuic" && name == "T")
+        );
+    }
+
+    #[test]
     fn subscription_base64_mixed() {
         let list = "trojan://p@a.example:443#A\nwireguard://x@b:1#B\n\nss://YWVzLTEyOC1nY206dGVzdA@c:1#C\n";
-        let (ok, errs) = parse_subscription(&STANDARD.encode(list));
+        let out = parse_subscription(&STANDARD.encode(list));
         assert_eq!(
-            ok.iter().map(Outbound::name).collect::<Vec<_>>(),
+            out.outbounds.iter().map(Outbound::name).collect::<Vec<_>>(),
             ["A", "C"]
         );
-        assert_eq!(errs.len(), 1);
-        assert_eq!(errs[0].1, LinkError::Unsupported("wireguard".into()));
+        assert!(out.failed.is_empty());
+        assert_eq!(out.unported.len(), 1);
     }
 }

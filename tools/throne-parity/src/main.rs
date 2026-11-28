@@ -14,6 +14,7 @@
 
 mod compare;
 mod fixture;
+mod import;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -35,13 +36,14 @@ fn main() -> Result<()> {
             print!("{}", report.markdown(usize::MAX));
             Ok(())
         }
+        Some("import") => import::main(args),
         Some("fixture") => {
             let (Some(f), Some(dir)) = (args.next(), args.next()) else {
                 bail!("usage: throne-parity fixture FIXTURE.json APPDATA_DIR")
             };
             fixture::build(Path::new(&f), Path::new(&dir))
         }
-        _ => bail!("usage: throne-parity run|compare|fixture … (see the crate docs)"),
+        _ => bail!("usage: throne-parity run|import|compare|fixture … (see the crate docs)"),
     }
 }
 
@@ -134,25 +136,25 @@ fn run(o: Opts) -> Result<()> {
     print!("{}", Report::summary_table(&reports));
     println!("\nfull report: {}", report_path.display());
 
-    let matching: BTreeSet<String> = reports
-        .iter()
-        .flat_map(|r| {
-            r.items
-                .iter()
-                .filter(|i| i.outcome.is_match())
-                .map(|i| format!("{}/{}", r.fixture, i.key))
-        })
-        .collect();
-    let baseline: BTreeSet<String> = match std::fs::read_to_string(&o.baseline) {
+    ratchet(&reports, &o.baseline, o.update_baseline)
+}
+
+/// Every baseline item must keep matching; new matches are reported, and locked in with --update-baseline.
+pub(crate) fn ratchet(reports: &[Report], baseline_path: &Path, update: bool) -> Result<()> {
+    let matching = import::matching(reports);
+    let baseline: BTreeSet<String> = match std::fs::read_to_string(baseline_path) {
         Ok(text) => serde_json::from_str(&text)
-            .with_context(|| format!("parse {}", o.baseline.display()))?,
+            .with_context(|| format!("parse {}", baseline_path.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
         Err(e) => return Err(e.into()),
     };
     let regressed: Vec<_> = baseline.difference(&matching).collect();
     let improved: Vec<_> = matching.difference(&baseline).collect();
-    if o.update_baseline {
-        std::fs::write(&o.baseline, serde_json::to_string_pretty(&matching)? + "\n")?;
+    if update {
+        std::fs::write(
+            baseline_path,
+            serde_json::to_string_pretty(&matching)? + "\n",
+        )?;
         println!("baseline updated: {} matching items", matching.len());
         return Ok(());
     }

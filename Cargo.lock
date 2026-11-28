@@ -4891,6 +4891,7 @@ name = "throne-parity"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "rusqlite",
  "serde_json",
  "throne-db",
  "throne-model",

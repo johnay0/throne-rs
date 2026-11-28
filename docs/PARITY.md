@@ -20,8 +20,8 @@ Legend: ✅ done · 🟡 partial · ⬜ not started · ➖ kept as is (Go core, 
 5. **Same UI surface.** Every window, menu action and setting listed in §5 exists and behaves the same,
    checked by a manual test script per release plus screenshot tests.
 
-Status of the proofs: **2 (same config) is automated** by `throne-parity` against the official 1.4.5
-release in CI, with a ratchet baseline ([parity/README.md](../parity/README.md)). 1, 3, 4 and 5 are not yet.
+Status of the proofs: **2 (same config) and 3 (same import, for share-link lists) are automated** by `throne-parity` against the official 1.4.5
+release in CI, with ratchet baselines ([parity/README.md](../parity/README.md)). 1, 4 and 5 are not yet.
 
 ## 1. Core IPC and process (`src/api/RPC.cpp`, `src/engine/supervisor`, `src/sys/Process.cpp`)
 
@@ -69,13 +69,12 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 
 | Type | Link import | Link export | Clash | Build | Editor |
 |---|---|---|---|---|---|
-| socks (`socks5://`, `socks://`) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
-| socks4/4a | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| socks (`socks5://`, `socks4://`, `socks4a://`, `socks://`) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
 | http/https | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
 | shadowsocks (SIP002, legacy, plugins, UoT) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
 | trojan | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
 | vmess (v2rayN JSON) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
-| vless (sing-box) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| vless (sing-box; links Throne sends to Xray are reported unported) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
 | xrayvless (xhttp, kcp, xdrive, …) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | hysteria / hysteria2 (+ realm) | 🟡 (hy2) | ⬜ | ⬜ | ✅ | ⬜ |
 | tuic, anytls, shadowtls | ⬜ | ⬜ | ⬜ | ✅ | ⬜ |
@@ -97,7 +96,9 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | DnsTunnel, ResolverSource | `common/*.cpp` | ⬜ |
 | xray stream settings (2.8k lines) | `xrayStreamSetting.cpp` | ⬜ |
 | Parse diagnostics (errors/warnings per field, translated) | `ParseDiagnostics.cpp` | 🟡 (hard errors only) |
-| Subscription: base64/plain link lists | `SubscriptionParser.cpp` | ✅ |
+| Subscription: `ParseDocument` decoding (base64, wrapped base64, base64 per line), line items, comments, unknown-scheme refusals, case-sensitive schemes | `SubscriptionParser.cpp`, `SubscriptionScan.hpp` | ✅ |
+| Import validation: server address, Shadowsocks 2022 key size, Hysteria pin format | per-type `Validate` | 🟡 (these three) |
+| `profiles.type` as the registry id (`hysteria` for both versions), bean type kept apart | `ProfilesRepo.cpp` | ✅ |
 | Subscription: sing-box JSON, xray JSON, SIP008, Clash YAML, WG INI, ovpn/OpenConnect, `json://`, `throne://`, `vpn://`, `happ://` | `SubscriptionParser.cpp`, `clash.cpp`, `vpnFileImport.cpp` | ⬜ |
 | Subscription update: headers (userinfo, interval, title, support, announce, HWID), reconcile keeping ids/results, filters, import report | `GroupUpdater.cpp`, `SubscriptionFilter.cpp` | ⬜ |
 | Remote routing profiles | `RouteUpdater.cpp` | ⬜ |

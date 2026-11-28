@@ -114,7 +114,7 @@ pub(crate) fn resolve_hops(
                 ));
             }
             k if !SUPPORTED_TYPES.contains(&k) => {
-                return Err(BuildError::NotPorted(format!("{k} profiles")));
+                return Err(crate::unported_type(k));
             }
             _ => {}
         }

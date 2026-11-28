@@ -1,0 +1,10 @@
+ss://YWVzLTEyOC1nY206dGVzdA@192.168.100.1:8888#Example1
+ss://YWVzLTEyOC1nY206dGVzdA==@192.168.100.1:8889#padded%20base64
+ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpwYXNzd29yZA@[2001:db8::1]:8388#IPv6%20%E2%9C%93
+ss://2022-blake3-aes-128-gcm:a%2Bb%3D@ss.example.com:443#2022
+ss://AES-256-GCM:secret@upper.example.com:8388#Uppercase%20method
+ss://YWVzLTEyOC1nY206dGVzdEAxOTIuMTY4LjEwMC4xOjg4ODg#Legacy
+ss://YWVzLTEyOC1nY206dGVzdA@obfs.example.com:8388/?plugin=simple-obfs%3Bobfs%3Dhttp%3Bobfs-host%3Dcdn.example.com#obfs
+ss://YWVzLTEyOC1nY206dGVzdA@v2.example.com:443?plugin=v2ray-plugin%3Btls%3Bhost%3Dv2.example.com#v2ray%20plugin
+ss://YWVzLTEyOC1nY206dGVzdA@uot.example.com:8388?uot=1#uot
+ss://YWVzLTEyOC1nY206dGVzdA@noname.example.com:8388

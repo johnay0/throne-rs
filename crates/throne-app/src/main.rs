@@ -4,6 +4,7 @@
 mod assemble;
 mod controller;
 mod dump;
+mod import;
 mod paths;
 mod smoke;
 
@@ -33,7 +34,11 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("create data dir {}", data_dir.display()))?;
     let core = args.core_launch(&data_dir)?;
-    let db = throne_db::Database::open(&data_dir.join("throne.db")).context("open throne.db")?;
+    let mut db =
+        throne_db::Database::open(&data_dir.join("throne.db")).context("open throne.db")?;
+    if let Some(file) = &args.import {
+        return import::run(&mut db, file);
+    }
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

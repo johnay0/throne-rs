@@ -1002,7 +1002,7 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
             }
             put_str(&mut out, "client_version", &s(bean, "client_version"));
         }
-        other => return Err(BuildError::NotPorted(format!("{other} profiles"))),
+        other => return Err(crate::unported_type(other)),
     }
     Ok(out)
 }

@@ -1,0 +1,7 @@
+# a comment line
+   trojan://pw@t.example.com:443?security=tls&sni=t.example.com#indented
+
+not a link at all
+ftp://example.com/file
+tuic://11111111-2222-3333-4444-555555555555:pw@tu.example.com:443?sni=tu.example.com&congestion_control=bbr#tuic
+ss://YWVzLTEyOC1nY206dGVzdA@1.2.3.4:8388#trailing%20spaces   

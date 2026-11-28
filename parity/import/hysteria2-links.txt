@@ -1,0 +1,5 @@
+hy2://secret@h.example:443?obfs=salamander&obfs-password=x&sni=s&insecure=1&mport=20000-30000#H
+hysteria2://user:pass@h2.example.com:8443/?sni=h2.example.com#user%20pass%20auth
+hysteria2://secret@h3.example.com?pinSHA256=AB:CD:EF#pin
+hysteria2://secret@h4.example.com:443?obfs=none#obfs%20none
+hysteria2://secret@[2001:db8::3]:443?alpn=h3#IPv6

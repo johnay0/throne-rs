@@ -4,6 +4,7 @@
 //! `profiles.outbound_json`: a sing-box outbound object whose `tag` is the profile name.
 //! Keeping that shape lets throne-rs open an existing `throne.db` unchanged.
 
+pub mod import;
 pub mod links;
 pub mod route;
 pub mod settings;
@@ -31,13 +32,17 @@ impl Outbound {
         Self { json }
     }
 
-    /// The profile type as stored in `profiles.type` (e.g. `shadowsocks`, `vless`).
+    /// The bean's own type (`hysteria2`, `vless`, …); empty for beans stored in another format (xrayvless).
     pub fn kind(&self) -> &str {
         self.str("type")
     }
 
+    /// The profile name: `tag`, or `name` for beans that store it there (chain).
     pub fn name(&self) -> &str {
-        self.str("tag")
+        match self.json.get("tag").and_then(Value::as_str) {
+            Some(tag) => tag,
+            None => self.str("name"),
+        }
     }
 
     pub fn server(&self) -> &str {
@@ -110,6 +115,8 @@ pub struct Profile {
     /// -1 until the database assigns one.
     pub id: i64,
     pub gid: i64,
+    /// `profiles.type`: the protocol registry id (`hysteria` holds both Hysteria versions).
+    pub profile_type: String,
     pub outbound: Outbound,
     /// Milliseconds; 0 = untested, negative = failed (Throne's convention).
     pub latency: i64,
@@ -126,6 +133,7 @@ impl Profile {
         Self {
             id: -1,
             gid,
+            profile_type: registry_id(outbound.kind()).to_owned(),
             outbound,
             latency: 0,
             dl_speed: String::new(),
@@ -141,8 +149,17 @@ impl Profile {
         self.outbound.name()
     }
 
+    /// `profiles.type`.
     pub fn kind(&self) -> &str {
-        self.outbound.kind()
+        &self.profile_type
+    }
+}
+
+/// The protocol registry id a bean type is stored under (`Protocols.cpp`: hysteria2 is an alias of hysteria).
+pub fn registry_id(bean_type: &str) -> &str {
+    match bean_type {
+        "hysteria2" => "hysteria",
+        other => other,
     }
 }
 

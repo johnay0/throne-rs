@@ -1,0 +1,56 @@
+//! `--import FILE`: import share links / a subscription body into the current group, headless,
+//! reporting like the Throne API's `POST /v1/import` (`importJson` in `src/api/remote/RouterManage.cpp`).
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use serde_json::json;
+use throne_db::Database;
+use throne_model::Profile;
+
+/// The group an import without an explicit one goes to: `current_group` when it exists, else the first tab.
+fn target_group(db: &Database) -> Result<i64> {
+    let groups = db.groups()?;
+    let current = db
+        .setting("current_group")?
+        .and_then(|v| v.trim().parse::<i64>().ok());
+    Ok(match current {
+        Some(id) if groups.iter().any(|g| g.id == id) => id,
+        _ => groups
+            .first()
+            .map(|g| g.id)
+            .context("no group to import into")?,
+    })
+}
+
+pub fn run(db: &mut Database, file: &Path) -> Result<()> {
+    let text = std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
+    let gid = target_group(db)?;
+    let outcome = throne_model::parse_subscription(&text);
+    let mut ids = Vec::new();
+    for outbound in outcome.outbounds {
+        ids.push(db.add_profile(&mut Profile::new(gid, outbound))?);
+    }
+    let unported: Vec<_> = outcome
+        .unported
+        .iter()
+        .map(|(kind, name, what)| json!({"type": kind, "name": name, "what": what}))
+        .collect();
+    let report = if ids.is_empty() && unported.is_empty() {
+        json!({"error": "nothing_imported", "failed": outcome.failed.len()})
+    } else {
+        json!({
+            "group": gid,
+            "imported": ids.len(),
+            "profile_ids": ids,
+            "failed": outcome.failed.len(),
+            "warned": 0,
+            "issues": [],
+            "errors": [],
+            // throne-rs only: entries 1.4.5 imports that throne-rs cannot yet.
+            "unported": unported,
+        })
+    };
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}

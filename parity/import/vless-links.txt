@@ -1,0 +1,7 @@
+vless://11111111-2222-3333-4444-555555555555@example.com:443?security=reality&sni=www.microsoft.com&fp=chrome&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&sid=ab&type=grpc&serviceName=svc&flow=xtls-rprx-vision#reality%20grpc
+vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&sni=example.com&type=ws&host=cdn.example.com&path=%2Fv#tls%20ws
+vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&flow=xtls-rprx-vision-udp443&packetEncoding=packetaddr#vision%20udp443
+vless://11111111-2222-3333-4444-555555555555@example.com:80?type=tcp&headerType=http&host=h.example.com&path=%2Fa%2C%2Fb&packetEncoding=none#tcp%20http%20header
+vless://11111111-2222-3333-4444-555555555555@example.com:443?encryption=none&security=none#plain
+vless://11111111-2222-3333-4444-555555555555@[2001:db8::2]:443?security=tls&sni=v6.example.com#IPv6
+vless://11111111-2222-3333-4444-555555555555@example.com:443?type=xhttp&security=tls&sni=example.com&path=%2Fx#xhttp

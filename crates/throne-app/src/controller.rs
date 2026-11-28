@@ -76,22 +76,40 @@ impl App {
                 let Some(gid) = current_gid(&view, &ui) else {
                     return;
                 };
-                let (outbounds, errors) = throne_model::parse_subscription(&text);
+                let outcome = throne_model::parse_subscription(&text);
                 let mut added = 0;
                 {
                     let mut db = shared.db.lock().expect("db lock");
-                    for o in outbounds {
+                    for o in outcome.outbounds {
                         match db.add_profile(&mut Profile::new(gid, o)) {
                             Ok(_) => added += 1,
                             Err(e) => push_log(&ui, format!("import: {e}")),
                         }
                     }
                 }
-                for (line, e) in &errors {
+                for (line, e) in &outcome.failed {
                     push_log(&ui, format!("import: {e}: {}", elide(line, 80)));
                 }
+                for (_, name, what) in &outcome.unported {
+                    push_log(
+                        &ui,
+                        format!(
+                            "import: {what} are not supported by throne-rs yet{}",
+                            if name.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({name})")
+                            }
+                        ),
+                    );
+                }
                 ui.set_status(
-                    format!("Imported {added} profile(s), {} skipped", errors.len()).into(),
+                    format!(
+                        "Imported {added} profile(s), {} refused, {} not supported yet",
+                        outcome.failed.len(),
+                        outcome.unported.len()
+                    )
+                    .into(),
                 );
                 reload_profiles(&shared, &view, &ui);
             });

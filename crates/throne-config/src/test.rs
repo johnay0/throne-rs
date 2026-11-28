@@ -72,7 +72,7 @@ fn classify(
             Candidate::Build
         }
         k if SUPPORTED_TYPES.contains(&k) => Candidate::Build,
-        k => return Err(BuildError::NotPorted(format!("{k} profiles"))),
+        k => return Err(crate::unported_type(k)),
     })
 }
 

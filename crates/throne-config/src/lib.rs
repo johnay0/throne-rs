@@ -44,6 +44,15 @@ pub mod tags {
 /// `apiDashboardDir`.
 pub const API_DASHBOARD_DIR: &str = "sb-dashboard";
 
+/// The gap for a profile type throne-rs cannot build; beans without a `type` are Xray-format (xrayvless).
+pub(crate) fn unported_type(kind: &str) -> BuildError {
+    BuildError::NotPorted(if kind.is_empty() {
+        "xrayvless profiles".to_owned()
+    } else {
+        format!("{kind} profiles")
+    })
+}
+
 /// Outbound types this generator builds.
 pub const SUPPORTED_TYPES: &[&str] = beans::BUILT_TYPES;
 
@@ -167,7 +176,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     } = *input;
     let kind = outbound.kind();
     if kind != "chain" && !SUPPORTED_TYPES.contains(&kind) {
-        return Err(BuildError::NotPorted(format!("{kind} profiles")));
+        return Err(crate::unported_type(kind));
     }
     if kind != "chain" {
         unported_bean_features(outbound)?;

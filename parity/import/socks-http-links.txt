@@ -1,0 +1,8 @@
+socks5://user:pass@127.0.0.1:1080#S5
+socks://dXNlcjpwYXNz@10.0.0.1:1080#v2rayN%20socks
+socks5://192.0.2.10:1080
+socks4://192.0.2.11:1080#socks4
+socks4a://192.0.2.12:1080#socks4a
+http://u:p@proxy.example.com:3128#http%20auth
+https://proxy.example.com#https%20default%20port
+https://u:p@proxy.example.com:8443?sni=p.example.com&allowInsecure=1#https%20sni

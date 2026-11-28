@@ -64,12 +64,16 @@ jobs:
         run: cargo build --workspace
       - name: Config parity (ratchet against parity/baseline.json)
         run: target/debug/throne-parity run --reference ref/Throne/Throne --candidate target/debug/Throne
-      - name: Parity report
+      - name: Import parity (headless 1.4.5 + thronectl, ratchet against parity/import-baseline.json)
+        run: target/debug/throne-parity import --reference ref/Throne --candidate target/debug/Throne
+      - name: Parity reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: parity-report
-          path: target/parity/report.md
+          path: |
+            target/parity/report.md
+            target/parity-import/report.md
       - name: Smoke test against the released ThroneCore
         run: |
           # Release cores only accept a parent named Throne in their own directory.
