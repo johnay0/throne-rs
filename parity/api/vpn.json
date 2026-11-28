@@ -1,0 +1,72 @@
+{
+ "description": "OpenVPN and OpenConnect through the API: .ovpn, OpenConnect command line and AnyConnect XML imports, the profiles' display addresses (an OpenVPN remote list has none; OpenConnect shows its composed URL), and their stored beans with no share link.",
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "client\ndev tun\nproto udp\nremote vpn.example.com 1194\nremote-cert-tls server\ncipher aes-256-gcm\nauth sha256\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "# OVPN_FRIENDLY_PROFILE_NAME=Two remotes\nclient\ndev tun\nremote a.example.net 1194 udp\nremote 2001:db8::5 443 tcp\nremote-random\nredirect-gateway def1\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "openconnect --protocol=gp https://gp.example.com:8443/global-protect --user=bob --os=win\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<AnyConnectProfile xmlns=\"http://schemas.xmlsoap.org/encoding/\">\n  <ServerList>\n    <HostEntry><HostName>Headquarters</HostName><HostAddress>vpn.hq.example.com</HostAddress><UserGroup>employees</UserGroup></HostEntry>\n    <HostEntry><HostName>Lab</HostName><HostAddress>https://lab.example.com:4443/lab</HostAddress></HostEntry>\n    <HostEntry><HostAddress>2001:db8::42</HostAddress></HostEntry>\n  </ServerList>\n</AnyConnectProfile>\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/2/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/3/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/4/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/5/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/6/config",
+   null
+  ]
+ ]
+}

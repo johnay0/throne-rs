@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<AnyConnectProfile xmlns="http://schemas.xmlsoap.org/encoding/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <ClientInitialization>
+    <UseStartBeforeLogon UserControllable="true">false</UseStartBeforeLogon>
+  </ClientInitialization>
+  <ServerList>
+    <HostEntry>
+      <HostName>Headquarters</HostName>
+      <HostAddress>vpn.hq.example.com</HostAddress>
+      <UserGroup>employees</UserGroup>
+    </HostEntry>
+    <HostEntry>
+      <HostName>Branch &amp; Lab</HostName>
+      <HostAddress>https://lab.example.com:4443/lab</HostAddress>
+      <CertificatePins>
+        <Pin>ignored</Pin>
+      </CertificatePins>
+      <ServerCertificateHash>sha256:00112233445566778899aabbccddeeff</ServerCertificateHash>
+    </HostEntry>
+    <HostEntry>
+      <HostName>IPsec gateway</HostName>
+      <HostAddress>ipsec.example.com</HostAddress>
+      <PrimaryProtocol>IPsec
+        <StandardAuthenticationOnly>true</StandardAuthenticationOnly>
+      </PrimaryProtocol>
+    </HostEntry>
+    <HostEntry>
+      <HostName>ipv6.example.com</HostName>
+    </HostEntry>
+    <HostEntry>
+      <HostName>Bad fingerprint</HostName>
+      <HostAddress>badfp.example.com</HostAddress>
+      <ServerCertificateHash>AB:CD:EF</ServerCertificateHash>
+    </HostEntry>
+    <HostEntry>
+      <HostAddress><![CDATA[[2001:db8::42]]]></HostAddress>
+    </HostEntry>
+  </ServerList>
+</AnyConnectProfile>

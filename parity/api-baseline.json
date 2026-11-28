@@ -128,5 +128,16 @@
   "tests/call-12 DELETE /v1/results",
   "tests/call-13 GET /v1/profiles",
   "tests/call-14 GET /v1/tests",
-  "tests/call-15 DELETE /v1/tests/1"
+  "tests/call-15 DELETE /v1/tests/1",
+  "vpn/call-01 POST /v1/import",
+  "vpn/call-02 POST /v1/import",
+  "vpn/call-03 POST /v1/import",
+  "vpn/call-04 POST /v1/import",
+  "vpn/call-05 GET /v1/profiles",
+  "vpn/call-06 GET /v1/profiles/1/config",
+  "vpn/call-07 GET /v1/profiles/2/config",
+  "vpn/call-08 GET /v1/profiles/3/config",
+  "vpn/call-09 GET /v1/profiles/4/config",
+  "vpn/call-10 GET /v1/profiles/5/config",
+  "vpn/call-11 GET /v1/profiles/6/config"
 ]

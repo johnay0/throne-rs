@@ -496,6 +496,24 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
         );
     }
 
+    // Each VPN endpoint's pushed resolvers answer the names it claims; strict tunnel DNS takes every
+    // query that would otherwise go to dns-remote.
+    let mut remote_dns_tag = tags::DNS_REMOTE.to_owned();
+    if full {
+        for (endpoint_tag, kind) in &ctx.vpn.endpoint_tags {
+            let dns_tag = format!("dns-vpn-{endpoint_tag}");
+            let mut server = json!({"tag": dns_tag, "type": kind, "endpoint": endpoint_tag});
+            if *endpoint_tag == ctx.vpn.strict_tag {
+                server["accept_default_resolvers"] = true.into();
+                server["accept_search_domain"] = true.into();
+                remote_dns_tag = dns_tag.clone();
+            }
+            servers.push(server);
+            head_rules
+                .push(json!({"preferred_by": [dns_tag], "action": "route", "server": dns_tag}));
+        }
+    }
+
     let mut independent_cache = false;
     if dns.fake_dns {
         let mut fake =
@@ -526,7 +544,7 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
         append_dns_routing_rules(
             &mut rules,
             proxy,
-            tags::DNS_REMOTE,
+            &remote_dns_tag,
             dns.remote_dns_disable_ipv6,
             &mut race,
         );
@@ -534,7 +552,7 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
     let (final_server, final_v6_off) = if direct_final {
         (tags::DNS_DIRECT, dns.direct_dns_disable_ipv6)
     } else {
-        (tags::DNS_REMOTE, dns.remote_dns_disable_ipv6)
+        (remote_dns_tag.as_str(), dns.remote_dns_disable_ipv6)
     };
     append_dns_route(
         &mut rules,

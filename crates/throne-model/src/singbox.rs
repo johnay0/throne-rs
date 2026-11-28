@@ -382,7 +382,7 @@ fn base(o: &Obj, kind: &str) -> Obj {
 }
 
 /// `DialFields::ParseFromJson` (importing) + `ExportToJson`.
-fn dial(o: &Obj, out: &mut Obj) {
+pub(crate) fn dial(o: &Obj, out: &mut Obj) {
     for key in [
         "reuse_addr",
         "tcp_fast_open",

@@ -1,0 +1,10 @@
+{
+  "outbounds": [
+    {"type": "openvpn-client", "tag": "ovpn", "server": "1.2.3.4", "server_port": 1194},
+    {"type": "openconnect", "tag": "oc", "server": "https://oc.example.com"},
+    {"type": "trojan", "tag": "t", "server": "t.example.com", "server_port": 443, "password": "p"}
+  ],
+  "endpoints": [
+    {"type": "openvpn", "tag": "ovpn-endpoint", "server": "5.6.7.8"}
+  ]
+}

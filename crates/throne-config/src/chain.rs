@@ -163,6 +163,70 @@ pub(crate) fn socks_version(hop: &Outbound) -> Option<String> {
 pub(crate) struct BuiltHop {
     pub object: Map<String, Value>,
     pub endpoint: bool,
+    /// An OpenVPN/OpenConnect hop rules can name (`vpnEndpointTags`, `vpnStrictTag`, `vpnGateTags`).
+    pub vpn: Option<VpnHop>,
+}
+
+/// What `buildSingboxChain` records about an addressable VPN endpoint hop.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct VpnHop {
+    pub tag: String,
+    /// The profile type, which names the DNS server type as well.
+    pub kind: String,
+    pub tunnel_dns: String,
+    /// `only_advertised_routes`: unmatched traffic must not leak through the tunnel.
+    pub gated: bool,
+}
+
+/// The VPN needs of every chain (`HopNeeds::vpnEndpointTags`, `vpnStrictTag`, `vpnGateTags`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct VpnNeeds {
+    /// Tag → type; sorted by tag as Qt's `QMap` iterates.
+    pub endpoint_tags: std::collections::BTreeMap<String, String>,
+    pub strict_tag: String,
+    pub gate_tags: Vec<String>,
+}
+
+impl VpnNeeds {
+    /// `HopNeeds::merge` of one hop, in build order.
+    pub(crate) fn add(&mut self, hop: &VpnHop) {
+        if hop.tunnel_dns != throne_model::vpn::TUNNEL_DNS_NONE {
+            self.endpoint_tags.insert(hop.tag.clone(), hop.kind.clone());
+        }
+        // Only the main profile owns the remote queries.
+        if hop.tunnel_dns == throne_model::vpn::TUNNEL_DNS_STRICT
+            && (hop.tag == crate::tags::PROXY || hop.tag == crate::tags::WARP_BYPASS)
+        {
+            self.strict_tag = hop.tag.clone();
+        }
+        if hop.gated {
+            self.gate_tags.push(hop.tag.clone());
+        }
+    }
+}
+
+/// The VPN facts of a hop that rules can name: the head hop, or the profile behind the WARP exit.
+fn vpn_hop(hop: &Hop, tag: &str) -> Option<VpnHop> {
+    let Hop::Profile(o) = hop else {
+        return None;
+    };
+    let (tunnel_dns, only_advertised) = match o.kind() {
+        "openvpn" => {
+            let p = throne_model::vpn::OpenVpn::from_json(o.json(), false)?;
+            (p.tunnel_dns, p.only_advertised_routes)
+        }
+        "openconnect" => {
+            let p = throne_model::vpn::OpenConnect::from_json(o.json(), false)?;
+            (p.tunnel_dns, p.only_advertised_routes)
+        }
+        _ => return None,
+    };
+    Some(VpnHop {
+        tag: tag.to_owned(),
+        kind: o.kind().to_owned(),
+        tunnel_dns,
+        gated: only_advertised,
+    })
 }
 
 /// `buildSingboxChain`: hop 0 is the exit; each hop detours through the next when linked. With the
@@ -190,6 +254,13 @@ pub(crate) fn build_sing_chain(
             tag = crate::tags::WARP_BYPASS.to_owned();
         }
         let next_tag = (idx + 1 < hops.len()).then(|| hop_tag(start_suffix + idx + 1));
+        // Only the head hop (and the exit's wrapped outbound) gets a tag rules can name.
+        let addressable = idx == 0 || (warp_wrap && idx == 1);
+        let vpn = if addressable {
+            vpn_hop(hop, &tag)
+        } else {
+            None
+        };
         let mut object = match hop {
             Hop::Profile(o) => beans::build(o, settings)?,
             Hop::Warp(built) => built.clone(),
@@ -224,7 +295,11 @@ pub(crate) fn build_sing_chain(
         if detour_resolves_via_dns && !endpoint && !object.contains_key("domain_resolver") {
             object.insert("domain_resolver".into(), direct_resolver.clone());
         }
-        out.push(BuiltHop { object, endpoint });
+        out.push(BuiltHop {
+            object,
+            endpoint,
+            vpn,
+        });
     }
     Ok(out)
 }

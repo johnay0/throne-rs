@@ -178,6 +178,8 @@ pub(crate) struct Ctx<'a> {
     pub proxy_uses_xray: bool,
     /// The started profile is Tailscale: its `globalDNS` (`accept_default_resolvers`).
     pub tailscale: Option<bool>,
+    /// OpenVPN/OpenConnect endpoints rules can name: their DNS servers, strict tunnel DNS and gates.
+    pub vpn: chain::VpnNeeds,
 }
 
 /// `BuildSingBoxConfig` for a run (not a test) build.
@@ -359,6 +361,10 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         absorb(out, &mut built);
         suffix += hop_ids.len();
     }
+    let mut vpn = chain::VpnNeeds::default();
+    for hop in built.iter().filter_map(|h| h.vpn.as_ref()) {
+        vpn.add(hop);
+    }
     let (endpoint_hops, outbound_hops): (Vec<_>, Vec<_>) =
         built.into_iter().partition(|h| h.endpoint);
     let route_outbounds: Vec<Map<String, Value>> =
@@ -433,6 +439,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
         }),
+        vpn,
     };
 
     let mut config = Map::new();
@@ -718,6 +725,17 @@ fn build_route(ctx: &Ctx) -> Value {
     if ctx.l3_bridge && final_tag == tags::DIRECT && def_out == DIRECT_ID {
         rules.push(json!({"preferred_by": [tags::L3_DIRECT], "action": "route", "outbound": tags::L3_DIRECT}));
     }
+    // A tunnel that only carries its advertised routes: final still names it, but nothing unmatched may
+    // reach it. A hostname destination has no address for preferred_by to match until it is resolved.
+    if !ctx.test && ctx.vpn.gate_tags.contains(&final_tag) {
+        let mut resolve = json!({"action": "resolve"});
+        if !s.resolve_domain_strategy.is_empty() {
+            resolve["strategy"] = s.resolve_domain_strategy.clone().into();
+        }
+        rules.push(resolve);
+        rules.push(json!({"preferred_by": [final_tag], "action": "route", "outbound": final_tag}));
+        rules.push(json!({"action": "reject"}));
+    }
     if def_out == BLOCK_ID {
         rules.push(json!({"action": "reject"}));
     }
@@ -949,11 +967,11 @@ mod tests {
         let mut b = input(&settings, &o, &group, &route, false);
         b.route = None;
         assert!(matches!(build(&b), Err(BuildError::Refused(_))));
-        let wg = Outbound::new("openvpn");
+        let wg = Outbound::new("extracore");
         let r = RouteProfile::default_chain();
         assert_eq!(
             build(&input(&settings, &wg, &Group::default(), &r, false)),
-            Err(BuildError::NotPorted("openvpn profiles".into()))
+            Err(BuildError::NotPorted("extracore profiles".into()))
         );
     }
 

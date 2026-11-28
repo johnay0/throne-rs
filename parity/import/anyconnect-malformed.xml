@@ -1,0 +1,5 @@
+<AnyConnectProfile>
+  <ServerList>
+    <HostEntry><HostName>Broken</HostName><HostAddress>broken.example.com</HostAddress>
+  </ServerList>
+</AnyConnectProfile>

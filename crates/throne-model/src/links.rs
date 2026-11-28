@@ -82,6 +82,14 @@ pub fn parse_link(link: &str) -> Result<Outbound, LinkError> {
         let Some((scheme, _)) = link.split_once("://") else {
             return Err(LinkError::NoScheme);
         };
+        // `linkScheme`: a letter, then letters, digits, '+', '.' or '-'; anything else is no link at all.
+        if !scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            || !scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+        {
+            return Err(LinkError::NoScheme);
+        }
         if scheme.eq_ignore_ascii_case("happ")
             && link.to_ascii_lowercase().starts_with("happ://routing")
         {

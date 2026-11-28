@@ -1,0 +1,4 @@
+openconnect -u frank -gsales -C "webvpn=abc123" -m 1200 --protocol=pulse -Q 16 \
+  --server=https://[2001:DB8::10]:9443/pulse --no-passwd --external-auth --pfs \
+  -t hotp --token-secret base32:JBSWY3DPEHPK3PXP -k /keys/f.key -c /keys/f.crt -p keypass \
+  --mca-certificate /mca.crt --mca-key=/mca.key --sni=pulse.example.com -X

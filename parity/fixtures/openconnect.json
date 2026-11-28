@@ -1,0 +1,106 @@
+{
+  "description": "OpenConnect endpoints: the server URL composed from host, port and path, every flavor-specific option, tokens, form entries, client and MCA certificates, fingerprints trimmed, wrappers from the database kept, tunnel DNS and the gate.",
+  "groups": [
+    {
+      "name": "Default",
+      "profiles": [
+        {
+          "type": "openconnect",
+          "tag": "anyconnect",
+          "server": "VPN.Example.COM",
+          "server_port": 443,
+          "server_path": "engineering",
+          "flavor": "anyconnect",
+          "username": "carol",
+          "password": "pw",
+          "auth_group": "Staff",
+          "cookie": "webvpn=abc",
+          "token": {"mode": "totp", "secret": "JBSWY3DPEHPK3PXP", "pin": "1234", "counter": 7},
+          "reported_os": "win",
+          "user_agent": "AnyConnect Windows 4.10",
+          "version": "4.10.07061",
+          "local_hostname": "laptop",
+          "mobile": {"platform_version": "14", "device_type": "Pixel", "device_unique_id": "abc"},
+          "csd": {"wrapper_path": "/usr/libexec/openconnect/csd-post.sh"},
+          "hip": {},
+          "tncc": {"device_id": "dev", "machine_identification_enabled": true, "certificates": [{"certificate": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"}, {}, {"certificate_path": "/etc/tncc.pem"}]},
+          "fortinet_host_check": {"check_virtual_desktop": "yes"},
+          "form_entries": [
+            {"form_id": "main", "name": "secondary_password", "value": "hunter2"},
+            {"submission_key": "answer", "promote": true},
+            {"form_id": "orphan"}
+          ],
+          "no_udp": true,
+          "dtls_local_port": 40000,
+          "compression_disabled": true,
+          "compression_mode": "stateless",
+          "ipv6_disabled": true,
+          "http_keepalive_disabled": true,
+          "xml_post_disabled": true,
+          "external_auth_disabled": true,
+          "password_authentication_disabled": true,
+          "tcp_keep_alive_enabled": true,
+          "pfs": true,
+          "mtu": 1300,
+          "base_mtu": 1400,
+          "dpd_interval": "30s",
+          "reconnect_timeout": "5m",
+          "trojan_interval": "60s",
+          "queue_length": 32,
+          "allow_insecure_crypto": true,
+          "tls": {
+            "insecure": true,
+            "server_name": "bücher.example",
+            "peer_fingerprint": ["  sha256:0123456789abcdef  ", " ", "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="],
+            "system_trust_disabled": true,
+            "certificate_authority": "-----BEGIN CERTIFICATE-----\nMIIA\n-----END CERTIFICATE-----",
+            "client_certificate_path": "/c.crt",
+            "client_key_path": "/c.key",
+            "client_key_password": "kp",
+            "mca_certificate": ["-----BEGIN CERTIFICATE-----", "MIIM", "-----END CERTIFICATE-----"],
+            "mca_key_path": "/mca.key",
+            "mca_key_password": "mp"
+          },
+          "system": true,
+          "name": "oc0",
+          "udp_timeout": "5m",
+          "udp_mapping": "endpoint_independent",
+          "udp_nat_max": 100,
+          "tunnel_dns": "strict",
+          "only_advertised_routes": false
+        },
+        {
+          "type": "openconnect",
+          "tag": "gp on 8443",
+          "server": "gp.example.com",
+          "server_port": 8443,
+          "server_path": "/global-protect",
+          "flavor": "gp",
+          "fortinet_host_check": {"hostcheck": "allow", "check_virtual_desktop": "no"},
+          "token": {"secret": "unused without a mode"}
+        },
+        {
+          "type": "openconnect",
+          "tag": "ipv6",
+          "server": "2001:DB8::10",
+          "flavor": "nc"
+        },
+        {
+          "type": "openconnect",
+          "tag": "url in server",
+          "server": "https://Fortinet.Example.net:10443/remote/login",
+          "server_path": "/kept",
+          "flavor": "fortinet",
+          "tunnel_dns": "none"
+        },
+        {
+          "type": "openconnect",
+          "tag": "otp bound",
+          "server": "otp.example.com",
+          "password": "{otp}",
+          "otp_profile_id": 1
+        }
+      ]
+    }
+  ]
+}

@@ -2,9 +2,9 @@
 //! `Parser::document`, `documentBody`, `link`) and `include/configs/sub/SubscriptionScan.hpp`.
 //!
 //! Status: share-link lists (plain, base64, wrapped base64, base64 per line), sing-box JSON (full
-//! configs, outbound arrays, single outbounds) and Clash YAML are ported. Xray and SIP008 JSON,
-//! WireGuard/OpenVPN/OpenConnect files and json:// / throne:// / vpn:// links are recognised and reported
-//! as unported, never misread as links.
+//! configs, outbound arrays, single outbounds), Clash YAML, Xray JSON, WireGuard `.conf` files and the
+//! OpenVPN / OpenConnect / AnyConnect files are ported. SIP008 JSON and json:// / throne:// / vpn:// links
+//! are recognised and reported as unported, never misread as links.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -282,13 +282,29 @@ fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: u
         accept(out, entry, "WireGuard config".into(), String::new());
         return;
     }
-    let lower = text.to_ascii_lowercase();
-    if (lower.starts_with("client") || lower.contains("\nclient")) && lower.contains("remote ") {
-        out.unported.push((
-            "openvpn".into(),
+    // Parser::openVpnFile: the whole text is one configuration.
+    if crate::vpn::looks_like_ovpn_config(text) {
+        accept(
+            out,
+            vpn_entry(crate::vpn::import_ovpn(text)),
+            "OpenVPN config".into(),
             String::new(),
-            "OpenVPN configuration files".into(),
-        ));
+        );
+        return;
+    }
+    // Parser::openConnectProfile: an AnyConnect XML profile gives a profile per host; a document problem
+    // is no failed entry.
+    if crate::vpn::looks_like_openconnect_profile(text) {
+        if let Ok(entries) = crate::vpn::import_openconnect(text) {
+            for entry in entries {
+                accept(
+                    out,
+                    vpn_entry(entry),
+                    "OpenConnect profile".into(),
+                    String::new(),
+                );
+            }
+        }
         return;
     }
     if need_parse && text.contains('\n') {
@@ -298,6 +314,13 @@ fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: u
         return;
     }
     link(out, text);
+}
+
+fn vpn_entry(entry: crate::vpn::VpnEntry) -> singbox::Entry {
+    match entry {
+        crate::vpn::VpnEntry::Profile(json) => singbox::Entry::Profile(Outbound::from_json(json)),
+        crate::vpn::VpnEntry::Refused(reason) => singbox::Entry::Refused(reason),
+    }
 }
 
 /// `scan::forEachItem`: one item per line, except that a line opening a bracket yields the whole balanced block.

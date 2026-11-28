@@ -1,0 +1,19 @@
+{
+ "options": {
+  "remove_duplicates": true
+ },
+ "steps": [
+  {
+   "body": "<?xml version=\"1.0\"?>\n<AnyConnectProfile><ServerList><HostEntry><HostName>HQ</HostName><HostAddress>vpn.hq.example.com</HostAddress><UserGroup>employees</UserGroup></HostEntry><HostEntry><HostName>HQ contractors</HostName><HostAddress>vpn.hq.example.com</HostAddress><UserGroup>contractors</UserGroup></HostEntry><HostEntry><HostName>Lab</HostName><HostAddress>lab.example.com:4443</HostAddress></HostEntry><HostEntry><HostName>Branch</HostName><HostAddress>branch.example.com</HostAddress></HostEntry></ServerList></AnyConnectProfile>\n"
+  },
+  {
+   "body": "<?xml version=\"1.0\"?>\n<AnyConnectProfile><ServerList><HostEntry><HostName>HQ renamed</HostName><HostAddress>vpn.hq.example.com</HostAddress><UserGroup>staff</UserGroup></HostEntry><HostEntry><HostName>Lab</HostName><HostAddress>lab.example.com:4444</HostAddress></HostEntry><HostEntry><HostName>New</HostName><HostAddress>new.example.com</HostAddress></HostEntry></ServerList></AnyConnectProfile>\n"
+  },
+  {
+   "body": "client\ndev tun\nremote ovpn.example.com 1194\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
+  },
+  {
+   "body": "client\ndev tun\nremote ovpn.example.com 1194\ncipher AES-128-GCM\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
+  }
+ ]
+}

@@ -776,11 +776,16 @@ pub const BUILT_TYPES: &[&str] = &[
     "tailscale",
     "dnstt",
     "masterdns",
+    "openvpn",
+    "openconnect",
 ];
 
 /// Types sing-box runs as endpoints (`IsEndpoint`): they go in `endpoints` and resolve server names via DNS rules.
 pub fn is_endpoint(kind: &str) -> bool {
-    matches!(kind, "wireguard" | "masque" | "tailscale")
+    matches!(
+        kind,
+        "wireguard" | "masque" | "tailscale" | "openvpn" | "openconnect"
+    )
 }
 
 /// The outbound sing-box gets for a stored bean (`<type>::Build()`).
@@ -798,6 +803,9 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
     }
     if kind == "dnstt" || kind == "masterdns" {
         return dns_tunnel(bean, st);
+    }
+    if kind == "openvpn" || kind == "openconnect" {
+        return vpn(bean);
     }
     let mut out = Obj::new();
     out.insert("type".into(), kind.into());
@@ -1686,6 +1694,29 @@ fn dns_tunnel(bean: &Obj, st: &Settings) -> Result<Obj, BuildError> {
         ResolverBuildError::Refused(m) => BuildError::Refused(m),
         ResolverBuildError::NotPorted(m) => BuildError::NotPorted(m),
     })?);
+    Ok(out)
+}
+
+/// `openvpn::Build` / `openconnect::Build`: the dial fields, then the bean's own fields. A profile bound to
+/// an OTP entry needs the OTP database (and live sign-in), which is not ported.
+fn vpn(bean: &Obj) -> Result<Obj, BuildError> {
+    use throne_model::vpn::{OpenConnect, OpenVpn};
+    let mut out = base(bean);
+    out.remove("server");
+    out.remove("server_port");
+    let (otp, fields) = if s(bean, "type") == "openvpn" {
+        let p = OpenVpn::from_json(bean, false).unwrap_or_default();
+        (p.needs_otp(), p.build_fields())
+    } else {
+        let p = OpenConnect::from_json(bean, false).unwrap_or_default();
+        (p.needs_otp(), p.build_fields())
+    };
+    if otp {
+        return Err(BuildError::NotPorted(
+            "OpenVPN/OpenConnect profiles bound to an OTP entry".into(),
+        ));
+    }
+    out.extend(fields);
     Ok(out)
 }
 
