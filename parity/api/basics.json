@@ -1,0 +1,292 @@
+{
+ "description": "Read and manage endpoints on a fresh data directory: import, groups, profiles, routes, modes, tests, results and their refusals.",
+ "calls": [
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "GET",
+   "/v1/groups",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "socks5://127.0.0.1:1080#a\nhttp://u:p@h.example.com:8080#b\ntrojan://pw@t.example.com:443?sni=t.example.com#c\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "not a link"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "socks5://1.2.3.4:1#x",
+    "group": 99
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {}
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "url",
+    "url": "file:///etc/passwd"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "  "
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=1"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=7"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles/2",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/42",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/3/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/42/config",
+   null
+  ],
+  [
+   "POST",
+   "/v1/groups",
+   {
+    "name": "Second"
+   }
+  ],
+  [
+   "POST",
+   "/v1/groups",
+   {
+    "name": ""
+   }
+  ],
+  [
+   "GET",
+   "/v1/groups",
+   null
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "socks5://10.0.0.1:1#in-second",
+    "group": 2
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/active",
+   {
+    "id": 1
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/active",
+   {
+    "id": 5
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/active",
+   {}
+  ],
+  [
+   "PUT",
+   "/v1/modes",
+   {
+    "system_proxy": true
+   }
+  ],
+  [
+   "PUT",
+   "/v1/modes",
+   {
+    "tun": false
+   }
+  ],
+  [
+   "PUT",
+   "/v1/modes",
+   {
+    "tun": "yes"
+   }
+  ],
+  [
+   "GET",
+   "/v1/tests",
+   null
+  ],
+  [
+   "GET",
+   "/v1/tests/9",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/tests/9",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/results",
+   {
+    "profiles": [
+     1,
+     2
+    ]
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/results",
+   {
+    "profiles": [
+     77
+    ]
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/results",
+   {}
+  ],
+  [
+   "DELETE",
+   "/v1/connection",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 42
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {}
+  ],
+  [
+   "DELETE",
+   "/v1/profiles",
+   {
+    "profiles": [
+     1
+    ]
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/profiles",
+   {
+    "profiles": []
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/groups/2",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/groups/1",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/groups/9",
+   null
+  ],
+  [
+   "GET",
+   "/v1/groups",
+   null
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "GET",
+   "/v1/nope",
+   null
+  ],
+  [
+   "POST",
+   "/v1/status",
+   null
+  ]
+ ]
+}

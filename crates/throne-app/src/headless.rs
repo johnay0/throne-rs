@@ -58,6 +58,21 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
     Ok(key)
 }
 
+/// `bitsPerSecond(bitrateToBps(speed))`: Gbps/Mbps/Kbps text, -1 for N/A, 0 otherwise.
+fn bits_per_second(speed: &str) -> i64 {
+    let lower = speed.to_ascii_lowercase();
+    for (unit, scale) in [("gbps", 1e9), ("mbps", 1e6), ("kbps", 1e3)] {
+        if lower.ends_with(unit) {
+            let number = speed[..speed.len() - 4]
+                .trim()
+                .parse::<f64>()
+                .unwrap_or(0.0);
+            return (number * scale).round() as i64;
+        }
+    }
+    if speed == "N/A" { -1 } else { 0 }
+}
+
 /// One test job (`Router::Job`).
 #[derive(Clone)]
 struct Job {
@@ -83,6 +98,10 @@ struct Router {
     restart: std::sync::atomic::AtomicBool,
     /// Resume is on (no --no-resume).
     resume: bool,
+    /// The Throne API's own port, for the settings port check.
+    api_port: Option<u16>,
+    /// A settings change waits for the running profile to restart (`restartPending`).
+    restart_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
 fn now() -> i64 {
@@ -185,8 +204,8 @@ impl Router {
             "address": p.outbound.address(),
             "latency_ms": latency,
             "latency_at": p.latency_at,
-            "download_bps": Value::Null,
-            "upload_bps": Value::Null,
+            "download_bps": bits_per_second(&p.dl_speed),
+            "upload_bps": bits_per_second(&p.ul_speed),
             "country": p.test_country,
             "ip_out": p.ip_out,
             "service_checks": {},
@@ -225,14 +244,39 @@ impl Router {
             Some(p) => self.profile_json(p).await,
             None => Value::Null,
         };
+        // `resolveLastProfile`: the running profile, else the remembered one while it exists.
+        let last_profile_id = match (&running, &db) {
+            (Some(p), _) => p.id,
+            (None, Some(db)) if db.profile(settings.remember_id).ok().flatten().is_some() => {
+                settings.remember_id
+            }
+            _ => -1,
+        };
+        let route = match &db {
+            Some(db) => {
+                let in_use = Self::route_in_use(
+                    db,
+                    running.as_ref().map(|p| p.id),
+                    settings.current_route_id,
+                );
+                db.route_summaries()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|r| r.id == in_use)
+                    .map_or(Value::Null, |r| {
+                        Self::route_json(&r, settings.current_route_id, in_use)
+                    })
+            }
+            None => Value::Null,
+        };
         json!({
             "state": state_name(self.engine.state()),
             "profile": profile,
-            "last_profile_id": running.as_ref().map_or(-1, |p| p.id),
+            "last_profile_id": last_profile_id,
             "tun": self.engine.tun(),
             "tun_conflict": Value::Null,
             "system_proxy": self.engine.system_proxy(),
-            "route": Value::Null,
+            "route": route,
             "kill_switch": "off",
             "kill_switch_error": Value::Null,
             "core": self.engine.core_state() == throne_engine::CoreState::Connected,
@@ -242,7 +286,7 @@ impl Router {
                 "port": settings.inbound_socks_port,
             },
             "capabilities": {"tun": self.engine.core_privileged(), "kill_switch": false, "headless": true},
-            "restart_needed": false,
+            "restart_needed": self.restart_pending.load(std::sync::atomic::Ordering::SeqCst),
             "degraded": Value::Null,
             "version": "1.4.5",
         })
@@ -348,6 +392,10 @@ impl Router {
             ("DELETE", "/v1/tests/{id}") => self.delete_test(id).await,
             ("DELETE", "/v1/results") => self.delete_results(r).await,
             ("GET", "/v1/logs") => self.get_logs(r).await,
+            ("GET", "/v1/settings") => self
+                .db()
+                .map(|db| Response::ok(json!({"settings": crate::settings_api::values(&db)}))),
+            ("PUT", "/v1/settings") => self.put_settings(r).await,
             ("PUT", "/v1/modes") => self.put_modes(r).await,
             ("GET", "/v1/routes") => self.get_routes().await,
             ("PUT", "/v1/routes/active") => self.put_active_route(r).await,
@@ -816,6 +864,59 @@ impl Router {
         }
     }
 
+    /// `putSettings`: the registry's keys; `restart_needed` when a running profile must restart to apply them.
+    async fn put_settings(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        let Some(patch) = body.get("settings").and_then(Value::as_object).cloned() else {
+            return Err(Response::bad_request(
+                "\"settings\" must be an object of setting values",
+            ));
+        };
+        if !matches!(
+            self.engine.state(),
+            ConnectionState::Idle | ConnectionState::Running
+        ) {
+            return Err(Response::error(
+                409,
+                "busy",
+                "A profile is starting or stopping",
+            ));
+        }
+        if self.jobs.lock().await.iter().any(|j| j.state == "running") {
+            return Err(Response::error(409, "busy", "A test is running"));
+        }
+        let changed = {
+            let _guard = self.db_lock.lock().await;
+            let db = self.db()?;
+            crate::settings_api::put(&db, &patch, self.api_port)
+                .map_err(|(status, code, message)| Response::error(status, code, message))?
+        };
+        // Keys whose effect is not NoEffect, Periodic or a UI mirror need the running profile restarted.
+        const NO_RESTART: &[&str] = &[
+            "remember_enable",
+            "test_url",
+            "test_concurrency",
+            "test_timeout_ms",
+            "sub_auto_update",
+            "sub_respect_server_interval",
+            "route_auto_update",
+        ];
+        let restart = self.engine.running_profile().await.is_some()
+            && changed.iter().any(|k| !NO_RESTART.contains(&k.as_str()));
+        if restart {
+            self.restart_pending
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        let restart_needed = self
+            .restart_pending
+            .load(std::sync::atomic::Ordering::SeqCst);
+        Ok(Response::ok(json!({
+            "settings": crate::settings_api::values(&self.db()?),
+            "changed": changed,
+            "restart_needed": restart_needed,
+        })))
+    }
+
     /// `deleteResults`: clears every test result of the selected profiles.
     async fn delete_results(&self, r: &Request) -> Result<Response, Response> {
         let body = body_object(r, true)?;
@@ -899,6 +1000,18 @@ impl Router {
         current
     }
 
+    /// `routeJson`.
+    fn route_json(r: &throne_db::RouteSummary, current: i64, in_use: i64) -> Value {
+        json!({
+            "id": r.id,
+            "name": r.name,
+            "active": r.id == current,
+            "in_use": r.id == in_use,
+            "source_group_id": r.source_gid,
+            "kind": if r.is_raw { "raw" } else if r.is_remote { "remote" } else { "rules" },
+        })
+    }
+
     async fn get_routes(&self) -> Result<Response, Response> {
         let running = self.engine.running_profile().await;
         let db = self.db()?;
@@ -908,16 +1021,7 @@ impl Router {
             .route_summaries()
             .map_err(|e| Response::error(500, "internal", e.to_string()))?
             .into_iter()
-            .map(|r| {
-                json!({
-                    "id": r.id,
-                    "name": r.name,
-                    "active": r.id == current,
-                    "in_use": r.id == in_use,
-                    "source_group_id": r.source_gid,
-                    "kind": if r.is_raw { "raw" } else if r.is_remote { "remote" } else { "rules" },
-                })
-            })
+            .map(|r| Self::route_json(&r, current, in_use))
             .collect();
         Ok(Response::ok(json!({"routes": routes})))
     }
@@ -970,14 +1074,42 @@ impl Router {
 
     async fn post_import(&self, r: &Request) -> Result<Response, Response> {
         let body = body_object(r, true)?;
-        let group = read_id(&body, "group")?;
+        let as_ = read_str(&body, "as")?;
         let text = read_str(&body, "text")?;
         let url = read_str(&body, "url")?;
-        if text.is_some() == url.is_some() {
-            return Err(Response::bad_request(
-                "Send exactly one of \"text\" and \"url\"",
-            ));
-        }
+        let group = read_id(&body, "group")?;
+        let (text, url) = match as_ {
+            Some("profiles") => {
+                if text.unwrap_or_default().trim().is_empty() {
+                    return Err(Response::bad_request(
+                        "\"text\" is required and must not be empty",
+                    ));
+                }
+                (text, None)
+            }
+            Some("url") => {
+                let target = url.unwrap_or_default().trim();
+                // Only http and https: a file:// URL would make Throne read local files for a remote client.
+                let ok = target.split_once("://").is_some_and(|(scheme, rest)| {
+                    matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
+                        && !rest
+                            .split(['/', '?', '#'])
+                            .next()
+                            .unwrap_or_default()
+                            .is_empty()
+                        && !target.chars().any(char::is_whitespace)
+                });
+                if !ok {
+                    return Err(Response::bad_request(
+                        "\"url\" must be an http or https URL",
+                    ));
+                }
+                (None, Some(target))
+            }
+            _ => {
+                return Err(Response::bad_request("\"as\" must be profiles or url"));
+            }
+        };
         let _guard = self.db_lock.lock().await;
         let mut db = self.db()?;
         if let Some(g) = group
@@ -1025,7 +1157,9 @@ impl Router {
             return Err(Response::error(
                 422,
                 e.as_str().unwrap_or("nothing_imported"),
-                "Imported 0 profile(s).",
+                report["message"]
+                    .as_str()
+                    .unwrap_or("Imported 0 profile(s)."),
             ));
         }
         Ok(Response::ok(report))
@@ -1174,6 +1308,13 @@ impl Router {
         if db.group(gid).ok().flatten().is_none() {
             return Err(Response::not_found(format!("Unknown group {gid}")));
         }
+        if db.groups().map(|g| g.len()).unwrap_or(0) == 1 {
+            return Err(Response::error(
+                409,
+                "last_group",
+                "Throne needs at least one group",
+            ));
+        }
         let running = self.engine.running_profile().await;
         if let Some(r) = running
             && db.profile(r).ok().flatten().is_some_and(|p| p.gid == gid)
@@ -1205,7 +1346,7 @@ impl Router {
         let deleted = db
             .delete_profiles(&ids)
             .map_err(|e| Response::error(500, "internal", e.to_string()))?;
-        Ok(Response::ok(json!({"deleted": deleted})))
+        Ok(Response::ok(json!({"deleted": deleted.len()})))
     }
 
     fn get_profile_config(&self, id: i64) -> Result<Response, Response> {
@@ -1285,8 +1426,11 @@ pub async fn run(
         db_lock: Mutex::new(()),
         restart: std::sync::atomic::AtomicBool::new(false),
         resume,
+        api_port: listen.map(|a| a.port()),
+        restart_pending: Arc::default(),
     });
     let mut log = engine.subscribe();
+    let pending = router.restart_pending.clone();
     tokio::spawn(async move {
         while let Ok(n) = log.recv().await {
             match n {
@@ -1298,7 +1442,13 @@ pub async fn run(
                     crate::logbuf::push(&format!("[ERROR] {reason}"));
                     tracing::info!("engine: core gave up: {reason}");
                 }
-                other => tracing::info!("engine: {other:?}"),
+                other => {
+                    // A start or stop applies whatever was pending.
+                    if matches!(other, throne_engine::Notice::Running(_)) {
+                        pending.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    tracing::info!("engine: {other:?}");
+                }
             }
         }
     });

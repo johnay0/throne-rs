@@ -11,6 +11,7 @@ mod paths;
 mod restart;
 mod run;
 mod session;
+mod settings_api;
 mod smoke;
 mod sub;
 mod testrunner;

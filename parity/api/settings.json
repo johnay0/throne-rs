@@ -1,0 +1,264 @@
+{
+ "description": "GET/PUT /v1/settings: every check, port conflicts, Clash exposure, auto-update off values, NTP default interval.",
+ "calls": [
+  [
+   "GET",
+   "/v1/settings",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "log_level": "debug",
+     "test_concurrency": 20
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "nope": 1
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "inbound_port": 70000
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "inbound_port": 2.5
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "log_level": "loud"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "inbound_address": "0.0.0.0",
+     "inbound_port": 3080
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "inbound_port": 5533
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "dns_in_port": 3080
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "clash_api_port": 9090
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "clash_api_port": 9090,
+     "clash_listen_addr": "0.0.0.0"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "clash_api_port": 0,
+     "singbox_api_port": 9091
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "sub_auto_update": 10
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "sub_auto_update": 60,
+     "route_auto_update": 0
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "sub_auto_update": 0
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "ntp_enabled": true
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "ntp_interval": "5x"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "remote_dns": "tls://1.1.1.1, https://dns.google/dns-query",
+     "direct_dns": "bogus://x"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "direct_dns": "local, 8.8.8.8:53"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "tun_ipv4_cidr": "fd00::1/64"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "tun_ipv6_cidr": "fd00::1/64",
+     "tun_mtu": 9000,
+     "tun_ipv6": true,
+     "kill_switch": true
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "test_url": "ftp://x"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "test_url": " https://www.gstatic.com/generate_204 ",
+     "test_timeout_ms": 5000
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "inbound_enabled": false,
+     "remember_enable": true
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "inbound_enabled": true
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": {
+     "log_level": null,
+     "xray_log_level": "none"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   {
+    "settings": "x"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/settings",
+   null
+  ],
+  [
+   "GET",
+   "/v1/settings",
+   null
+  ]
+ ]
+}

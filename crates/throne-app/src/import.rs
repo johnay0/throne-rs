@@ -47,9 +47,17 @@ pub fn import_text(db: &mut Database, text: &str, group: Option<i64>) -> Result<
         .map(|(kind, name, what)| json!({"type": kind, "name": name, "what": what}))
         .collect();
     let report = if ids.is_empty() && unported.is_empty() {
-        json!({"error": "nothing_imported", "failed": outcome.failed.len()})
+        // `ImportReport::summary`, with the fatal reason `GroupUpdater` adds when nothing else went wrong.
+        let failed = outcome.failed.len();
+        let mut summary = "Imported 0 profile(s).".to_owned();
+        if failed > 0 {
+            summary += &format!(" {failed} could not be imported.");
+        } else {
+            summary += "\nNo profiles were found.";
+        }
+        json!({"error": "nothing_imported", "failed": failed, "message": summary})
     } else {
-        json!({
+        let mut r = json!({
             "group": gid,
             "imported": ids.len(),
             "profile_ids": ids,
@@ -57,9 +65,12 @@ pub fn import_text(db: &mut Database, text: &str, group: Option<i64>) -> Result<
             "warned": 0,
             "issues": [],
             "errors": [],
-            // throne-rs only: entries 1.4.5 imports that throne-rs cannot yet.
-            "unported": unported,
-        })
+        });
+        // throne-rs only, when non-empty: entries 1.4.5 imports that throne-rs cannot yet.
+        if !unported.is_empty() {
+            r["unported"] = unported.into();
+        }
+        r
     };
     Ok(report)
 }

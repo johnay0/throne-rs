@@ -20,7 +20,7 @@ Legend: ✅ done · 🟡 partial · ⬜ not started · ➖ kept as is (Go core, 
 5. **Same UI surface.** Every window, menu action and setting listed in §5 exists and behaves the same,
    checked by a manual test script per release plus screenshot tests.
 
-Status of the proofs: **2 (same config) and 3 (same import and share-link export, for share-link lists, sing-box JSON, Xray JSON, Clash YAML and subscription refreshes) are automated** by `throne-parity` against the official 1.4.5
+Status of the proofs: **2 (same config), 3 (same import and share-link export, for share-link lists, sing-box JSON, Xray JSON, Clash YAML and subscription refreshes) and the Throne API's answers (`throne-parity api`: identical response bodies to the same requests) are automated** by `throne-parity` against the official 1.4.5
 release in CI, with ratchet baselines ([parity/README.md](../parity/README.md)). 1, 4 and 5 are not yet.
 
 ## 1. Core IPC and process (`src/api/RPC.cpp`, `src/engine/supervisor`, `src/sys/Process.cpp`)
@@ -161,16 +161,16 @@ challenges + OTP auto-answer, WARP register/toggle/find endpoint, resolver scann
 resolve domains, diagnostics capture, rule-set/geo asset updates, dashboard install, autorun, URL scheme
 and file associations, global hotkeys, single instance with URL hand-over, data-dir lock, updater,
 backup/restore (`.thrbackup`) and WebDAV backup, headless mode (`--headless`, systemd/SCM, sd_notify,
-preflight), Throne API server (encrypted, port 9095, all `/v1` routes, events stream).
+preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP), Throne API server (✅ wire protocol and keys; ✅ status, groups, profiles, connection, modes, routes list/activate, tests (latency) with cancel, results, import, groups add/update/delete, profiles delete, profile config, settings get/put, logs, restart, shutdown, proven response-for-response by `throne-parity api`; ⬜ stats, events, backups/restores, routes editing, connections, WARP, rule-sets, geo assets, profile config editing).
 
 ## 6. UI (`src/ui`, `include/ui`)
 
 | Surface | Status |
 |---|---|
-| Main window: groups, profiles table, start/stop, logs, status line, import from text | 🟡 |
+| Main window: 1.4.5 layout, group tabs, profiles table, start/stop, Tun/System Proxy switches, logs with search, status labels, import from input/file/clipboard, remember last proxy | 🟡 |
 | Profiles table: columns, visibility, reorder, sort, filter, pinning, custom order, multi-select | ⬜ |
 | Subscription info card, connections pane, runtime stats, traffic graph, command palette | ⬜ |
-| Menus: Program, Profile, Groups, context menu, hidden menu | ⬜ |
+| Menus: Program, Profile, Groups, context menu, hidden menu | 🟡 (1.4.5's menus and action names; unported actions say so) |
 | Tray icon states and popup (profiles, routing, OTP) | ⬜ |
 | Profile editor + 31 per-type editors + xray/xhttp/kcp/xdrive/singbox sub-editors + JSON editor with schema | ⬜ |
 | Group editor, advanced (filters, HWID, UA, interval), manage groups | ⬜ |

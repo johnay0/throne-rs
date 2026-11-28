@@ -12,6 +12,7 @@
 //! throne-parity fixture FIXTURE.json APPDATA_DIR
 //! ```
 
+mod api;
 mod compare;
 mod fixture;
 mod import;
@@ -39,6 +40,7 @@ fn main() -> Result<()> {
         }
         Some("import") => import::main(args),
         Some("sub") => sub::main(args),
+        Some("api") => api::main(args),
         Some("fixture") => {
             let (Some(f), Some(dir)) = (args.next(), args.next()) else {
                 bail!("usage: throne-parity fixture FIXTURE.json APPDATA_DIR")

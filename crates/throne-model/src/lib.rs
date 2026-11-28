@@ -14,6 +14,25 @@ mod tls;
 mod wireguard;
 pub mod xray;
 pub use singbox::to_ace_host;
+
+/// `Validation` rules other crates need (`src/global/Validation.cpp`).
+pub mod validation {
+    /// `Validation::Host` on a non-empty value: the problem, if any.
+    pub fn host_problem(text: &str) -> Option<&'static str> {
+        crate::singbox::host_problem(text)
+    }
+    /// `Validation::Cidr`.
+    pub fn cidr_ok(text: &str) -> bool {
+        crate::singbox::cidr_ok(text)
+    }
+    pub fn is_ipv4(text: &str) -> bool {
+        crate::singbox::is_ipv4(text)
+    }
+    /// An IPv6 address, a zone allowed.
+    pub fn is_ipv6(text: &str) -> bool {
+        crate::singbox::is_ipv6(text)
+    }
+}
 pub mod route;
 pub mod settings;
 pub mod subscription;
