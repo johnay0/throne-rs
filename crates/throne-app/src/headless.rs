@@ -58,6 +58,11 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
     Ok(key)
 }
 
+/// `LiveRates` holds whole bytes per second (`static_cast<qint64>`).
+fn rate_json(v: f64) -> Value {
+    json!(if v.is_finite() { v as i64 } else { 0 })
+}
+
 /// `QRegularExpression::errorString()` (PCRE2's wording) for the common mistakes fancy-regex reports.
 fn pcre_message(e: &fancy_regex::Error) -> String {
     let text = e.to_string();
@@ -441,6 +446,8 @@ impl Router {
             ("DELETE", "/v1/results") => self.delete_results(r).await,
             ("GET", "/v1/logs") => self.get_logs(r).await,
             ("GET", "/v1/events") => self.get_events(r).await,
+            ("GET", "/v1/stats/live") => Ok(self.get_live_stats()),
+            ("GET", "/v1/stats/traffic") => self.get_traffic_stats(r).await,
             ("GET", "/v1/settings") => self
                 .db()
                 .map(|db| Response::ok(json!({"settings": crate::settings_api::values(&db)}))),
@@ -1065,6 +1072,89 @@ impl Router {
         Ok(Response::ok(self.events_json(after, false)))
     }
 
+    /// `getLiveStats`: bytes per second over the last probes; zero when none are fresh.
+    fn get_live_stats(&self) -> Response {
+        let r = self.engine.live_rates();
+        Response::ok(json!({
+            "proxy": {"up": rate_json(r.proxy_up), "down": rate_json(r.proxy_down)},
+            "direct": {"up": rate_json(r.direct_up), "down": rate_json(r.direct_down)},
+        }))
+    }
+
+    /// `getTrafficStats`: traffic per profile (or app) over [from, to), the last 24 h by default.
+    async fn get_traffic_stats(&self, r: &Request) -> Result<Response, Response> {
+        let by = r.query.get("by").map_or("profile", String::as_str);
+        if by != "profile" && by != "app" {
+            return Err(Response::bad_request("\"by\" must be profile or app"));
+        }
+        let parse = |k: &str| r.query.get(k).map(|v| v.trim().parse::<i64>());
+        let to = match parse("to") {
+            None => now(),
+            Some(Ok(v)) => v,
+            Some(Err(_)) => i64::MIN,
+        };
+        let from = match parse("from") {
+            None => to - 24 * 3600,
+            Some(Ok(v)) => v,
+            Some(Err(_)) => i64::MAX,
+        };
+        if to == i64::MIN || from == i64::MAX || from > to {
+            return Err(Response::bad_request(
+                "\"from\" and \"to\" must be Unix seconds, \"from\" not after \"to\"",
+            ));
+        }
+        let db = self.db()?;
+        if db
+            .setting("disable_traffic_aggregation")
+            .ok()
+            .flatten()
+            .is_some_and(|v| v == "true" || v == "1")
+        {
+            return Err(Response::error(
+                409,
+                "stats_disabled",
+                "Traffic statistics are turned off in Throne",
+            ));
+        }
+        // The current minute stays in memory until flushed.
+        self.engine.flush_traffic();
+        let stats =
+            throne_db::stats::StatsDb::open(&self.db_path.with_file_name("throne_stats.db"))
+                .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+        let internal = |e: throne_db::DbError| Response::error(500, "internal", e.to_string());
+        let items: Vec<Value> = if by == "app" {
+            let mut usage = stats.app_usage(from, to).map_err(internal)?;
+            usage.sort_by_key(|(_, up, down)| std::cmp::Reverse(up + down));
+            usage
+                .into_iter()
+                .map(|(name, up, down)| json!({"name": name, "up": up, "down": down}))
+                .collect()
+        } else {
+            let mut usage = stats.config_usage(from, to).map_err(internal)?;
+            usage.sort_by_key(|u| std::cmp::Reverse(u.up + u.down));
+            let names = stats.config_names().map_err(internal)?;
+            usage
+                .into_iter()
+                .map(|u| {
+                    // `trafficProfileName`.
+                    let name = if u.profile_id == throne_engine::traffic::DIRECT_STAT_PROFILE_ID {
+                        "Direct".to_owned()
+                    } else if let Some(n) = names.get(&u.profile_id).filter(|n| !n.is_empty()) {
+                        n.clone()
+                    } else if let Some(p) = db.profile(u.profile_id).ok().flatten() {
+                        throne_model::subscription::display_name(&p.outbound)
+                    } else {
+                        String::new()
+                    };
+                    json!({"id": u.profile_id, "name": name, "up": u.up, "down": u.down})
+                })
+                .collect()
+        };
+        Ok(Response::ok(
+            json!({"by": by, "from": from, "to": to, "items": items}),
+        ))
+    }
+
     /// `deleteResults`: clears every test result of the selected profiles.
     async fn delete_results(&self, r: &Request) -> Result<Response, Response> {
         let body = body_object(r, true)?;
@@ -1555,13 +1645,7 @@ pub async fn run(
     let db_path = data_dir.join("throne.db");
     let key = load_or_create_key(&data_dir)?;
     let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
-    let engine = Engine::new(
-        core,
-        Arc::new(DbBuilder {
-            db_path: db_path.clone(),
-        }),
-        boot.resume,
-    );
+    let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path.clone())), boot.resume);
     engine.restore_modes(boot.tun, false);
     crate::session::persist_starts(&engine, db_path.clone());
     let (shutdown, shutdown_rx) = watch::channel(false);

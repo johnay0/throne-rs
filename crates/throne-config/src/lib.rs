@@ -127,12 +127,23 @@ pub struct BuildInput<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BuildOutput {
     pub config: Value,
+    /// `chainGroups`: whose traffic each counted tag is.
+    pub traffic: Vec<TrafficGroup>,
     /// The Tun's IPv4 CIDR when Tun mode is on.
     pub tun_ipv4_cidr: String,
     /// The Xray sidecar's config when a hop runs on Xray (`xrayConfig`).
     pub xray: Option<Value>,
     /// `xrayDnsStrategy`, set with an Xray config: the core's domain strategy for Xray outbounds.
     pub xray_dns_strategy: String,
+}
+
+/// `TrafficChainGroup`: the profiles credited with the bytes counted on `watch_tag`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrafficGroup {
+    pub watch_tag: String,
+    pub profile_ids: Vec<i64>,
+    /// The routing-rule target this group is (`TrafficChainKind::Route`), `None` for the started profile.
+    pub route_profile: Option<i64>,
 }
 
 /// State shared by the sections, the subset of `BuildContext` the base path uses.
@@ -247,6 +258,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     );
     let direct_resolver = direct_domain_resolver_for(settings, &dns, route_owns_dns);
     let mut route_groups: Vec<Vec<i64>> = Vec::new();
+    let mut route_targets: Vec<(i64, bool)> = Vec::new();
     for id in route.used_outbounds().into_iter().filter(|id| *id >= 0) {
         let (target, target_group) = lookup(id).ok_or_else(|| {
             BuildError::Refused("The routing profile is referencing outbounds that no longer exist, consider revising your settings".into())
@@ -254,6 +266,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         let hop_ids = chain::route_hop_ids(&env, &target, &target_group, id)?;
         let suffix: usize = route_groups.iter().map(Vec::len).sum();
         outbound_map.insert(id, format!("route-{suffix}"));
+        route_targets.push((id, target.kind() == "chain"));
         route_groups.push(hop_ids);
     }
     // buildOutboundsSection: the started profile's chain under "proxy", then each rule target's.
@@ -300,9 +313,24 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         &direct_resolver,
         settings,
     )?;
+    let mut traffic = Vec::new();
+    {
+        let mut ids: Vec<i64> = main_ids.iter().copied().filter(|id| *id >= 0).collect();
+        // A chain is credited along with its hops.
+        if kind == "chain" {
+            ids.push(profile_id);
+        }
+        traffic.push(TrafficGroup {
+            watch_tag: main.watch_tag.clone(),
+            profile_ids: ids,
+            route_profile: None,
+        });
+    }
     absorb(main, &mut built);
     let mut suffix = 0;
-    for (hop_ids, hops) in route_groups.iter().zip(route_hops) {
+    for ((hop_ids, hops), (target, is_chain)) in
+        route_groups.iter().zip(route_hops).zip(&route_targets)
+    {
         let out = xray::build_outbound_chain(
             hops,
             &xray::ChainRequest {
@@ -319,6 +347,15 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
             &direct_resolver,
             settings,
         )?;
+        let mut ids: Vec<i64> = hop_ids.iter().copied().filter(|id| *id >= 0).collect();
+        if *is_chain {
+            ids.push(*target);
+        }
+        traffic.push(TrafficGroup {
+            watch_tag: out.watch_tag.clone(),
+            profile_ids: ids,
+            route_profile: Some(*target),
+        });
         absorb(out, &mut built);
         suffix += hop_ids.len();
     }
@@ -473,6 +510,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     };
     Ok(BuildOutput {
         config: Value::Object(config),
+        traffic,
         tun_ipv4_cidr,
         xray: xray_config,
         xray_dns_strategy,

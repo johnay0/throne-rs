@@ -308,6 +308,56 @@
    [
     "timeout=301"
    ]
+  ],
+  [
+   "GET",
+   "/v1/stats/live",
+   null
+  ],
+  [
+   "GET",
+   "/v1/stats/traffic",
+   null,
+   [
+    "from=1000",
+    "to=2000"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/stats/traffic",
+   null,
+   [
+    "by=app",
+    "from=1000",
+    "to=2000"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/stats/traffic",
+   null,
+   [
+    "by=group"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/stats/traffic",
+   null,
+   [
+    "from=5",
+    "to=1"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/stats/traffic",
+   null,
+   [
+    "from=x",
+    "to=1"
+   ]
   ]
  ],
  "mask": [

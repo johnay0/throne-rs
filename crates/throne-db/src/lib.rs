@@ -26,6 +26,8 @@ pub enum DbError {
 
 pub type Result<T> = std::result::Result<T, DbError>;
 
+pub mod stats;
+
 /// `BUSY_TIMEOUT_MS` in `include/database/Database.h`.
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5000);
 
@@ -582,6 +584,19 @@ impl Database {
     }
 
     /// `Profile::ClearTestResults` for one stored profile.
+    /// `SaveTrafficBatch`: adds counted bytes to the profiles' traffic totals.
+    pub fn add_profile_traffic(&mut self, deltas: &[(i64, i64, i64)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (id, up, down) in deltas {
+            tx.execute(
+                "UPDATE profiles SET traffic_up = traffic_up + ?, traffic_dl = traffic_dl + ? WHERE id = ?",
+                params![up, down, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn clear_test_results(&self, id: i64) -> Result<()> {
         self.conn.execute(
             "UPDATE profiles SET test_country = '', ip_out = '', service_checks = '', latency = 0, latency_at = 0,

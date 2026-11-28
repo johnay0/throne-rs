@@ -8,9 +8,76 @@ use anyhow::{Result, bail};
 use throne_engine::{Builder, Built, Engine, Notice, ProxyTarget, StartOutcome};
 use throne_ipc::CoreLaunch;
 
-/// Builds from the database at `db_path`, opened per build (the engine calls from any thread).
+/// Builds from the database at `db_path`, opened per build (the engine calls from any thread), and keeps
+/// the traffic it is handed in the profiles and `throne_stats.db` beside it.
 pub struct DbBuilder {
     pub db_path: PathBuf,
+    /// When the minute buckets were last rolled up (`runRollupOnce`, every 10 minutes).
+    last_rollup: std::sync::Mutex<Option<std::time::Instant>>,
+}
+
+impl DbBuilder {
+    pub fn new(db_path: PathBuf) -> Self {
+        Self {
+            db_path,
+            last_rollup: std::sync::Mutex::new(None),
+        }
+    }
+
+    fn stats_path(&self) -> PathBuf {
+        self.db_path.with_file_name("throne_stats.db")
+    }
+
+    fn now() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+    }
+
+    /// `disable_traffic_aggregation`.
+    fn aggregation_disabled(db: &throne_db::Database) -> bool {
+        db.setting("disable_traffic_aggregation")
+            .ok()
+            .flatten()
+            .is_some_and(|v| v == "true" || v == "1")
+    }
+
+    /// `SnapshotConfigMeta` for every credited profile, and `EnsureDirectMeta`.
+    fn snapshot_meta(&self, db: &throne_db::Database, ids: &[i64]) {
+        if Self::aggregation_disabled(db) {
+            return;
+        }
+        let Ok(stats) = throne_db::stats::StatsDb::open(&self.stats_path()) else {
+            return;
+        };
+        let now = Self::now();
+        let _ = stats.upsert_config_meta(
+            throne_engine::traffic::DIRECT_STAT_PROFILE_ID,
+            "Direct",
+            "",
+            "direct",
+            "",
+            now,
+        );
+        for id in ids {
+            if let Ok(Some(p)) = db.profile(*id) {
+                let group = db
+                    .group(p.gid)
+                    .ok()
+                    .flatten()
+                    .map(|g| g.name)
+                    .unwrap_or_default();
+                let _ = stats.upsert_config_meta(
+                    p.id,
+                    &throne_model::subscription::display_name(&p.outbound),
+                    &group,
+                    &p.profile_type,
+                    &p.outbound.address(),
+                    now,
+                );
+            }
+        }
+    }
 }
 
 impl Builder for DbBuilder {
@@ -36,10 +103,62 @@ impl Builder for DbBuilder {
             Ok(built) => {
                 // The sing-box config, plus the Xray sidecar's when a hop runs on Xray.
                 let mut req = crate::assemble::load_request(&built);
-                req.tun_ipv4_cidr = Some(built.tun_ipv4_cidr);
-                Built::Request(Box::new(req))
+                req.tun_ipv4_cidr = Some(built.tun_ipv4_cidr.clone());
+                let groups: Vec<throne_engine::TrafficGroup> = built
+                    .traffic
+                    .iter()
+                    .map(|g| throne_engine::TrafficGroup {
+                        watch_tag: g.watch_tag.clone(),
+                        profile_ids: g.profile_ids.clone(),
+                    })
+                    .collect();
+                let mut credited: Vec<i64> =
+                    groups.iter().flat_map(|g| g.profile_ids.clone()).collect();
+                credited.sort_unstable();
+                credited.dedup();
+                self.snapshot_meta(&db, &credited);
+                Built::Request(Box::new(req), groups)
             }
             Err(e) => Built::Refused(StartOutcome::BuildFailed(e.to_string())),
+        }
+    }
+
+    /// `PersistTraffic` (profile totals) and `AddConfigDelta` (the minute bucket), with the 10-minute rollup.
+    fn persist_traffic(&self, deltas: throne_engine::Deltas) {
+        let Ok(mut db) = throne_db::Database::open(&self.db_path) else {
+            return;
+        };
+        let rows: Vec<(i64, i64, i64)> = deltas
+            .iter()
+            .map(|(id, (up, down))| (*id, *up, *down))
+            .collect();
+        let profiles: Vec<(i64, i64, i64)> =
+            rows.iter().copied().filter(|(id, ..)| *id >= 0).collect();
+        if let Err(e) = db.add_profile_traffic(&profiles) {
+            tracing::warn!("saving traffic: {e}");
+        }
+        if Self::aggregation_disabled(&db) {
+            return;
+        }
+        let Ok(mut stats) = throne_db::stats::StatsDb::open(&self.stats_path()) else {
+            return;
+        };
+        let now = Self::now();
+        if let Err(e) = stats.add_config_minute(throne_db::stats::align_minute(now), &rows) {
+            tracing::warn!("saving traffic statistics: {e}");
+        }
+        let mut last = self.last_rollup.lock().expect("rollup");
+        if last.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(600)) {
+            *last = Some(std::time::Instant::now());
+            let days = db
+                .setting("traffic_stats_retention_days")
+                .ok()
+                .flatten()
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .unwrap_or(90)
+                .max(1);
+            let _ = stats.rollup_minute_to_hour(now - throne_db::stats::MINUTE_WINDOW_SECS);
+            let _ = stats.prune_hour(now - days * 86400);
         }
     }
 
@@ -74,7 +193,7 @@ pub async fn run(
     system_proxy: bool,
     tun: bool,
 ) -> Result<()> {
-    let engine = Engine::new(core, Arc::new(DbBuilder { db_path }), None);
+    let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path)), None);
     if system_proxy && !engine.set_system_proxy(true).await {
         bail!("the system proxy needs the mixed inbound");
     }

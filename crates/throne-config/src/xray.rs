@@ -160,6 +160,8 @@ pub(crate) struct ChainOut {
     pub bridges: Vec<Bridge>,
     /// The custom Xray full config the chain ends in, with Throne's bridge inbound in front.
     pub xray_full_config: Option<Obj>,
+    /// `TrafficChainGroup::watchTag`: the tag whose counters are the chain's traffic.
+    pub watch_tag: String,
 }
 
 /// `ChainBuildRequest`, the fields these builds use.
@@ -380,6 +382,12 @@ pub(crate) fn build_outbound_chain(
         initial.push(Hop::Profile(socks_bridge(port, &auth)));
     }
     let tailing_start = req.start_suffix + initial.len();
+    // The chain's bytes are counted where sing-box takes them back from Xray, else where they enter.
+    out.watch_tag = if tailing.is_empty() {
+        ingress_tag.clone()
+    } else {
+        hop_tag(tailing_start)
+    };
     let mut xray_to_sing_bridge = None;
     if xray_to_sing {
         let port = port_or_probe(req.xray_to_sing_port)?;

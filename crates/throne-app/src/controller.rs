@@ -59,9 +59,7 @@ impl App {
             let _guard = rt.enter();
             let engine = Engine::new(
                 core.clone(),
-                Arc::new(crate::run::DbBuilder {
-                    db_path: db_path.clone(),
-                }),
+                Arc::new(crate::run::DbBuilder::new(db_path.clone())),
                 boot.resume,
             );
             engine.restore_modes(boot.tun, boot.system_proxy);
@@ -91,6 +89,7 @@ impl App {
             let mut notices = engine.subscribe();
             let ctx2 = ctx.clone_sendable();
             rt.spawn(async move {
+                let mut samples: u64 = 0;
                 while let Ok(n) = notices.recv().await {
                     let line = match &n {
                         Notice::CoreLog(l) => Some(l.clone()),
@@ -99,12 +98,33 @@ impl App {
                         _ => None,
                     };
                     let refresh = matches!(n, Notice::Running(_) | Notice::State(_));
+                    // `onTrafficSample`: "Proxy: up↑ down↓" over "Direct: …"; the table's traffic column every 10 s.
+                    let speed = match &n {
+                        Notice::Traffic(r) => {
+                            samples += 1;
+                            Some(format!(
+                                "Proxy: {}↑ {}↓\nDirect: {}↑ {}↓",
+                                readable_size(r.proxy_up as i64),
+                                readable_size(r.proxy_down as i64),
+                                readable_size(r.direct_up as i64),
+                                readable_size(r.direct_down as i64)
+                            ))
+                        }
+                        Notice::Running(None) => Some(String::new()),
+                        _ => None,
+                    };
+                    let reload = matches!(n, Notice::Traffic(_)) && samples.is_multiple_of(10);
                     let _ = ctx2.ui.upgrade_in_event_loop(move |ui| {
                         if let Some(line) = line {
                             push_log(&ui, line);
                         }
+                        if let Some(speed) = speed {
+                            ui.set_speed_label(speed.into());
+                        }
                         if refresh {
                             ui.invoke_action("refresh_labels".into());
+                        } else if reload {
+                            ui.invoke_action("reload_profiles".into());
                         }
                     });
                 }
@@ -286,6 +306,7 @@ impl Ctx {
                 let latency = match p.latency {
                     0 => String::new(),
                     -2 => "Connect OK".into(),
+                    -3 => "Unknown".into(),
                     l if l < 0 => "Unavailable".into(),
                     l => format!("{l} ms"),
                 };
@@ -766,19 +787,16 @@ impl Ctx {
     }
 }
 
+/// `ReadableSize`: binary units, always two decimals ("0.00 B").
 fn readable_size(bytes: i64) -> String {
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    const UNITS: [&str; 9] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"];
     let mut v = bytes as f64;
     let mut u = 0;
     while v >= 1024.0 && u < UNITS.len() - 1 {
         v /= 1024.0;
         u += 1;
     }
-    if u == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{v:.2} {}", UNITS[u])
-    }
+    format!("{v:.2} {}", UNITS[u])
 }
 
 fn push_log(ui: &MainWindow, line: String) {

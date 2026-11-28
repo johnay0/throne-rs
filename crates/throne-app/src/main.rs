@@ -129,9 +129,7 @@ fn main() -> Result<()> {
         return rt.block_on(async move {
             let engine = throne_engine::Engine::new(
                 core,
-                std::sync::Arc::new(run::DbBuilder {
-                    db_path: db_path.clone(),
-                }),
+                std::sync::Arc::new(run::DbBuilder::new(db_path.clone())),
                 None,
             );
             let results = testrunner::url_test(&engine, &db_path, &ids).await;

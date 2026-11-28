@@ -6,6 +6,7 @@
 //! database and the generator.
 
 pub mod supervisor;
+pub mod traffic;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +17,7 @@ use throne_proto as pb;
 use tokio::sync::{Mutex, broadcast, watch};
 
 pub use supervisor::{CoreState, Supervisor};
+pub use traffic::{Deltas, LiveRates, TrafficGroup};
 
 /// `Engine::ConnectionState`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +63,8 @@ impl StartOutcome {
 
 /// Why a profile cannot be built, or its `Start` request.
 pub enum Built {
-    Request(Box<pb::LoadConfigReq>),
+    /// The request, and whose traffic each counted tag is.
+    Request(Box<pb::LoadConfigReq>, Vec<TrafficGroup>),
     Refused(StartOutcome),
 }
 
@@ -83,6 +86,9 @@ pub trait Builder: Send + Sync + 'static {
     fn proxy_target(&self) -> Option<ProxyTarget> {
         None
     }
+
+    /// Traffic moved since the last call, per credited profile (`PersistTraffic`, the stats repo).
+    fn persist_traffic(&self, _deltas: Deltas) {}
 }
 
 /// What the engine reports as it runs.
@@ -96,6 +102,8 @@ pub enum Notice {
     CoreLog(String),
     /// "Core exits too frequently, stop automatic restart this profile."
     ResumeDeclined,
+    /// The current rates, every second while a profile runs.
+    Traffic(LiveRates),
 }
 
 struct Shared {
@@ -120,6 +128,24 @@ pub struct Engine {
     tun: Arc<AtomicBool>,
     /// What the connected core's privilege probe answered.
     privileged: Arc<AtomicBool>,
+    traffic: Arc<std::sync::Mutex<traffic::State>>,
+    /// True while a looper should run; replaced for every started profile.
+    traffic_alive: Arc<std::sync::Mutex<Option<watch::Sender<bool>>>>,
+}
+
+struct TrafficSink {
+    builder: Arc<dyn Builder>,
+    notices: broadcast::Sender<Notice>,
+}
+
+impl traffic::Sink for TrafficSink {
+    fn rates(&self, rates: LiveRates) {
+        let _ = self.notices.send(Notice::Traffic(rates));
+    }
+
+    fn persist(&self, deltas: Deltas) {
+        self.builder.persist_traffic(deltas);
+    }
 }
 
 /// Why Tun mode could not be switched on.
@@ -151,6 +177,8 @@ impl Engine {
             system_proxy: Arc::new(AtomicBool::new(false)),
             tun: Arc::new(AtomicBool::new(false)),
             privileged: Arc::new(AtomicBool::new(false)),
+            traffic: Arc::default(),
+            traffic_alive: Arc::default(),
         };
         let e = engine.clone();
         tokio::spawn(async move {
@@ -187,6 +215,7 @@ impl Engine {
                         // The profile that ran starts again on the next core.
                         let resume = s.running.take();
                         drop(s);
+                        e.stop_traffic();
                         e.supervisor.set_resume(resume);
                         e.set_state(ConnectionState::Idle);
                         let _ = e.notices.send(Notice::Running(None));
@@ -209,6 +238,59 @@ impl Engine {
     fn set_state(&self, s: ConnectionState) {
         self.state.send_replace(s);
         let _ = self.notices.send(Notice::State(s));
+    }
+
+    /// `SetChainGroups` and the looper for the started profile.
+    fn start_traffic(&self, client: CoreClient, groups: Vec<TrafficGroup>) {
+        self.traffic.lock().expect("traffic").set_groups(groups);
+        let (alive_tx, alive_rx) = watch::channel(true);
+        if let Some(previous) = self
+            .traffic_alive
+            .lock()
+            .expect("traffic")
+            .replace(alive_tx)
+        {
+            let _ = previous.send(false);
+        }
+        let sink: Arc<dyn traffic::Sink> = Arc::new(TrafficSink {
+            builder: self.builder.clone(),
+            notices: self.notices.clone(),
+        });
+        tokio::spawn(traffic::run(client, self.traffic.clone(), sink, alive_rx));
+    }
+
+    /// Ends the looper; what it counted so far is persisted.
+    fn stop_traffic(&self) {
+        if let Some(alive) = self.traffic_alive.lock().expect("traffic").take() {
+            let _ = alive.send(false);
+        }
+        let pending = {
+            let mut t = self.traffic.lock().expect("traffic");
+            let pending = t.take_pending();
+            t.clear();
+            pending
+        };
+        if !pending.is_empty() {
+            self.builder.persist_traffic(pending);
+        }
+        let _ = self.notices.send(Notice::Traffic(LiveRates::default()));
+    }
+
+    /// `freshLiveRates`: the last second's rates, zero when none are fresh.
+    pub fn live_rates(&self) -> LiveRates {
+        self.traffic
+            .lock()
+            .expect("traffic")
+            .live()
+            .unwrap_or_default()
+    }
+
+    /// `TrafficStatsManager::Flush`: hands over what was counted since the last save.
+    pub fn flush_traffic(&self) {
+        let pending = self.traffic.lock().expect("traffic").take_pending();
+        if !pending.is_empty() {
+            self.builder.persist_traffic(pending);
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Notice> {
@@ -318,8 +400,8 @@ impl Engine {
     /// `requestStart`: builds the profile and starts it, replacing the running one.
     pub async fn start(&self, profile_id: i64) -> StartOutcome {
         let _op = self.ops.lock().await;
-        let req = match self.builder.build(profile_id, self.tun()) {
-            Built::Request(req) => req,
+        let (req, groups) = match self.builder.build(profile_id, self.tun()) {
+            Built::Request(req, groups) => (req, groups),
             Built::Refused(outcome) => return outcome,
         };
         let Some(client) = self.client(supervisor::CONNECT_TIMEOUT).await else {
@@ -328,6 +410,7 @@ impl Engine {
         };
         if self.shared.lock().await.running.is_some() {
             // Switching: the running profile stops first.
+            self.stop_traffic();
             self.set_state(ConnectionState::Stopping);
             if let Err(e) = client.stop(&pb::EmptyReq {}).await {
                 tracing::warn!("stopping the running profile failed: {e}");
@@ -351,6 +434,7 @@ impl Engine {
         };
         if outcome == StartOutcome::Started {
             self.shared.lock().await.running = Some(profile_id);
+            self.start_traffic(client.clone(), groups);
             if self.system_proxy() {
                 self.apply_system_proxy(true);
             }
@@ -373,6 +457,7 @@ impl Engine {
         s.running = None;
         drop(s);
         self.supervisor.set_resume(None);
+        self.stop_traffic();
         self.set_state(ConnectionState::Stopping);
         if self.system_proxy() {
             self.apply_system_proxy(false);
