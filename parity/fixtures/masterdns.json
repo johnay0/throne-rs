@@ -1,0 +1,87 @@
+{
+ "description": "MasterDNS outbounds: every field, resolver lines as text (ranges up to /16, ports, IPv6), the system default, dedup, an empty domain list, a refused URL resolver and a resolver IP list gap.",
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "type": "masterdns",
+     "tag": "full",
+     "domain": [
+      "m.example.com",
+      "m2.example.com"
+     ],
+     "mode": "tcp",
+     "encryption_method": "aes-128-gcm",
+     "encryption_key": "k",
+     "base64_response": true,
+     "upload_compression": "zstd",
+     "download_compression": "off",
+     "balancing_strategy": "hybrid",
+     "packet_duplication": 3,
+     "setup_packet_duplication": 2,
+     "mtu": {
+      "min_upload": 40,
+      "max_upload": 140,
+      "min_download": 300,
+      "max_download": 3500,
+      "test_retries": 2,
+      "test_timeout": " 2s ",
+      "test_parallelism": 4,
+      "auto_remove_low": false
+     },
+     "resolvers": [
+      "8.8.8.8:53",
+      " 10.0.0.0/16 ",
+      "system",
+      "10.0.0.0/16",
+      "2001:db8::/112", "[2001:db8::1/120]:53",
+      "[2001:db8::1]:5353",
+      "2001:DB8::2",
+      "192.0.2.0/24:5353",
+      "# c",
+      ""
+     ],
+     "connect_timeout": "3s"
+    },
+    {
+     "type": "masterdns",
+     "tag": "minimal",
+     "domain": "m.example.com",
+     "encryption_key": "k"
+    },
+    {
+     "type": "masterdns",
+     "tag": "defaults",
+     "domain": [],
+     "mode": "",
+     "encryption_method": "",
+     "mtu": {
+      "auto_remove_low": "no"
+     },
+     "server": "192.0.2.1"
+    },
+    {
+     "type": "masterdns",
+     "tag": "url resolver",
+     "domain": "m.example.com",
+     "resolvers": [
+      "tcp://1.1.1.1"
+     ]
+    },
+    {
+     "type": "masterdns",
+     "tag": "too large range",
+     "domain": "m.example.com",
+     "resolvers": "10.0.0.0/15"
+    },
+    {
+     "type": "masterdns",
+     "tag": "resolver list",
+     "domain": "m.example.com",
+     "resolver_list": 2
+    }
+   ]
+  }
+ ]
+}

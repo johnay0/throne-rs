@@ -1,0 +1,149 @@
+{
+ "outbounds": [
+  {
+   "type": "masterdns",
+   "tag": "sb master full",
+   "domain": [
+    "m.example.com",
+    "M2.example.com",
+    "m.example.com",
+    " "
+   ],
+   "resolvers": [
+    "8.8.8.8:53",
+    "10.0.0.0/16",
+    "system",
+    "tcp://1.1.1.1",
+    "10.0.0.0/15",
+    "[2001:db8::]/112",
+    "[2001:db8::1]:5353"
+   ],
+   "mode": "TCP",
+   "encryption_method": "AES-128-GCM",
+   "encryption_key": "k",
+   "base64_response": true,
+   "upload_compression": "ZSTD",
+   "download_compression": "off",
+   "balancing_strategy": "Hybrid",
+   "packet_duplication": 3,
+   "setup_packet_duplication": 2,
+   "mtu": {
+    "min_upload": 40,
+    "max_upload": 140,
+    "min_download": 300,
+    "max_download": 3500,
+    "test_retries": 2,
+    "test_timeout": " 2s ",
+    "test_parallelism": 4,
+    "auto_remove_low": false
+   },
+   "resolver_list": 1,
+   "connect_timeout": "3s"
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master minimal",
+   "domain": "m.example.com",
+   "encryption_key": "k"
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master none",
+   "domain": "m.example.com",
+   "encryption_method": "none",
+   "mtu": {
+    "auto_remove_low": "no"
+   }
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master no domain",
+   "encryption_key": "k"
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master ip domain",
+   "domain": [
+    "m.example.com",
+    "192.0.2.1"
+   ],
+   "encryption_key": "k"
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master bad compression",
+   "domain": "m.example.com",
+   "encryption_key": "k",
+   "upload_compression": "gzip"
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master dup",
+   "domain": "m.example.com",
+   "encryption_key": "k",
+   "packet_duplication": 11
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master setup dup",
+   "domain": "m.example.com",
+   "encryption_key": "k",
+   "setup_packet_duplication": 13
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master mtu",
+   "domain": "m.example.com",
+   "encryption_key": "k",
+   "mtu": {
+    "min_download": 5000
+   }
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master negative mtu",
+   "domain": "m.example.com",
+   "encryption_key": "k",
+   "mtu": {
+    "max_upload": -1
+   }
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master bad timeout",
+   "domain": "m.example.com",
+   "encryption_key": "k",
+   "mtu": {
+    "test_timeout": "fast"
+   }
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master bad mode",
+   "domain": "m.example.com",
+   "encryption_key": "k",
+   "mode": "udp"
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master method",
+   "domain": "m.example.com",
+   "encryption_key": "k",
+   "encryption_method": "rc4"
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master empty method",
+   "domain": "m.example.com",
+   "encryption_key": "k",
+   "encryption_method": ""
+  },
+  {
+   "type": "masterdns",
+   "tag": "sb master resolver urls",
+   "domain": "m.example.com",
+   "encryption_key": "k",
+   "resolvers": "udp://8.8.8.8"
+  }
+ ]
+}

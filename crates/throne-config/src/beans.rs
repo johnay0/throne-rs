@@ -774,6 +774,8 @@ pub const BUILT_TYPES: &[&str] = &[
     "trusttunnel",
     "masque",
     "tailscale",
+    "dnstt",
+    "masterdns",
 ];
 
 /// Types sing-box runs as endpoints (`IsEndpoint`): they go in `endpoints` and resolve server names via DNS rules.
@@ -793,6 +795,9 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
     }
     if kind == "tailscale" {
         return Ok(tailscale(bean));
+    }
+    if kind == "dnstt" || kind == "masterdns" {
+        return dns_tunnel(bean, st);
     }
     let mut out = Obj::new();
     out.insert("type".into(), kind.into());
@@ -1659,6 +1664,29 @@ fn split_warp_endpoint(endpoint: &str, default_port: i64) -> (String, i64) {
         .filter(|p| (1..=65535).contains(p))
         .unwrap_or(default_port);
     (host, port)
+}
+
+/// `dnstt::Build` / `masterdns::Build`: the dial fields without a server (the tunnel only dials its
+/// resolvers), the common fields and the resolvers built from the resolver source.
+fn dns_tunnel(bean: &Obj, st: &Settings) -> Result<Obj, BuildError> {
+    use throne_model::dnstunnel::{Dnstt, MasterDns, ResolverBuildError};
+    let mut out = Obj::new();
+    out.insert("type".into(), s(bean, "type").into());
+    out.extend(base(bean));
+    out.remove("server");
+    out.remove("server_port");
+    let fields = if s(bean, "type") == "masterdns" {
+        MasterDns::from_json(bean, false).build_fields()
+    } else {
+        Dnstt::from_json(bean, false)
+            .map_err(BuildError::Refused)?
+            .build_fields(&st.utls_fingerprint)
+    };
+    out.extend(fields.map_err(|e| match e {
+        ResolverBuildError::Refused(m) => BuildError::Refused(m),
+        ResolverBuildError::NotPorted(m) => BuildError::NotPorted(m),
+    })?);
+    Ok(out)
 }
 
 /// `tailscale::Build`: no server or dial fields; the control URL defaults to Tailscale's.

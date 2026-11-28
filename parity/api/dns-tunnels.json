@@ -1,0 +1,33 @@
+{
+ "description": "DNS tunnel profiles (dnstt, VayDNS, MasterDNS) through the API: import, their display address (the domain, or the first domain and how many more) and share links.",
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "dnst://t.example.com/dnstt/socks?pubkey=3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889&user=u#tunnel\ndnst://v.example.com/vaydns/socks?pubkey=3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889&record-type=a#vaydns\ndnst://m.example.com/masterdns/socks?mkey=k#master\nmasterdns://v1?domains=a.example.com,b.example.com,c.example.com&key=k#three domains\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/2/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/4/config",
+   null
+  ]
+ ]
+}

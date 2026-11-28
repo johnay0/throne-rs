@@ -33,11 +33,9 @@ fn is_infra(kind: &str) -> bool {
 
 /// `Protocols::ForSingBox` for the types throne-rs does not import yet: their registry ids.
 fn unported_registry_id(kind: &str) -> Option<&'static str> {
-    Some(match kind {
-        "dnstt" => "dnstt",
-        "masterdns" => "masterdns",
-        _ => return None,
-    })
+    // Every sing-box type 1.4.5 imports is ported.
+    let _ = kind;
+    None
 }
 
 /// `Parser::singBox`'s handling of one entry.
@@ -68,6 +66,7 @@ pub(crate) fn entry(value: &Value) -> Entry {
         "mieru" => mieru(o),
         "trusttunnel" => trusttunnel(o),
         "masque" => masque(o),
+        "dnstt" | "masterdns" => dns_tunnel(o),
         _ if is_infra(kind) => return Entry::Skip,
         "" => return Entry::Refused("Missing \"type\".".into()),
         _ => match unported_registry_id(kind) {
@@ -1729,6 +1728,13 @@ fn trusttunnel_problem(out: &Obj) -> Option<String> {
     None
 }
 
+/// `dnstt` / `masterdns::ParseFromJson` (importing), checked on the bean, + `ExportToJson`.
+fn dns_tunnel(o: &Obj) -> Parsed {
+    let mut out = crate::dnstunnel::from_singbox(o).map_err(Problem::Refused)?;
+    dial(o, &mut out);
+    Ok(out)
+}
+
 fn shadowtls(o: &Obj) -> Parsed {
     let mut out = base(o, "shadowtls");
     let version = if o.contains_key("version") {
@@ -2310,6 +2316,8 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
             }
             return Ok(());
         }
+        // Serverless; dns_tunnel checked the bean itself.
+        "dnstt" | "masterdns" => return Ok(()),
         // The core dials port 22 when none is set; MASQUE dials 443.
         "ssh" | "masque" => validate_server(out, true)?,
         "mieru" => validate_server(out, !string_list(out.get("server_ports")).is_empty())?,
@@ -2522,7 +2530,7 @@ mod tests {
         ));
         assert!(matches!(
             entry(&json!({"type": "dnstt", "server": "a", "server_port": 1})),
-            Entry::Unported(..)
+            Entry::Refused(_)
         ));
         assert!(matches!(entry(&json!({"type": "nope"})), Entry::Refused(_)));
     }

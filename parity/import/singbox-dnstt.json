@@ -1,0 +1,253 @@
+{
+ "outbounds": [
+  {
+   "type": "dnstt",
+   "tag": "sb dnstt socks",
+   "domain": "t.example.com",
+   "public_key": "3F0A5C2B9E8D7F6A1B2C3D4E5F60718293A4B5C6D7E8F9011223344556677889",
+   "resolvers": [
+    "8.8.8.8",
+    {
+     "type": "udp",
+     "server": "1.1.1.1",
+     "server_port": 53,
+     "tcp_fallback": true
+    },
+    {
+     "type": "https",
+     "server": "dns.example",
+     "path": "dns-query"
+    },
+    {
+     "type": "tls",
+     "server": "1.1.1.1",
+     "tls": {
+      "server_name": "one.one"
+     }
+    },
+    {
+     "type": "tcp",
+     "server": "2001:db8::1",
+     "server_port": 5353
+    },
+    {
+     "type": "udp",
+     "server": "dns.example"
+    },
+    {
+     "type": "system"
+    },
+    {
+     "type": "quic",
+     "server": "x.example"
+    },
+    42,
+    null,
+    "",
+    "bad resolver"
+   ],
+   "resolver_strategy": "Failover",
+   "socks": {
+    "username": "u",
+    "password": "p",
+    "udp_over_tcp": {
+     "enabled": true,
+     "version": 2
+    }
+   },
+   "connect_timeout": "5s",
+   "bind_interface": "eth0"
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb vaydns",
+   "mode": "VayDNS",
+   "domain": "v.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "record_type": "AAAA",
+   "client_id_size": 4,
+   "max_qname_len": 180,
+   "rps": 2.5,
+   "idle_timeout": " 30s ",
+   "keepalive_interval": "3s",
+   "tcp_fallback": true,
+   "resolvers": "9.9.9.9:53",
+   "resolver_list": 3,
+   "server": "198.51.100.1",
+   "server_port": 53
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb vaydns compat",
+   "mode": "vaydns",
+   "dnstt_compat": true,
+   "domain": "v.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "client_id_size": 8,
+   "rps": 10,
+   "shadowsocks": {
+    "method": "AES-128-GCM",
+    "password": "pw",
+    "udp_over_tcp": true
+   }
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb ssh",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "ssh": {
+    "user": "root",
+    "password": "pw",
+    "private_key": [
+     "-----BEGIN OPENSSH PRIVATE KEY-----",
+     "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW",
+     "QyNTUxOQAAACBwXWS4Zxsk5g6LXFctmWKrfLytReebQaKOz2Y6MbgzsgAAAIgTx/LWE8fy",
+     "1gAAAAtzc2gtZWQyNTUxOQAAACBwXWS4Zxsk5g6LXFctmWKrfLytReebQaKOz2Y6Mbgzsg",
+     "AAAEDRE6+dCYTlgeY0IbGolRJ6rzy+1hZuyGaMYrNht20aV3BdZLhnGyTmDotcVy2ZYqt8",
+     "vK1F55tBoo7PZjoxuDOyAAAAAAECAwQF",
+     "-----END OPENSSH PRIVATE KEY-----"
+    ],
+    "private_key_path": "/k",
+    "private_key_passphrase": "pp",
+    "host_key": [
+     " ",
+     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHBdZLhnGyTmDotcVy2ZYqt8vK1F55tBoo7PZjoxuDOy"
+    ],
+    "host_key_algorithms": [
+     "ssh-ed25519",
+     " "
+    ],
+    "client_version": "SSH-2.0-Test"
+   }
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb known_hosts",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "ssh": {
+    "user": "root",
+    "host_key": [
+     "t.example.com,192.0.2.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHBdZLhnGyTmDotcVy2ZYqt8vK1F55tBoo7PZjoxuDOy"
+    ]
+   }
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb bad host key",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "ssh": {
+    "user": "root",
+    "host_key": "ssh-ed25519 AAAA"
+   }
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb public key as private",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "ssh": {
+    "user": "root",
+    "private_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"
+   }
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb two backends",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "socks": {},
+   "ssh": {}
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb negative rps",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "rps": -1
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb negative client id",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "client_id_size": -3
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb classic client id",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "client_id_size": 4
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb bad strategy",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "resolver_strategy": "random"
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb bad mode",
+   "mode": "noizdns",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889"
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb empty mode",
+   "mode": " ",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "socks": {}
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb idle zero",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "idle_timeout": "0s"
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb keepalive vs default idle",
+   "mode": "vaydns",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "keepalive_interval": "15s"
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb fractional sizes",
+   "mode": "vaydns",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "client_id_size": 4.5,
+   "max_qname_len": "200"
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb qname too long",
+   "mode": "vaydns",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "max_qname_len": 300
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb backend not object",
+   "domain": "t.example.com",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+   "socks": true
+  },
+  {
+   "type": "dnstt",
+   "tag": "sb idn",
+   "domain": " тест.example.com ",
+   "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889"
+  }
+ ]
+}

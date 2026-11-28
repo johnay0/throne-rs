@@ -97,7 +97,6 @@ pub fn parse_link(link: &str) -> Result<Outbound, LinkError> {
     };
     match (*prefix, *kind) {
         ("vless://", _) if use_xray_vless(link) => crate::xray::parse_link(link),
-        ("dnst://", _) => unported("dnstt"),
         (_, "socks") => parse_socks(link),
         (_, "http") => parse_http(link),
         (_, "shadowsocks") => parse_shadowsocks(link),
@@ -114,6 +113,7 @@ pub fn parse_link(link: &str) -> Result<Outbound, LinkError> {
         (_, "snell") => crate::links2::parse_snell(link),
         (_, "mieru") => crate::links2::parse_mieru(link),
         (_, "trusttunnel") => crate::links2::parse_trusttunnel(link),
+        (_, kind @ ("dnstt" | "masterdns")) => crate::dnstunnel::parse_link(link, kind),
         (_, kind) => unported(kind),
     }
 }
@@ -753,9 +753,10 @@ mod tests {
             ),
             "schemes are case-sensitive"
         );
-        assert!(
-            matches!(parse_link("dnst://t:443#T"), Err(LinkError::Unported { ref kind, ref name }) if kind == "dnstt" && name == "T")
-        );
+        assert!(matches!(
+            parse_link("dnst://t:443#T"),
+            Err(LinkError::Invalid(_))
+        ));
     }
 
     #[test]
@@ -767,7 +768,7 @@ mod tests {
             out.outbounds.iter().map(Outbound::name).collect::<Vec<_>>(),
             ["A", "C"]
         );
-        assert!(out.failed.is_empty());
-        assert_eq!(out.unported.len(), 1);
+        assert_eq!(out.failed.len(), 1);
+        assert!(out.unported.is_empty());
     }
 }

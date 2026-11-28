@@ -959,6 +959,9 @@ pub fn export_identity(outbound: &Outbound) -> Value {
             .unwrap_or(0);
         return json!({"server": to_ace_host(address), "server_port": port});
     }
+    if matches!(kind, "dnstt" | "masterdns") {
+        return crate::dnstunnel::export_identity(bean);
+    }
     if outbound.server().is_empty() {
         return Value::Object(bean.clone());
     }

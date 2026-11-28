@@ -414,10 +414,10 @@ mod tests {
         assert_eq!(out.outbounds.len(), 1);
         assert_eq!(
             out.failed.len(),
-            1,
-            "ftp:// is refused, plain text is ignored"
+            2,
+            "ftp:// and a damaged dnst:// are refused, plain text is ignored"
         );
-        assert_eq!(out.unported.len(), 1);
+        assert!(out.unported.is_empty());
     }
 
     #[test]

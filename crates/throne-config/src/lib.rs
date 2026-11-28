@@ -949,11 +949,11 @@ mod tests {
         let mut b = input(&settings, &o, &group, &route, false);
         b.route = None;
         assert!(matches!(build(&b), Err(BuildError::Refused(_))));
-        let wg = Outbound::new("dnstt");
+        let wg = Outbound::new("openvpn");
         let r = RouteProfile::default_chain();
         assert_eq!(
             build(&input(&settings, &wg, &Group::default(), &r, false)),
-            Err(BuildError::NotPorted("dnstt profiles".into()))
+            Err(BuildError::NotPorted("openvpn profiles".into()))
         );
     }
 
