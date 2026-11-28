@@ -54,6 +54,8 @@
   "basics/call-53 GET /v1/stats/traffic",
   "basics/call-54 GET /v1/stats/traffic",
   "basics/call-55 GET /v1/stats/traffic",
+  "basics/call-56 POST /v1/import",
+  "basics/call-57 GET /v1/profiles/5/config",
   "connection/call-01 POST /v1/import",
   "connection/call-02 PUT /v1/connection",
   "connection/call-03 GET /v1/status",

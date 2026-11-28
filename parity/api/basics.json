@@ -358,6 +358,19 @@
     "from=x",
     "to=1"
    ]
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "socks5://9.9.9.9:1080\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/5/config",
+   null
   ]
  ],
  "mask": [

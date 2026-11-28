@@ -1594,11 +1594,19 @@ impl Router {
             .ok()
             .flatten()
             .ok_or_else(|| Response::not_found(format!("Unknown profile {id}")))?;
+        // `ExportToJson`: an empty name is left out (Tailscale writes its tag always).
+        let mut outbound = p.outbound.json().clone();
+        if p.outbound.kind() != "tailscale"
+            && outbound.get("tag").and_then(Value::as_str) == Some("")
+        {
+            outbound.remove("tag");
+        }
+        let outbound = Value::Object(outbound);
         Ok(Response::ok(json!({
             "id": id,
             "type": p.profile_type,
             "name": p.name(),
-            "outbound": Value::Object(p.outbound.json().clone()),
+            "outbound": outbound,
             "link": throne_model::export_link(&p.outbound).unwrap_or_default(),
             "editable": true,
             "reason": "",
