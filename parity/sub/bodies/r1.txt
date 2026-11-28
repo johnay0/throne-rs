@@ -1,0 +1,5 @@
+trojan://pw-a@a.example.com:443?sni=a.example.com#Alpha
+ss://YWVzLTI1Ni1nY206cHctYg@198.51.100.2:8388#Bravo
+vless://b831381d-6324-4d53-ad4f-8cda48b30811@c.example.com:443?security=tls&sni=c.example.com&type=ws&path=%2Fws#Charlie
+socks5://192.0.2.4:1080#Dee
+hysteria2://hp@e.example.com:443?sni=e.example.com#Echo

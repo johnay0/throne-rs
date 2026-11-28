@@ -1,0 +1,6 @@
+{
+  "steps": [
+    {"body": "socks5://192.0.2.9:1080#Only\n"},
+    {"body": "{\"outbounds\": [{\"type\": \"socks\", \"tag\": \"Only\", \"server\": \"192.0.2.9\", \"server_port\": 1080}, {\"type\": \"naive\", \"tag\": \"N\", \"server\": \"n.example.com\", \"server_port\": 443, \"username\": \"u\", \"password\": \"p\", \"tls\": {\"enabled\": true}}]}"}
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "settings": {"sub_send_hwid": "true"},
+  "options": {"send_hwid": 2},
+  "steps": [{"body": "socks5://192.0.2.9:1080#Only\n"}]
+}

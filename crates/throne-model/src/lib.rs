@@ -11,6 +11,7 @@ mod singbox;
 pub use singbox::to_ace_host;
 pub mod route;
 pub mod settings;
+pub mod subscription;
 
 use serde_json::{Map, Value};
 
@@ -181,6 +182,18 @@ pub struct Group {
     /// Proxies chained in front of / behind every profile of the group; -1 for none.
     pub front_proxy_id: i64,
     pub landing_proxy_id: i64,
+    /// Legacy raw Subscription-UserInfo header, cleared by every refresh.
+    pub info: String,
+    pub sub_info: subscription::SubUserInfo,
+    pub sub_options: subscription::SubscriptionOptions,
+    /// Epoch seconds of the last successful refresh.
+    pub sub_last_update: i64,
+    pub skip_auto_update: bool,
+    pub import_sub_route: bool,
+    pub pinned: Vec<i64>,
+    pub custom_order: Vec<i64>,
+    /// `GroupSortMethod`: 0 raw (subscription order) keeps no sort.
+    pub sort_method: i64,
 }
 
 impl Default for Group {
@@ -194,6 +207,15 @@ impl Default for Group {
             route_id: -1,
             front_proxy_id: -1,
             landing_proxy_id: -1,
+            info: String::new(),
+            sub_info: subscription::SubUserInfo::default(),
+            sub_options: subscription::SubscriptionOptions::default(),
+            sub_last_update: 0,
+            skip_auto_update: false,
+            import_sub_route: false,
+            pinned: Vec::new(),
+            custom_order: Vec::new(),
+            sort_method: 0,
         }
     }
 }

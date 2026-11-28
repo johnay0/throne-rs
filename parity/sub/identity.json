@@ -1,0 +1,7 @@
+{
+  "settings": {"sub_send_hwid": "true", "sub_custom_hwid_params": "model=TestModel, os=TestOS, bogus", "user_agent": "MyAgent/1.0"},
+  "options": {"user_agent": "GroupAgent/2.0", "hwid": "group-hwid-123", "update_interval": 90, "respect_server_interval": true},
+  "steps": [
+    {"body": "#profile-title: base64:Qm9keSBUaXRsZQ==\n#subscription-userinfo: upload=5; download=6; total=100\n// profile-update-interval: 2d\n#support-url: https://help.example.com\ntrojan://pw@h.example.com:443#One\n"}
+  ]
+}

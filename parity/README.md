@@ -59,3 +59,17 @@ target/debug/throne-parity import --reference /path/to/Throne-1.4.5-dir --candid
 ```
 
 The reference directory is the unzipped release (it needs both `Throne` and `thronectl`).
+
+## Subscription parity
+
+`throne-parity sub` runs every scenario of `sub/` against a scripted HTTP server that both apps download
+from: headless 1.4.5 through `thronectl sub add/update` (restarted between steps, so settings and the
+group's `sub_options_json` can be written into its database while it is stopped) and throne-rs through
+`Throne --sub-add/--sub-update`. After every step it compares the request each app sent (User-Agent and
+`x-*` headers), the update result, the group row (metadata, options, member order, pins) and every profile
+row, ids included. A refresh throne-rs refuses with `NOT_PORTED` counts as a gap. `sub-baseline.json` is
+its ratchet.
+
+```sh
+target/debug/throne-parity sub --reference /path/to/Throne-1.4.5-dir --candidate target/debug/Throne
+```

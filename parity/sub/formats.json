@@ -1,0 +1,3 @@
+{
+  "steps": [{"body_file": "../import/clash-merge.yaml"}, {"body_file": "bodies/formats.json"}]
+}

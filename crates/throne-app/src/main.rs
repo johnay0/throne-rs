@@ -7,6 +7,7 @@ mod dump;
 mod import;
 mod paths;
 mod smoke;
+mod sub;
 
 use anyhow::{Context, Result};
 
@@ -38,6 +39,12 @@ fn main() -> Result<()> {
         throne_db::Database::open(&data_dir.join("throne.db")).context("open throne.db")?;
     if let Some(file) = &args.import {
         return import::run(&mut db, file);
+    }
+    if let Some(url) = &args.sub_add {
+        return sub::add(&mut db, &data_dir, url, &args);
+    }
+    if let Some(which) = &args.sub_update {
+        return sub::update(&mut db, &data_dir, which);
     }
 
     let rt = tokio::runtime::Builder::new_multi_thread()

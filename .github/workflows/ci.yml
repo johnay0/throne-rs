@@ -66,6 +66,8 @@ jobs:
         run: target/debug/throne-parity run --reference ref/Throne/Throne --candidate target/debug/Throne
       - name: Import parity (headless 1.4.5 + thronectl, ratchet against parity/import-baseline.json)
         run: target/debug/throne-parity import --reference ref/Throne --candidate target/debug/Throne
+      - name: Subscription parity (scripted server, ratchet against parity/sub-baseline.json)
+        run: target/debug/throne-parity sub --reference ref/Throne --candidate target/debug/Throne
       - name: Parity reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -74,6 +76,7 @@ jobs:
           path: |
             target/parity/report.md
             target/parity-import/report.md
+            target/parity-sub/report.md
       - name: Smoke test against the released ThroneCore
         run: |
           # Release cores only accept a parent named Throne in their own directory.

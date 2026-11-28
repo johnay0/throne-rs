@@ -19,6 +19,13 @@ pub struct Args {
     pub check_dump: Option<PathBuf>,
     /// `--import FILE`: import share links or a subscription body into the current group, headless.
     pub import: Option<PathBuf>,
+    /// `--sub-add URL [--name NAME] [--no-update] [--no-auto-update]`: add a subscription group, headless.
+    pub sub_add: Option<String>,
+    pub sub_name: Option<String>,
+    pub sub_no_update: bool,
+    pub sub_no_auto_update: bool,
+    /// `--sub-update ID[,ID…]|all`: refresh subscription groups, headless.
+    pub sub_update: Option<String>,
     /// `-dump-configs OUT`: write every generated config offline, like Throne's flag of the same name.
     pub dump_configs: Option<PathBuf>,
     /// `-appdata DIR`: the data dir's parent; the database lives in `DIR/config` (Throne's layout).
@@ -39,6 +46,11 @@ impl Args {
                 "--smoke" => a.smoke_link = Some(value("--smoke")?),
                 "--check-dump" => a.check_dump = Some(value("--check-dump")?.into()),
                 "--import" => a.import = Some(value("--import")?.into()),
+                "--sub-add" => a.sub_add = Some(value("--sub-add")?),
+                "--name" => a.sub_name = Some(value("--name")?),
+                "--no-update" => a.sub_no_update = true,
+                "--no-auto-update" => a.sub_no_auto_update = true,
+                "--sub-update" => a.sub_update = Some(value("--sub-update")?),
                 "--url-test" => {
                     let ids = value("--url-test")?
                         .split(',')
@@ -54,7 +66,7 @@ impl Args {
                 "-debug" | "--debug" => a.debug = true,
                 "--version" | "-v" => a.version = true,
                 other => bail!(
-                    "unknown argument {other:?}\nusage: Throne [--data-dir DIR | -appdata DIR] [--core PATH] [--debug] [--smoke LINK|profile:ID] [--url-test ID,…] [-dump-configs OUT -appdata DIR] [--version]"
+                    "unknown argument {other:?}\nusage: Throne [--data-dir DIR | -appdata DIR] [--core PATH] [--debug] [--smoke LINK|profile:ID] [--url-test ID,…] [--import FILE] [--sub-add URL [--name N] [--no-update] [--no-auto-update]] [--sub-update ID,…|all] [-dump-configs OUT -appdata DIR] [--version]"
                 ),
             }
         }

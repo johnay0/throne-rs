@@ -1,0 +1,7 @@
+{
+  "options": {"name_filter": "^[A-Z]", "name_exclude": "expire|traffic", "type_exclude": ["shadowsocks", "nosuchtype"]},
+  "steps": [
+    {"body": "trojan://pw@t1.example.com:443#Keep me\nss://YWVzLTI1Ni1nY206cHc@198.51.100.3:8388#Shadow\nsocks5://192.0.2.5:1080#lowercase\ntrojan://pw@t2.example.com:443#Traffic left 10GB\ntrojan://pw@t3.example.com:443#Expires soon\nvless://b831381d-6324-4d53-ad4f-8cda48b30811@v.example.com:443?security=tls#Vee\n"},
+    {"body": "ss://YWVzLTI1Ni1nY206cHc@198.51.100.3:8388#Shadow\nsocks5://192.0.2.5:1080#lowercase\n"}
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "options": {"remove_duplicates": true},
+  "steps": [
+    {"body": "trojan://pw@d.example.com:443#First\ntrojan://pw@d.example.com:443#First\nsocks5://192.0.2.7:1080#S1\nsocks5://192.0.2.7:1080#S2\n"}
+  ]
+}

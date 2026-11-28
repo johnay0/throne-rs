@@ -15,6 +15,7 @@
 mod compare;
 mod fixture;
 mod import;
+mod sub;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -37,13 +38,14 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("import") => import::main(args),
+        Some("sub") => sub::main(args),
         Some("fixture") => {
             let (Some(f), Some(dir)) = (args.next(), args.next()) else {
                 bail!("usage: throne-parity fixture FIXTURE.json APPDATA_DIR")
             };
             fixture::build(Path::new(&f), Path::new(&dir))
         }
-        _ => bail!("usage: throne-parity run|import|compare|fixture … (see the crate docs)"),
+        _ => bail!("usage: throne-parity run|import|sub|compare|fixture … (see the crate docs)"),
     }
 }
 

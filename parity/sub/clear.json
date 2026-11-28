@@ -1,0 +1,4 @@
+{
+  "settings": {"sub_clear": "true"},
+  "steps": [{"body_file": "bodies/r1.txt"}, {"body_file": "bodies/r2.txt"}]
+}

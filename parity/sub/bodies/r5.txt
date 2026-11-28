@@ -1,0 +1,4 @@
+trojan://pw-a@a.example.com:443?sni=a.example.com#Alpha
+trojan://pw-a@a.example.com:443?sni=a.example.com#Alpha
+trojan://pw-f@f.example.com:443?sni=f.example.com#Foxtrot
+hysteria2://hp@e.example.com:443?sni=e.example.com#Echo Renamed

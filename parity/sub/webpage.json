@@ -1,0 +1,6 @@
+{
+  "steps": [
+    {"headers": {"Announce": "Device limit reached"}, "body": "<!DOCTYPE html><html><body>captcha</body></html>"},
+    {"body": "socks5://192.0.2.9:1080#Back\n"}
+  ]
+}

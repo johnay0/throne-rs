@@ -1,0 +1,5 @@
+{"outbounds": [
+  {"type": "trojan", "tag": "m-one", "server": "one.example.com", "server_port": 443, "password": "shared", "tls": {"enabled": true, "insecure": true, "server_name": "one.example.com"}},
+  {"type": "trojan", "tag": "m-two", "server": "two.example.com", "server_port": 443, "password": "own", "tls": {"enabled": true, "insecure": true, "server_name": "merged.example.com", "utls": {"enabled": true, "fingerprint": "safari"}}},
+  {"type": "trojan", "tag": "m-four", "server": "four.example.com", "server_port": 443, "password": "x", "tls": {"enabled": true}}
+]}

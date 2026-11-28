@@ -1,0 +1,5 @@
+trojan://pw-f@f.example.com:443?sni=f.example.com#Foxtrot
+trojan://pw-a@a.example.com:443?sni=a.example.com#Alpha
+ss://YWVzLTI1Ni1nY206cHctYjI@198.51.100.2:8388#Bravo
+socks5://192.0.2.44:1081#Dee
+hysteria2://hp@e.example.com:443?sni=e.example.com#Echo

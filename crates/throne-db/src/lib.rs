@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use throne_model::route::{ATTRIBUTES, AttrValue, rule_type};
+use throne_model::subscription::{SubUserInfo, SubscriptionOptions};
 use throne_model::{Group, Outbound, Profile, RouteDns, RouteProfile, RouteRule, Settings};
 
 #[derive(Debug, thiserror::Error)]
@@ -422,10 +423,14 @@ impl Database {
     /// Groups in tab order (`groups_order.display_order`), unordered ones last by id.
     pub fn groups(&self) -> Result<Vec<Group>> {
         let mut stmt = self.conn.prepare(
-            "SELECT g.id, g.name, COALESCE(g.url, ''), g.archive, g.profiles_json, g.route_id, g.front_proxy_id, g.landing_proxy_id FROM groups g
+            "SELECT g.id, g.name, COALESCE(g.url, ''), g.archive, g.profiles_json, g.route_id, g.front_proxy_id, g.landing_proxy_id,
+                    COALESCE(g.info, ''), g.sub_metadata_json, g.sub_options_json, g.sub_last_update, g.skip_auto_update,
+                    g.import_sub_route, g.pinned_json, g.custom_order_json, g.sort_method
+             FROM groups g
              LEFT JOIN groups_order o ON o.group_id = g.id
              ORDER BY o.display_order IS NULL, o.display_order, g.id",
         )?;
+        let json = |s: String| serde_json::from_str::<Value>(&s).unwrap_or(Value::Null);
         let rows = stmt.query_map([], |r| {
             Ok(Group {
                 id: r.get(0)?,
@@ -436,9 +441,155 @@ impl Database {
                 route_id: r.get(5)?,
                 front_proxy_id: r.get(6)?,
                 landing_proxy_id: r.get(7)?,
+                info: r.get(8)?,
+                sub_info: SubUserInfo::from_json(&json(r.get(9)?)),
+                sub_options: SubscriptionOptions::from_json(&json(r.get(10)?)),
+                sub_last_update: r.get(11)?,
+                skip_auto_update: r.get::<_, i64>(12)? != 0,
+                import_sub_route: r.get::<_, i64>(13)? != 0,
+                pinned: parse_id_list(&r.get::<_, String>(14)?),
+                custom_order: parse_id_list(&r.get::<_, String>(15)?),
+                sort_method: r.get(16)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Adds a subscription group (`GroupService::Add`) and returns its id.
+    pub fn add_subscription_group(
+        &self,
+        name: &str,
+        url: &str,
+        auto_update: bool,
+        route_id: i64,
+        import_route: bool,
+    ) -> Result<i64> {
+        let id = self.add_group(name, url)?;
+        self.conn.execute(
+            "UPDATE groups SET skip_auto_update = ?, route_id = ?, import_sub_route = ? WHERE id = ?",
+            params![i64::from(!auto_update), route_id.max(-1), i64::from(import_route), id],
+        )?;
+        Ok(id)
+    }
+
+    /// Writes a group's subscription state: metadata, the legacy info text, options and last update.
+    pub fn save_group_subscription(&self, g: &Group) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE groups SET info = ?, sub_metadata_json = ?, sub_options_json = ?, sub_last_update = ?,
+                updated_at = strftime('%s', 'now') WHERE id = ?",
+            params![
+                g.info,
+                g.sub_info.to_json().to_string(),
+                g.sub_options.to_json().to_string(),
+                g.sub_last_update,
+                g.id
+            ],
+        )?;
+        if n == 0 {
+            return Err(DbError::NoSuchGroup(g.id));
+        }
+        Ok(())
+    }
+
+    /// Replaces a group's member order, pins and custom arrangement.
+    pub fn save_group_order(&self, g: &Group) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE groups SET profiles_json = ?, pinned_json = ?, custom_order_json = ?, updated_at = strftime('%s', 'now') WHERE id = ?",
+            params![
+                id_list_json(&g.profile_order),
+                id_list_json(&g.pinned),
+                id_list_json(&g.custom_order),
+                g.id
+            ],
+        )?;
+        if n == 0 {
+            return Err(DbError::NoSuchGroup(g.id));
+        }
+        Ok(())
+    }
+
+    /// `AddProfileBatch`: inserts the profiles at the end of the group, in one transaction; returns their ids.
+    pub fn add_profiles(&mut self, gid: i64, profiles: &mut [Profile]) -> Result<Vec<i64>> {
+        let tx = self.conn.transaction()?;
+        let order: String = tx
+            .query_row(
+                "SELECT profiles_json FROM groups WHERE id = ?",
+                [gid],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(DbError::NoSuchGroup(gid))?;
+        let mut ids = parse_id_list(&order);
+        let mut added = Vec::with_capacity(profiles.len());
+        for p in profiles.iter_mut() {
+            let id: i64 = tx.query_row(
+                "UPDATE entity_ids SET profile_last_id = profile_last_id + 1 RETURNING profile_last_id",
+                [],
+                |r| r.get(0),
+            )?;
+            p.id = id;
+            p.gid = gid;
+            upsert_profile(&tx, p)?;
+            ids.push(id);
+            added.push(id);
+        }
+        tx.execute(
+            "UPDATE groups SET profiles_json = ?, updated_at = strftime('%s', 'now') WHERE id = ?",
+            params![id_list_json(&ids), gid],
+        )?;
+        tx.commit()?;
+        Ok(added)
+    }
+
+    /// `Profile::ClearTestResults` for one stored profile.
+    pub fn clear_test_results(&self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET test_country = '', ip_out = '', service_checks = '', latency = 0, latency_at = 0,
+                dl_speed = '', ul_speed = '' WHERE id = ?",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes profiles and takes them out of their groups' order, pins and arrangement.
+    pub fn delete_profiles(&mut self, ids: &[i64]) -> Result<Vec<i64>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let doomed: std::collections::HashSet<i64> = ids.iter().copied().collect();
+        let tx = self.conn.transaction()?;
+        let mut deleted = Vec::new();
+        for &id in ids {
+            if tx.execute("DELETE FROM profiles WHERE id = ?", [id])? > 0 {
+                deleted.push(id);
+            }
+        }
+        let groups: Vec<(i64, String, String, String)> = {
+            let mut stmt =
+                tx.prepare("SELECT id, profiles_json, pinned_json, custom_order_json FROM groups")?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        for (gid, order, pinned, custom) in groups {
+            let keep = |s: &str| -> Vec<i64> {
+                parse_id_list(s)
+                    .into_iter()
+                    .filter(|i| !doomed.contains(i))
+                    .collect()
+            };
+            let (o, p, c) = (keep(&order), keep(&pinned), keep(&custom));
+            if o.len() != parse_id_list(&order).len()
+                || p.len() != parse_id_list(&pinned).len()
+                || c.len() != parse_id_list(&custom).len()
+            {
+                tx.execute(
+                    "UPDATE groups SET profiles_json = ?, pinned_json = ?, custom_order_json = ? WHERE id = ?",
+                    params![id_list_json(&o), id_list_json(&p), id_list_json(&c), gid],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(deleted)
     }
 
     pub fn group(&self, id: i64) -> Result<Option<Group>> {

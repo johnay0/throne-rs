@@ -20,7 +20,7 @@ Legend: ✅ done · 🟡 partial · ⬜ not started · ➖ kept as is (Go core, 
 5. **Same UI surface.** Every window, menu action and setting listed in §5 exists and behaves the same,
    checked by a manual test script per release plus screenshot tests.
 
-Status of the proofs: **2 (same config) and 3 (same import, for share-link lists, sing-box JSON and Clash YAML) are automated** by `throne-parity` against the official 1.4.5
+Status of the proofs: **2 (same config) and 3 (same import, for share-link lists, sing-box JSON, Clash YAML and subscription refreshes) are automated** by `throne-parity` against the official 1.4.5
 release in CI, with ratchet baselines ([parity/README.md](../parity/README.md)). 1, 4 and 5 are not yet.
 
 ## 1. Core IPC and process (`src/api/RPC.cpp`, `src/engine/supervisor`, `src/sys/Process.cpp`)
@@ -102,7 +102,10 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | Subscription: sing-box JSON (full configs with endpoints, outbound arrays, single outbound as custom; infra types skipped) | `SubscriptionParser.cpp` | ✅ |
 | Subscription: Clash/mihomo YAML (proxies list, YAML merge keys, infra types skipped, unreadable entries refused, Xray-bound VLESS reported) | `SubscriptionParser.cpp`, `clash.cpp` | ✅ |
 | Subscription: xray JSON, SIP008, WG INI, ovpn/OpenConnect, `json://`, `throne://`, `vpn://`, `happ://` | `SubscriptionParser.cpp`, `clash.cpp`, `vpnFileImport.cpp` | ⬜ |
-| Subscription update: headers (userinfo, interval, title, support, announce, HWID), reconcile keeping ids/results, filters, import report | `GroupUpdater.cpp`, `SubscriptionFilter.cpp` | ⬜ |
+| Subscription download: User-Agent (global and per group), HWID headers with device details and overrides, TLS/HTTP version, insecure TLS, redirects, size limit, proxy through the running profile | `GroupUpdater.cpp`, `HTTPRequestHelper.cpp`, `DeviceDetailsHelper.cpp` | ✅ (proxying needs the runtime, 0.5) |
+| Subscription metadata: Subscription-UserInfo, update interval, title, web page, support, announce (headers, `base64:` values, `#key: value` body lines, base64 bodies) | `GroupUpdater.cpp`, `Group.cpp` | ✅ |
+| Subscription refresh: reconcile keeping ids (content, identity, name), auto selectors kept in place, empty and web-page responses leave the group, `sub_clear`, keep working, name/type filters, duplicates, country rules on known countries | `GroupUpdater.cpp`, `SubscriptionReconcile.cpp`, `SubscriptionFilter.cpp` | ✅ |
+| Subscription refresh: post-update URL test (remove unavailable, sort by latency), remove insecure/invalid, exit-country IP test, imported routing profiles, sorted groups, chains losing deleted hops, auto-update schedule, import report and diff popup | `GroupUpdater.cpp`, `RouteUpdater.cpp` | ⬜ (reported, never silent) |
 | Remote routing profiles | `RouteUpdater.cpp` | ⬜ |
 
 ## 4. Config generation (`src/configs/generate*.cpp`)

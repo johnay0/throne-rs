@@ -161,6 +161,21 @@ pub struct Settings {
     pub core_box_underlying_dns: String,
     pub core_dns_in_port: i64,
     pub core_dns_in_lan: bool,
+
+    // Subscriptions and downloads (Basic Settings > Subscription, Security).
+    pub net_use_proxy: bool,
+    pub net_insecure: bool,
+    /// Empty = `Throne/<version>`.
+    pub user_agent: String,
+    pub sub_tls_version: i64,
+    pub sub_http_version: i64,
+    /// Minutes; negative = off, keeping the last interval (sign-encoded, as 1.4.5).
+    pub sub_auto_update: i64,
+    pub sub_respect_server_interval: bool,
+    pub sub_clear: bool,
+    pub sub_show_change_popup: bool,
+    pub sub_send_hwid: bool,
+    pub sub_custom_hwid_params: String,
 }
 
 impl Default for Settings {
@@ -271,6 +286,17 @@ impl Default for Settings {
             core_box_underlying_dns: String::new(),
             core_dns_in_port: 5533,
             core_dns_in_lan: false,
+            net_use_proxy: false,
+            net_insecure: false,
+            user_agent: String::new(),
+            sub_tls_version: 0,
+            sub_http_version: 0,
+            sub_auto_update: -30,
+            sub_respect_server_interval: false,
+            sub_clear: false,
+            sub_show_change_popup: true,
+            sub_send_hwid: false,
+            sub_custom_hwid_params: String::new(),
         }
     }
 }
@@ -348,6 +374,9 @@ impl Settings {
             int core_box_clash_api, str core_box_clash_listen_addr, str core_box_clash_api_secret,
             int core_box_api_port, str core_box_api_secret, str core_box_underlying_dns,
             int core_dns_in_port, bool core_dns_in_lan,
+            bool net_use_proxy, bool net_insecure, str user_agent, int sub_tls_version, int sub_http_version,
+            int sub_auto_update, bool sub_respect_server_interval, bool sub_clear, bool sub_show_change_popup,
+            bool sub_send_hwid, str sub_custom_hwid_params,
         }
         // Members whose database key differs from their name (`SettingsSchema.cpp`).
         if let Some(v) = get("domain_strategy") {
