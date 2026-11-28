@@ -1,0 +1,28 @@
+naive+https://user:pass@naive.example.com:443#basic
+naive+https://user:pass@naive.example.com#no port
+naive+https://us%40er:p%40ss@naive.example.com:8443?sni=front.example.com#encoded userinfo
+naive+https://user:p@ss@naive.example.com:443#raw at in password
+naive+quic://user:pass@naive.example.com:443?congestion_control=bbr2#quic bbr2
+naive+quic://user:pass@naive.example.com:443?congestion_control=BBR%20v2#quic legacy label
+naive+quic://user:pass@naive.example.com:443?congestion_control=vegas#quic bad cc
+naive+https://user:pass@naive.example.com:443?extra-headers=X-Token%3A%20abc%0D%0AX-User%3Aa%2Bb#headers crlf
+naive+https://user:pass@naive.example.com:443?extra-headers=X-B:2%0AX-A:1%0A:nocolon%0Abad#headers lf sorted
+naive+https://user:pass@naive.example.com:443?extra-headers=X-Space:a+b#headers plus is space
+naive+https://user:pass@naive.example.com:443?insecure-concurrency=4&uot=1#concurrency uot
+naive+https://user:pass@naive.example.com:443?insecure-concurrency=-2&uot=true#negative concurrency
+naive+https://user:pass@naive.example.com:443?insecure-concurrency=x&uot=0#junk concurrency
+naive+https://user:pass@naive.example.com:443?tls_certificate_path=%2Fetc%2Fca.pem&tls_fragment=true#cert path fragment
+naive+https://user:pass@naive.example.com:443?tls_fragment=false#fragment off
+naive+https://user:pass@naive.example.com:443?ech=1#ech on
+naive+https://user:pass@naive.example.com:443?ech=cloudflare-ech.com%2Bhttps%3A%2F%2F1.1.1.1%2Fdns-query#ech target
+naive+https://user:pass@naive.example.com:443?ech=AEX%2BDQBBpQAgACB%2FKhAAAA#ech config
+naive+https://user:pass@[2001:db8::5]:443#ipv6
+naive+https://user:pass@Bücher.example:443#idn
+naive+https://user:pass@naive.example.com:443?tcp_fast_open=true&connect_timeout=5s#dial fields
+naive+https://user:pass@naive.example.com:443?sni=front.example.com&fp=chrome&alpn=h2#ignored tls keys
+naive+https://:pass@naive.example.com:443#no user
+naive+https://user@naive.example.com:443#no password
+naive+https://naive.example.com:443#no userinfo
+naive+https://user:pass@:443#no host
+naive+https://user:pass@naive.example.com:99999#bad port
+naive+https://user:pass@naive.example.com:abc#junk port

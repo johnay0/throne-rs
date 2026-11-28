@@ -1,0 +1,15 @@
+{"outbounds":[
+ {"type":"naive","tag":"json basic","server":"naive.example.com","server_port":443,"username":"u","password":"p"},
+ {"type":"naive","tag":"json no port","server":"naive.example.com","username":"u","password":"p"},
+ {"type":"naive","tag":"json full","server":"Naive.Example.com","server_port":8443,"username":"u","password":"p","insecure_concurrency":3,
+  "extra_headers":{"X-B":"2","X-A":["1","9"],"X-C":[],"X-N":5},"udp_over_tcp":{"enabled":true,"version":2},
+  "tls":{"enabled":false,"server_name":"front.example.com","insecure":true,"alpn":["h2"],"certificate":["-----BEGIN CERTIFICATE-----","MIIB","-----END CERTIFICATE-----"],"certificate_path":"/ca.pem","fragment":true,"utls":{"enabled":true,"fingerprint":"chrome"},"ech":{"enabled":true,"config":["AEX+DQ"],"query_server_name":"ech.example.com","resolver":"https://1.1.1.1/dns-query"}}},
+ {"type":"naive","tag":"json quic","server":"naive.example.com","server_port":443,"quic":true,"quic_congestion_control":"cubic","udp_over_tcp":true},
+ {"type":"naive","tag":"json quic legacy","server":"naive.example.com","server_port":443,"quic":true,"quic_congestion_control":"BBR v2"},
+ {"type":"naive","tag":"json quic bad","server":"naive.example.com","server_port":443,"quic":true,"quic_congestion_control":"vegas"},
+ {"type":"naive","tag":"json cc without quic","server":"naive.example.com","server_port":443,"quic_congestion_control":"reno"},
+ {"type":"naive","tag":"json negative","server":"naive.example.com","server_port":443,"insecure_concurrency":-4,"extra_headers":"X: 1"},
+ {"type":"naive","tag":"json dial","server":"naive.example.com","server_port":443,"tcp_fast_open":true,"connect_timeout":"5s","bind_interface":"eth0"},
+ {"type":"naive","tag":"json no server","server_port":443},
+ {"type":"naive","tag":"json bad port","server":"naive.example.com","server_port":70000}
+]}

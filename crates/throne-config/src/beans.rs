@@ -768,6 +768,7 @@ pub const BUILT_TYPES: &[&str] = &[
     "shadowtls",
     "ssh",
     "wireguard",
+    "naive",
 ];
 
 /// Types sing-box runs as endpoints (`IsEndpoint`): they go in `endpoints` and resolve server names via DNS rules.
@@ -977,6 +978,80 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
             if tls.enabled {
                 out.insert("tls".into(), tls.build(st, true)?.into());
             }
+        }
+        "naive" => {
+            put_str(&mut out, "username", &s(bean, "username"));
+            put_str(&mut out, "password", &s(bean, "password"));
+            let concurrency = i(bean, "insecure_concurrency");
+            if concurrency > 0 {
+                out.insert("insecure_concurrency".into(), concurrency.into());
+            }
+            if let Some(h) = bean.get("extra_headers").and_then(Value::as_object)
+                && !h.is_empty()
+            {
+                let headers: Obj = h
+                    .iter()
+                    .map(|(k, v)| {
+                        (
+                            k.clone(),
+                            Value::String(v.as_str().unwrap_or_default().to_owned()),
+                        )
+                    })
+                    .collect();
+                out.insert("extra_headers".into(), headers.into());
+            }
+            let uot = match bean.get("udp_over_tcp") {
+                Some(Value::Bool(v)) => *v,
+                Some(Value::Object(u)) => b(u, "enabled"),
+                _ => false,
+            };
+            if uot {
+                out.insert("udp_over_tcp".into(), true.into());
+            }
+            let quic = b(bean, "quic");
+            if quic {
+                out.insert("quic".into(), true.into());
+                put_str(
+                    &mut out,
+                    "quic_congestion_control",
+                    &s(bean, "quic_congestion_control"),
+                );
+            }
+            // naive keeps TLS enabled whatever the stored object says (its constructor).
+            let naive_tls = Tls {
+                enabled: true,
+                ..Tls::parse(bean)
+            };
+            custom_fragment(&mut out, &naive_tls, !quic, st)?;
+            // Not TLS::Build (skip_cert and fragment defaults are refused by the core's naive outbound).
+            let t = &naive_tls.obj;
+            let mut tls_out = Obj::new();
+            tls_out.insert("enabled".into(), true.into());
+            put_str(
+                &mut tls_out,
+                "server_name",
+                &to_ace_host(&s(t, "server_name")),
+            );
+            put_list(
+                &mut tls_out,
+                "certificate",
+                &pem_lines(t.get("certificate")),
+            );
+            put_str(&mut tls_out, "certificate_path", &s(t, "certificate_path"));
+            let ech = obj(t, "ech");
+            if b(&ech, "enabled") {
+                let mut e = Obj::new();
+                e.insert("enabled".into(), true.into());
+                put_list(&mut e, "config", &ech_config(ech.get("config")));
+                put_str(&mut e, "config_path", &s(&ech, "config_path"));
+                put_str(
+                    &mut e,
+                    "query_server_name",
+                    &to_ace_host(&s(&ech, "query_server_name")),
+                );
+                tls_out.insert("ech".into(), e.into());
+            }
+            out.insert("tls".into(), tls_out.into());
         }
         "ssh" => {
             put_str(&mut out, "user", &s(bean, "user"));

@@ -1,0 +1,110 @@
+{
+ "description": "naive with the custom (dialer-level) fragment: on TCP (naive+https) only, never on naive+quic; drops tcp_fast_open.",
+ "settings": {
+  "fragment_implementation": "custom",
+  "fragment_default_on": "true"
+ },
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "type": "naive",
+     "tag": "basic",
+     "server": "n.example.com",
+     "server_port": 443,
+     "username": "u",
+     "password": "p",
+     "tls": {
+      "enabled": true
+     }
+    },
+    {
+     "type": "naive",
+     "tag": "full",
+     "server": "N.Example.com",
+     "server_port": 8443,
+     "username": "u",
+     "password": "p",
+     "insecure_concurrency": 3,
+     "extra_headers": {
+      "X-A": "1",
+      "X-B": "2"
+     },
+     "udp_over_tcp": true,
+     "tcp_fast_open": true,
+     "connect_timeout": "5s",
+     "tls": {
+      "enabled": true,
+      "server_name": "front.example.com",
+      "certificate": [
+       "-----BEGIN CERTIFICATE-----",
+       "MIIB",
+       "-----END CERTIFICATE-----"
+      ],
+      "certificate_path": "/ca.pem",
+      "fragment": true,
+      "ech": {
+       "enabled": true,
+       "config": [
+        "-----BEGIN ECH CONFIGS-----",
+        "AEX+DQ",
+        "-----END ECH CONFIGS-----"
+       ],
+       "query_server_name": "ech.example.com",
+       "resolver": "https://1.1.1.1/dns-query"
+      }
+     }
+    },
+    {
+     "type": "naive",
+     "tag": "quic",
+     "server": "n.example.com",
+     "server_port": 443,
+     "quic": true,
+     "quic_congestion_control": "bbr2",
+     "tls": {
+      "enabled": true,
+      "fragment": true
+     }
+    },
+    {
+     "type": "naive",
+     "tag": "tls off stored",
+     "server": "n.example.com",
+     "server_port": 443,
+     "tls": {
+      "enabled": false,
+      "server_name": "x.example.com"
+     }
+    },
+    {
+     "type": "naive",
+     "tag": "no tls object",
+     "server": "n.example.com",
+     "server_port": 443
+    },
+    {
+     "type": "naive",
+     "tag": "uot object",
+     "server": "n.example.com",
+     "server_port": 443,
+     "udp_over_tcp": {
+      "enabled": true
+     },
+     "tls": {
+      "enabled": true,
+      "insecure": true,
+      "alpn": [
+       "h2"
+      ],
+      "utls": {
+       "enabled": true,
+       "fingerprint": "chrome"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

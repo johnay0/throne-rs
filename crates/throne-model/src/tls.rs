@@ -190,7 +190,7 @@ impl LinkQuery {
         self.items.iter().any(|(k, _)| k == key)
     }
 
-    fn raw(&self, key: &str) -> Option<&str> {
+    pub(crate) fn raw(&self, key: &str) -> Option<&str> {
         self.items
             .iter()
             .find(|(k, _)| k == key)
@@ -329,35 +329,7 @@ impl TlsBean {
         if !security_off && !t.server_name.is_empty() {
             t.enabled = true;
         }
-        // ECH::ParseFromLink.
-        if let Some(v) = q.full("ech") {
-            let v = v.trim().to_owned();
-            t.ech_enabled = !v.is_empty() && v != "0" && v != "false";
-            if t.ech_enabled && v != "1" && v != "true" {
-                if v.contains("://") || v.contains('.') {
-                    t.set_ech_query_target(&v);
-                } else {
-                    t.ech_config = normalize_ech_config(vec![v]);
-                }
-            }
-        }
-        if let Some(v) = q.get("ech_enabled") {
-            t.ech_enabled = v == "true";
-        }
-        if let Some(v) = q.get("ech_config") {
-            t.ech_config = normalize_ech_config(
-                v.split(',')
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .collect(),
-            );
-        }
-        if let Some(v) = q.get("ech_config_path") {
-            t.ech_config_path = v;
-        }
-        if let Some(v) = q.get("ech_server_name") {
-            t.ech_server_name = v;
-        }
+        t.ech_from_link(q);
         // uTLS::ParseFromLink.
         if let Some(v) = q.get("fp") {
             t.utls_fingerprint = if utls_supported {
@@ -385,6 +357,38 @@ impl TlsBean {
             );
         }
         Ok(t)
+    }
+
+    /// `ECH::ParseFromLink`.
+    pub(crate) fn ech_from_link(&mut self, q: &LinkQuery) {
+        if let Some(v) = q.full("ech") {
+            let v = v.trim().to_owned();
+            self.ech_enabled = !v.is_empty() && v != "0" && v != "false";
+            if self.ech_enabled && v != "1" && v != "true" {
+                if v.contains("://") || v.contains('.') {
+                    self.set_ech_query_target(&v);
+                } else {
+                    self.ech_config = normalize_ech_config(vec![v]);
+                }
+            }
+        }
+        if let Some(v) = q.get("ech_enabled") {
+            self.ech_enabled = v == "true";
+        }
+        if let Some(v) = q.get("ech_config") {
+            self.ech_config = normalize_ech_config(
+                v.split(',')
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            );
+        }
+        if let Some(v) = q.get("ech_config_path") {
+            self.ech_config_path = v;
+        }
+        if let Some(v) = q.get("ech_server_name") {
+            self.ech_server_name = v;
+        }
     }
 
     /// `ECH::SetQueryTarget`: `name`, `resolver URL`, or `name+resolver URL`.

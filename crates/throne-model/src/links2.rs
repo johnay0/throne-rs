@@ -135,6 +135,93 @@ fn tls_forced(u: &QtUrl, utls_supported: bool) -> Result<Obj, LinkError> {
     Ok(tls.export())
 }
 
+/// `naive::ParseFromLink` (`naive+https://` and `naive+quic://`).
+pub(crate) fn parse_naive(link: &str) -> Result<Outbound, LinkError> {
+    use crate::singbox::{NAIVE_CONGESTION_CONTROLS, header_pairs_object, naive_tls};
+    let u = QtUrl::parse(link)?;
+    if u.bad_port.is_some() {
+        return Err(not_parsed());
+    }
+    let q = &u.query;
+    let mut out = u.base("naive");
+    put_str(&mut out, "username", &u.user);
+    put_str(
+        &mut out,
+        "password",
+        u.password.as_deref().unwrap_or_default(),
+    );
+    if u.port == 0 {
+        out.insert("server_port".into(), 443.into());
+    }
+    if let Some(v) = q.get("insecure-concurrency") {
+        let v = v.trim();
+        if let Ok(n) = v.parse::<i32>()
+            && n >= 0
+        {
+            put_positive(&mut out, "insecure_concurrency", i64::from(n));
+        }
+    }
+    // Form-encoded like Go's url.Values: '+' is a space; lines split by CRLF or LF.
+    if let Some(raw) = q.raw("extra-headers") {
+        let text = decode(&raw.replace('+', " "));
+        let pairs: Vec<(String, String)> = text
+            .split('\n')
+            .filter(|l| !l.is_empty())
+            .filter_map(|line| {
+                let line = line.strip_suffix('\r').unwrap_or(line);
+                let colon = line.find(':').filter(|c| *c > 0)?;
+                let name = line[..colon].trim();
+                (!name.is_empty()).then(|| (name.to_owned(), line[colon + 1..].trim().to_owned()))
+            })
+            .collect();
+        if !pairs.is_empty() {
+            out.insert("extra_headers".into(), header_pairs_object(&pairs).into());
+        }
+    }
+    if let Some(v) = q.get("uot") {
+        put_true(
+            &mut out,
+            "udp_over_tcp",
+            v == "true" || v.trim().parse::<i32>().is_ok_and(|n| n > 0),
+        );
+    }
+    if u.scheme == "naive+quic" {
+        out.insert("quic".into(), true.into());
+        if let Some(v) = q.get("congestion_control") {
+            let cc = legacy_combo_value(&v, NAIVE_CONGESTION_CONTROLS);
+            if one_of(&cc, NAIVE_CONGESTION_CONTROLS) {
+                put_str(&mut out, "quic_congestion_control", &cc);
+            }
+        }
+    }
+    let mut tls = TlsBean {
+        enabled: true,
+        ..TlsBean::default()
+    };
+    if let Some(v) = q.get("sni") {
+        tls.server_name = v;
+    }
+    if let Some(v) = q.full("tls_certificate") {
+        tls.certificate = v
+            .split(',')
+            .filter(|c| !c.is_empty())
+            .map(str::to_owned)
+            .collect();
+    }
+    if let Some(v) = q.full("tls_certificate_path") {
+        tls.certificate_path = v;
+    }
+    if let Some(v) = q.get("tls_fragment") {
+        tls.fragment = Some(v == "true");
+    }
+    tls.ech_from_link(q);
+    out.insert("tls".into(), naive_tls(&tls.export(), true).into());
+    if u.host.is_empty() {
+        return Err(not_parsed());
+    }
+    finish(out, "naive", u.fragment.clone().unwrap_or_default())
+}
+
 /// `tuic::ParseFromLink`.
 pub(crate) fn parse_tuic(link: &str) -> Result<Outbound, LinkError> {
     if QtUrl::parse(link)?.bad_port.is_some() {

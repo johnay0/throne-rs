@@ -34,7 +34,6 @@ fn is_infra(kind: &str) -> bool {
 /// `Protocols::ForSingBox` for the types throne-rs does not import yet: their registry ids.
 fn unported_registry_id(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "naive" => "naive",
         "trusttunnel" => "trusttunnel",
         "mieru" => "mieru",
         "snell" => "snell",
@@ -68,6 +67,7 @@ pub(crate) fn entry(value: &Value) -> Entry {
         "hysteria2" => hysteria2(o),
         "hysteria" => hysteria1(o),
         "wireguard" => wireguard(o),
+        "naive" => naive(o),
         _ if is_infra(kind) => return Entry::Skip,
         "" => return Entry::Refused("Missing \"type\".".into()),
         _ => match unported_registry_id(kind) {
@@ -1178,6 +1178,84 @@ fn anytls(o: &Obj) -> Parsed {
     Ok(out)
 }
 
+/// `naiveCongestionControls`.
+pub(crate) const NAIVE_CONGESTION_CONTROLS: &[&str] = &["bbr", "bbr2", "cubic", "reno"];
+
+/// `naiveTLS`: the only TLS fields the core's naive outbound reads, always enabled.
+pub(crate) fn naive_tls(tls: &Obj, keep_fragment: bool) -> Obj {
+    let mut kept = Obj::new();
+    kept.insert("enabled".into(), true.into());
+    for key in ["server_name", "certificate", "certificate_path", "ech"] {
+        if let Some(v) = tls.get(key) {
+            kept.insert(key.into(), v.clone());
+        }
+    }
+    if keep_fragment && let Some(v) = tls.get("fragment") {
+        kept.insert("fragment".into(), v.clone());
+    }
+    kept
+}
+
+/// `qStringListToJsonObject`: name/value pairs as an object (QJsonObject: sorted, the last duplicate wins).
+pub(crate) fn header_pairs_object(pairs: &[(String, String)]) -> Obj {
+    let sorted: std::collections::BTreeMap<&str, &str> = pairs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    sorted
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), Value::String(v.to_owned())))
+        .collect()
+}
+
+/// `naive::ParseFromJson` + `ExportToJson`.
+fn naive(o: &Obj) -> Parsed {
+    let mut out = base(o, "naive");
+    put_str(&mut out, "username", s(o, "username"));
+    put_str(&mut out, "password", s(o, "password"));
+    put_positive(
+        &mut out,
+        "insecure_concurrency",
+        i(o, "insecure_concurrency"),
+    );
+    if let Some(headers) = o.get("extra_headers").and_then(Value::as_object) {
+        let pairs: Vec<(String, String)> = headers
+            .iter()
+            .map(|(k, v)| {
+                let v = match v {
+                    Value::Array(a) => a.first().cloned().unwrap_or(Value::Null),
+                    other => other.clone(),
+                };
+                (k.clone(), v.as_str().unwrap_or_default().to_owned())
+            })
+            .collect();
+        if !pairs.is_empty() {
+            out.insert("extra_headers".into(), header_pairs_object(&pairs).into());
+        }
+    }
+    let uot = match o.get("udp_over_tcp") {
+        Some(Value::Bool(v)) => *v,
+        Some(Value::Object(u)) => b(u, "enabled"),
+        _ => false,
+    };
+    put_true(&mut out, "udp_over_tcp", uot);
+    let quic = b(o, "quic");
+    if quic {
+        out.insert("quic".into(), true.into());
+        if o.contains_key("quic_congestion_control") {
+            let cc = legacy_combo_value(s(o, "quic_congestion_control"), NAIVE_CONGESTION_CONTROLS);
+            if one_of(&cc, NAIVE_CONGESTION_CONTROLS) {
+                put_str(&mut out, "quic_congestion_control", &cc);
+            }
+        }
+    }
+    let mut wrapped = Obj::new();
+    wrapped.insert("tls".into(), naive_tls(&obj(o, "tls"), true).into());
+    let tls = tls(&wrapped, false);
+    out.insert("tls".into(), naive_tls(&tls.json, true).into());
+    Ok(out)
+}
+
 fn shadowtls(o: &Obj) -> Parsed {
     let mut out = base(o, "shadowtls");
     let version = if o.contains_key("version") {
@@ -1790,6 +1868,14 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
             }
         }
         "trojan" | "anytls" => required("password")?,
+        "naive" => {
+            if b(out, "quic") {
+                let cc = s(out, "quic_congestion_control");
+                if !one_of(cc, NAIVE_CONGESTION_CONTROLS) {
+                    return Err(refuse(&format!("Unknown value \"{}\".", cc.trim())));
+                }
+            }
+        }
         "vmess" => {
             if s(out, "uuid").trim().is_empty() {
                 return Err(refuse("Required."));
@@ -1882,7 +1968,7 @@ mod tests {
             Entry::Refused(_)
         ));
         assert!(matches!(
-            entry(&json!({"type": "naive", "server": "a", "server_port": 1})),
+            entry(&json!({"type": "snell", "server": "a", "server_port": 1})),
             Entry::Unported(..)
         ));
         assert!(matches!(entry(&json!({"type": "nope"})), Entry::Refused(_)));

@@ -109,7 +109,8 @@ impl UrlOut {
         if h.contains(':') {
             format!("[{h}]")
         } else {
-            crate::to_ace_host(h)
+            // QUrl::setHost lowercases.
+            crate::to_ace_host(h).to_lowercase()
         }
     }
 
@@ -231,6 +232,33 @@ fn pcs(pins: &[String]) -> String {
         .join(",")
 }
 
+/// `ECH::ExportToLink`, as query items.
+fn ech_items(tls: &Obj) -> Vec<(String, String)> {
+    let mut u = UrlOut::default();
+    let ech = sub(tls, "ech");
+    if b(&ech, "enabled") {
+        let b64: String = list(&ech, "config")
+            .iter()
+            .filter(|l| !l.contains("-----"))
+            .map(|l| l.trim().to_owned())
+            .collect();
+        let server_name = s(&ech, "query_server_name");
+        let resolver = s(&ech, "resolver");
+        u.q("ech_enabled", "true");
+        u.q_str("ech_config", &b64);
+        u.q_str("ech_config_path", s(&ech, "config_path"));
+        u.q_str("ech_server_name", server_name);
+        if !server_name.is_empty() && !resolver.is_empty() {
+            u.q("ech", format!("{server_name}+{resolver}"));
+        } else if server_name.is_empty() && !b64.is_empty() {
+            u.q("ech", b64.clone());
+        } else if server_name.is_empty() && !resolver.is_empty() {
+            u.q("ech", resolver);
+        }
+    }
+    u.query
+}
+
 /// `TLS::ExportToLink` (with ECH, uTLS and REALITY), as query items.
 fn tls_items(tls: &Obj) -> Vec<(String, String)> {
     let mut u = UrlOut::default();
@@ -294,27 +322,7 @@ fn tls_items(tls: &Obj) -> Vec<(String, String)> {
             },
         );
     }
-    let ech = sub(tls, "ech");
-    if b(&ech, "enabled") {
-        let b64: String = list(&ech, "config")
-            .iter()
-            .filter(|l| !l.contains("-----"))
-            .map(|l| l.trim().to_owned())
-            .collect();
-        let server_name = s(&ech, "query_server_name");
-        let resolver = s(&ech, "resolver");
-        u.q("ech_enabled", "true");
-        u.q_str("ech_config", &b64);
-        u.q_str("ech_config_path", s(&ech, "config_path"));
-        u.q_str("ech_server_name", server_name);
-        if !server_name.is_empty() && !resolver.is_empty() {
-            u.q("ech", format!("{server_name}+{resolver}"));
-        } else if server_name.is_empty() && !b64.is_empty() {
-            u.q("ech", b64.clone());
-        } else if server_name.is_empty() && !resolver.is_empty() {
-            u.q("ech", resolver);
-        }
-    }
+    u.query.extend(ech_items(tls));
     let utls = sub(tls, "utls");
     if b(&utls, "enabled") {
         u.q_str("fp", s(&utls, "fingerprint"));
@@ -451,6 +459,7 @@ pub fn export_link(outbound: &Outbound) -> Option<String> {
         "vmess" => vmess(bean),
         "tuic" => tuic(bean),
         "anytls" => anytls(bean),
+        "naive" => naive(bean),
         "shadowtls" => shadowtls(bean),
         "ssh" => ssh(bean),
         "hysteria" | "hysteria2" => hysteria(bean)?,
@@ -713,6 +722,50 @@ fn anytls(bean: &Obj) -> String {
         u.q("min_idle_session", m.to_string());
     }
     u.query.extend(tls_items(&sub(bean, "tls")));
+    dial(&mut u, bean);
+    u.finish()
+}
+
+/// `naive::ExportToLink`.
+fn naive(bean: &Obj) -> String {
+    let quic = b(bean, "quic");
+    let mut u = UrlOut::new(if quic { "naive+quic" } else { "naive+https" });
+    u.user = Some(s(bean, "username").to_owned()).filter(|v| !v.is_empty());
+    u.password = Some(s(bean, "password").to_owned()).filter(|v| !v.is_empty());
+    u.host = s(bean, "server").to_owned();
+    u.port = Some(int(bean, "server_port")).filter(|p| *p > 0);
+    u.set_name(bean);
+    let tls = sub(bean, "tls");
+    u.q_str("sni", s(&tls, "server_name"));
+    if let Some(headers) = bean.get("extra_headers").and_then(Value::as_object)
+        && !headers.is_empty()
+    {
+        let lines: Vec<String> = headers
+            .iter()
+            .map(|(k, v)| format!("{k}:{}", v.as_str().unwrap_or_default()))
+            .collect();
+        // Pre-encoded: a literal '+' would read back as a space.
+        u.q("extra-headers", to_percent_encoding(&lines.join("\r\n")));
+    }
+    let concurrency = int(bean, "insecure_concurrency");
+    if concurrency > 0 {
+        u.q("insecure-concurrency", concurrency.to_string());
+    }
+    if b(bean, "udp_over_tcp") {
+        u.q("uot", "1");
+    }
+    if quic {
+        u.q_str("congestion_control", s(bean, "quic_congestion_control"));
+    }
+    let certs = list(&tls, "certificate");
+    if !certs.is_empty() {
+        u.q("tls_certificate", certs.join(","));
+    }
+    u.q_str("tls_certificate_path", s(&tls, "certificate_path"));
+    if let Some(f) = tls.get("fragment").and_then(Value::as_bool) {
+        u.q("tls_fragment", if f { "true" } else { "false" });
+    }
+    u.query.extend(ech_items(&tls));
     dial(&mut u, bean);
     u.finish()
 }
