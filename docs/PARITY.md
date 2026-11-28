@@ -50,14 +50,16 @@ release in CI, with a ratchet baseline ([parity/README.md](../parity/README.md))
 | Default group on first run | `src/global/Configs.cpp` | ✅ |
 | Profiles: add/save/delete, order via `profiles_json` | `ProfilesRepo.cpp` | ✅ |
 | Profiles: `latency_at`, `endpoint_json`, `service_checks` read/write | `ProfilesRepo.cpp` | ⬜ |
-| Groups: all columns (sub options/metadata, pinned, custom order, sort, columns) | `GroupsRepo.cpp` | 🟡 (id/name/url/archive/order) |
+| Groups: all columns (sub options/metadata, pinned, custom order, sort, columns) | `GroupsRepo.cpp` | 🟡 (id/name/url/archive/order, route and front/landing ids) |
 | `sub_country_verdicts` | `GroupsRepo.cpp` | ⬜ |
-| `route_profiles`, `route_rules` (~45 rule columns) | `RoutesRepo.cpp` | ⬜ |
+| `route_profiles`, `route_rules` DDL + ALTER migrations; default "Default" profile on first run | `RoutesRepo.cpp`, `Configs::initDB` | ✅ |
+| Routing profile rows (name, default outbound, raw, endpoints, custom DNS) | `RoutesRepo.cpp` | ✅ |
+| Route rules: load and save all ~45 columns | `RoutesRepo.cpp`, `RouteRule.cpp` | ⬜ (only counted, to report a gap) |
 | `otp_profiles` | `OtpProfilesRepo.cpp` | ⬜ |
-| `markers` + data migrations | `DatabaseManager::applyMigrations` | ⬜ |
+| `markers` + data migrations | `DatabaseManager::applyMigrations` | 🟡 (Tun IPv6 private ranges, 5 MB speed-test URL; IP-scan ones left for tables not ported) |
 | `ip_lists`, `ip_list_entries`, `ip_scans` | `IpListsRepo.cpp`, `IpScansRepo.cpp` | ⬜ |
 | `throne_stats.db` (minute/hour traffic per config and app) | `TrafficStatsRepo.cpp` | ⬜ |
-| Settings schema: ~222 keys with scope, effects, ranges, legacy key migration | `SettingsSchema.cpp`, `SettingsRepo.cpp` | 🟡 (raw KV get/set) |
+| Settings schema: ~222 keys with scope, effects, ranges, legacy key migration | `SettingsSchema.cpp`, `SettingsRepo.cpp` | 🟡 (the ~65 keys config generation reads, with 1.4.5's text encoding, renamed keys and legacy rows) |
 | Snapshot/backup, corrupt-file quarantine, deferred maintenance | `Database.cpp` | ⬜ |
 | Data dir: portable `<app>/config`, `-appdata`, unwritable fallback, headless chain | `src/engine/app/Bootstrap.cpp` | 🟡 (portable, `--data-dir`, `THRONE_DATA_DIR`) |
 
@@ -98,21 +100,27 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 
 ## 4. Config generation (`src/configs/generate*.cpp`)
 
+✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun and route dumps, 13 fixtures) and the
+full config was started on a real 1.4.5 ThroneCore with traffic and DNS through it.
+
 | Item | Status |
 |---|---|
-| Single profile + mixed inbound + direct, Throne tags (`proxy`, `direct`, `dns-direct`, `dns-remote`) | ✅ |
-| DNS address parsing (udp/tcp/tls/https/h3/quic/local) | 🟡 (no dhcp, fakeip, hosts, races, rules) |
-| Log, NTP, certificates, clash API, cache file, stats tracker (`api` service) | 🟡 (log, stats tracker) |
-| Routing profiles → route rules, rule-sets with mirrors, raw JSON routes | ⬜ |
-| Chains, front/landing proxies, endpoint overrides | ⬜ |
-| xray bridge (socks pairs, port allocation, lazy start, full configs) | ⬜ |
-| Extra core process | ⬜ |
+| Section order and tags of `BuildSingBoxConfig` (log, NTP, certificate, inbounds, endpoints, outbounds, DNS, route, experimental, services) | ✅ |
+| Inbounds: mixed (auth, disable, random port masked in dumps), dns-in (LAN, port), custom inbounds | ✅ |
+| Tun inbound: address/IPv6, MTU, strict route, auto_redirect, private-range bypass (addresses or inline rule-set), `::1` exclusion, kill switch | ✅ (Linux, Windows); ⬜ macOS (system-DNS inbound, subnet subtraction) |
+| L3 bridge outbound and final rule | ✅ (rule twins come with route rules) |
+| DNS: address parsing incl. dhcp and legacy fallback, multi-server races, final direct/remote, IPv6 guards, predefined answers, hosts, FakeIP, underlying/local resolver, cache/expire/reverse/timeout/optimistic, DNS object | ✅ |
+| DNS: routing-rule domains, ECH resolvers, DNS tunnels, VPN endpoint DNS, Tailscale, Xray DoH upgrade, extra core | ⬜ |
+| NTP, certificate store, Clash API, cache file, api service with dashboard and secret | ✅ |
+| Route: sniff/resolve/hijack-dns/dns-in reject, adblock rule and rule-set with mirrors, final per default outbound (proxy/direct/block/warp-bypass), find_process, default resolver strategy, auto_detect_interface | ✅ |
+| Routing profile selection (group route, global `current_route_id`, dangling ids) and per-profile DNS | ✅ |
+| Routing rules → sing-box rules, rule-sets from srslist, raw JSON routes, endpoints | ⬜ (reported as gaps) |
+| Chains, front/landing proxies, WARP exit, endpoint overrides | ⬜ (reported as gaps) |
+| xray bridge (socks pairs, port allocation, lazy start, full configs), extra core | ⬜ |
 | Auto-selector pools and tiers | ⬜ |
-| Tun inbound, L3 bridge twins, macOS system-DNS inbound | ⬜ |
 | Test configs (batch, scan clones, chain hop probes) | ⬜ |
-| `CheckConfig` validation before start | ✅ (smoke path) |
 | Per-type `Build()` rules: vless/vmess `packet_encoding` (default xudp), vmess `security` auto dropped | ✅ |
-| `-dump-configs OUT -appdata DIR` offline dump, same layout and masking as 1.4.5 | 🟡 (full configs; Tun, test and route configs report gaps) |
+| `-dump-configs OUT -appdata DIR` offline dump, same layout, masking and route-dump profile choice as 1.4.5 | ✅ (test configs report gaps) |
 | api service secret minted per data dir | ✅ |
 
 ## 5. Runtime features (`src/engine`, `src/sys`, `src/stats`, `src/scanner`)

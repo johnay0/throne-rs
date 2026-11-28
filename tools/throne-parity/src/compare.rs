@@ -147,22 +147,38 @@ fn compare_entry(
             .and_then(Value::as_str)
             .map(str::to_owned)
     };
-    let Some(name) = file(r) else {
+    // An entry may carry an error instead of a file (a route with no profile to build it with).
+    let load = |dir: &Path, e: Option<&Value>| -> Result<Option<Value>> {
+        match (file(e), e.and_then(|e| e.get("error"))) {
+            (Some(name), _) => read(&dir.join(name)).map(Some),
+            (None, Some(error)) => Ok(Some(serde_json::json!({ "error": error }))),
+            (None, None) => Ok(None),
+        }
+    };
+    let key = file(r)
+        .or_else(|| {
+            r.and_then(|r| r.get("id"))
+                .map(|id| format!("route-{id}.json"))
+        })
+        .unwrap_or_else(|| "unknown".into());
+    let Some(rd) = load(reference, r)? else {
         return Ok(Item {
-            key: "unknown".into(),
+            key,
             outcome: Outcome::ReferenceError("reference entry without a file".into()),
         });
     };
-    let Some(cname) = file(c) else {
+    let Some(cd) = load(candidate, c)? else {
         return Ok(Item {
-            key: name,
+            key,
             outcome: Outcome::Missing,
         });
     };
-    let rd = read(&reference.join(&name))?;
-    let cd = read(&candidate.join(&cname))?;
     let err = |d: &Value| d.get("error").and_then(Value::as_str).map(str::to_owned);
     let outcome = match (err(&rd), err(&cd)) {
+        // Refusing because the feature is missing is a gap, even where Throne refuses too.
+        (_, Some(e)) if e.starts_with(NOT_PORTED) => {
+            Outcome::Gap(e.trim_start_matches(NOT_PORTED).trim().to_owned())
+        }
         (Some(reference), Some(candidate)) => Outcome::BothError {
             reference,
             candidate,
@@ -182,7 +198,7 @@ fn compare_entry(
             }
         }
     };
-    Ok(Item { key: name, outcome })
+    Ok(Item { key, outcome })
 }
 
 /// Structural diff; object key order is irrelevant, array order is significant.

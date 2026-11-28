@@ -1,0 +1,14 @@
+{
+  "description": "Optimistic DNS with a timeout, addresses ParseDnsAddress refuses (legacy fallback), dhcp, predefined disabled.",
+  "settings": {
+    "remote_dns": "8.8.8.8:5353, ftp://bad.example, 10.1",
+    "direct_dns": "dhcp://auto, dhcp://eth0",
+    "dns_optimistic": "true",
+    "dns_optimistic_timeout": "3s",
+    "dns_predefined_enable": "false",
+    "dns_disable_cache": "false"
+  },
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "socks", "tag": "s", "server": "192.0.2.1", "server_port": 1080}
+  ]}]
+}

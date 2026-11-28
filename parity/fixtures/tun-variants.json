@@ -1,0 +1,17 @@
+{
+  "description": "Tun dumps with IPv6, strict route, auto_redirect off (private ranges as route_exclude_address), custom and invalid private ranges, kill switch, L3 bridge.",
+  "settings": {
+    "vpn_ipv6": "false",
+    "vpn_strict_route": "true",
+    "vpn_auto_redirect": "false",
+    "vpn_mtu": "9000",
+    "vpn_private_ranges": ["10.0.0.0/8", "192.168.1.1", "not-a-range", "fe80::/10", " "],
+    "kill_switch": "true",
+    "vpn_l3_bridge": "true",
+    "vpn_tun_ipv4_cidr": "172.20.0.1/30"
+  },
+  "routes": [{"name": "Direct by default", "default_outbound_id": -2}],
+  "groups": [{"name": "Default", "route_id": 2, "profiles": [
+    {"type": "hysteria2", "tag": "hy2", "server": "h.example.com", "server_port": 443, "password": "secret", "tls": {"enabled": true, "server_name": "h.example.com"}}
+  ]}]
+}

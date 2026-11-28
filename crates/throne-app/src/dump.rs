@@ -11,7 +11,6 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use throne_db::Database;
-use throne_model::Profile;
 
 /// Prefix of every error for a feature throne-rs has not ported, so reports can tell gaps from bugs.
 pub const NOT_PORTED: &str = "throne-rs: not ported yet:";
@@ -30,21 +29,20 @@ pub fn run(out_dir: &Path, appdata: &Path) -> Result<()> {
     );
     std::fs::create_dir_all(out_dir).with_context(|| format!("create {}", out_dir.display()))?;
     let db = Database::open(&db_path).context("open throne.db")?;
-    let opts = crate::controller::build_options(&db);
+    let settings = crate::assemble::settings(&db);
 
+    let profiles = db.all_profiles()?;
     let mut entries = Vec::new();
-    for profile in db.all_profiles()? {
+    for profile in &profiles {
         let base = format!("profile-{}", profile.id);
-        let config = write(
-            out_dir,
-            &format!("{base}.json"),
-            full_config(&profile, &opts),
-        )?;
-        let tun = write(
-            out_dir,
-            &format!("{base}.tun.json"),
-            not_ported("Tun mode configs"),
-        )?;
+        let full = |route: Option<i64>, tun: bool| {
+            full_document(
+                crate::assemble::build_profile(&db, &settings, profile, route, tun),
+                &settings,
+            )
+        };
+        let config = write(out_dir, &format!("{base}.json"), full(None, false))?;
+        let tun = write(out_dir, &format!("{base}.tun.json"), full(None, true))?;
         let test = write(
             out_dir,
             &format!("{base}.test.json"),
@@ -61,36 +59,88 @@ pub fn run(out_dir: &Path, appdata: &Path) -> Result<()> {
         }));
     }
 
-    let manifest = json!({
+    // Routes are built with the remembered profile when it builds, else the first one that does.
+    let can_build_routes =
+        |e: &Value| e["config"].get("error").is_none() && e["type"] != "autoselector";
+    let route_profile_id = entries
+        .iter()
+        .find(|e| e["id"] == settings.remember_id && can_build_routes(e))
+        .or_else(|| entries.iter().find(|e| can_build_routes(e)))
+        .and_then(|e| e["id"].as_i64())
+        .unwrap_or(-1);
+    let mut routes = Vec::new();
+    for route_id in db.route_profile_ids()? {
+        let Some(route) = db.route_profile(route_id)? else {
+            continue;
+        };
+        let mut entry = json!({"id": route_id, "name": route.name});
+        match profiles.iter().find(|p| p.id == route_profile_id) {
+            // Throne would have used a profile throne-rs cannot build yet.
+            None if entries.iter().any(|e| {
+                e["config"]["error"]
+                    .as_str()
+                    .is_some_and(|m| m.starts_with(NOT_PORTED))
+            }) =>
+            {
+                entry["error"] =
+                    format!("{NOT_PORTED} route dumps built with a profile type throne-rs lacks")
+                        .into();
+            }
+            None => entry["error"] = "no profile to build the route with".into(),
+            Some(profile) => {
+                let doc = full_document(
+                    crate::assemble::build_profile(&db, &settings, profile, Some(route_id), false),
+                    &settings,
+                );
+                let written = write(out_dir, &format!("route-{route_id}.json"), doc)?;
+                for (k, v) in written.as_object().into_iter().flatten() {
+                    entry[k] = v.clone();
+                }
+            }
+        }
+        routes.push(entry);
+    }
+
+    let mut manifest = json!({
         "format": 1,
         "platform": platform(),
         "implementation": "throne-rs",
-        // Routing profiles are not ported, so there are none to build.
-        "current_route_id": -1,
-        "route_dump_profile_id": -1,
+        "current_route_id": settings.current_route_id,
+        "route_dump_profile_id": route_profile_id,
         "profiles": entries,
-        "routes": [],
+        "routes": routes,
         "placeholders": {
             "<port>": "a port picked at build time (sing-box <-> Xray bridges; the mixed inbound when random_inbound_port is set)",
             "<volatile>": "a per-build or per-data-dir random value (bridge credentials, the api service secret, auto-selector warm entries)",
         },
         "notes": [format!("{NOT_PORTED} errors mark features throne-rs does not have yet.")],
     });
+    if cfg!(target_os = "linux") {
+        manifest["systemd_resolved"] = throne_config::Host::detect().systemd_resolved.into();
+    }
     write(out_dir, "manifest.json", manifest)?;
     eprintln!(
         "-dump-configs: {} profiles written to {}",
-        db.all_profiles()?.len(),
+        profiles.len(),
         out_dir.display()
     );
     Ok(())
 }
 
-fn full_config(profile: &Profile, opts: &throne_config::BuildOptions) -> Value {
-    match throne_config::build(&profile.outbound, opts) {
-        Ok(config) => json!({ "singbox": mask_singbox(config) }),
-        Err(throne_config::BuildError::Unsupported(kind)) => {
-            not_ported(&format!("{kind} profiles"))
+/// `FullConfigDocument`.
+fn full_document(
+    built: Result<throne_config::BuildOutput, throne_config::BuildError>,
+    settings: &throne_model::Settings,
+) -> Value {
+    match built {
+        Ok(out) => {
+            let mut doc = json!({ "singbox": mask_singbox(out.config, settings) });
+            if !out.tun_ipv4_cidr.is_empty() {
+                doc["tun_ipv4_cidr"] = out.tun_ipv4_cidr.into();
+            }
+            doc
         }
+        Err(throne_config::BuildError::NotPorted(what)) => not_ported(&what),
         Err(e) => json!({ "error": e.to_string() }),
     }
 }
@@ -99,14 +149,25 @@ fn not_ported(what: &str) -> Value {
     json!({ "error": format!("{NOT_PORTED} {what}") })
 }
 
-/// `MaskSingBoxConfig`: the api service secret is per data dir.
-fn mask_singbox(mut config: Value) -> Value {
+/// `MaskSingBoxConfig`: the api service secret is per data dir, and a random mixed port per start.
+fn mask_singbox(mut config: Value, settings: &throne_model::Settings) -> Value {
     if let Some(services) = config.get_mut("services").and_then(Value::as_array_mut) {
         for service in services {
             if service.get("type").and_then(Value::as_str) == Some("api")
                 && service.get("secret").is_some()
             {
                 service["secret"] = VOLATILE.into();
+            }
+        }
+    }
+    if settings.random_inbound_port
+        && let Some(inbounds) = config.get_mut("inbounds").and_then(Value::as_array_mut)
+    {
+        for inbound in inbounds {
+            if inbound.get("tag").and_then(Value::as_str) == Some("mixed-in")
+                && inbound.get("listen_port").is_some()
+            {
+                inbound["listen_port"] = "<port>".into();
             }
         }
     }
@@ -139,6 +200,7 @@ fn platform() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use throne_model::Profile;
 
     #[test]
     fn dumps_supported_and_unported_profiles() {

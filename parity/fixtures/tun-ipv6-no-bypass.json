@@ -1,0 +1,11 @@
+{
+  "description": "Tun with IPv6 addresses and the private-range bypass disabled.",
+  "settings": {
+    "vpn_ipv6": "true",
+    "vpn_strict_route": "true",
+    "disable_private_range_bypass": "true"
+  },
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "shadowsocks", "tag": "ss", "server": "203.0.113.10", "server_port": 8388, "method": "aes-128-gcm", "password": "pw"}
+  ]}]
+}

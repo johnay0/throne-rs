@@ -1,0 +1,23 @@
+{
+  "description": "Routing profiles: a global one with its own DNS selected by current_route_id, a block-by-default one used by a group, a group pointing at a route that does not exist, and front/landing proxies (a gap).",
+  "settings": {"current_route_id": "2", "remember_id": "3"},
+  "routes": [
+    {"name": "Own DNS", "default_outbound_id": -1, "dns": {"remote_dns": "tls://1.1.1.1", "direct_dns": "114.114.114.114", "direct_dns_disable_ipv6": true, "dns_final_out": "remote", "fake_dns": true, "fakeip_disable_ipv6": true}},
+    {"name": "Block by default", "default_outbound_id": -3},
+    {"name": "WARP bypass by default", "default_outbound_id": -5}
+  ],
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "socks", "tag": "global route", "server": "192.0.2.1", "server_port": 1080}
+    ]},
+    {"name": "Blocked", "route_id": 3, "profiles": [
+      {"type": "socks", "tag": "group route", "server": "192.0.2.2", "server_port": 1080}
+    ]},
+    {"name": "Dangling route", "route_id": 99, "profiles": [
+      {"type": "socks", "tag": "dangling route", "server": "192.0.2.3", "server_port": 1080}
+    ]},
+    {"name": "Fronted", "front_proxy_id": 1, "profiles": [
+      {"type": "socks", "tag": "fronted", "server": "192.0.2.4", "server_port": 1080}
+    ]}
+  ]
+}

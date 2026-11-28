@@ -1,0 +1,25 @@
+{
+  "description": "Several remote and direct DNS servers (races), direct final DNS with IPv6 off, hosts, FakeIP, custom predefined answers, cache and timeout options, legacy-parsed bad addresses.",
+  "settings": {
+    "remote_dns": "https://1.1.1.1/dns-query, tls://[2606:4700:4700::1111]:853, quic://dns.adguard-dns.com",
+    "direct_dns": "223.5.5.5, tcp://119.29.29.29:53, localhost",
+    "dns_final_out": "direct",
+    "direct_dns_disable_ipv6": "true",
+    "remote_dns_disable_ipv6": "true",
+    "dns_use_hosts": "true",
+    "fakedns": "true",
+    "fakeip_disable_ipv6": "false",
+    "dns_predefined_rules": ["127.0.0.1 localhost", "::1 localhost", "10.0.0.5 nas.home NAS.lan.", "fd00::5 nas.home  # v6"],
+    "dns_cache_capacity": "4096",
+    "dns_disable_expire": "true",
+    "dns_reverse_mapping": "true",
+    "dns_query_timeout": "5s",
+    "dns_optimistic": "true",
+    "dns_persist_cache": "true",
+    "core_box_underlying_dns": "udp://9.9.9.9",
+    "outbound_domain_strategy": "prefer_ipv4"
+  },
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "trojan", "tag": "t", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}}
+  ]}]
+}

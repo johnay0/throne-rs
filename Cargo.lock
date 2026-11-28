@@ -4843,9 +4843,11 @@ dependencies = [
 name = "throne-config"
 version = "0.1.0"
 dependencies = [
+ "idna",
  "serde_json",
  "thiserror 2.0.21",
  "throne-model",
+ "url",
 ]
 
 [[package]]

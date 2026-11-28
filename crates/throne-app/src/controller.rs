@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem, VecModel, Weak};
-use throne_config::BuildOptions;
 use throne_db::Database;
 use throne_ipc::{CoreClient, CoreLaunch, CoreProcess};
 use throne_model::{Group, Profile};
@@ -16,35 +15,6 @@ use tokio::runtime::Handle;
 use crate::MainWindow;
 
 const MAX_LOG_LINES: usize = 2000;
-
-/// Reads the generator settings with Throne's key names and defaults.
-pub fn build_options(db: &Database) -> BuildOptions {
-    let mut o = BuildOptions::default();
-    let get = |k: &str| db.setting(k).ok().flatten().filter(|v| !v.is_empty());
-    if let Some(v) = get("inbound_address") {
-        o.inbound_address = v;
-    }
-    if let Some(v) = get("inbound_socks_port").and_then(|v| v.parse().ok()) {
-        o.inbound_port = v;
-    }
-    if let Some(v) = get("log_level") {
-        o.log_level = v;
-    }
-    if let Some(v) = get("remote_dns") {
-        o.remote_dns = v;
-    }
-    if let Some(v) = get("direct_dns") {
-        o.direct_dns = v;
-    }
-    if let Some(v) = get("enable_stats") {
-        o.enable_stats = v == "true" || v == "1";
-    }
-    match db.ensure_api_secret() {
-        Ok(secret) => o.api_secret = secret,
-        Err(e) => tracing::error!("api secret: {e}"),
-    }
-    o
-}
 
 struct CoreSession {
     client: CoreClient,
@@ -147,9 +117,19 @@ impl App {
                 let Some(profile) = view.borrow().profiles.get(row as usize).cloned() else {
                     return;
                 };
-                let opts = build_options(&shared.db.lock().expect("db lock"));
-                let config = match throne_config::build(&profile.outbound, &opts) {
-                    Ok(c) => c,
+                let (settings, built) = {
+                    let db = shared.db.lock().expect("db lock");
+                    let settings = crate::assemble::settings(&db);
+                    let built =
+                        crate::assemble::build_profile(&db, &settings, &profile, None, false);
+                    (settings, built)
+                };
+                let listen = format!(
+                    "{}:{}",
+                    settings.inbound_address, settings.inbound_socks_port
+                );
+                let config = match built {
+                    Ok(out) => out.config,
                     Err(e) => {
                         ui.set_status(format!("Cannot start {}: {e}", profile.name()).into());
                         return;
@@ -167,11 +147,7 @@ impl App {
                             Ok(()) => {
                                 ui.set_running(true);
                                 ui.set_status(
-                                    format!(
-                                        "Running {name} — mixed proxy on {}:{}",
-                                        opts.inbound_address, opts.inbound_port
-                                    )
-                                    .into(),
+                                    format!("Running {name} — mixed proxy on {listen}").into(),
                                 );
                             }
                             Err(e) => {

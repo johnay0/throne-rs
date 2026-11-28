@@ -8,8 +8,19 @@ use throne_proto as pb;
 
 pub async fn run(core: CoreLaunch, db: throne_db::Database, link: &str) -> Result<()> {
     let outbound = throne_model::parse_link(link).context("parse link")?;
-    let opts = crate::controller::build_options(&db);
-    let config = throne_config::build(&outbound, &opts).context("build config")?;
+    let settings = crate::assemble::settings(&db);
+    // The link is not saved: build it as a profile of a plain group under the active routing profile.
+    let route = db.route_profile(settings.current_route_id)?;
+    let built = throne_config::build(&throne_config::BuildInput {
+        settings: &settings,
+        outbound: &outbound,
+        group: &throne_model::Group::default(),
+        route: route.as_ref(),
+        tun: false,
+        host: throne_config::Host::detect(),
+    })
+    .context("build config")?;
+    let config = built.config;
     println!("config: {config}");
 
     let mut running = throne_ipc::launch(&core)
@@ -48,7 +59,7 @@ pub async fn run(core: CoreLaunch, db: throne_db::Database, link: &str) -> Resul
     }
     println!(
         "Start: ok, listening on {}:{}",
-        opts.inbound_address, opts.inbound_port
+        settings.inbound_address, settings.inbound_socks_port
     );
     // THRONE_SMOKE_HOLD=N keeps the proxy up for N seconds so traffic can be pushed through it.
     let hold = std::env::var("THRONE_SMOKE_HOLD")

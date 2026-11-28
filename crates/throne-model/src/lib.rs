@@ -5,10 +5,14 @@
 //! Keeping that shape lets throne-rs open an existing `throne.db` unchanged.
 
 pub mod links;
+pub mod route;
+pub mod settings;
 
 use serde_json::{Map, Value};
 
 pub use links::{LinkError, parse_link, parse_subscription};
+pub use route::{RouteDns, RouteProfile};
+pub use settings::Settings;
 
 /// The protocol bean of a profile, in sing-box outbound shape.
 #[derive(Debug, Clone, PartialEq)]
@@ -143,7 +147,7 @@ impl Profile {
 }
 
 /// A row of the `groups` table (the columns the app uses so far; the DB layer leaves the rest untouched).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Group {
     pub id: i64,
     pub name: String,
@@ -152,6 +156,26 @@ pub struct Group {
     pub archive: bool,
     /// Profile ids in display order (`profiles_json`).
     pub profile_order: Vec<i64>,
+    /// The group's routing profile, -1 for the global one (`ResolveRouteId`).
+    pub route_id: i64,
+    /// Proxies chained in front of / behind every profile of the group; -1 for none.
+    pub front_proxy_id: i64,
+    pub landing_proxy_id: i64,
+}
+
+impl Default for Group {
+    fn default() -> Self {
+        Self {
+            id: -1,
+            name: String::new(),
+            url: String::new(),
+            archive: false,
+            profile_order: Vec::new(),
+            route_id: -1,
+            front_proxy_id: -1,
+            landing_proxy_id: -1,
+        }
+    }
 }
 
 impl Group {

@@ -8,7 +8,9 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
-use throne_model::{Group, Outbound, Profile};
+use std::collections::HashMap;
+
+use throne_model::{Group, Outbound, Profile, RouteDns, RouteProfile, Settings};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -94,6 +96,78 @@ CREATE TABLE IF NOT EXISTS profiles (
 );
 CREATE INDEX IF NOT EXISTS idx_profiles_name ON profiles(name);
 CREATE INDEX IF NOT EXISTS idx_profiles_type ON profiles(type);
+CREATE TABLE IF NOT EXISTS markers (
+    key TEXT PRIMARY KEY,
+    marked_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+);
+CREATE TABLE IF NOT EXISTS route_profiles (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    default_outbound_id INTEGER NOT NULL DEFAULT -1,
+    is_raw INTEGER NOT NULL DEFAULT 0,
+    raw_route TEXT NOT NULL DEFAULT '',
+    prevent_modifications INTEGER NOT NULL DEFAULT 0,
+    is_remote INTEGER NOT NULL DEFAULT 0,
+    remote_url TEXT NOT NULL DEFAULT '',
+    auto_update INTEGER NOT NULL DEFAULT 0,
+    remote_last_update INTEGER NOT NULL DEFAULT 0,
+    endpoint_profile_ids TEXT NOT NULL DEFAULT '[]',
+    inner_hop_endpoint_ids TEXT NOT NULL DEFAULT '[]',
+    dns_json TEXT NOT NULL DEFAULT '',
+    custom_dns INTEGER NOT NULL DEFAULT 0,
+    source_gid INTEGER NOT NULL DEFAULT -1,
+    remote_rules TEXT,
+    display_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+    updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+);
+CREATE TABLE IF NOT EXISTS route_rules (
+    route_profile_id INTEGER NOT NULL,
+    rule_order INTEGER NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    type INTEGER NOT NULL DEFAULT 0,
+    ip_version TEXT,
+    network TEXT,
+    protocol TEXT,
+    inbound_json TEXT,
+    domain_json TEXT,
+    domain_suffix_json TEXT,
+    domain_keyword_json TEXT,
+    domain_regex_json TEXT,
+    source_ip_cidr_json TEXT,
+    source_ip_is_private INTEGER NOT NULL DEFAULT 0,
+    ip_cidr_json TEXT,
+    ip_is_private INTEGER NOT NULL DEFAULT 0,
+    source_port_json TEXT,
+    source_port_range_json TEXT,
+    port_json TEXT,
+    port_range_json TEXT,
+    process_name_json TEXT,
+    process_path_json TEXT,
+    process_path_regex_json TEXT,
+    rule_set_json TEXT,
+    invert INTEGER NOT NULL DEFAULT 0,
+    outbound_id INTEGER NOT NULL DEFAULT -2,
+    action TEXT NOT NULL DEFAULT 'route',
+    reject_method TEXT,
+    no_drop INTEGER NOT NULL DEFAULT 0,
+    override_address TEXT,
+    override_port TEXT,
+    sniffers_json TEXT,
+    sniff_override_dest INTEGER NOT NULL DEFAULT 0,
+    strategy TEXT,
+    wifi_ssid_json TEXT,
+    wifi_bssid_json TEXT,
+    tls_spoof TEXT,
+    tls_spoof_method TEXT,
+    package_name_json TEXT,
+    tls_fragment INTEGER NOT NULL DEFAULT 0,
+    tls_fragment_fallback_delay TEXT,
+    tls_record_fragment INTEGER NOT NULL DEFAULT 0,
+    disabled INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (route_profile_id, rule_order),
+    FOREIGN KEY(route_profile_id) REFERENCES route_profiles(id) ON DELETE CASCADE
+);
 "#;
 
 /// Columns added by later Throne versions, applied with `ALTER TABLE` like the C++ repos do.
@@ -120,6 +194,61 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("profiles", "latency_at", "INTEGER NOT NULL DEFAULT 0"),
     ("profiles", "endpoint_json", "TEXT NOT NULL DEFAULT '{}'"),
     ("profiles", "service_checks", "TEXT NOT NULL DEFAULT ''"),
+    ("route_profiles", "is_raw", "INTEGER NOT NULL DEFAULT 0"),
+    ("route_profiles", "raw_route", "TEXT NOT NULL DEFAULT ''"),
+    (
+        "route_profiles",
+        "prevent_modifications",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    ("route_profiles", "is_remote", "INTEGER NOT NULL DEFAULT 0"),
+    ("route_profiles", "remote_url", "TEXT NOT NULL DEFAULT ''"),
+    (
+        "route_profiles",
+        "auto_update",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    (
+        "route_profiles",
+        "remote_last_update",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    (
+        "route_profiles",
+        "endpoint_profile_ids",
+        "TEXT NOT NULL DEFAULT '[]'",
+    ),
+    (
+        "route_profiles",
+        "inner_hop_endpoint_ids",
+        "TEXT NOT NULL DEFAULT '[]'",
+    ),
+    ("route_profiles", "dns_json", "TEXT NOT NULL DEFAULT ''"),
+    ("route_profiles", "custom_dns", "INTEGER NOT NULL DEFAULT 0"),
+    (
+        "route_profiles",
+        "source_gid",
+        "INTEGER NOT NULL DEFAULT -1",
+    ),
+    ("route_profiles", "remote_rules", "TEXT"),
+    (
+        "route_profiles",
+        "display_order",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    ("route_rules", "wifi_ssid_json", "TEXT"),
+    ("route_rules", "wifi_bssid_json", "TEXT"),
+    ("route_rules", "tls_spoof", "TEXT"),
+    ("route_rules", "tls_spoof_method", "TEXT"),
+    ("route_rules", "package_name_json", "TEXT"),
+    ("route_rules", "tls_fragment", "INTEGER NOT NULL DEFAULT 0"),
+    ("route_rules", "tls_fragment_fallback_delay", "TEXT"),
+    (
+        "route_rules",
+        "tls_record_fragment",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    ("route_rules", "disabled", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 pub struct Database {
@@ -166,7 +295,76 @@ impl Database {
         {
             db.add_group("Default", "")?;
         }
+        // `Configs::initDB`: and at least one routing profile, `RouteProfile::GetDefaultChain()`.
+        if db
+            .conn
+            .query_row("SELECT COUNT(*) FROM route_profiles", [], |r| {
+                r.get::<_, i64>(0)
+            })?
+            == 0
+        {
+            db.add_route_profile(&RouteProfile::default_chain())?;
+        }
+        db.apply_migrations()?;
         Ok(db)
+    }
+
+    fn is_marked(&self, key: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT 1 FROM markers WHERE key = ?", [key], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
+    fn mark(&self, key: &str) -> Result<()> {
+        self.conn
+            .execute("INSERT OR IGNORE INTO markers (key) VALUES (?)", [key])?;
+        Ok(())
+    }
+
+    /// The one-shot data migrations of `DatabaseManager::applyMigrations` that touch tables throne-rs owns.
+    /// Ones on tables it does not have yet (IP scans) stay unmarked, so Throne still runs them.
+    fn apply_migrations(&self) -> Result<()> {
+        // Markers::TunPrivateRangesIPv6: older lists lack the IPv6 private ranges.
+        const TUN_PRIVATE_RANGES_IPV6: &str = "migration.tun_private_ranges_ipv6";
+        if !self.is_marked(TUN_PRIVATE_RANGES_IPV6)? {
+            // An absent row is the default list, which has them; an emptied list opts out of the bypass.
+            if let Some(raw) = self.setting("vpn_private_ranges")?
+                && let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&raw)
+                && !items.is_empty()
+            {
+                let mut ranges: Vec<String> = items
+                    .iter()
+                    .map(|v| v.as_str().unwrap_or_default().to_owned())
+                    .collect();
+                let before = ranges.len();
+                for range in ["fc00::/7", "fe80::/10", "ff00::/8"] {
+                    let subnet = parse_subnet(range);
+                    if !ranges.iter().any(|r| parse_subnet(r) == subnet) {
+                        ranges.push(range.to_owned());
+                    }
+                }
+                if ranges.len() != before {
+                    self.set_setting(
+                        "vpn_private_ranges",
+                        &serde_json::to_string(&ranges).expect("strings serialize"),
+                    )?;
+                }
+            }
+            self.mark(TUN_PRIVATE_RANGES_IPV6)?;
+        }
+        // Markers::SimpleDownload5mb: only the old default moves; a URL the user chose stays.
+        const SIMPLE_DOWNLOAD_5MB: &str = "migration.simple_dl_url_5mb";
+        if !self.is_marked(SIMPLE_DOWNLOAD_5MB)? {
+            if self.setting("simple_dl_url")?.as_deref()
+                == Some("http://cachefly.cachefly.net/1mb.test")
+            {
+                self.set_setting("simple_dl_url", "http://cachefly.cachefly.net/5mb.test")?;
+            }
+            self.mark(SIMPLE_DOWNLOAD_5MB)?;
+        }
+        Ok(())
     }
 
     fn column_exists(&self, table: &str, column: &str) -> Result<bool> {
@@ -223,7 +421,7 @@ impl Database {
     /// Groups in tab order (`groups_order.display_order`), unordered ones last by id.
     pub fn groups(&self) -> Result<Vec<Group>> {
         let mut stmt = self.conn.prepare(
-            "SELECT g.id, g.name, COALESCE(g.url, ''), g.archive, g.profiles_json FROM groups g
+            "SELECT g.id, g.name, COALESCE(g.url, ''), g.archive, g.profiles_json, g.route_id, g.front_proxy_id, g.landing_proxy_id FROM groups g
              LEFT JOIN groups_order o ON o.group_id = g.id
              ORDER BY o.display_order IS NULL, o.display_order, g.id",
         )?;
@@ -234,9 +432,140 @@ impl Database {
                 url: r.get(2)?,
                 archive: r.get::<_, i64>(3)? != 0,
                 profile_order: parse_id_list(&r.get::<_, String>(4)?),
+                route_id: r.get(5)?,
+                front_proxy_id: r.get(6)?,
+                landing_proxy_id: r.get(7)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn group(&self, id: i64) -> Result<Option<Group>> {
+        Ok(self.groups()?.into_iter().find(|g| g.id == id))
+    }
+
+    /// Sets a group's routing profile and front/landing proxies (-1 = none).
+    pub fn set_group_routing(
+        &self,
+        id: i64,
+        route_id: i64,
+        front_proxy_id: i64,
+        landing_proxy_id: i64,
+    ) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE groups SET route_id = ?, front_proxy_id = ?, landing_proxy_id = ? WHERE id = ?",
+            params![route_id, front_proxy_id, landing_proxy_id, id],
+        )?;
+        if n == 0 {
+            return Err(DbError::NoSuchGroup(id));
+        }
+        Ok(())
+    }
+
+    // ---- routing profiles ----
+
+    /// Inserts a routing profile (its rules are not written yet) and returns its new id.
+    pub fn add_route_profile(&self, route: &RouteProfile) -> Result<i64> {
+        let id = self.next_id("route_profile_last_id")?;
+        let dns_json = route.dns.as_ref().map(route_dns_json).unwrap_or_default();
+        self.conn.execute(
+            "INSERT INTO route_profiles (id, name, default_outbound_id, is_raw, raw_route, prevent_modifications,
+                endpoint_profile_ids, dns_json, custom_dns, remote_rules, display_order)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', (SELECT COALESCE(MAX(display_order), -1) + 1 FROM route_profiles))",
+            params![
+                id,
+                route.name,
+                route.default_outbound_id,
+                route.is_raw,
+                route.raw_route,
+                route.prevent_modifications,
+                id_list_json(&route.endpoint_profile_ids),
+                dns_json,
+                route.dns.is_some(),
+            ],
+        )?;
+        Ok(id)
+    }
+
+    /// Routing profile ids in id order (`GetAllRouteProfileIds`, sorted as the dump sorts them).
+    pub fn route_profile_ids(&self) -> Result<Vec<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM route_profiles ORDER BY id")?;
+        Ok(stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn route_profile(&self, id: i64) -> Result<Option<RouteProfile>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT id, name, default_outbound_id, is_raw, raw_route, prevent_modifications, endpoint_profile_ids,
+                        custom_dns, dns_json FROM route_profiles WHERE id = ?",
+                [id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)? != 0,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, i64>(5)? != 0,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, i64>(7)? != 0,
+                        r.get::<_, String>(8)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((
+            id,
+            name,
+            default_outbound_id,
+            is_raw,
+            raw_route,
+            prevent_modifications,
+            endpoints,
+            custom_dns,
+            dns_json,
+        )) = row
+        else {
+            return Ok(None);
+        };
+        // `GetCustomDns`: custom_dns set and dns_json an object; otherwise the global settings apply.
+        let dns = match serde_json::from_str::<Value>(&dns_json) {
+            Ok(Value::Object(obj)) if custom_dns => Some(RouteDns::from_json(&obj)),
+            _ => None,
+        };
+        let active_rule_count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM route_rules WHERE route_profile_id = ? AND disabled = 0",
+            [id],
+            |r| r.get(0),
+        )?;
+        Ok(Some(RouteProfile {
+            id,
+            name,
+            default_outbound_id,
+            is_raw,
+            raw_route,
+            prevent_modifications,
+            endpoint_profile_ids: parse_id_list(&endpoints),
+            dns,
+            active_rule_count: active_rule_count as usize,
+        }))
+    }
+
+    /// Every settings row, for `Settings::from_rows`.
+    pub fn setting_rows(&self) -> Result<HashMap<String, String>> {
+        let mut stmt = self.conn.prepare("SELECT key, value FROM settings")?;
+        Ok(stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn settings(&self) -> Result<Settings> {
+        Ok(Settings::from_rows(&self.setting_rows()?))
     }
 
     pub fn add_group(&self, name: &str, url: &str) -> Result<i64> {
@@ -418,6 +747,53 @@ fn upsert_profile(conn: &Connection, p: &Profile) -> Result<()> {
     Ok(())
 }
 
+/// `QHostAddress::parseSubnet` equality: the network address with host bits cleared, and the length.
+fn parse_subnet(text: &str) -> Option<(std::net::IpAddr, u8)> {
+    use std::net::IpAddr;
+    let (addr, bits) = text.trim().split_once('/').unwrap_or((text.trim(), ""));
+    let ip: IpAddr = addr.parse().ok()?;
+    let max = if ip.is_ipv4() { 32 } else { 128 };
+    let bits: u8 = if bits.is_empty() {
+        max
+    } else {
+        bits.parse().ok().filter(|b| *b <= max)?
+    };
+    let masked = match ip {
+        IpAddr::V4(v4) => {
+            let mask = if bits == 0 {
+                0
+            } else {
+                u32::MAX << (32 - u32::from(bits))
+            };
+            IpAddr::V4((u32::from(v4) & mask).into())
+        }
+        IpAddr::V6(v6) => {
+            let mask = if bits == 0 {
+                0
+            } else {
+                u128::MAX << (128 - u32::from(bits))
+            };
+            IpAddr::V6((u128::from(v6) & mask).into())
+        }
+    };
+    Some((masked, bits))
+}
+
+/// `RouteDns::ToJson`.
+fn route_dns_json(d: &RouteDns) -> String {
+    serde_json::json!({
+        "remote_dns": d.remote_dns,
+        "remote_dns_disable_ipv6": d.remote_dns_disable_ipv6,
+        "direct_dns": d.direct_dns,
+        "direct_dns_disable_ipv6": d.direct_dns_disable_ipv6,
+        "dns_final_out": d.dns_final_out,
+        "enable_dns_routing": d.enable_dns_routing,
+        "fake_dns": d.fake_dns,
+        "fakeip_disable_ipv6": d.fakeip_disable_ipv6,
+    })
+    .to_string()
+}
+
 fn parse_id_list(json: &str) -> Vec<i64> {
     serde_json::from_str::<Vec<Value>>(json)
         .unwrap_or_default()
@@ -464,6 +840,68 @@ mod tests {
         db.delete_profile(ida).unwrap();
         assert_eq!(db.groups().unwrap()[0].profile_order, vec![2]);
         assert!(db.profile(ida).unwrap().is_none());
+    }
+
+    #[test]
+    fn fresh_db_has_default_route_profile() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(db.route_profile_ids().unwrap(), vec![1]);
+        let r = db.route_profile(1).unwrap().unwrap();
+        assert_eq!(
+            (
+                r.name.as_str(),
+                r.default_outbound_id,
+                r.is_raw,
+                r.active_rule_count
+            ),
+            ("Default", -1, false, 0)
+        );
+        assert!(r.dns.is_none());
+        let mut custom = RouteProfile::default_chain();
+        custom.name = "Own DNS".into();
+        custom.dns = Some(RouteDns {
+            direct_dns: "1.1.1.1".into(),
+            ..RouteDns::default()
+        });
+        let id = db.add_route_profile(&custom).unwrap();
+        assert_eq!(
+            db.route_profile(id)
+                .unwrap()
+                .unwrap()
+                .dns
+                .unwrap()
+                .direct_dns,
+            "1.1.1.1"
+        );
+    }
+
+    #[test]
+    fn private_range_migration_runs_once() {
+        let dir = std::env::temp_dir().join(format!("throne-db-mig-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.db");
+        let _ = std::fs::remove_file(&path);
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                INSERT INTO settings VALUES ('vpn_private_ranges', '[\"10.0.0.0/8\",\"fe80::1/10\"]');").unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        assert_eq!(
+            db.setting("vpn_private_ranges").unwrap().unwrap(),
+            r#"["10.0.0.0/8","fe80::1/10","fc00::/7","ff00::/8"]"#
+        );
+        db.set_setting("vpn_private_ranges", r#"["10.0.0.0/8"]"#)
+            .unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(
+            db.setting("vpn_private_ranges").unwrap().unwrap(),
+            r#"["10.0.0.0/8"]"#,
+            "marked: not applied twice"
+        );
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

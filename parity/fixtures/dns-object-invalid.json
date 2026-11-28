@@ -1,0 +1,7 @@
+{
+  "description": "use_dns_object with text that is not a JSON object.",
+  "settings": {"use_dns_object": "true", "dns_object": "not json"},
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "socks", "tag": "s", "server": "192.0.2.1", "server_port": 1080}
+  ]}]
+}

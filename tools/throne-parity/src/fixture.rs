@@ -4,9 +4,12 @@
 //! {
 //!   "description": "what this fixture covers",
 //!   "settings": { "inbound_socks_port": "2081" },
-//!   "groups": [ { "name": "Default", "profiles": [ { "type": "trojan", "tag": "name", … } ] } ]
+//!   "routes": [ { "name": "Own DNS", "default_outbound_id": -2, "dns": { "direct_dns": "1.1.1.1" } } ],
+//!   "groups": [ { "name": "Default", "route_id": 2, "profiles": [ { "type": "trojan", "tag": "name", … } ] } ]
 //! }
 //! ```
+//! Routes get ids from 2 on (1 is the default "Default" profile every database starts with).
+//! A group may also set `front_proxy_id` / `landing_proxy_id`.
 //! Profiles are given as stored `outbound_json` (sing-box outbound shape, `tag` = profile name), not
 //! as links, so config parity is measured independently of link-import parity.
 
@@ -15,7 +18,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use throne_db::Database;
-use throne_model::{Outbound, Profile};
+use throne_model::{Outbound, Profile, RouteDns, RouteProfile};
 
 pub fn build(fixture: &Path, appdata: &Path) -> Result<()> {
     let text =
@@ -38,6 +41,24 @@ pub fn build(fixture: &Path, appdata: &Path) -> Result<()> {
             db.set_setting(k, &v)?;
         }
     }
+    for route in spec
+        .get("routes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let mut r = RouteProfile::default_chain();
+        if let Some(name) = route.get("name").and_then(Value::as_str) {
+            r.name = name.to_owned();
+        }
+        if let Some(out) = route.get("default_outbound_id").and_then(Value::as_i64) {
+            r.default_outbound_id = out;
+        }
+        if let Some(Value::Object(dns)) = route.get("dns") {
+            r.dns = Some(RouteDns::from_json(dns));
+        }
+        db.add_route_profile(&r)?;
+    }
     let groups = spec
         .get("groups")
         .and_then(Value::as_array)
@@ -57,6 +78,15 @@ pub fn build(fixture: &Path, appdata: &Path) -> Result<()> {
         } else {
             db.add_group(name, url)?
         };
+        let int = |k: &str| group.get(k).and_then(Value::as_i64).unwrap_or(-1);
+        if int("route_id") >= 0 || int("front_proxy_id") >= 0 || int("landing_proxy_id") >= 0 {
+            db.set_group_routing(
+                gid,
+                int("route_id"),
+                int("front_proxy_id"),
+                int("landing_proxy_id"),
+            )?;
+        }
         for p in group
             .get("profiles")
             .and_then(Value::as_array)

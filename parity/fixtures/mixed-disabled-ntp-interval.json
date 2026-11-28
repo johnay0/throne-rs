@@ -1,0 +1,15 @@
+{
+  "description": "No mixed inbound, NTP with a translated pre-1.2.1 interval label and direct detour, clash API with an empty listen address.",
+  "settings": {
+    "disable_mixed_inbound": "true",
+    "enable_ntp": "true",
+    "ntp_server_address": "pool.ntp.org",
+    "ntp_server_port": "123",
+    "ntp_interval": "10 دقیقه",
+    "core_box_clash_api": "9090",
+    "core_box_clash_listen_addr": " "
+  },
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "http", "tag": "h", "server": "proxy.example.com", "server_port": 8080}
+  ]}]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "A user-supplied DNS object replaces the generated one; a second fixture-less case covers invalid JSON.",
+  "settings": {
+    "use_dns_object": "true",
+    "dns_object": "{\"servers\":[{\"tag\":\"my\",\"type\":\"udp\",\"server\":\"1.0.0.1\"}],\"final\":\"my\"}"
+  },
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "socks", "tag": "s", "server": "192.0.2.1", "server_port": 1080}
+  ]}]
+}

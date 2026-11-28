@@ -1,23 +1,43 @@
-//! sing-box config generation, porting `src/configs/generate*.cpp`.
+//! sing-box config generation, porting Throne 1.4.5's `src/configs/generate*.cpp`.
 //!
-//! Status: first slice. One profile behind a mixed inbound, with a direct and a remote DNS
-//! server, matching the tags the C++ generator uses (`proxy`, `direct`, `dns-direct`,
-//! `dns-remote`). Routing profiles, chains, Tun, xray bridging, auto-selector and the rest
-//! are tracked in docs/PARITY.md.
+//! Status: the base path of `BuildSingBoxConfig` for one sing-box profile is ported section by
+//! section (log, NTP, certificate, inbounds incl. Tun, outbounds, DNS, route, experimental,
+//! services) for a routing profile without active rules. Everything outside that returns
+//! [`BuildError::NotPorted`] rather than a config that differs from Throne's; the parity harness
+//! (`tools/throne-parity`) checks the rest against the 1.4.5 release.
+
+mod dns;
+pub mod net;
 
 use serde_json::{Map, Value, json};
-use throne_model::Outbound;
+use throne_model::route::{BLOCK_ID, DIRECT_ID, WARP_BYPASS_ID, outbound_id_to_string};
+use throne_model::{Group, Outbound, RouteDns, RouteProfile, Settings};
+
+pub use dns::{DnsAddress, parse_dns_address, parse_predefined_dns, split_dns_addresses};
 
 /// Tags shared with `include/configs/generate_internal.h`.
 pub mod tags {
     pub const PROXY: &str = "proxy";
     pub const DIRECT: &str = "direct";
-    pub const MIXED_IN: &str = "mixed-in";
-    pub const DNS_DIRECT: &str = "dns-direct";
+    pub const WARP_BYPASS: &str = "warp-bypass";
+    pub const L3_DIRECT: &str = "l3-direct";
     pub const DNS_REMOTE: &str = "dns-remote";
+    pub const DNS_DIRECT: &str = "dns-direct";
+    pub const DNS_LOCAL: &str = "dns-local";
+    pub const DNS_FAKE: &str = "dns-fake";
+    pub const DNS_HOSTS: &str = "dns-hosts";
+    pub const DNS_IN: &str = "dns-in";
+    pub const DNS_SYSTEM: &str = "dns-system";
+    pub const MIXED_IN: &str = "mixed-in";
+    pub const TUN_IN: &str = "tun-in";
+    pub const ADBLOCK_RULE_SET: &str = "throne-adblocksingbox";
+    pub const PRIVATE_RANGES_RULE_SET: &str = "throne-private-ranges";
 }
 
-/// Outbound types this generator passes to sing-box as stored.
+/// `apiDashboardDir`.
+pub const API_DASHBOARD_DIR: &str = "sb-dashboard";
+
+/// Outbound types this generator builds (their stored bean is a sing-box outbound).
 pub const SUPPORTED_TYPES: &[&str] = &[
     "socks",
     "http",
@@ -30,233 +50,649 @@ pub const SUPPORTED_TYPES: &[&str] = &[
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum BuildError {
-    #[error("{0} profiles cannot be started by throne-rs yet")]
-    Unsupported(String),
-    #[error("profile has no server")]
-    NoServer,
-    #[error("invalid DNS address {0:?}")]
-    BadDns(String),
+    /// A feature Throne has and throne-rs does not yet.
+    #[error("{0}")]
+    NotPorted(String),
+    /// A build Throne itself refuses, with Throne's message.
+    #[error("{0}")]
+    Refused(String),
 }
 
-/// The settings the generator reads; defaults are Throne's (`include/database/SettingsValues.h`).
-#[derive(Debug, Clone)]
-pub struct BuildOptions {
-    pub inbound_address: String,
-    pub inbound_port: u16,
-    pub log_level: String,
-    pub remote_dns: String,
-    pub direct_dns: String,
-    /// `enable_stats`: adds the core's `api` service, which is what gives it a traffic tracker
-    /// (connections, stats). Matches `buildServicesSection` without the dashboard.
-    pub enable_stats: bool,
-    /// `core_box_api_secret`; callers mint one (`Database::ensure_api_secret`) so it is never empty.
-    pub api_secret: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Linux,
+    Windows,
+    Darwin,
 }
 
-impl Default for BuildOptions {
-    fn default() -> Self {
+/// Facts about the machine that change the generated config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Host {
+    pub os: Os,
+    /// Linux: `/etc/resolv.conf` points at systemd-resolved's 127.0.0.53 (`isSystemdResolvedDefaultResolver`).
+    pub systemd_resolved: bool,
+}
+
+impl Host {
+    pub fn detect() -> Self {
+        let os = if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::Darwin
+        } else {
+            Os::Linux
+        };
+        let systemd_resolved = os == Os::Linux
+            && std::fs::read_to_string("/etc/resolv.conf").is_ok_and(|text| {
+                text.lines()
+                    .map(str::trim)
+                    .any(|l| l.starts_with("nameserver") && l.contains("127.0.0.53"))
+            });
         Self {
-            inbound_address: "127.0.0.1".into(),
-            inbound_port: 2080,
-            log_level: "info".into(),
-            remote_dns: "https://8.8.8.8/dns-query".into(),
-            direct_dns: "localhost".into(),
-            enable_stats: true,
-            api_secret: String::new(),
+            os,
+            systemd_resolved,
         }
     }
 }
 
-/// Builds the `core_config` for `Start`.
-pub fn build(outbound: &Outbound, opts: &BuildOptions) -> Result<Value, BuildError> {
-    if !SUPPORTED_TYPES.contains(&outbound.kind()) {
-        return Err(BuildError::Unsupported(outbound.kind().to_owned()));
+/// Everything one build reads.
+pub struct BuildInput<'a> {
+    pub settings: &'a Settings,
+    pub outbound: &'a Outbound,
+    pub group: &'a Group,
+    /// The routing profile in effect (`RouteIdFor`, or the one a route dump pins); `None` if it is gone.
+    pub route: Option<&'a RouteProfile>,
+    /// `spmode_vpn`: Tun mode.
+    pub tun: bool,
+    pub host: Host,
+}
+
+/// `BuildConfigResult`, the parts this port produces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuildOutput {
+    pub config: Value,
+    /// The Tun's IPv4 CIDR when Tun mode is on.
+    pub tun_ipv4_cidr: String,
+}
+
+/// State shared by the sections, the subset of `BuildContext` the base path uses.
+pub(crate) struct Ctx<'a> {
+    pub settings: &'a Settings,
+    pub host: Host,
+    pub tun: bool,
+    pub route: &'a RouteProfile,
+    pub dns: RouteDns,
+    pub route_owns_dns: bool,
+    pub l3_bridge: bool,
+    pub bypassed_private_ranges: Vec<String>,
+    pub private_ranges_as_rule_set: bool,
+}
+
+/// `BuildSingBoxConfig` for a run (not a test) build.
+pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
+    let BuildInput {
+        settings,
+        outbound,
+        group,
+        route,
+        tun,
+        host,
+    } = *input;
+    let kind = outbound.kind();
+    if !SUPPORTED_TYPES.contains(&kind) {
+        return Err(BuildError::NotPorted(format!("{kind} profiles")));
     }
-    if outbound.server().is_empty() {
-        return Err(BuildError::NoServer);
+    unported_bean_features(outbound)?;
+
+    // calculatePrerequisites
+    let route = route.ok_or_else(|| {
+        BuildError::Refused(
+            "Routing profile does not exist, try resetting the routing profile in Routing Settings"
+                .into(),
+        )
+    })?;
+    if route.is_raw {
+        return Err(BuildError::NotPorted("raw routing profiles".into()));
     }
+    if route.active_rule_count > 0 {
+        return Err(BuildError::NotPorted("routing rules".into()));
+    }
+    if !route.endpoint_profile_ids.is_empty() {
+        return Err(BuildError::NotPorted("routing profile endpoints".into()));
+    }
+    if settings.exit_through != "server" {
+        return Err(BuildError::NotPorted("the WARP exit".into()));
+    }
+    if group.front_proxy_id >= 0 || group.landing_proxy_id >= 0 {
+        return Err(BuildError::NotPorted("group front/landing proxies".into()));
+    }
+    if tun && host.os == Os::Darwin {
+        return Err(BuildError::NotPorted("Tun mode on macOS".into()));
+    }
+    let (dns, route_owns_dns) = match &route.dns {
+        Some(own) => (own.clone(), true),
+        None => (RouteDns::global(settings), false),
+    };
+    let l3_bridge =
+        tun && settings.vpn_l3_bridge && !(cfg!(windows) && cfg!(target_arch = "aarch64"));
+    let mut bypassed = Vec::new();
+    if !settings.disable_private_range_bypass {
+        // No rules, so nothing hijacks a private range back into the Tun.
+        for saved in settings
+            .vpn_private_ranges
+            .iter()
+            .filter(|s| !s.trim().is_empty())
+        {
+            let range = net::route_exclude_prefix(saved);
+            if !range.is_empty() {
+                bypassed.push(range);
+            }
+        }
+    }
+    let private_ranges_as_rule_set = !settings.disable_private_range_bypass
+        && tun
+        && host.os == Os::Linux
+        && settings.vpn_auto_redirect
+        && !bypassed.is_empty();
+    let ctx = Ctx {
+        settings,
+        host,
+        tun,
+        route,
+        dns,
+        route_owns_dns,
+        l3_bridge,
+        bypassed_private_ranges: bypassed,
+        private_ranges_as_rule_set,
+    };
+
+    let mut config = Map::new();
+    config.insert("log".into(), json!({"level": settings.log_level}));
+    if settings.enable_ntp {
+        let detour = if settings.ntp_outbound == tags::PROXY {
+            tags::PROXY
+        } else {
+            tags::DIRECT
+        };
+        config.insert(
+            "ntp".into(),
+            json!({
+                "enabled": true,
+                "server": settings.ntp_server_address,
+                "server_port": settings.ntp_server_port,
+                "interval": settings.ntp_interval,
+                "detour": detour,
+            }),
+        );
+    }
+    config.insert(
+        "certificate".into(),
+        json!({"store": if settings.use_mozilla_certs { "mozilla" } else { "system" }}),
+    );
+    let (inbounds, tun_ipv4_cidr) = build_inbounds(&ctx);
+    config.insert("inbounds".into(), inbounds);
+
     let mut proxy = build_outbound(outbound);
     proxy.insert("tag".into(), tags::PROXY.into());
-    proxy.insert("domain_resolver".into(), direct_resolver());
-
-    let mut remote = dns_server(&opts.remote_dns, tags::DNS_REMOTE)?;
-    remote.insert("detour".into(), tags::PROXY.into());
-    let direct = dns_server(&opts.direct_dns, tags::DNS_DIRECT)?;
-
-    let mut config = json!({
-        "log": {"level": opts.log_level, "timestamp": true},
-        "dns": {
-            "servers": [remote, direct],
-            "final": tags::DNS_REMOTE,
-        },
-        "inbounds": [{
-            "type": "mixed",
-            "tag": tags::MIXED_IN,
-            "listen": opts.inbound_address,
-            "listen_port": opts.inbound_port,
-        }],
-        "outbounds": [proxy, {"type": "direct", "tag": tags::DIRECT}],
-        "route": {
-            "rules": [{"action": "sniff"}],
-            "final": tags::PROXY,
-            "default_domain_resolver": direct_resolver(),
-        },
-    });
-    if opts.enable_stats {
-        config["services"] = json!([{"type": "api", "listen": "127.0.0.1", "listen_port": 0, "secret": opts.api_secret}]);
+    let mut outbounds = vec![
+        Value::Object(proxy),
+        json!({"type": "direct", "tag": tags::DIRECT}),
+    ];
+    if ctx.l3_bridge {
+        // The Linux kill switch recognises the bridge tun by this name prefix.
+        outbounds
+            .push(json!({"type": "bridge", "tag": tags::L3_DIRECT, "bridge_name": "throne-br"}));
     }
-    Ok(config)
+    config.insert("endpoints".into(), json!([]));
+    config.insert("outbounds".into(), outbounds.into());
+    config.insert("dns".into(), dns::build_dns_section(&ctx));
+    config.insert("route".into(), build_route(&ctx));
+    config.insert("experimental".into(), build_experimental(settings));
+    if let Some(services) = build_services(settings) {
+        config.insert("services".into(), services);
+    }
+    Ok(BuildOutput {
+        config: Value::Object(config),
+        tun_ipv4_cidr,
+    })
+}
+
+/// Bean features that change more than the outbound itself.
+fn unported_bean_features(outbound: &Outbound) -> Result<(), BuildError> {
+    let json = outbound.json();
+    // `collectEchQueryName`: ECH without a static config makes the core fetch it over DNS first.
+    if let Some(ech) = json.get("tls").and_then(|t| t.get("ech"))
+        && ech.get("enabled").and_then(Value::as_bool) == Some(true)
+        && ech.get("config").is_none_or(|c| {
+            c.as_array().is_none_or(Vec::is_empty) && c.as_str().is_none_or(str::is_empty)
+        })
+        && ech
+            .get("config_path")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+    {
+        return Err(BuildError::NotPorted("ECH configs fetched over DNS".into()));
+    }
+    // Hysteria realm reads its STUN resolver off domain_resolver.
+    if json.get("realm").is_some_and(Value::is_object) {
+        return Err(BuildError::NotPorted("Hysteria realm".into()));
+    }
+    Ok(())
 }
 
 /// Per-type `Build()` differences from the stored bean (`src/configs/outbounds/*.cpp`).
 fn build_outbound(outbound: &Outbound) -> Map<String, Value> {
     let mut o = outbound.json().clone();
-    match outbound.kind() {
-        "vless" | "vmess" => {
-            // Always emitted; the bean defaults to xudp.
-            let enc = o
-                .get("packet_encoding")
+    if matches!(outbound.kind(), "vless" | "vmess") {
+        // Always emitted; the bean defaults to xudp.
+        let enc = o
+            .get("packet_encoding")
+            .and_then(Value::as_str)
+            .unwrap_or("xudp")
+            .to_owned();
+        o.insert("packet_encoding".into(), enc.into());
+        if outbound.kind() == "vmess"
+            && o.get("security")
                 .and_then(Value::as_str)
-                .unwrap_or("xudp")
-                .to_owned();
-            o.insert("packet_encoding".into(), enc.into());
-            if outbound.kind() == "vmess"
-                && o.get("security")
-                    .and_then(Value::as_str)
-                    .is_none_or(|s| s == "auto")
-            {
-                o.remove("security");
-            }
+                .is_none_or(|s| s == "auto")
+        {
+            o.remove("security");
         }
-        _ => {}
     }
     o
 }
 
-fn direct_resolver() -> Value {
-    json!({"server": tags::DNS_DIRECT})
-}
-
-/// sing-box 1.12+ DNS server objects from Throne's address strings (subset of `ParseDnsAddress`).
-pub fn dns_server(address: &str, tag: &str) -> Result<Map<String, Value>, BuildError> {
-    let address = address.trim();
-    let bad = || BuildError::BadDns(address.to_owned());
-    let mut obj = Map::new();
-    obj.insert("tag".into(), tag.into());
-    if address.is_empty() || address == "localhost" || address == "local" {
-        obj.insert("type".into(), "local".into());
-        return Ok(obj);
-    }
-    let (kind, rest) = match address.split_once("://") {
-        Some((scheme, rest)) => {
-            let kind = match scheme.to_ascii_lowercase().as_str() {
-                "https" => "https",
-                "h3" => "h3",
-                "tls" => "tls",
-                "quic" => "quic",
-                "tcp" => "tcp",
-                "udp" => "udp",
-                _ => return Err(bad()),
-            };
-            (kind, rest)
+/// `buildInboundSection`; also returns the Tun's IPv4 CIDR.
+fn build_inbounds(ctx: &Ctx) -> (Value, String) {
+    let s = ctx.settings;
+    let mut inbounds: Vec<Value> = Vec::new();
+    if !s.disable_mixed_inbound {
+        let mut mixed = json!({
+            "tag": tags::MIXED_IN,
+            "type": "mixed",
+            "listen": s.inbound_address,
+            "listen_port": s.inbound_socks_port,
+        });
+        if s.inbound_auth {
+            mixed["users"] = json!([{"username": s.inbound_user, "password": s.inbound_pass}]);
         }
-        None => ("udp", address),
-    };
-    let (authority, path) = rest
-        .split_once('/')
-        .map_or((rest, None), |(a, p)| (a, Some(format!("/{p}"))));
-    let (host, port) = split_host_port(authority).ok_or_else(bad)?;
-    obj.insert("type".into(), kind.into());
-    obj.insert("server".into(), host.into());
-    if let Some(port) = port {
-        obj.insert("server_port".into(), port.into());
+        inbounds.push(mixed);
     }
-    if let Some(path) = path.filter(|p| matches!(kind, "https" | "h3") && p != "/dns-query") {
-        obj.insert("path".into(), path.into());
+    let mut tun_ipv4_cidr = String::new();
+    if ctx.tun {
+        tun_ipv4_cidr = s.vpn_tun_ipv4_cidr.clone();
+        let mut tun = json!({
+            "tag": tags::TUN_IN,
+            "type": "tun",
+            "interface_name": if ctx.host.os == Os::Darwin { "" } else { "throne-tun" },
+            "auto_route": true,
+            "mtu": s.vpn_mtu,
+            "strict_route": s.vpn_strict_route,
+        });
+        if ctx.host.os == Os::Linux && s.vpn_auto_redirect {
+            tun["auto_redirect"] = true.into();
+        }
+        let mut address = vec![s.vpn_tun_ipv4_cidr.clone()];
+        if s.vpn_ipv6 {
+            address.push(s.vpn_tun_ipv6_cidr.clone());
+        }
+        tun["address"] = address.into();
+        let mut exclude: Vec<String> = Vec::new();
+        let mut exclude_sets: Vec<String> = Vec::new();
+        if !s.disable_private_range_bypass {
+            exclude.extend(["127.0.0.0/8".to_owned(), "255.255.255.255/32".to_owned()]);
+            if !ctx.private_ranges_as_rule_set {
+                exclude.extend(ctx.bypassed_private_ranges.iter().cloned());
+            }
+        }
+        if ctx.private_ranges_as_rule_set {
+            exclude_sets.push(tags::PRIVATE_RANGES_RULE_SET.into());
+        }
+        // Direct IPs come from routing rules, and there are none here.
+        // An IPv4-only Tun's strict route rejects every IPv6 flow, [::1] included.
+        if ctx.host.os == Os::Linux && s.vpn_strict_route && !s.vpn_ipv6 {
+            exclude.push("::1/128".into());
+        }
+        tun["route_exclude_address"] = exclude.into();
+        if !exclude_sets.is_empty() {
+            tun["route_exclude_address_set"] = exclude_sets.into();
+        }
+        inbounds.push(tun);
     }
-    Ok(obj)
+    inbounds.insert(
+        0,
+        json!({
+            "tag": tags::DNS_IN,
+            "type": "direct",
+            "listen": if s.core_dns_in_lan { "::" } else { "127.0.0.1" },
+            "listen_port": s.core_dns_in_port,
+        }),
+    );
+    if system_dns_inbound(ctx) {
+        inbounds.insert(
+            0,
+            json!({"tag": tags::DNS_SYSTEM, "type": "direct", "listen": "127.0.0.53", "listen_port": 53, "reuse_addr": true}),
+        );
+    }
+    if let Ok(Value::Object(custom)) = serde_json::from_str::<Value>(&s.custom_inbound)
+        && let Some(Value::Array(extra)) = custom.get("inbounds")
+    {
+        inbounds.extend(extra.iter().cloned());
+    }
+    (inbounds.into(), tun_ipv4_cidr)
 }
 
-fn split_host_port(s: &str) -> Option<(String, Option<u16>)> {
-    if s.is_empty() {
+/// `systemDnsInbound`: macOS points its system resolver at this lo0 alias while Tun runs.
+fn system_dns_inbound(ctx: &Ctx) -> bool {
+    ctx.host.os == Os::Darwin && ctx.tun
+}
+
+/// `getDirectDomainStrategy`.
+fn direct_domain_strategy(ctx: &Ctx) -> String {
+    if ctx.dns.direct_dns_disable_ipv6 && (ctx.route_owns_dns || !ctx.settings.use_dns_object) {
+        return "ipv4_only".into();
+    }
+    ctx.settings.default_domain_strategy.clone()
+}
+
+/// `directDomainResolver`.
+fn direct_domain_resolver(ctx: &Ctx) -> Value {
+    json!({"server": tags::DNS_DIRECT, "strategy": direct_domain_strategy(ctx)})
+}
+
+/// `get_jsdelivr_link`: raw.githubusercontent.com links through the chosen jsDelivr mirror.
+pub fn jsdelivr_link(link: &str, mirror: i64) -> String {
+    use throne_model::settings::mirrors;
+    if mirror == mirrors::GITHUB {
+        return link.to_owned();
+    }
+    let Ok(url) = url::Url::parse(link) else {
+        return link.to_owned();
+    };
+    if url.host_str() != Some("raw.githubusercontent.com") {
+        return link.to_owned();
+    }
+    let mut result = match mirror {
+        mirrors::GCORE => "https://gcore.jsdelivr.net/gh",
+        mirrors::QUANTIL => "https://quantil.jsdelivr.net/gh",
+        mirrors::FASTLY => "https://fastly.jsdelivr.net/gh",
+        mirrors::CDN => "https://cdn.jsdelivr.net/gh",
+        _ => "https://testingcf.jsdelivr.net/gh",
+    }
+    .to_owned();
+    for (index, item) in url.path().split('/').filter(|s| !s.is_empty()).enumerate() {
+        result.push(if index == 2 { '@' } else { '/' });
+        result.push_str(item);
+    }
+    result
+}
+
+/// `buildRouteSection` for a structured profile without active rules.
+fn build_route(ctx: &Ctx) -> Value {
+    let s = ctx.settings;
+    let mut rules: Vec<Value> = Vec::new();
+    if system_dns_inbound(ctx) {
+        rules.push(json!({"inbound": tags::DNS_SYSTEM, "action": "hijack-dns"}));
+    }
+    rules.push(json!({"action": "sniff"}));
+    if !s.resolve_domain_strategy.is_empty() {
+        rules.push(json!({"inbound": [tags::MIXED_IN, tags::TUN_IN], "action": "resolve", "strategy": s.resolve_domain_strategy}));
+    }
+    rules.push(json!({"protocol": "dns", "action": "hijack-dns"}));
+    rules.push(json!({"inbound": tags::DNS_IN, "action": "reject"}));
+    // `get_route_rules` with no rules: just the adblock rule when it is on.
+    if s.adblock_enable {
+        rules.push(json!({"action": "reject", "rule_set": [tags::ADBLOCK_RULE_SET]}));
+    }
+
+    let def_out = ctx.route.default_outbound_id;
+    let final_tag = match def_out {
+        BLOCK_ID => tags::DIRECT.to_owned(),
+        // No exit wraps the proxy here (exit_through is server).
+        WARP_BYPASS_ID => tags::PROXY.to_owned(),
+        id => outbound_id_to_string(id).to_owned(),
+    };
+    if ctx.l3_bridge && final_tag == tags::DIRECT && def_out == DIRECT_ID {
+        rules.push(json!({"preferred_by": [tags::L3_DIRECT], "action": "route", "outbound": tags::L3_DIRECT}));
+    }
+    if def_out == BLOCK_ID {
+        rules.push(json!({"action": "reject"}));
+    }
+
+    let mut rule_sets: Vec<Value> = Vec::new();
+    if s.adblock_enable {
+        rule_sets.push(json!({
+            "type": "remote",
+            "tag": tags::ADBLOCK_RULE_SET,
+            "format": "binary",
+            "url": jsdelivr_link("https://raw.githubusercontent.com/217heidai/adblockfilters/main/rules/adblocksingbox.srs", s.ruleset_mirror),
+        }));
+    }
+    if ctx.private_ranges_as_rule_set {
+        rule_sets.push(json!({
+            "type": "inline",
+            "tag": tags::PRIVATE_RANGES_RULE_SET,
+            "rules": [{"ip_cidr": ctx.bypassed_private_ranges}],
+        }));
+    }
+
+    let mut route = json!({
+        "rules": rules,
+        "rule_set": rule_sets,
+        "final": final_tag,
+        "default_domain_resolver": direct_domain_resolver(ctx),
+    });
+    if s.enable_stats {
+        route["find_process"] = true.into();
+    }
+    if ctx.tun {
+        route["auto_detect_interface"] = true.into();
+    }
+    route
+}
+
+/// `buildExperimentalSection`.
+fn build_experimental(s: &Settings) -> Value {
+    let mut experimental = Map::new();
+    if s.core_box_clash_api > 0 {
+        let mut host = s.core_box_clash_listen_addr.trim().to_owned();
+        if host.is_empty() {
+            host = "127.0.0.1".into();
+        } else if net::is_ipv6_literal(&host, true) {
+            host = format!("[{host}]");
+        }
+        experimental.insert(
+            "clash_api".into(),
+            json!({
+                "external_controller": format!("{host}:{}", s.core_box_clash_api),
+                "secret": s.core_box_clash_api_secret,
+                "external_ui": "dashboard",
+            }),
+        );
+    }
+    // Always on: it backs the remote rule-set cache and the auto-selector's last pick.
+    experimental.insert(
+        "cache_file".into(),
+        json!({"enabled": true, "store_fakeip": s.dns_persist_cache, "store_dns": s.dns_persist_cache}),
+    );
+    Value::Object(experimental)
+}
+
+/// `buildServicesSection`: the `api` service is what gives the core its traffic tracker.
+fn build_services(s: &Settings) -> Option<Value> {
+    let dashboard = s.core_box_api_port > 0;
+    if !dashboard && !s.enable_stats {
         return None;
     }
-    if let Some(rest) = s.strip_prefix('[') {
-        let (host, tail) = rest.split_once(']')?;
-        let port = match tail.strip_prefix(':') {
-            Some(p) => Some(p.parse().ok()?),
-            None if tail.is_empty() => None,
-            None => return None,
-        };
-        return Some((host.to_owned(), port));
+    let mut api = json!({
+        "type": "api",
+        "listen": "127.0.0.1",
+        "listen_port": if dashboard { s.core_box_api_port } else { 0 },
+        "secret": s.core_box_api_secret,
+    });
+    if dashboard {
+        api["access_control_allow_origin"] =
+            json!([format!("http://127.0.0.1:{}", s.core_box_api_port)]);
+        api["dashboard"] = json!({"enabled": true, "path": API_DASHBOARD_DIR});
     }
-    match s.rsplit_once(':') {
-        // A bare IPv6 address has several colons and no port.
-        Some((host, _)) if host.contains(':') => Some((s.to_owned(), None)),
-        Some((host, port)) => Some((host.to_owned(), Some(port.parse().ok()?))),
-        None => Some((s.to_owned(), None)),
-    }
+    Some(json!([api]))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn linux() -> Host {
+        Host {
+            os: Os::Linux,
+            systemd_resolved: true,
+        }
+    }
+
+    fn input<'a>(
+        settings: &'a Settings,
+        outbound: &'a Outbound,
+        group: &'a Group,
+        route: &'a RouteProfile,
+        tun: bool,
+    ) -> BuildInput<'a> {
+        BuildInput {
+            settings,
+            outbound,
+            group,
+            route: Some(route),
+            tun,
+            host: linux(),
+        }
+    }
+
+    /// Throne 1.4.5's `-dump-configs` output for this profile with default settings on a
+    /// systemd-resolved Linux host (parity/fixtures/supported-types.json, profile 1).
     #[test]
-    fn single_profile_config() {
-        let o = throne_model::parse_link("trojan://p@t.example:443?sni=s.example#My%20T").unwrap();
-        let cfg = build(&o, &BuildOptions::default()).unwrap();
-        assert_eq!(
-            cfg,
-            json!({
-                "log": {"level": "info", "timestamp": true},
-                "dns": {
-                    "servers": [
-                        {"tag": "dns-remote", "type": "https", "server": "8.8.8.8", "detour": "proxy"},
-                        {"tag": "dns-direct", "type": "local"}
-                    ],
-                    "final": "dns-remote"
-                },
-                "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}],
-                "outbounds": [
-                    {"type": "trojan", "tag": "proxy", "server": "t.example", "server_port": 443, "password": "p",
-                     "tls": {"enabled": true, "server_name": "s.example"}, "domain_resolver": {"server": "dns-direct"}},
-                    {"type": "direct", "tag": "direct"}
+    fn default_settings_match_throne_1_4_5() {
+        let settings = Settings {
+            core_box_api_secret: "<volatile>".into(),
+            ..Settings::default()
+        };
+        let mut o = Outbound::new("shadowsocks");
+        for (k, v) in [
+            ("tag", json!("ss aes")),
+            ("server", json!("203.0.113.10")),
+            ("server_port", json!(8388)),
+            ("method", json!("aes-128-gcm")),
+            ("password", json!("pw")),
+        ] {
+            o.set(k, v);
+        }
+        let out = build(&input(
+            &settings,
+            &o,
+            &Group::default(),
+            &RouteProfile::default_chain(),
+            false,
+        ))
+        .unwrap();
+        let expected = json!({
+            "certificate": {"store": "system"},
+            "dns": {
+                "cache_capacity": 65536,
+                "rules": [
+                    {"action": "predefined", "answer": ["*. IN A 127.0.0.1"], "domain": "localhost", "query_type": "A", "rcode": "NOERROR"},
+                    {"action": "predefined", "domain": "localhost", "query_type": "AAAA", "rcode": "NXDOMAIN"},
+                    {"action": "route", "server": "dns-remote"}
                 ],
-                "route": {"rules": [{"action": "sniff"}], "final": "proxy", "default_domain_resolver": {"server": "dns-direct"}},
-                "services": [{"type": "api", "listen": "127.0.0.1", "listen_port": 0, "secret": ""}]
-            })
+                "servers": [
+                    {"detour": "proxy", "domain_resolver": "dns-local", "path": "/dns-query", "server": "8.8.8.8", "tag": "dns-remote", "type": "https"},
+                    {"domain_resolver": "dns-local", "tag": "dns-direct", "type": "local"},
+                    {"tag": "dns-local", "type": "local"}
+                ]
+            },
+            "endpoints": [],
+            "experimental": {"cache_file": {"enabled": true, "store_dns": false, "store_fakeip": false}},
+            "inbounds": [
+                {"listen": "127.0.0.1", "listen_port": 5533, "tag": "dns-in", "type": "direct"},
+                {"listen": "127.0.0.1", "listen_port": 2080, "tag": "mixed-in", "type": "mixed"}
+            ],
+            "log": {"level": "info"},
+            "outbounds": [
+                {"method": "aes-128-gcm", "password": "pw", "server": "203.0.113.10", "server_port": 8388, "tag": "proxy", "type": "shadowsocks"},
+                {"tag": "direct", "type": "direct"}
+            ],
+            "route": {
+                "default_domain_resolver": {"server": "dns-direct", "strategy": ""},
+                "final": "proxy",
+                "find_process": true,
+                "rule_set": [],
+                "rules": [{"action": "sniff"}, {"action": "hijack-dns", "protocol": "dns"}, {"action": "reject", "inbound": "dns-in"}]
+            },
+            "services": [{"listen": "127.0.0.1", "listen_port": 0, "secret": "<volatile>", "type": "api"}]
+        });
+        assert_eq!(out.config, expected);
+        assert_eq!(out.tun_ipv4_cidr, "");
+    }
+
+    #[test]
+    fn tun_on_linux_with_resolved() {
+        let settings = Settings::default();
+        let o = throne_model::parse_link("trojan://p@t.example:443#T").unwrap();
+        let out = build(&input(
+            &settings,
+            &o,
+            &Group::default(),
+            &RouteProfile::default_chain(),
+            true,
+        ))
+        .unwrap();
+        let c = &out.config;
+        assert_eq!(out.tun_ipv4_cidr, "172.19.0.1/24");
+        assert_eq!(
+            c["inbounds"][2]["route_exclude_address"],
+            json!(["127.0.0.0/8", "255.255.255.255/32"])
+        );
+        assert_eq!(
+            c["inbounds"][2]["route_exclude_address_set"],
+            json!(["throne-private-ranges"])
+        );
+        assert_eq!(
+            c["route"]["rule_set"][0]["rules"][0]["ip_cidr"][0],
+            json!("10.0.0.0/8")
+        );
+        assert_eq!(c["route"]["auto_detect_interface"], json!(true));
+        // resolved + Tun: `local` becomes `underlying`.
+        assert_eq!(c["dns"]["servers"][1]["type"], json!("underlying"));
+    }
+
+    #[test]
+    fn gaps_and_refusals() {
+        let settings = Settings::default();
+        let o = throne_model::parse_link("trojan://p@t.example:443#T").unwrap();
+        let route = RouteProfile {
+            active_rule_count: 1,
+            ..RouteProfile::default_chain()
+        };
+        assert!(matches!(
+            build(&input(&settings, &o, &Group::default(), &route, false)),
+            Err(BuildError::NotPorted(_))
+        ));
+        let group = Group::default();
+        let mut b = input(&settings, &o, &group, &route, false);
+        b.route = None;
+        assert!(matches!(build(&b), Err(BuildError::Refused(_))));
+        let wg = Outbound::new("wireguard");
+        let r = RouteProfile::default_chain();
+        assert_eq!(
+            build(&input(&settings, &wg, &Group::default(), &r, false)),
+            Err(BuildError::NotPorted("wireguard profiles".into()))
         );
     }
 
     #[test]
-    fn refuses_unported_types() {
-        let o = Outbound::new("wireguard");
+    fn jsdelivr_mirrors() {
+        let link = "https://raw.githubusercontent.com/217heidai/adblockfilters/main/rules/adblocksingbox.srs";
         assert_eq!(
-            build(&o, &BuildOptions::default()),
-            Err(BuildError::Unsupported("wireguard".into()))
+            jsdelivr_link(link, 1),
+            "https://testingcf.jsdelivr.net/gh/217heidai/adblockfilters@main/rules/adblocksingbox.srs"
         );
-    }
-
-    #[test]
-    fn dns_addresses() {
-        let s = |a| Value::Object(dns_server(a, "t").unwrap());
-        assert_eq!(
-            s("1.1.1.1"),
-            json!({"tag": "t", "type": "udp", "server": "1.1.1.1"})
-        );
-        assert_eq!(
-            s("tls://[2606:4700::1111]:853"),
-            json!({"tag": "t", "type": "tls", "server": "2606:4700::1111", "server_port": 853})
-        );
-        assert_eq!(
-            s("https://dns.example/custom"),
-            json!({"tag": "t", "type": "https", "server": "dns.example", "path": "/custom"})
-        );
-        assert_eq!(
-            s("2001:4860:4860::8888"),
-            json!({"tag": "t", "type": "udp", "server": "2001:4860:4860::8888"})
-        );
-        assert!(dns_server("ftp://x", "t").is_err());
+        assert_eq!(jsdelivr_link(link, 0), link);
     }
 }

@@ -1,0 +1,31 @@
+{
+  "description": "Inbound auth, custom inbounds, LAN DNS inbound, random port (masked), Mozilla certs, NTP via proxy, Clash API on IPv6, api dashboard port, no stats, adblock through the GCORE mirror, resolve strategy, legacy settings rows.",
+  "settings": {
+    "inbound_auth": "true",
+    "inbound_user": "user",
+    "inbound_pass": "pass",
+    "custom_inbound": "{\"inbounds\": [{\"type\": \"http\", \"tag\": \"extra-http\", \"listen\": \"127.0.0.1\", \"listen_port\": 8118}]}",
+    "core_dns_in_lan": "true",
+    "core_dns_in_port": "5353",
+    "random_inbound_port": "true",
+    "use_mozilla_certs": "true",
+    "enable_ntp": "true",
+    "ntp_server_address": "time.apple.com",
+    "ntp_server_port": "123",
+    "ntp_interval": "30m",
+    "ntp_outbound": "proxy",
+    "core_box_clash_api": "9090",
+    "core_box_clash_listen_addr": "::1",
+    "core_box_clash_api_secret": "s3cret",
+    "core_box_api_port": "9091",
+    "enable_stats": "false",
+    "adblock_enable": "true",
+    "ruleset_mirror": "2",
+    "domain_strategy": "ipv4_only",
+    "log_level": "debug",
+    "direct_dns_strategy": "ipv4_only"
+  },
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "vless", "tag": "v", "server": "v.example.com", "server_port": 443, "uuid": "11111111-2222-3333-4444-555555555555", "packet_encoding": "", "tls": {"enabled": true, "server_name": "v.example.com"}}
+  ]}]
+}

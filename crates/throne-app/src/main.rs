@@ -1,6 +1,7 @@
 //! Throne (Rust). Ships as `Throne`/`Throne.exe` next to `ThroneCore`: release cores only
 //! accept a parent with that name in their own directory.
 
+mod assemble;
 mod controller;
 mod dump;
 mod paths;
