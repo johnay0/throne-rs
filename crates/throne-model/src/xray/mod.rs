@@ -15,6 +15,7 @@ mod stream;
 
 use serde_json::Value;
 
+pub(crate) use finalmask::share as share_finalmask;
 pub use legs::{
     FULL_CONFIG_BRIDGE_TAG, route_listener_rules_via_bridge, set_dialer_proxy, use_system_ca,
 };

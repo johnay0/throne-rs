@@ -654,12 +654,12 @@ impl Ctx {
             }
             "menu_copy_links" => {
                 let Some(p) = self.current_profile() else { return };
-                match throne_model::export_link(&p.outbound) {
-                    Some(link) => match arboard::Clipboard::new().and_then(|mut c| c.set_text(link)) {
-                        Ok(()) => self.log(format!("Copied the link of {}", p.name())),
-                        Err(e) => self.message(format!("Could not set the clipboard: {e}")),
-                    },
-                    None => self.message("This profile type has no share link."),
+                // A type without a share link (XDRIVE, custom) is copied as a throne://add/ link, as 1.4.5 does.
+                let link = throne_model::export_link(&p.outbound)
+                    .unwrap_or_else(|| throne_model::export_json_link(&p.outbound));
+                match arboard::Clipboard::new().and_then(|mut c| c.set_text(link)) {
+                    Ok(()) => self.log(format!("Copied the link of {}", p.name())),
+                    Err(e) => self.message(format!("Could not set the clipboard: {e}")),
                 }
             }
             "menu_clone" => {

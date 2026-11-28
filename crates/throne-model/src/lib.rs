@@ -20,7 +20,7 @@ pub mod subscription;
 
 use serde_json::{Map, Value};
 
-pub use export::export_link;
+pub use export::{export_json_link, export_link};
 pub use links::{LinkError, parse_link, parse_subscription};
 pub use route::{RouteDns, RouteProfile, RouteRule};
 pub use settings::Settings;

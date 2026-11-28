@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use base64::Engine;
-use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE};
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use serde_json::{Map, Value};
 
 use crate::Outbound;
@@ -478,9 +478,256 @@ pub fn export_link(outbound: &Outbound) -> Option<String> {
         "ssh" => ssh(bean),
         "hysteria" | "hysteria2" => hysteria(bean)?,
         "wireguard" => wireguard(bean),
+        _ if crate::xray::is_xray_bean(bean) => xray_vless(bean)?,
         _ => return None,
     };
     link.contains("://").then_some(link)
+}
+
+/// `ExportJsonLink`: the bean as compact JSON in a `throne://add/` link, for types without a share link.
+pub fn export_json_link(outbound: &Outbound) -> String {
+    let json = crate::xray::json::qt_compact(outbound.json());
+    format!("throne://add/{}", URL_SAFE_NO_PAD.encode(json))
+}
+
+/// `queryLiteral`: a value written into a query as is, '%' and '+' escaped.
+fn query_literal(s: &str) -> String {
+    s.replace('%', "%25").replace('+', "%2B")
+}
+
+/// `mergeUrlQuery` of a sub-exporter's `toString(FullyEncoded)`: the value as `queryItems()` reads it back
+/// (PrettyDecoded), which the final query encodes again.
+fn merged(v: &str) -> String {
+    crate::tls::LinkQuery::new(&format!("x={}", query_part(v))).value("x")
+}
+
+/// `xrayStreamSetting::ExportToLink` and the transport and security exporters it merges.
+fn xray_stream_items(st: &crate::xray::XrayStream) -> Vec<(String, String)> {
+    let mut q: Vec<(String, String)> = Vec::new();
+    let mut add = |k: &str, v: String| q.push((k.to_owned(), v));
+    if !st.network.is_empty() {
+        add(
+            "type",
+            if st.network == "raw" {
+                "tcp".into()
+            } else {
+                st.network.clone()
+            },
+        );
+    }
+    let shared = crate::xray::share_finalmask(&st.finalmask);
+    if !shared.is_empty() {
+        add("fm", query_literal(&crate::xray::json::qt_compact(&shared)));
+    }
+    let header = sub(&st.raw_settings, "header");
+    if st.network == "raw" && s(&header, "type") == "http" {
+        add("headerType", "http".into());
+        let request = sub(&header, "request");
+        let paths =
+            crate::xray::json::array_strings(&crate::xray::json::array(request.get("path")));
+        if !paths.is_empty() {
+            add("path", paths.join(","));
+        }
+        let hosts = crate::xray::json::array_strings(&crate::xray::json::array(
+            sub(&request, "headers").get("Host"),
+        ));
+        if !hosts.is_empty() {
+            add("host", hosts.join(","));
+        }
+    }
+    if !st.security.is_empty() {
+        add("security", st.security.clone());
+    }
+    if st.security == "tls" {
+        let t = &st.tls;
+        add("sni", t.server_name.clone());
+        for (k, v) in [
+            ("pcs", &t.pinned_peer_cert_sha256),
+            ("vcn", &t.verify_peer_cert_by_name),
+        ] {
+            if !v.is_empty() {
+                add(k, v.clone());
+            }
+        }
+        if !t.alpn.is_empty() {
+            add("alpn", t.alpn.join(","));
+        }
+        for (k, v) in [
+            ("fp", &t.fingerprint),
+            ("cs", &t.cipher_suites),
+            ("ech", &t.ech_config_list),
+        ] {
+            if !v.is_empty() {
+                add(k, v.clone());
+            }
+        }
+    }
+    if st.security == "reality" {
+        let r = &st.reality;
+        add("sni", r.server_name.clone());
+        for (k, v) in [
+            ("fp", &r.fingerprint),
+            ("pbk", &r.password),
+            ("sid", &r.short_id),
+            ("spx", &r.spider_x),
+            ("pqv", &r.mldsa65_verify),
+        ] {
+            if !v.is_empty() {
+                add(k, v.clone());
+            }
+        }
+    }
+    match st.network.as_str() {
+        "xhttp" => {
+            let x = &st.xhttp;
+            for (k, v) in [("host", &x.host), ("path", &x.path), ("mode", &x.mode)] {
+                if !v.is_empty() {
+                    add(k, v.clone());
+                }
+            }
+            let extra = sub(&x.export(), "extra").into_owned();
+            if !extra.is_empty() {
+                add(
+                    "extra",
+                    query_literal(&crate::xray::json::qt_compact(&extra)),
+                );
+            }
+            if !x.headers.is_empty() {
+                add("headers", query_literal(&x.headers.join("|")));
+            }
+        }
+        "ws" | "httpupgrade" => {
+            let w = if st.network == "ws" {
+                &st.ws
+            } else {
+                &st.httpupgrade
+            };
+            if !w.host.is_empty() {
+                add("host", w.host.clone());
+            }
+            if !w.path.is_empty() && w.path != "/" {
+                add("path", w.path.clone());
+            }
+            if w.ed > 0 {
+                add("ed", w.ed.to_string());
+            }
+            if !w.headers.is_empty() {
+                add("headers", w.headers.join("|"));
+            }
+            if st.network == "ws" && w.heartbeat_period > 0 {
+                add("heartbeat_period", w.heartbeat_period.to_string());
+            }
+        }
+        "grpc" => {
+            let g = &st.grpc;
+            if !g.authority.is_empty() {
+                add("authority", g.authority.clone());
+            }
+            if !g.service_name.is_empty() {
+                add("serviceName", g.service_name.clone());
+            }
+            if g.multi_mode {
+                add("mode", "multi".into());
+            }
+        }
+        "kcp" => {
+            add("mtu", st.kcp.values[0].to_string());
+            add("tti", st.kcp.values[1].to_string());
+        }
+        _ => {}
+    }
+    q
+}
+
+/// `xrayMultiplex::ExportToLink`.
+fn xray_mux_items(m: &crate::xray::XrayMux) -> Vec<(String, String)> {
+    let mut q = Vec::new();
+    if m.use_default {
+        return q;
+    }
+    q.push((
+        "mux".into(),
+        if m.enabled { "true" } else { "false" }.into(),
+    ));
+    if !m.enabled {
+        return q;
+    }
+    for (k, v) in [
+        ("mux_concurrency", m.concurrency),
+        ("mux_max_connections", m.max_connections),
+        ("mux_xudp_concurrency", m.xudp_concurrency),
+    ] {
+        if let Some(v) = v {
+            q.push((k.into(), v.to_string()));
+        }
+    }
+    if !m.xudp_proxy_udp443.is_empty() {
+        q.push(("mux_xudp_proxy_udp443".into(), m.xudp_proxy_udp443.clone()));
+    }
+    q
+}
+
+/// `xrayVless::ExportToLink`; XDRIVE has none (its storage secrets travel as JSON).
+fn xray_vless(bean: &Obj) -> Option<String> {
+    let v = crate::xray::XrayVless::load(bean);
+    if v.stream.network.to_lowercase() == "xdrive" {
+        return None;
+    }
+    let mut u = UrlOut::new("vless");
+    u.user = Some(v.uuid.clone());
+    u.host = v.server.clone();
+    u.port = Some(v.server_port);
+    if !v.name.is_empty() {
+        u.fragment = Some(v.name.clone());
+    }
+    u.q("encryption", v.encryption.clone());
+    u.q_str("flow", &v.flow);
+    // Each sub-exporter's query is merged in through a FullyEncoded round trip.
+    for (k, value) in xray_stream_items(&v.stream)
+        .into_iter()
+        .chain(xray_mux_items(&v.mux))
+    {
+        u.q(&k, merged(&value));
+    }
+    u.q_str("bind_interface", &v.bind_interface);
+    // The query is set as `toString(FullyEncoded).replace('+', "%2B")` on the QUrl, whose own query
+    // encoding leaves '[' and ']' bare.
+    let link = u.finish();
+    let (head, fragment) = match link.find('#') {
+        Some(i) => link.split_at(i),
+        None => (link.as_str(), ""),
+    };
+    let (base, query) = match head.find('?') {
+        Some(i) => head.split_at(i),
+        None => (head, ""),
+    };
+    let query = query
+        .replace('+', "%2B")
+        .replace("%5B", "[")
+        .replace("%5D", "]");
+    Some(format!("{base}{query}{}", decode_unreserved(fragment)))
+}
+
+/// QUrl decodes an escaped unreserved character (ALPHA DIGIT `-._~`) in the fragment it was given.
+fn decode_unreserved(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            && (v.is_ascii_alphanumeric() || matches!(v, b'-' | b'.' | b'_' | b'~'))
+        {
+            out.push(v as char);
+            i += 3;
+            continue;
+        }
+        let c = s[i..].chars().next().unwrap_or_default();
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
 }
 
 fn socks(bean: &Obj) -> String {
@@ -1058,4 +1305,41 @@ fn wireguard(bean: &Obj) -> String {
         _ => {}
     }
     u.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xray_vless_links_as_1_4_5_writes_them() {
+        // From the import corpus: 1.4.5's GET /v1/profiles/{id}/config for these links.
+        let link = "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&flow=xtls-rprx-vision-udp443#vision%20udp443";
+        let o = crate::parse_link(link).unwrap();
+        assert_eq!(
+            export_link(&o).unwrap(),
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?encryption=none&flow=xtls-rprx-vision-udp443&type=tcp&security=tls&sni=#vision%20udp443"
+        );
+        let kcp = crate::parse_link(
+            "vless://11111111-2222-3333-4444-555555555555@k.example.com:443?type=kcp&mtu=1200&tti=20&headerType=wechat-video&seed=s33d#kcp%20legacy",
+        )
+        .unwrap();
+        assert_eq!(
+            export_link(&kcp).unwrap(),
+            "vless://11111111-2222-3333-4444-555555555555@k.example.com:443?encryption=none&type=kcp&fm=%7B%22udp%22:[%7B%22settings%22:%7B%22value%22:%22s33d%22%7D,%22type%22:%22mkcp-legacy%22%7D,%7B%22settings%22:%7B%22header%22:%22wechat%22%7D,%22type%22:%22mkcp-legacy%22%7D]%7D&security=none&mtu=1200&tti=20#kcp%20legacy"
+        );
+    }
+
+    #[test]
+    fn xdrive_has_only_a_json_link() {
+        let bean = serde_json::json!({"protocol": "vless", "settings": {"address": "0.0.0.0", "port": 443, "id": "u", "encryption": "x"},
+            "streamSettings": {"network": "xdrive", "security": "none"}});
+        let o = Outbound::from_json(bean.as_object().unwrap().clone());
+        assert_eq!(export_link(&o), None);
+        let json = export_json_link(&o);
+        let payload = json.strip_prefix("throne://add/").unwrap();
+        let decoded: Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+        assert_eq!(decoded, bean);
+    }
 }

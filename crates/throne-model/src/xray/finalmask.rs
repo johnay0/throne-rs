@@ -26,6 +26,30 @@ pub(crate) fn mask_type(mask: &Value) -> String {
     xray_lower(&text(stream_value(&o, "type", false).as_ref()))
 }
 
+/// `xrayShareFinalmask`: filter only screens a listener's sources, and a client core older than Xray 26.10.21
+/// refuses the type, so a share link leaves those masks out.
+pub(crate) fn share(finalmask: &Obj) -> Obj {
+    let mut out = finalmask.clone();
+    for layer in ["tcp", "udp"] {
+        for key in keys_named(finalmask, layer) {
+            let Some(Value::Array(masks)) = finalmask.get(&key) else {
+                continue;
+            };
+            let kept: Vec<Value> = masks
+                .iter()
+                .filter(|m| mask_type(m) != "filter")
+                .cloned()
+                .collect();
+            if kept.is_empty() {
+                out.remove(&key);
+            } else {
+                out.insert(key, kept.into());
+            }
+        }
+    }
+    out
+}
+
 /// `xrayCanonicalMask`: Go reads a mask's keys case-insensitively, and lower-cases its type.
 fn canonical_mask(mask: &mut Obj) -> bool {
     let original = mask.clone();
