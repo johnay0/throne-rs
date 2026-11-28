@@ -20,7 +20,7 @@ Legend: ✅ done · 🟡 partial · ⬜ not started · ➖ kept as is (Go core, 
 5. **Same UI surface.** Every window, menu action and setting listed in §5 exists and behaves the same,
    checked by a manual test script per release plus screenshot tests.
 
-Status of the proofs: **2 (same config) and 3 (same import, for share-link lists, sing-box JSON, Clash YAML and subscription refreshes) are automated** by `throne-parity` against the official 1.4.5
+Status of the proofs: **2 (same config) and 3 (same import and share-link export, for share-link lists, sing-box JSON, Clash YAML and subscription refreshes) are automated** by `throne-parity` against the official 1.4.5
 release in CI, with ratchet baselines ([parity/README.md](../parity/README.md)). 1, 4 and 5 are not yet.
 
 ## 1. Core IPC and process (`src/api/RPC.cpp`, `src/engine/supervisor`, `src/sys/Process.cpp`)
@@ -69,19 +69,19 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 
 | Type | Link import | sing-box JSON import | Link export | Clash | Build | Editor |
 |---|---|---|---|---|---|---|
-| socks (`socks5://`, `socks4://`, `socks4a://`, `socks://`) | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
-| http/https | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
-| shadowsocks (SIP002, legacy, plugins, UoT) | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
-| trojan | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
-| vmess (v2rayN JSON) | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
-| vless (sing-box; links Throne sends to Xray are reported unported) | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
+| socks (`socks5://`, `socks4://`, `socks4a://`, `socks://`) | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ |
+| http/https | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ |
+| shadowsocks (SIP002, legacy, plugins, UoT) | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ |
+| trojan | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ |
+| vmess (v2rayN JSON) | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ |
+| vless (sing-box; links Throne sends to Xray are reported unported) | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ |
 | xrayvless (xhttp, kcp, xdrive, …) | ⬜ | — | ⬜ | ⬜ | ⬜ | ⬜ |
-| hysteria / hysteria2 (+ realm) | 🟡 (v1 and v2 without gecko) | 🟡 (v1, v2 without realm or gecko) | ⬜ | 🟡 (v1, v2 without gecko) | ✅ | ⬜ |
-| tuic, anytls, shadowtls | ✅ | ✅ | ⬜ | ✅ (tuic, anytls) | ✅ | ⬜ |
+| hysteria / hysteria2 (+ realm) | 🟡 (v1 and v2 without gecko) | 🟡 (v1, v2 without realm or gecko) | ✅ | 🟡 (v1, v2 without gecko) | ✅ | ⬜ |
+| tuic, anytls, shadowtls | ✅ | ✅ | ✅ | ✅ (tuic, anytls) | ✅ | ⬜ |
 | naive, trusttunnel, mieru, snell | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| wireguard / AmneziaWG (+ `.conf`) | ✅ (links and `.conf` files) | ✅ | ⬜ | ✅ (incl. GFW-knocker noise) | ✅ (endpoint) | ⬜ |
+| wireguard / AmneziaWG (+ `.conf`) | ✅ (links and `.conf` files) | ✅ | ✅ | ✅ (incl. GFW-knocker noise) | ✅ (endpoint) | ⬜ |
 | masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| ssh | ✅ | 🟡 (typed host keys) | ⬜ | 🟡 (typed host keys) | ✅ | ⬜ |
+| ssh | ✅ | 🟡 (typed host keys) | ✅ | 🟡 (typed host keys) | ✅ | ⬜ |
 | dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom) | — | — | ⬜ | ⬜ |
 

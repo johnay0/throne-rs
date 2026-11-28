@@ -5,6 +5,7 @@
 //! Keeping that shape lets throne-rs open an existing `throne.db` unchanged.
 
 mod clash;
+pub mod export;
 pub mod import;
 pub mod links;
 mod links2;
@@ -18,6 +19,7 @@ pub mod subscription;
 
 use serde_json::{Map, Value};
 
+pub use export::export_link;
 pub use links::{LinkError, parse_link, parse_subscription};
 pub use route::{RouteDns, RouteProfile, RouteRule};
 pub use settings::Settings;

@@ -51,7 +51,7 @@ python3 -I parity/extract_srslist.py Throne-1.4.5/Throne > crates/throne-config/
 `throne-parity import` imports every file of `import/` twice: with headless Throne 1.4.5
 (`Throne --headless`, then `thronectl --json import FILE`) and with `Throne --import FILE`. It compares
 the import reports (imported/failed/group) and every stored profile row (`type`, `name`, `gid`,
-`outbound_json`), paired by name in order. Entries throne-rs cannot import yet are listed by it as
+`outbound_json`), paired by name in order, and each profile's share link: 1.4.5's from `GET /v1/profiles/{id}/config`, throne-rs's from `Throne --export-links`. Entries throne-rs cannot import yet are listed by it as
 `unported` and count as gaps. `import-baseline.json` is its ratchet.
 
 ```sh

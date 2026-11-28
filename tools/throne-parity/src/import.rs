@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::compare::{Item, Outcome, Report, diff};
 
@@ -153,11 +153,29 @@ fn import_reference(release: &Path, file: &Path, dir: &Path) -> Result<Side> {
         std::thread::sleep(Duration::from_millis(250));
     }
     let out = ctl(&["--json", "import", &file.to_string_lossy()])?;
-    let report = if out.status.success() {
+    let report: Value = if out.status.success() {
         serde_json::from_slice(&out.stdout).context("thronectl import output")?
     } else {
         json!({"error": String::from_utf8_lossy(&out.stderr).trim()})
     };
+    // Every imported profile's share link, as `GET /v1/profiles/{id}/config` gives it.
+    let mut links = Map::new();
+    for id in report["profile_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_i64)
+    {
+        let out = ctl(&[
+            "--json",
+            "call",
+            "GET",
+            &format!("/v1/profiles/{id}/config"),
+        ])?;
+        if let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) {
+            links.insert(id.to_string(), v["link"].clone());
+        }
+    }
     let _ = ctl(&["shutdown", "--yes"]);
     let deadline = Instant::now() + Duration::from_secs(10);
     while child.try_wait()?.is_none() {
@@ -170,8 +188,23 @@ fn import_reference(release: &Path, file: &Path, dir: &Path) -> Result<Side> {
     let _ = child.wait();
     Ok(Side {
         report,
-        rows: rows(&data.join("config/throne.db"))?,
+        rows: with_links(rows(&data.join("config/throne.db"))?, &links),
     })
+}
+
+/// Puts each row's share link (empty when the type has none) next to it.
+fn with_links(rows: Vec<Value>, links: &Map<String, Value>) -> Vec<Value> {
+    rows.into_iter()
+        .map(|mut r| {
+            let link = links
+                .get(&r["id"].to_string())
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            r["link"] = link.into();
+            r
+        })
+        .collect()
 }
 
 fn import_candidate(bin: &Path, file: &Path, dir: &Path) -> Result<Side> {
@@ -189,17 +222,25 @@ fn import_candidate(bin: &Path, file: &Path, dir: &Path) -> Result<Side> {
         String::from_utf8_lossy(&out.stderr)
     );
     let report = serde_json::from_slice(&out.stdout).context("throne-rs import output")?;
+    let exported = Command::new(bin)
+        .arg("--export-links")
+        .arg("-appdata")
+        .arg(dir)
+        .output()
+        .context("run throne-rs --export-links")?;
+    let links: Map<String, Value> = serde_json::from_slice(&exported.stdout).unwrap_or_default();
     Ok(Side {
         report,
-        rows: rows(&dir.join("config/throne.db"))?,
+        rows: with_links(rows(&dir.join("config/throne.db"))?, &links),
     })
 }
 
 fn rows(db: &Path) -> Result<Vec<Value>> {
     let conn =
         rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let mut stmt = conn
-        .prepare("SELECT type, COALESCE(name, ''), gid, outbound_json FROM profiles ORDER BY id")?;
+    let mut stmt = conn.prepare(
+        "SELECT type, COALESCE(name, ''), gid, outbound_json, id FROM profiles ORDER BY id",
+    )?;
     let rows = stmt.query_map([], |r| {
         let bean: String = r.get(3)?;
         Ok(json!({
@@ -207,6 +248,7 @@ fn rows(db: &Path) -> Result<Vec<Value>> {
             "name": r.get::<_, String>(1)?,
             "group": r.get::<_, i64>(2)?,
             "outbound_json": serde_json::from_str::<Value>(&bean).unwrap_or(Value::String(bean)),
+            "id": r.get::<_, i64>(4)?,
         }))
     })?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -265,16 +307,47 @@ fn compare(r: &Side, c: &Side) -> Vec<Item> {
                 }
                 let b = &c.rows[ci + offset];
                 ci += offset + 1;
+                // The bean and the share link are separate items; ids may differ between the sides.
+                let strip = |v: &Value| {
+                    let mut v = v.clone();
+                    if let Value::Object(o) = &mut v {
+                        o.remove("id");
+                        o.remove("link");
+                    }
+                    v
+                };
                 let mut d = Vec::new();
-                diff("", a, b, &mut d);
+                diff("", &strip(a), &strip(b), &mut d);
                 items.push(Item {
-                    key,
+                    key: key.clone(),
                     outcome: if d.is_empty() {
                         Outcome::Match
                     } else {
                         Outcome::Mismatch(d)
                     },
                 });
+                let (rl, cl) = (
+                    a["link"].as_str().unwrap_or_default(),
+                    b["link"].as_str().unwrap_or_default(),
+                );
+                if !rl.is_empty() || !cl.is_empty() {
+                    items.push(Item {
+                        key: format!("{key}/link"),
+                        outcome: if rl == cl {
+                            Outcome::Match
+                        } else if cl.is_empty() {
+                            Outcome::Gap(format!(
+                                "{} link export",
+                                a["type"].as_str().unwrap_or_default()
+                            ))
+                        } else {
+                            Outcome::Mismatch(vec![
+                                format!("reference {rl}"),
+                                format!("candidate {cl}"),
+                            ])
+                        },
+                    });
+                }
             }
             None => {
                 let outcome = unported_for(&c.report, a).map_or(Outcome::Missing, Outcome::Gap);

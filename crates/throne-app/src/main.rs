@@ -40,6 +40,17 @@ fn main() -> Result<()> {
     if let Some(file) = &args.import {
         return import::run(&mut db, file);
     }
+    if args.export_links {
+        let links: serde_json::Map<String, serde_json::Value> = db
+            .all_profiles()?
+            .iter()
+            .filter_map(|p| {
+                throne_model::export_link(&p.outbound).map(|l| (p.id.to_string(), l.into()))
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&links)?);
+        return Ok(());
+    }
     if let Some(url) = &args.sub_add {
         return sub::add(&mut db, &data_dir, url, &args);
     }
