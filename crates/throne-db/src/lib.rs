@@ -541,6 +541,15 @@ impl Database {
         Ok(added)
     }
 
+    /// `Profile::SetLatency`: ms, -1 failed, -2 connect only; 0 clears the timestamp.
+    pub fn set_latency(&self, id: i64, ms: i64, now: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET latency = ?, latency_at = ? WHERE id = ?",
+            params![ms, if ms == 0 { 0 } else { now }, id],
+        )?;
+        Ok(())
+    }
+
     /// `Profile::ClearTestResults` for one stored profile.
     pub fn clear_test_results(&self, id: i64) -> Result<()> {
         self.conn.execute(

@@ -1,0 +1,183 @@
+//! `Engine::TestRunner`'s URL test (`src/engine/tests/TestRunner.cpp`): profiles are tested 100 at a time in a
+//! test box of the running core, partial results are polled every 200 ms, and every result is saved with its
+//! time. A failure the core puts down to the local network keeps the earlier result.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use throne_engine::Engine;
+use throne_proto as pb;
+
+const BATCH_SIZE: usize = 100;
+const POLL_INTERVAL: Duration = Duration::from_millis(200);
+const CORE_DEFAULT_TIMEOUT_MS: i64 = 3000;
+const TUNNEL_STARTUP_MS: i64 = 5000;
+const TUNNEL_HANDSHAKE_MS: i64 = 10000;
+const CORE_MAX_CONCURRENCY: i64 = 100;
+const RPC_SLACK_MS: i64 = 30000;
+
+/// A profile's URL test result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UrlResult {
+    Latency(i64),
+    Failed(String),
+    /// The local network failed; the earlier result was kept.
+    Inconclusive,
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// `testRunnerBatchRpcTimeoutMs`.
+fn batch_timeout(settings: &throne_model::Settings, tags: usize) -> Duration {
+    let mut concurrency = settings.test_concurrent;
+    if concurrency <= 0 || concurrency >= 500 {
+        concurrency = CORE_MAX_CONCURRENCY;
+    }
+    let timeout = if settings.url_test_timeout_ms > 0 {
+        settings.url_test_timeout_ms
+    } else {
+        CORE_DEFAULT_TIMEOUT_MS
+    };
+    let rounds = (tags.max(1) as i64 + concurrency - 1) / concurrency;
+    let total = rounds * (TUNNEL_HANDSHAKE_MS + 2 * timeout + TUNNEL_STARTUP_MS) + RPC_SLACK_MS;
+    Duration::from_millis(total.max(0) as u64)
+}
+
+/// `runUrlTests`: tests `ids` through the engine's core and saves the results in `db_path`.
+pub async fn url_test(
+    engine: &Engine,
+    db_path: &Path,
+    ids: &[i64],
+) -> Result<Vec<(i64, UrlResult)>> {
+    let db = throne_db::Database::open(db_path)?;
+    let settings = crate::assemble::settings(&db);
+    let client = engine
+        .client(throne_engine::supervisor::CONNECT_TIMEOUT)
+        .await
+        .context("the core is not running")?;
+    let mut profiles = Vec::new();
+    for &id in ids {
+        if let Some(p) = db.profile(id)? {
+            // Auto selectors rank their members; they are never tested themselves.
+            if p.profile_type != "autoselector" {
+                profiles.push(p);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for batch in profiles.chunks(BATCH_SIZE) {
+        let built = match crate::assemble::build_test(&db, &settings, batch) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!("Failed to build test config for batch: {e}");
+                continue;
+            }
+        };
+        for (id, why) in &built.skipped {
+            db.set_latency(*id, -1, now())?;
+            out.push((*id, UrlResult::Failed(why.clone())));
+        }
+        if built.outbound_tags.is_empty() {
+            continue;
+        }
+        let req = pb::TestReq {
+            config: Some(built.config.to_string()),
+            outbound_tags: built.outbound_tags.clone(),
+            url: Some(settings.test_latency_url.clone()),
+            max_concurrency: Some(settings.test_concurrent as i32),
+            test_timeout_ms: Some(settings.url_test_timeout_ms as i32),
+            ..Default::default()
+        };
+        // Partial results while the test runs; each tag is claimed once.
+        let claimed: Arc<Mutex<HashSet<String>>> = Arc::default();
+        let tags: Arc<HashMap<String, i64>> =
+            Arc::new(built.tag_profiles.clone().into_iter().collect());
+        let poller = {
+            let (client, claimed, tags, path) = (
+                client.clone(),
+                claimed.clone(),
+                tags.clone(),
+                db_path.to_owned(),
+            );
+            tokio::spawn(async move {
+                let Ok(db) = throne_db::Database::open(&path) else {
+                    return;
+                };
+                loop {
+                    tokio::time::sleep(POLL_INTERVAL).await;
+                    let Ok(resp) = client.query_url_test(&pb::EmptyReq {}).await else {
+                        continue;
+                    };
+                    for r in &resp.results {
+                        // Only the final reply tells a failed profile from a failed local network.
+                        if !r.error().is_empty() {
+                            continue;
+                        }
+                        let Some(&id) = tags.get(r.outbound_tag()) else {
+                            continue;
+                        };
+                        if claimed
+                            .lock()
+                            .map(|mut c| c.insert(r.outbound_tag().to_owned()))
+                            .unwrap_or(false)
+                        {
+                            let _ = db.set_latency(id, i64::from(r.latency_ms()), now());
+                        }
+                    }
+                }
+            })
+        };
+        let result = client
+            .call::<_, pb::TestResp>(
+                "Test",
+                &req,
+                batch_timeout(&settings, built.outbound_tags.len()),
+            )
+            .await;
+        poller.abort();
+        let resp = match result {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!("URL test failed: {e}");
+                continue;
+            }
+        };
+        for r in &resp.results {
+            let Some(&id) = tags.get(r.outbound_tag()) else {
+                tracing::warn!("Something is very wrong, the subject ent cannot be found!");
+                continue;
+            };
+            let error = r.error();
+            if error.contains("test aborted") || error.contains("context canceled") {
+                continue;
+            }
+            let fresh = claimed
+                .lock()
+                .map(|mut c| c.insert(r.outbound_tag().to_owned()))
+                .unwrap_or(false);
+            let result = if error.is_empty() {
+                UrlResult::Latency(i64::from(r.latency_ms()))
+            } else if r.inconclusive() {
+                UrlResult::Inconclusive
+            } else {
+                UrlResult::Failed(error.to_owned())
+            };
+            if fresh {
+                match &result {
+                    UrlResult::Latency(ms) => db.set_latency(id, *ms, now())?,
+                    UrlResult::Failed(_) => db.set_latency(id, -1, now())?,
+                    UrlResult::Inconclusive => {}
+                }
+            }
+            out.push((id, result));
+        }
+    }
+    Ok(out)
+}

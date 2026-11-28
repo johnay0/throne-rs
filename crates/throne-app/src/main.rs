@@ -9,6 +9,7 @@ mod paths;
 mod run;
 mod smoke;
 mod sub;
+mod testrunner;
 
 use anyhow::{Context, Result};
 
@@ -77,7 +78,27 @@ fn main() -> Result<()> {
         return rt.block_on(smoke::check_dump(core, dir));
     }
     if let Some(ids) = args.url_test {
-        return rt.block_on(smoke::url_test(core, db, &ids));
+        drop(db);
+        let db_path = data_dir.join("throne.db");
+        return rt.block_on(async move {
+            let engine = throne_engine::Engine::new(
+                core,
+                std::sync::Arc::new(run::DbBuilder {
+                    db_path: db_path.clone(),
+                }),
+                None,
+            );
+            let results = testrunner::url_test(&engine, &db_path, &ids).await;
+            engine.shutdown().await;
+            for (id, r) in results? {
+                match r {
+                    testrunner::UrlResult::Latency(ms) => println!("profile {id}: {ms} ms"),
+                    testrunner::UrlResult::Failed(e) => println!("profile {id}: failed: {e}"),
+                    testrunner::UrlResult::Inconclusive => println!("profile {id}: inconclusive"),
+                }
+            }
+            Ok(())
+        });
     }
     if let Some(link) = args.smoke_link {
         return rt.block_on(smoke::run(core, db, &link));
