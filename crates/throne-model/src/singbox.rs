@@ -1364,7 +1364,7 @@ fn qt_base64_ok(text: &str) -> bool {
     data > 0
         && equals <= 2
         && if equals > 0 {
-            t.len() % 4 == 0
+            t.len().is_multiple_of(4)
         } else {
             t.len() % 4 != 1
         }
@@ -1375,7 +1375,7 @@ fn qt_base64_ok(text: &str) -> bool {
 
 /// `Checks::MieruTrafficPattern`: padded standard base64.
 pub(crate) fn mieru_traffic_pattern_ok(pattern: &str) -> bool {
-    qt_base64_ok(pattern) && pattern.trim().len() % 4 == 0
+    qt_base64_ok(pattern) && pattern.trim().len().is_multiple_of(4)
 }
 
 /// `mieruImportTuning`: unknown multiplexing levels and patterns are dropped; unpadded base64 is padded.
@@ -1388,7 +1388,7 @@ pub(crate) fn mieru_import_tuning(multiplexing: &str, pattern: &str) -> (String,
     };
     let mut pattern = pattern.trim().to_owned();
     if !pattern.is_empty() && qt_base64_ok(&pattern) {
-        while pattern.len() % 4 != 0 {
+        while !pattern.len().is_multiple_of(4) {
             pattern.push('=');
         }
     }
