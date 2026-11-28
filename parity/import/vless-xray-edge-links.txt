@@ -1,0 +1,16 @@
+vless://11111111-2222-3333-4444-555555555555@a.example.com:443?security=REALITY&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&sni=www.example.com&encryption=NONE&flow=XTLS-RPRX-VISION#upper%20case
+vless://11111111-2222-3333-4444-555555555555@b.example.com:443?type=splithttp&security=tls&sni=b.example.com&flow=XTLS-RPRX-VISION-UDP443&extra=#splithttp%20alias
+vless://11111111-2222-3333-4444-555555555555@c.example.com:443?type=xhttp&security=tls&fm=notjson#bad%20fm
+vless://11111111-2222-3333-4444-555555555555@d.example.com:443?type=grpc&security=reality&sni=d.example.com&serviceName=s#reality%20no%20key
+vless://11111111-2222-3333-4444-555555555555@e.example.com:443?type=grpc&security=reality&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&pqv=abc#short%20pqv
+vless://11111111-2222-3333-4444-555555555555@f.example.com:443?type=xhttp&security=reality&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&sid=0123456789abcdef0#long%20sid
+vless://11111111-2222-3333-4444-555555555555@g.example.com:443?type=xhttp&security=reality&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&spx=%2Fok%3Fq%3D1&fp=Safari#spider%20ok
+vless://11111111-2222-3333-4444-555555555555@h.example.com:70000?type=xhttp#bad%20port
+vless://11111111-2222-3333-4444-555555555555@i.example.com:443?type=grpc&security=reality&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&serviceName=a%2Fb&mode=gun&authority=x.example.com#grpc%20gun
+vless://11111111-2222-3333-4444-555555555555@j.example.com:443?type=xhttp&security=tls&extra=%7B%22headers%22%3A%7B%22User-Agent%22%3A%22a+b%22%7D%7D#extra%20plus
+vless://11111111-2222-3333-4444-555555555555@k.example.com:443?type=kcp&security=tls&sni=k.example.com&mtu=1350&tti=50&headerType=srtp#kcp%20over%20tls
+vless://11111111-2222-3333-4444-555555555555@l.example.com:443?type=ws&security=none&encryption=mlkem768x25519plus.native.0rtt.SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&path=%2F&host=l.example.com&flow=xtls-rprx-vision#ws%20encrypted%20vision
+vless://11111111-2222-3333-4444-555555555555@m.example.com:443?type=xhttp&security=tls&sni=m.example.com&ech=m.example.com%2Bhttps%3A%2F%2Fdns.example.com%2Fdns-query&alpn=h3%2Ch2#ech%20query
+vless://@n.example.com:443?type=xhttp#no%20uuid
+vless://11111111-2222-3333-4444-555555555555@o.example.com:443?type=xhttp&security=tls&mux=1&mux_concurrency=-1&mux_max_connections=40000&mux_xudp_proxy_udp443=bad#mux%20edge
+vless://11111111-2222-3333-4444-555555555555@p.example.com:443?type=xhttp&security=tls&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A%224%22%2C%22maxConcurrency%22%3A%220%22%7D%2C%22uplinkHTTPMethod%22%3A%22get%22%2C%22sessionIDTable%22%3A%22Alphabet%22%2C%22sessionIDLength%22%3A%226-8%22%7D&mode=packet-up#xmux%20zero%20and%20get

@@ -119,7 +119,7 @@ pub async fn url_test(core: CoreLaunch, db: throne_db::Database, ids: &[i64]) ->
     let running = throne_ipc::launch(&core)
         .await
         .with_context(|| format!("launch {}", core.core_path.display()))?;
-    let req = pb::TestReq {
+    let mut req = pb::TestReq {
         config: Some(built.config.to_string()),
         outbound_tags: built.outbound_tags.clone(),
         url: Some(settings.test_latency_url.clone()),
@@ -127,6 +127,12 @@ pub async fn url_test(core: CoreLaunch, db: throne_db::Database, ids: &[i64]) ->
         test_timeout_ms: Some(settings.url_test_timeout_ms as i32),
         ..Default::default()
     };
+    // `TestRunner`: the Xray sidecar for tested hops that run on Xray.
+    if let Some(xray) = &built.xray {
+        req.need_xray = Some(true);
+        req.xray_config = Some(xray.to_string());
+        req.xray_outbound_dns_strategy = Some(built.xray_dns_strategy.clone());
+    }
     let resp = running.client.test(&req).await?;
     for r in &resp.results {
         let id = built
