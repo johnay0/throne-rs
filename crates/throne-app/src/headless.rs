@@ -58,6 +58,9 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
     Ok(key)
 }
 
+static RULE_SETS_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static GEO_BUSY: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
 const WARP_TERMS_URL: &str = "https://www.cloudflare.com/application/terms/";
 static WARP_REGISTERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -158,6 +161,8 @@ struct Router {
     api_port: Option<u16>,
     /// A settings change waits for the running profile to restart (`restartPending`).
     restart_pending: Arc<std::sync::atomic::AtomicBool>,
+    /// Where the core reads its geo files (`Configs::GetBasePath`, the application directory).
+    assets_dir: PathBuf,
     /// Backups being built or read, restores being uploaded (`backups_`, `restores_`).
     transfers: Mutex<crate::backup_api::Transfers>,
     /// `changeSeq_` and `topicSeqs_` of GET /v1/events.
@@ -488,6 +493,9 @@ impl Router {
             ("GET", "/v1/events") => self.get_events(r).await,
             ("GET", "/v1/stats/live") => Ok(self.get_live_stats()),
             ("GET", "/v1/connections") => self.get_connections().await,
+            ("POST", "/v1/rule-sets/update") => self.post_rule_sets_update(r).await,
+            ("GET", "/v1/geo-assets") => Ok(self.get_geo_assets()),
+            ("POST", "/v1/geo-assets/update") => self.post_geo_assets_update(r).await,
             ("GET", "/v1/warp") => self.db().map(|db| Response::ok(warp_json(&db))),
             ("PUT", "/v1/warp") => self.put_warp(r).await,
             ("POST", "/v1/warp/register") => self.post_warp_register(r).await,
@@ -1230,6 +1238,220 @@ impl Router {
             "skipped_rules": skipped,
             "restarting": true,
         })))
+    }
+
+    /// `postRuleSetsUpdate`: the running config's remote rule-sets, refreshed by the core.
+    async fn post_rule_sets_update(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, false)?;
+        crate::backup_api::read_wait(&body, true, 90)?;
+        let not_running = || {
+            Response::error(
+                409,
+                "not_running",
+                "No profile runs, so no rule-set is loaded",
+            )
+        };
+        if self.engine.running_profile().await.is_none() {
+            return Err(not_running());
+        }
+        if RULE_SETS_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(Response::error(
+                409,
+                "busy",
+                "A rule-set update is already running",
+            ));
+        }
+        let reply = match self.engine.client(std::time::Duration::from_secs(5)).await {
+            Some(client) => client
+                .call::<_, throne_proto::UpdateRuleSetsResponse>(
+                    "UpdateRuleSets",
+                    &throne_proto::EmptyReq {},
+                    std::time::Duration::from_secs(75),
+                )
+                .await
+                .map_err(|e| e.to_string()),
+            None => Err("IPC error".to_owned()),
+        };
+        RULE_SETS_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+        let reply = reply.map_err(|e| Response::error(503, "core_unavailable", e))?;
+        let error = reply.error().trim();
+        if error == "no instance is running" {
+            crate::logbuf::push("[Rule-sets] Not updated: no profile is running.");
+            return Err(not_running());
+        }
+        let failures: Vec<&str> = reply
+            .error()
+            .split('\n')
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        let mut line = format!(
+            "[Rule-sets] {} refreshed, {} failed",
+            reply.updated(),
+            failures.len()
+        );
+        if !failures.is_empty() {
+            line += &format!("\n{}", failures.join("\n"));
+        }
+        crate::logbuf::push(&line);
+        let failures: Vec<Value> = failures
+            .iter()
+            .map(|l| match l.split_once(": ") {
+                Some((tag, e)) => json!({"tag": tag, "error": e}),
+                None => json!({"tag": "", "error": l}),
+            })
+            .collect();
+        Ok(Response::ok(
+            json!({"updated": reply.updated(), "failures": failures}),
+        ))
+    }
+
+    /// The geo files and their configured URLs (`xray_geoip_url`, `xray_geosite_url`).
+    fn geo_files(&self) -> Vec<(&'static str, String, PathBuf)> {
+        let db = self.db().ok();
+        let url = |k: &str, d: &str| {
+            db.as_ref()
+                .and_then(|db| db.setting(k).ok().flatten())
+                .unwrap_or_else(|| d.to_owned())
+        };
+        vec![
+            (
+                "geoip.dat",
+                url(
+                    "xray_geoip_url",
+                    "https://github.com/Loyalsoldier/v2ray-rules-dat/raw/release/geoip.dat",
+                ),
+                self.assets_dir.join("geoip.dat"),
+            ),
+            (
+                "geosite.dat",
+                url(
+                    "xray_geosite_url",
+                    "https://github.com/Loyalsoldier/v2ray-rules-dat/raw/release/geosite.dat",
+                ),
+                self.assets_dir.join("geosite.dat"),
+            ),
+        ]
+    }
+
+    /// `getGeoAssets`.
+    fn get_geo_assets(&self) -> Response {
+        let files: Vec<Value> = self
+            .geo_files()
+            .into_iter()
+            .map(|(name, url, path)| {
+                let meta = std::fs::metadata(&path)
+                    .ok()
+                    .filter(std::fs::Metadata::is_file);
+                json!({
+                    "name": name,
+                    "url": url,
+                    "present": meta.is_some(),
+                    "size": meta.as_ref().map_or(0, std::fs::Metadata::len),
+                    "updated_at": meta
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_secs()),
+                })
+            })
+            .collect();
+        Response::ok(json!({"files": files}))
+    }
+
+    /// `postGeoAssetsUpdate`: downloads geoip.dat and geosite.dat (or the named ones) next to the core.
+    async fn post_geo_assets_update(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, false)?;
+        let only_missing = read_bool(&body, "only_missing")?.unwrap_or(false);
+        crate::backup_api::read_wait(&body, true, 300)?;
+        let mut wanted = vec!["geoip.dat", "geosite.dat"];
+        if let Some(list) = body.get("files").filter(|v| !v.is_null()) {
+            let unknown = || {
+                Response::bad_request("\"files\" must be a non-empty array of geoip and geosite")
+            };
+            let items = list
+                .as_array()
+                .filter(|a| !a.is_empty())
+                .ok_or_else(unknown)?;
+            wanted.clear();
+            for item in items {
+                let name = match item.as_str() {
+                    Some("geoip") => "geoip.dat",
+                    Some("geosite") => "geosite.dat",
+                    _ => return Err(unknown()),
+                };
+                if !wanted.contains(&name) {
+                    wanted.push(name);
+                }
+            }
+        }
+        let files: Vec<_> = self
+            .geo_files()
+            .into_iter()
+            .filter(|(n, ..)| wanted.contains(n))
+            .collect();
+        {
+            let mut busy = GEO_BUSY.lock().expect("geo");
+            if files.iter().any(|(n, ..)| busy.contains(n)) {
+                return Err(Response::error(
+                    409,
+                    "busy",
+                    "One of the files is already downloading",
+                ));
+            }
+            busy.extend(files.iter().map(|(n, ..)| *n));
+        }
+        let names: Vec<&'static str> = files.iter().map(|(n, ..)| *n).collect();
+        let insecure = self
+            .db()
+            .map(|db| crate::assemble::settings(&db).net_insecure)
+            .unwrap_or(false);
+        let results = tokio::task::spawn_blocking(move || {
+            files
+                .into_iter()
+                .map(|(name, url, path)| {
+                    if only_missing && path.is_file() {
+                        return json!({"name": name, "ok": true, "skipped": true});
+                    }
+                    let outcome = throne_sub::http_get(
+                        &url,
+                        &[],
+                        512 * 1024 * 1024,
+                        throne_sub::DEFAULT_USER_AGENT,
+                        insecure,
+                    )
+                    .and_then(|(_, _, body)| {
+                        if body.is_empty() {
+                            return Err("Download failed: the server returned an empty response."
+                                .to_owned());
+                        }
+                        let tmp = path.with_extension("dat.tmp");
+                        std::fs::write(&tmp, &body)
+                            .map_err(|_| "Could not write file.".to_owned())?;
+                        let _ = std::fs::remove_file(&path);
+                        std::fs::rename(&tmp, &path).map_err(|_| {
+                            let _ = std::fs::remove_file(&tmp);
+                            "Could not save downloaded file.".to_owned()
+                        })
+                    });
+                    match outcome {
+                        Ok(()) => {
+                            crate::logbuf::push(&format!("[Geo assets] Downloaded {name}."));
+                            json!({"name": name, "ok": true})
+                        }
+                        Err(e) => {
+                            crate::logbuf::push(&format!(
+                                "[Geo assets] {name} download failed: {e}"
+                            ));
+                            json!({"name": name, "ok": false, "error": e})
+                        }
+                    }
+                })
+                .collect::<Vec<Value>>()
+        })
+        .await
+        .map_err(|e| Response::error(500, "internal", e.to_string()));
+        GEO_BUSY.lock().expect("geo").retain(|n| !names.contains(n));
+        Ok(Response::ok(json!({"files": results?})))
     }
 
     /// `putWarp`: turns the WARP exit on or off, or switches its mode.
@@ -2198,6 +2420,10 @@ pub async fn run(
     resume: bool,
 ) -> Result<bool> {
     let db_path = data_dir.join("throne.db");
+    let assets_dir = core
+        .core_path
+        .parent()
+        .map_or_else(|| data_dir.clone(), Path::to_path_buf);
     let key = load_or_create_key(&data_dir)?;
     let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
     let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path.clone())), boot.resume);
@@ -2217,6 +2443,7 @@ pub async fn run(
         restart_pending: Arc::default(),
         feeds: Arc::default(),
         transfers: Mutex::default(),
+        assets_dir,
     });
     // `pollStatus` / `pollRepos`: what changed in the status and the stored data becomes an event.
     {

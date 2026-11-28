@@ -625,6 +625,42 @@
    {
     "accept_terms": "yes"
    }
+  ],
+  [
+   "POST",
+   "/v1/rule-sets/update",
+   null
+  ],
+  [
+   "POST",
+   "/v1/rule-sets/update",
+   {
+    "wait": "x"
+   }
+  ],
+  [
+   "POST",
+   "/v1/geo-assets/update",
+   {
+    "files": [
+     "geoip",
+     "bogus"
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/geo-assets/update",
+   {
+    "files": []
+   }
+  ],
+  [
+   "POST",
+   "/v1/geo-assets/update",
+   {
+    "only_missing": "yes"
+   }
   ]
  ],
  "mask": [
