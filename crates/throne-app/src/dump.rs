@@ -54,6 +54,9 @@ pub fn run(out_dir: &Path, appdata: &Path) -> Result<()> {
                     if let Some(xray) = out.xray {
                         doc["xray"] = mask_volatile(xray);
                     }
+                    if !out.xray_full_configs.is_empty() {
+                        doc["xray_full_configs"] = mask_volatile(out.xray_full_configs.into());
+                    }
                     if !out.xray_dns_strategy.is_empty() {
                         doc["xray_dns_strategy"] = out.xray_dns_strategy.into();
                     }

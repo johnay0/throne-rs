@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 use throne_model::{Group, Outbound, RouteDns, RouteProfile, Settings};
 
-use crate::chain::{ChainEnv, chain_list, main_hop_ids, resolve_hops};
+use crate::chain::{ChainEnv, Hop, chain_list, main_hop_ids, resolve_hops};
 use crate::{
     BuildError, Ctx, Host, SUPPORTED_TYPES, direct_domain_resolver_for, rules, tags, xray,
 };
@@ -40,12 +40,16 @@ pub struct TestOutput {
     pub skipped: Vec<(i64, String)>,
     /// The Xray sidecar's config when a tested hop runs on Xray.
     pub xray: Option<Value>,
-    /// `xrayDnsStrategy`, set with an Xray config.
+    /// `xrayDnsStrategy`, set with an Xray config or a full config.
     pub xray_dns_strategy: String,
+    /// Custom Xray full configs, each its own Xray instance behind a socks outbound of the box.
+    pub xray_full_configs: Vec<Value>,
 }
 
 enum Candidate {
     Build,
+    /// An opaque user Xray config, which gets its own Xray instance.
+    XrayFullConfig,
     Skip(&'static str),
 }
 
@@ -57,6 +61,9 @@ fn classify(
     if xray::runs_on_xray(p.outbound) {
         return Ok(Candidate::Build);
     }
+    if xray::is_full_config(p.outbound) {
+        return Ok(Candidate::XrayFullConfig);
+    }
     let kind = p.outbound.kind();
     Ok(match kind {
         "extracore" => Candidate::Skip("Skipping extra-core conf"),
@@ -64,7 +71,13 @@ fn classify(
         "autoselector" => Candidate::Skip("Skipping auto selector conf (test its members instead)"),
         "chain" => {
             for hop in chain_list(p.outbound) {
-                match lookup(hop).map(|(o, _)| o.kind().to_owned()).as_deref() {
+                let hop = lookup(hop).map(|(o, _)| o);
+                let kind = match &hop {
+                    Some(o) if xray::is_full_config(o) => "extracore".to_owned(),
+                    Some(o) => o.kind().to_owned(),
+                    None => String::new(),
+                };
+                match Some(kind.as_str()) {
                     Some("extracore") => {
                         return Ok(Candidate::Skip(
                             "Skipping chain with terminal (extra-core or Xray full config) hop (cannot test)",
@@ -142,8 +155,10 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
     let mut tag_profiles = BTreeMap::new();
     let mut skipped = Vec::new();
     let mut suffix = 1;
+    let mut xray_full_configs = Vec::new();
     for p in profiles.iter() {
-        if let Candidate::Skip(reason) = classify(p, lookup)? {
+        let candidate = classify(p, lookup)?;
+        if let Candidate::Skip(reason) = candidate {
             skipped.push((p.id, reason.to_owned()));
             continue;
         }
@@ -155,17 +170,25 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
             ent: p.outbound,
             ent_gid: p.group.id,
         };
-        let hop_ids = main_hop_ids(p.id, p.outbound, p.group);
-        let prefix = format!("{}-{suffix}", tags::PROXY);
-        suffix += 1;
-        // A batch marks a profile that fails to build as failed and tests the rest.
-        let hops = match resolve_hops(&env, &hop_ids, settings) {
-            Ok(hops) => hops,
-            Err(BuildError::Refused(why)) => {
-                skipped.push((p.id, why));
-                continue;
+        let (prefix, hops) = if let Candidate::XrayFullConfig = candidate {
+            // Its own chain, without the group's proxies, and no batch number.
+            (
+                format!("xrayfull-{}", p.id),
+                vec![Hop::XrayFull(p.outbound.clone())],
+            )
+        } else {
+            let hop_ids = main_hop_ids(p.id, p.outbound, p.group);
+            let prefix = format!("{}-{suffix}", tags::PROXY);
+            suffix += 1;
+            // A batch marks a profile that fails to build as failed and tests the rest.
+            match resolve_hops(&env, &hop_ids, settings) {
+                Ok(hops) => (prefix, hops),
+                Err(BuildError::Refused(why)) => {
+                    skipped.push((p.id, why));
+                    continue;
+                }
+                Err(gap) => return Err(gap),
             }
-            Err(gap) => return Err(gap),
         };
         let (sing_to_xray_port, xray_to_sing_port) = if xray::runs_on_xray(p.outbound) {
             (ports.next(), None)
@@ -182,11 +205,17 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
             warp_wrap: false,
             sing_to_xray_port,
             xray_to_sing_port,
+            xray_full_config_port: None,
+            listeners: false,
         };
         let built = match xray::build_outbound_chain(hops, &request, &direct_resolver, settings) {
             Ok(out) => {
                 xray_outbounds.extend(out.xray_outbounds);
                 bridges.items.extend(out.bridges);
+                // A custom Xray config (the profile, or its group's front proxy) ends this chain.
+                if let Some(full) = out.xray_full_config {
+                    xray_full_configs.push(Value::Object(full));
+                }
                 out.hops
             }
             Err(BuildError::Refused(why)) => {
@@ -243,8 +272,9 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
         "inbounds".into(),
         bridges.sing_inbounds(xray::TagScheme::ByPort).into(),
     );
-    let xray_config = xray::build_config(&xray_outbounds, &bridges, settings);
-    let xray_dns_strategy = if xray_config.is_some() {
+    // The test box never fills the Xray slot with a full config: each one runs on its own.
+    let xray_config = xray::build_config(&xray_outbounds, &bridges, None, settings)?;
+    let xray_dns_strategy = if xray_config.is_some() || !xray_full_configs.is_empty() {
         xray::outbound_domain_strategy(
             settings,
             direct_resolver["strategy"].as_str().unwrap_or_default(),
@@ -260,6 +290,7 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
         skipped,
         xray: xray_config,
         xray_dns_strategy,
+        xray_full_configs,
     })
 }
 

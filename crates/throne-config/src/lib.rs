@@ -182,7 +182,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         lookup,
     } = *input;
     let kind = outbound.kind();
-    let runs_on_xray = xray::runs_on_xray(outbound);
+    let runs_on_xray = xray::runs_on_xray(outbound) || xray::is_full_config(outbound);
     if kind != "chain" && !runs_on_xray && !SUPPORTED_TYPES.contains(&kind) {
         return Err(crate::unported_type(kind));
     }
@@ -262,18 +262,24 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     // calculatePrerequisites decides up front whether any hop runs on Xray (`proxyUsesXray`).
     let main_hops = chain::resolve_hops(&env, &main_ids, settings)?;
     let mut route_hops = Vec::with_capacity(route_groups.len());
-    let mut proxy_uses_xray = main_hops.iter().any(|h| matches!(h, chain::Hop::Xray(_)));
+    let uses_xray = |h: &chain::Hop| matches!(h, chain::Hop::Xray(_) | chain::Hop::XrayFull(_));
+    let mut proxy_uses_xray = main_hops.iter().any(uses_xray);
     for hop_ids in &route_groups {
         let hops = chain::resolve_hops(&env, hop_ids, settings)?;
-        proxy_uses_xray |= hops.iter().any(|h| matches!(h, chain::Hop::Xray(_)));
+        proxy_uses_xray |= hops.iter().any(uses_xray);
         route_hops.push(hops);
     }
     let mut bridges = xray::Bridges::default();
     let mut xray_outbounds = Vec::new();
+    // `absorbWithXraySlot`: a chain ending in a custom Xray full config takes the single Xray slot.
+    let mut xray_full_config = None;
     let mut absorb = |out: xray::ChainOut, built: &mut Vec<chain::BuiltHop>| {
         built.extend(out.hops);
         xray_outbounds.extend(out.xray_outbounds);
         bridges.items.extend(out.bridges);
+        if out.xray_full_config.is_some() {
+            xray_full_config = out.xray_full_config;
+        }
     };
     let mut built = Vec::new();
     let main = xray::build_outbound_chain(
@@ -286,6 +292,8 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
             warp_wrap,
             sing_to_xray_port: None,
             xray_to_sing_port: None,
+            xray_full_config_port: None,
+            listeners: true,
         },
         &direct_resolver,
         settings,
@@ -303,6 +311,8 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
                 warp_wrap: false,
                 sing_to_xray_port: None,
                 xray_to_sing_port: None,
+                xray_full_config_port: None,
+                listeners: true,
             },
             &direct_resolver,
             settings,
@@ -444,7 +454,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     if let Some(services) = build_services(settings) {
         config.insert("services".into(), services);
     }
-    let xray_config = xray::build_config(&xray_outbounds, &bridges, settings);
+    let xray_config = xray::build_config(&xray_outbounds, &bridges, xray_full_config, settings)?;
     let xray_dns_strategy = if xray_config.is_some() {
         let direct = direct_domain_resolver_for(settings, &ctx.dns, ctx.route_owns_dns);
         xray::outbound_domain_strategy(settings, direct["strategy"].as_str().unwrap_or_default())

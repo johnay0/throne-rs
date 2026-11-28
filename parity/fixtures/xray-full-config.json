@@ -1,0 +1,161 @@
+{
+ "description": "Custom Xray full configs: started on its own (its inbounds kept, rules on listener inbounds routed via Throne's bridge too), at the end of a chain after a sing-box hop, merged with a routing-rule target on Xray, a group's front proxy, refused in the middle of a chain, next to another Xray hop, as a routing-rule target, and as invalid JSON.",
+ "settings": {
+  "xray_use_system_ca": "true"
+ },
+ "routes": [
+  {
+   "name": "To Xray",
+   "rules": [
+    {
+     "action": "route",
+     "outbound_id": 3,
+     "domain_suffix": [
+      "x.example"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "To full config",
+   "rules": [
+    {
+     "action": "route",
+     "outbound_id": 1,
+     "domain_suffix": [
+      "f.example"
+     ]
+    }
+   ]
+  }
+ ],
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "name": "full",
+     "type": "custom",
+     "subtype": "xrayfullconfig",
+     "config": "{\"inbounds\": [{\"tag\": \"socks-in\", \"port\": 10808, \"protocol\": \"socks\"}], \"outbounds\": [{\"tag\": \"out\", \"protocol\": \"vless\", \"settings\": {\"address\": \"a.example.com\", \"port\": 443, \"id\": \"11111111-2222-3333-4444-555555555555\", \"encryption\": \"none\"}, \"streamSettings\": {\"network\": \"tcp\", \"security\": \"tls\", \"tlsSettings\": {\"serverName\": \"a.example.com\"}}}, {\"tag\": \"direct\", \"protocol\": \"freedom\"}], \"routing\": {\"rules\": [{\"inboundTag\": [\"socks-in\"], \"outboundTag\": \"out\"}]}}"
+    },
+    {
+     "type": "shadowsocks",
+     "tag": "ss",
+     "server": "203.0.113.10",
+     "server_port": 8388,
+     "method": "aes-128-gcm",
+     "password": "pw"
+    },
+    {
+     "tag": "xray",
+     "protocol": "vless",
+     "settings": {
+      "address": "x.example.com",
+      "port": 443,
+      "id": "11111111-2222-3333-4444-555555555555",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "xhttp",
+      "security": "tls",
+      "tlsSettings": {
+       "serverName": "x.example.com"
+      },
+      "xhttpSettings": {
+       "path": "/x"
+      }
+     }
+    },
+    {
+     "type": "chain",
+     "tag": "ss then full",
+     "name": "ss then full",
+     "list": [
+      1,
+      2
+     ]
+    },
+    {
+     "type": "chain",
+     "tag": "full in the middle",
+     "name": "full in the middle",
+     "list": [
+      2,
+      1,
+      2
+     ]
+    },
+    {
+     "type": "chain",
+     "tag": "full with xray hop",
+     "name": "full with xray hop",
+     "list": [
+      1,
+      3
+     ]
+    },
+    {
+     "name": "broken full",
+     "type": "custom",
+     "subtype": "xrayfullconfig",
+     "config": "{not json"
+    }
+   ]
+  },
+  {
+   "name": "Fronted",
+   "front_proxy_id": 1,
+   "route_id": 2,
+   "profiles": [
+    {
+     "type": "trojan",
+     "tag": "trojan behind full",
+     "server": "t.example.com",
+     "server_port": 443,
+     "password": "pw",
+     "tls": {
+      "enabled": true,
+      "server_name": "t.example.com"
+     }
+    }
+   ]
+  },
+  {
+   "name": "Full routes to xray",
+   "route_id": 2,
+   "profiles": [
+    {
+     "name": "full with rule to xray",
+     "type": "custom",
+     "subtype": "xrayfullconfig",
+     "config": "{\"outbounds\": [{\"tag\": \"o1\", \"protocol\": \"freedom\"}], \"routing\": {\"domainStrategy\": \"IPIfNonMatch\", \"rules\": [{\"domain\": [\"a.example\"], \"outboundTag\": \"o1\"}]}}"
+    },
+    {
+     "name": "full clashing tag",
+     "type": "custom",
+     "subtype": "xrayfullconfig",
+     "config": "{\"outbounds\": [{\"tag\": \"route-0\", \"protocol\": \"freedom\"}]}"
+    },
+    {
+     "name": "balanced full",
+     "type": "custom",
+     "subtype": "xrayfullconfig",
+     "config": "{\"outbounds\": [{\"tag\": \"proxy-x\", \"protocol\": \"freedom\"}], \"routing\": {\"balancers\": [{\"tag\": \"b\", \"selector\": \"rou\"}]}}"
+    }
+   ]
+  },
+  {
+   "name": "Full as rule target",
+   "route_id": 3,
+   "profiles": [
+    {
+     "type": "socks",
+     "tag": "socks with rule to full",
+     "server": "192.0.2.9",
+     "server_port": 1080
+    }
+   ]
+  }
+ ]
+}

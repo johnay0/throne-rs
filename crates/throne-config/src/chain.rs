@@ -72,11 +72,13 @@ fn missing_hop_error(env: &ChainEnv, id: i64) -> BuildError {
 /// `warpProfileID`: the WARP exit in a hop list.
 pub const WARP_PROFILE_ID: i64 = -2408;
 
-/// A resolved hop: a profile's bean, the WARP exit built from settings, or a profile Xray runs.
+/// A resolved hop: a profile's bean, the WARP exit built from settings, a profile Xray runs, or a custom
+/// Xray full config (its own Xray, reached through a socks bridge).
 pub(crate) enum Hop {
     Profile(Outbound),
     Warp(Map<String, Value>),
     Xray(Outbound),
+    XrayFull(Outbound),
 }
 
 impl Hop {
@@ -85,6 +87,7 @@ impl Hop {
             Hop::Profile(o) => o.kind(),
             Hop::Warp(_) => "wireguard",
             Hop::Xray(_) => "xrayvless",
+            Hop::XrayFull(_) => "custom",
         }
     }
 }
@@ -109,6 +112,10 @@ pub(crate) fn resolve_hops(
         let hop = env.profile(id).ok_or_else(|| missing_hop_error(env, id))?;
         if crate::xray::runs_on_xray(&hop) {
             hops.push(Hop::Xray(hop));
+            continue;
+        }
+        if crate::xray::is_full_config(&hop) {
+            hops.push(Hop::XrayFull(hop));
             continue;
         }
         match hop.kind() {
@@ -138,7 +145,7 @@ fn resolves_via_dns(hop: &Hop) -> bool {
             beans::is_endpoint(o.kind())
                 || (o.kind() == "socks" && socks_version(o).as_deref() == Some("4"))
         }
-        Hop::Xray(_) => false,
+        Hop::Xray(_) | Hop::XrayFull(_) => false,
     }
 }
 
@@ -186,8 +193,8 @@ pub(crate) fn build_sing_chain(
         let mut object = match hop {
             Hop::Profile(o) => beans::build(o, settings)?,
             Hop::Warp(built) => built.clone(),
-            // crate::xray::build_outbound_chain hands Xray hops to Xray, never here.
-            Hop::Xray(_) => {
+            // crate::xray::build_outbound_chain hands Xray hops to Xray and bridges full configs, never here.
+            Hop::Xray(_) | Hop::XrayFull(_) => {
                 return Err(BuildError::NotPorted(
                     "an Xray hop in a sing-box chain".into(),
                 ));
@@ -247,6 +254,12 @@ pub(crate) fn route_hop_ids(
     target_group: &Group,
     id: i64,
 ) -> Result<Vec<i64>, BuildError> {
+    if crate::xray::is_full_config(target) {
+        return Err(BuildError::Refused(
+            "Outbounds used in routing profile cannot use an extra core or be a custom full config"
+                .into(),
+        ));
+    }
     let mut ids = if target.kind() == "chain" {
         let list = chain_list(target);
         if list.is_empty() {
@@ -261,6 +274,11 @@ pub(crate) fn route_hop_ids(
                 )
             })?;
             match hop.kind() {
+                _ if crate::xray::is_full_config(&hop) => {
+                    return Err(BuildError::Refused(
+                        "Chain hops in routing profile cannot use an extra core, a custom full config, or be of type chain".into(),
+                    ));
+                }
                 "chain" => {
                     return Err(BuildError::Refused(
                         "Chain hops in routing profile cannot use an extra core, a custom full config, or be of type chain".into(),
@@ -280,6 +298,19 @@ pub(crate) fn route_hop_ids(
     } else {
         vec![id]
     };
+    // A full config would take over the shared Xray config.
+    for proxy in [target_group.landing_proxy_id, target_group.front_proxy_id] {
+        if proxy >= 0
+            && env
+                .profile(proxy)
+                .is_some_and(|p| crate::xray::is_full_config(&p))
+        {
+            return Err(BuildError::Refused(format!(
+                "Group \"{}\" has a front or landing proxy that uses an extra core or is a full config, so its profiles cannot be routing rule outbounds",
+                target_group.name
+            )));
+        }
+    }
     // Wrapped in its own group's landing/front, as when the profile is started on its own.
     if target_group.landing_proxy_id >= 0 {
         ids.insert(0, target_group.landing_proxy_id);

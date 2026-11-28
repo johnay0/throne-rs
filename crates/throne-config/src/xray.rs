@@ -99,17 +99,11 @@ impl Bridges {
             .iter()
             .filter(|b| b.kind == BridgeKind::SingToXray)
             .map(|b| {
-                json!({
-                    "tag": format!("{}-inbound", b.target),
-                    "listen": BRIDGE_HOST,
-                    "port": b.port,
-                    "protocol": "socks",
-                    "settings": {
-                        "auth": "password",
-                        "udp": true,
-                        "accounts": [{"user": b.auth, "pass": b.auth}],
-                    },
-                })
+                Value::Object(xray_socks_inbound(
+                    &format!("{}-inbound", b.target),
+                    b.port,
+                    &b.auth,
+                ))
             })
             .collect()
     }
@@ -123,6 +117,22 @@ impl Bridges {
             })
             .collect()
     }
+}
+
+/// `xraySocksInbound`: an Xray socks inbound sing-box dials into.
+fn xray_socks_inbound(tag: &str, port: u16, auth: &str) -> Obj {
+    let inbound = json!({
+        "tag": tag,
+        "listen": BRIDGE_HOST,
+        "port": port,
+        "protocol": "socks",
+        "settings": {
+            "auth": "password",
+            "udp": true,
+            "accounts": [{"user": auth, "pass": auth}],
+        },
+    });
+    inbound.as_object().cloned().unwrap_or_default()
 }
 
 /// `MkManyPorts`: free local ports, probed together so none repeats.
@@ -148,6 +158,8 @@ pub(crate) struct ChainOut {
     pub hops: Vec<BuiltHop>,
     pub xray_outbounds: Vec<Obj>,
     pub bridges: Vec<Bridge>,
+    /// The custom Xray full config the chain ends in, with Throne's bridge inbound in front.
+    pub xray_full_config: Option<Obj>,
 }
 
 /// `ChainBuildRequest`, the fields these builds use.
@@ -160,6 +172,100 @@ pub(crate) struct ChainRequest<'a> {
     /// Pre-probed bridge ports (the test box); `None` probes one when needed.
     pub sing_to_xray_port: Option<u16>,
     pub xray_to_sing_port: Option<u16>,
+    pub xray_full_config_port: Option<u16>,
+    /// `BuildPolicy::listeners`: a run build keeps a full config's own inbounds, a test box drops them.
+    pub listeners: bool,
+}
+
+/// The inbound Throne feeds a custom Xray full config through.
+const FULL_CONFIG_IN: &str = throne_model::xray::FULL_CONFIG_BRIDGE_TAG;
+
+/// `isXrayFullConfig`: a custom Xray full config runs as its own Xray, behind a socks bridge.
+pub(crate) fn is_full_config(o: &Outbound) -> bool {
+    o.kind() == "custom" && o.str("subtype") == "xrayfullconfig"
+}
+
+fn socks_bridge(port: u16, auth: &str) -> Outbound {
+    let mut socks = Outbound::new("socks");
+    socks.set("username", auth);
+    socks.set("password", auth);
+    socks.set("server", BRIDGE_HOST);
+    socks.set("server_port", port);
+    socks
+}
+
+/// The full config a chain ends in, fed through Throne's own inbound (`buildOutboundChain`).
+fn full_config_bridge(
+    full: &Outbound,
+    port: u16,
+    auth: &str,
+    listeners: bool,
+    settings: &Settings,
+) -> Result<Obj, BuildError> {
+    let mut config = match serde_json::from_str::<Value>(full.str("config")) {
+        Ok(Value::Object(o)) if !o.is_empty() => o,
+        _ => {
+            return Err(BuildError::Refused(
+                "Custom Xray full config is not valid JSON".into(),
+            ));
+        }
+    };
+    let mut inbound = xray_socks_inbound(FULL_CONFIG_IN, port, auth);
+    inbound.insert(
+        "sniffing".into(),
+        json!({"enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": false}),
+    );
+    throne_model::xray::route_listener_rules_via_bridge(&mut config);
+    let mut inbounds = if listeners {
+        config
+            .get("inbounds")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    inbounds.insert(0, Value::Object(inbound));
+    config.insert("inbounds".into(), inbounds.into());
+    if settings.xray_use_system_ca {
+        let mut outbounds = config
+            .get("outbounds")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for item in outbounds.iter_mut() {
+            if let Value::Object(o) = item {
+                use_system_ca(o);
+            }
+        }
+        config.insert("outbounds".into(), outbounds.into());
+    }
+    Ok(config)
+}
+
+/// `chainScanError` for the custom Xray full config and Xray hops of a chain.
+fn scan_error(hops: &[Hop]) -> Option<&'static str> {
+    let full: Vec<usize> = hops
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| matches!(h, Hop::XrayFull(_)))
+        .map(|(i, _)| i)
+        .collect();
+    let xray_hops = hops.iter().filter(|h| is_xray(h)).count();
+    if full.len() > 1 {
+        return Some("Only one custom Xray full config profile is allowed in a chain");
+    }
+    if !full.is_empty() && xray_hops > 0 {
+        return Some(
+            "Custom Xray full config cannot be combined with other Xray hops in a chain (only one Xray instance is supported at a time)",
+        );
+    }
+    if full.len() == 1 && hops.len() > 1 && full[0] != hops.len() - 1 {
+        return Some(
+            "Custom Xray full config can only be the final hop in a chain (top of the chain editor)",
+        );
+    }
+    None
 }
 
 fn port_or_probe(given: Option<u16>) -> Result<u16, BuildError> {
@@ -219,6 +325,9 @@ pub(crate) fn build_outbound_chain(
         }
         in_xray = xray;
     }
+    if let Some(error) = scan_error(&hops) {
+        return Err(BuildError::Refused(error.into()));
+    }
     if transitions > 2 {
         return Err(BuildError::Refused(
             "Too many core transitions, the valid sequence is: (optional sing-box chain)->(optional xray chain)->(optional sing-box chain)".into(),
@@ -231,6 +340,24 @@ pub(crate) fn build_outbound_chain(
     };
     let hop_tag = |i: usize| format!("{}-{i}", req.prefix);
 
+    let mut out = ChainOut::default();
+    let mut hops = hops;
+    // A custom Xray full config ends the chain: sing-box reaches it through a socks bridge into its own Xray.
+    if let Some(Hop::XrayFull(full)) = hops.last() {
+        let port = port_or_probe(req.xray_full_config_port)?;
+        let auth = random_auth();
+        out.xray_full_config = Some(full_config_bridge(
+            full,
+            port,
+            &auth,
+            req.listeners,
+            settings,
+        )?);
+        if let Some(last) = hops.last_mut() {
+            *last = Hop::Profile(socks_bridge(port, &auth));
+        }
+    }
+
     let mut initial: Vec<Hop> = Vec::new();
     let mut xray_hops: Vec<Outbound> = Vec::new();
     let mut tailing: Vec<Hop> = Vec::new();
@@ -241,7 +368,6 @@ pub(crate) fn build_outbound_chain(
             other => tailing.push(other),
         }
     }
-    let mut out = ChainOut::default();
     if sing_to_xray {
         let port = port_or_probe(req.sing_to_xray_port)?;
         let auth = random_auth();
@@ -251,12 +377,7 @@ pub(crate) fn build_outbound_chain(
             auth: auth.clone(),
             target: ingress_tag.clone(),
         });
-        let mut socks = Outbound::new("socks");
-        socks.set("username", auth.as_str());
-        socks.set("password", auth.as_str());
-        socks.set("server", BRIDGE_HOST);
-        socks.set("server_port", port);
-        initial.push(Hop::Profile(socks));
+        initial.push(Hop::Profile(socks_bridge(port, &auth)));
     }
     let tailing_start = req.start_suffix + initial.len();
     let mut xray_to_sing_bridge = None;
@@ -330,16 +451,27 @@ pub(crate) fn build_outbound_chain(
     Ok(out)
 }
 
-/// `buildXrayConfig`: the Xray sidecar's config, when any hop runs there.
+/// `buildXrayConfig`: the Xray sidecar's config, when any hop runs there; a custom Xray full config the
+/// started chain ends in takes the slot, with the generated parts merged in.
 pub(crate) fn build_config(
     xray_outbounds: &[Obj],
     bridges: &Bridges,
+    full_config: Option<Obj>,
     settings: &Settings,
-) -> Option<Value> {
+) -> Result<Option<Value>, BuildError> {
     if xray_outbounds.is_empty() {
-        return None;
+        return Ok(full_config.map(Value::Object));
     }
-    Some(json!({
+    if let Some(config) = full_config {
+        return merge_into_full_config(
+            config,
+            bridges.xray_inbounds(),
+            xray_outbounds,
+            bridges.xray_route_rules(),
+        )
+        .map(|c| Some(Value::Object(c)));
+    }
+    Ok(Some(json!({
         "log": {
             "loglevel": settings.xray_log_level,
             "access": if settings.xray_log_level == "info" { "" } else { "none" },
@@ -347,7 +479,100 @@ pub(crate) fn build_config(
         "inbounds": bridges.xray_inbounds(),
         "outbounds": xray_outbounds,
         "routing": {"domainStrategy": "AsIs", "rules": bridges.xray_route_rules()},
-    }))
+    })))
+}
+
+/// `xrayTagSelectors`: outbound tag prefixes Xray's balancers and observatories pick by.
+fn tag_selectors(config: &Obj) -> Vec<String> {
+    let mut selectors = Vec::new();
+    let mut collect = |v: Option<&Value>| match v {
+        Some(Value::String(s)) => selectors.extend(s.split(',').map(str::to_owned)),
+        Some(Value::Array(items)) => {
+            selectors.extend(items.iter().filter_map(Value::as_str).map(str::to_owned))
+        }
+        _ => {}
+    };
+    let balancers = config
+        .get("routing")
+        .and_then(|r| r.get("balancers"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for balancer in &balancers {
+        collect(balancer.get("selector"));
+    }
+    for key in ["observatory", "burstObservatory"] {
+        collect(config.get(key).and_then(|o| o.get("subjectSelector")));
+    }
+    selectors
+}
+
+/// `mergeIntoXrayFullConfig`: the user's first outbound stays the default, and the bridge rules go first.
+fn merge_into_full_config(
+    mut config: Obj,
+    inbounds: Vec<Value>,
+    outbounds: &[Obj],
+    route_rules: Vec<Value>,
+) -> Result<Obj, BuildError> {
+    let list = |key: &str| {
+        config
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut user_inbounds = list("inbounds");
+    let mut user_outbounds = list("outbounds");
+    let tag = |v: &Value| {
+        v.get("tag")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let clash = |generated: &[Value], user: &[Value]| {
+        let tags: Vec<String> = user.iter().map(tag).collect();
+        generated.iter().map(tag).find(|t| tags.contains(t))
+    };
+    let generated_outbounds: Vec<Value> = outbounds.iter().cloned().map(Value::Object).collect();
+    if let Some(found) =
+        clash(&inbounds, &user_inbounds).or_else(|| clash(&generated_outbounds, &user_outbounds))
+    {
+        return Err(BuildError::Refused(format!(
+            "The custom Xray config uses the tag \"{found}\", which Throne also generates for another Xray profile; rename it in the custom config"
+        )));
+    }
+    let selectors = tag_selectors(&config);
+    for outbound in &generated_outbounds {
+        let t = tag(outbound);
+        if let Some(selector) = selectors.iter().find(|s| t.starts_with(s.as_str())) {
+            return Err(BuildError::Refused(format!(
+                "The custom Xray config's selector \"{selector}\" also matches \"{t}\", which Throne generates for another Xray profile; make the selector more specific in the custom config"
+            )));
+        }
+    }
+    user_inbounds.extend(inbounds);
+    user_outbounds.extend(generated_outbounds);
+    let mut routing = match config.get("routing") {
+        Some(Value::Object(r)) => r.clone(),
+        Some(_) => Obj::new(),
+        None => json!({"domainStrategy": "AsIs"})
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+    };
+    let mut rules = route_rules;
+    rules.extend(
+        routing
+            .get("rules")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    routing.insert("rules".into(), rules.into());
+    config.insert("inbounds".into(), user_inbounds.into());
+    config.insert("outbounds".into(), user_outbounds.into());
+    config.insert("routing".into(), routing.into());
+    Ok(config)
 }
 
 /// `getXrayOutboundDomainStrategy` over `getDirectDomainStrategy`; passed to the core, not baked into the config.
@@ -419,6 +644,8 @@ mod tests {
             warp_wrap: false,
             sing_to_xray_port: Some(1001),
             xray_to_sing_port: Some(1002),
+            xray_full_config_port: None,
+            listeners: true,
         };
         let resolver = json!({"server": "dns-direct", "strategy": ""});
         let out = build_outbound_chain(

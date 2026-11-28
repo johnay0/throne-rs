@@ -83,7 +83,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | ssh | ✅ | 🟡 (typed host keys) | ⬜ | 🟡 (typed host keys) | ✅ | ⬜ |
 | dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom; Xray outbounds and full configs → custom Xray) | — | — | 🟡 (custom Xray outbounds) | ⬜ |
+| direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom; Xray outbounds and full configs → custom Xray) | — | — | 🟡 (custom Xray outbounds and full configs) | ⬜ |
 
 | Common block | Source | Status |
 |---|---|---|
@@ -112,7 +112,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 
 ## 4. Config generation (`src/configs/generate*.cpp`)
 
-✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun, route and test dumps, 35 fixtures) and the
+✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun, route and test dumps, 36 fixtures) and the
 full config was started on a real 1.4.5 ThroneCore with traffic and DNS through it.
 
 | Item | Status |
@@ -137,11 +137,11 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | Endpoints (WireGuard) as profiles, chain hops (the hop before resolves directly), group proxies and rule targets | ✅ |
 | WARP exit in WireGuard and AmneziaWG modes (identity from settings, `warp-bypass` rules and default, refusal when not generated) | ✅ |
 | WARP exit over MASQUE, endpoint overrides, chains with an auto-selector hop, extra-core hops | ⬜ (reported as gaps) |
-| Xray hops (`BuildXray`): sing-box ↔ Xray socks bridges both ways (ports, credentials, `bridge-` inbounds and rules), up to two core switches per chain, `dialerProxy` links, routing-rule targets and group proxies on Xray, WARP in front, custom Xray outbounds, `xray_use_system_ca`, `xray_mux_default_on`, the Xray domain strategy, the core's Xray config | ✅ |
-| Xray lazy start (auto selectors), custom Xray full configs, extra core | ⬜ (reported as gaps) |
+| Xray hops (`BuildXray`): sing-box ↔ Xray socks bridges both ways (ports, credentials, `bridge-` inbounds and rules), up to two core switches per chain, `dialerProxy` links, routing-rule targets and group proxies on Xray, WARP in front, custom Xray outbounds, custom Xray full configs (Throne's bridge inbound, listener rules routed through it, generated hops merged in, tag and selector clashes, chain and routing refusals), `xray_use_system_ca`, `xray_mux_default_on`, the Xray domain strategy, the core's Xray config | ✅ |
+| Xray lazy start (auto selectors), extra core | ⬜ (reported as gaps) |
 | Auto-selector pools and tiers | ⬜ |
-| Test configs: batch box with `proxy-<n>-<hop>` chains, group proxies, test DNS policy (direct only, as if Tun), skip/fail numbering, `outbound_tags`/`tag_profiles`, Xray hops behind `bridge-<port>` bridges | ✅ |
-| Test configs: scan clones, chain hop-by-hop probes, Xray full configs, custom full configs, VPN endpoint tags | ⬜ |
+| Test configs: batch box with `proxy-<n>-<hop>` chains, group proxies, test DNS policy (direct only, as if Tun), skip/fail numbering, `outbound_tags`/`tag_profiles`, Xray hops behind `bridge-<port>` bridges, custom Xray full configs as their own instances | ✅ |
+| Test configs: scan clones, chain hop-by-hop probes, custom full configs, VPN endpoint tags | ⬜ |
 | Per-type `Build()` rules: vless/vmess `packet_encoding` (default xudp), vmess `security` auto dropped, socks `version` 4/4a only and `uot` → `udp_over_tcp` | ✅ |
 | `-dump-configs OUT -appdata DIR` offline dump, same layout, masking and route-dump profile choice as 1.4.5 | ✅ |
 | api service secret minted per data dir | ✅ |

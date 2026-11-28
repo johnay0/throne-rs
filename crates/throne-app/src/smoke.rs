@@ -131,6 +131,13 @@ pub async fn url_test(core: CoreLaunch, db: throne_db::Database, ids: &[i64]) ->
     if let Some(xray) = &built.xray {
         req.need_xray = Some(true);
         req.xray_config = Some(xray.to_string());
+    }
+    req.xray_full_configs = built
+        .xray_full_configs
+        .iter()
+        .map(|c| c.to_string())
+        .collect();
+    if !built.xray_dns_strategy.is_empty() {
         req.xray_outbound_dns_strategy = Some(built.xray_dns_strategy.clone());
     }
     let resp = running.client.test(&req).await?;
