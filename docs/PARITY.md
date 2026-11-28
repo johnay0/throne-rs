@@ -136,7 +136,8 @@ preflight), Throne API server (encrypted, port 9095, all `/v1` routes, events st
 | Rule tester, traffic statistics, auto-selector, endpoint details, IP lists, scan instance, WARP finder | ⬜ |
 | About, update dialog, VPN sign-in dialog, QR share and QR screen scan | ⬜ |
 | Themes (system, dark, flat gray, macOS-like), fonts, emoji flags on Windows | ⬜ |
-| Translations: zh_CN, ru_RU (complete), fa_IR (RTL) | ⬜ |
+| Translations: zh_CN, ru_RU | ⬜ |
+| Persian (fa_IR, RTL) translation | — deferred, not required for 1.0.0 |
 
 ## 7. Platforms and packaging
 

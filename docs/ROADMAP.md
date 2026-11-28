@@ -26,7 +26,7 @@ database 8k, sys 6k, API 5k, other 14k, headers/forms 43k). The Go core (~25k li
 | **0.6** UI I | Main window at full fidelity, tray, menus, profile editors, group dialogs | UI checklist sections 1–3 |
 | **0.7** UI II | Settings dialogs, route editor, rule tester, stats dialogs, IP lists, WARP finder, JSON editor, QR | UI checklist complete |
 | **0.8** integration | Throne API server (wire-compatible with thronectl and ThroneForAndroid), headless mode and service units, backup/restore + WebDAV, autorun, URL scheme, hotkeys, updater | thronectl and Android app pass against throne-rs |
-| **0.9** release candidate | i18n (zh_CN, ru_RU, fa_IR RTL), themes, packaging for every 1.4.5 channel, migration testing from 1.4.5 installs | Every PARITY.md row ✅ |
+| **0.9** release candidate | i18n (zh_CN, ru_RU), themes, packaging for every 1.4.5 channel, migration testing from 1.4.5 installs | Every PARITY.md row ✅ |
 | **1.0.0** | Same feature set as Throne 1.4.5 | RC soak with no parity bugs open |
 
 ## Hard parts, called out early
@@ -34,10 +34,11 @@ database 8k, sys 6k, API 5k, other 14k, headers/forms 43k). The Go core (~25k li
 1. **Config generation** is dense and has no golden tests in Throne; the differential harness is the
    first thing to build in 0.2 so 0.3/0.4 have a target.
 2. **Slint gaps**: tray popups, native menus, a data-heavy table with filtering header and pinning, the
-   traffic chart, RTL. Prototype each in 0.2 so a blocker shows up before 0.6, not during it.
+   traffic chart. Prototype each in 0.2 so a blocker shows up before 0.6, not during it.
 3. **Elevation** differs per OS and the Windows path (task-scheduler stub that hands over its pipe and job
    object) is intricate; it reuses the Go core's `--attach` flow unchanged.
 4. **Throne API crypto** (custom handshake + ChaCha20-Poly1305) must interoperate with existing clients;
    test against thronectl from the start of 0.8.
-5. **Translations**: Qt `.ts` (≈4.1k strings) need converting to a Rust i18n format with plural and
-   RTL support, without losing the completed zh_CN/ru_RU work.
+5. **Translations**: Qt `.ts` (≈4.1k strings) need converting to a Rust i18n format with plural support,
+   without losing the completed zh_CN/ru_RU work. Persian (fa_IR, RTL) is deferred past 1.0.0; pick an
+   i18n format that can take it later.
