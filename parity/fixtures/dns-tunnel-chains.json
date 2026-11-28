@@ -1,0 +1,72 @@
+{
+ "description": "DNS tunnels as chain hops and rule targets: their domains go to dns-direct by a domain_suffix rule (racing direct servers), across the main chain and route-N outbounds. Ids: 1 dnstt, 2 socks over it, 3 chain, 4 masterdns rule target, 5 vaydns.",
+ "settings": {
+  "current_route_id": "2",
+  "direct_dns": "223.5.5.5, 119.29.29.29"
+ },
+ "routes": [
+  {
+   "name": "To tunnels",
+   "rules": [
+    {
+     "action": "route",
+     "outbound_id": 4,
+     "domain_suffix": [
+      "via-master.example"
+     ]
+    },
+    {
+     "action": "route",
+     "outbound_id": 5,
+     "domain_suffix": [
+      "via-vay.example"
+     ]
+    }
+   ]
+  }
+ ],
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "type": "dnstt",
+     "tag": "tunnel",
+     "domain": "T.Example.com.",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889"
+    },
+    {
+     "type": "socks",
+     "tag": "socks over tunnel",
+     "server": "10.0.0.1",
+     "server_port": 1080
+    },
+    {
+     "type": "chain",
+     "tag": "chained",
+     "name": "chained",
+     "list": [
+      1,
+      2
+     ]
+    },
+    {
+     "type": "masterdns",
+     "tag": "master target",
+     "domain": [
+      "m.example.com",
+      "t.example.com"
+     ],
+     "encryption_key": "k"
+    },
+    {
+     "type": "dnstt",
+     "tag": "vay target",
+     "mode": "vaydns",
+     "domain": "xn--e1aybc.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889"
+    }
+   ]
+  }
+ ]
+}

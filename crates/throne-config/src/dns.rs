@@ -475,6 +475,26 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
             "disable_cache": true,
         }));
     }
+    // `collectDnsTunnelDomains`: a DNS tunnel's own queries must not loop back into it.
+    let mut tunnel_domains: Vec<String> = Vec::new();
+    for hop in &ctx.route_outbounds {
+        for domain in throne_model::dnstunnel::tunnel_domains(hop) {
+            if !tunnel_domains.contains(&domain) {
+                tunnel_domains.push(domain);
+            }
+        }
+    }
+    if full && !tunnel_domains.is_empty() {
+        let mut conditions = Map::new();
+        conditions.insert("domain_suffix".into(), json!(tunnel_domains));
+        append_dns_route(
+            &mut head_rules,
+            &conditions,
+            tags::DNS_DIRECT,
+            false,
+            &mut race,
+        );
+    }
 
     let mut independent_cache = false;
     if dns.fake_dns {

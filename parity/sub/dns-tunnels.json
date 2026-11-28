@@ -1,0 +1,13 @@
+{
+ "options": {
+  "remove_duplicates": true
+ },
+ "steps": [
+  {
+   "body": "dnst://t.example.com/dnstt/socks?pubkey=3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889&user=u&password=p#A\ndnst://t.example.com/dnstt/socks?pubkey=3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889&user=u&password=other#A dup\ndnst://v.example.com/vaydns/custom?pubkey=3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889#V\ndnst://v.example.com/vaydns/custom?pubkey=3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889&dnstt-compat=true#V compat\ndnst://m.example.com/masterdns/socks?mkey=k&encryption=2#M\nmasterdns://v1?domains=a.example.com,b.example.com&key=k#Y\n"
+  },
+  {
+   "body": "dnst://t.example.com/dnstt/socks?pubkey=3F0A5C2B9E8D7F6A1B2C3D4E5F60718293A4B5C6D7E8F9011223344556677889&user=u&password=changed#A renamed\ndnst://v.example.com/vaydns/custom?pubkey=3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889&record-type=a#V\ndnst://m.example.com/masterdns/socks?mkey=k2&encryption=2#M\nmasterdns://v1?domains=A.example.com,b.example.com&key=k&dup=2#Y\ndnst://t.example.com/dnstt/ssh?pubkey=3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889&user=u#A ssh\n"
+  }
+ ]
+}

@@ -1,0 +1,217 @@
+{
+ "description": "dnstt (DNSTT and VayDNS) outbounds: resolver lines of every shape (IPs with ports, udp/tcp/tls/https URLs with the global uTLS fingerprint, IPv4 and IPv6 ranges expanded and deduplicated), tcp_fallback on udp resolvers, the system resolver default, every backend, VayDNS knobs, dial fields, a stored server dropped, and refused resolvers (bad line, oversized range); a resolver IP list is a gap.",
+ "settings": {
+  "utlsFingerprint": "firefox"
+ },
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "type": "dnstt",
+     "tag": "resolvers",
+     "domain": "t.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "resolver_strategy": "fanout",
+     "tcp_fallback": true,
+     "resolvers": [
+      "8.8.8.8",
+      " 8.8.8.8:53 ",
+      "1.1.1.1:5353",
+      "udp://8.8.8.8",
+      "udp://8.8.8.8:53/",
+      "tcp://9.9.9.9",
+      "TCP://dns.example:5353",
+      "tls://dns.example:853",
+      "tls://1.1.1.1",
+      "https://dns.example/dns-query",
+      "https://[2001:DB8::1]:8443/q",
+      "https://Bücher.example/",
+      "192.0.2.0/30",
+      "192.0.2.8/31:5353",
+      "192.0.2.9/32",
+      "2001:db8::/126", "2001:db8::4/127",
+      "[2001:db8::/126]:53",
+      "2001:db8::5",
+      "[2001:db8::1]:53",
+      "::ffff:1.2.3.4",
+      "system",
+      "System",
+      "# a comment",
+      "",
+      "8.8.8.8"
+     ],
+     "socks": {
+      "username": "u",
+      "password": "p",
+      "udp_over_tcp": true
+     },
+     "connect_timeout": "5s",
+     "bind_interface": "eth0",
+     "tcp_fast_open": true
+    },
+    {
+     "type": "dnstt",
+     "tag": "vaydns knobs",
+     "mode": "vaydns",
+     "domain": "v.example.com",
+     "public_key": "3F0A5C2B9E8D7F6A1B2C3D4E5F60718293A4B5C6D7E8F9011223344556677889",
+     "record_type": "aaaa",
+     "client_id_size": 4,
+     "max_qname_len": 180,
+     "rps": 2.5,
+     "idle_timeout": " 30s ",
+     "keepalive_interval": "3s",
+     "shadowsocks": {
+      "method": "aes-128-gcm",
+      "password": "pw",
+      "udp_over_tcp": {
+       "enabled": true
+      }
+     }
+    },
+    {
+     "type": "dnstt",
+     "tag": "vaydns compat",
+     "mode": "vaydns",
+     "dnstt_compat": true,
+     "domain": "v.example.com.",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "client_id_size": 8,
+     "rps": 10,
+     "resolvers": [
+      "tls://[2001:db8::53]",
+      "https://8.8.8.8/dns-query"
+     ]
+    },
+    {
+     "type": "dnstt",
+     "tag": "classic compat flag",
+     "dnstt_compat": true,
+     "domain": "t.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "resolvers": "9.9.9.9"
+    },
+    {
+     "type": "dnstt",
+     "tag": "ssh",
+     "domain": "t.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "ssh": {
+      "user": "root",
+      "password": "pw",
+      "private_key": [
+       "-----BEGIN OPENSSH PRIVATE KEY-----",
+       "abc",
+       "-----END OPENSSH PRIVATE KEY-----"
+      ],
+      "private_key_path": "/k",
+      "private_key_passphrase": "pp",
+      "host_key": [
+       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHBdZLhnGyTmDotcVy2ZYqt8vK1F55tBoo7PZjoxuDOy",
+       " "
+      ],
+      "host_key_algorithms": "ssh-ed25519",
+      "client_version": "SSH-2.0-Test"
+     }
+    },
+    {
+     "type": "dnstt",
+     "tag": "custom backend",
+     "domain": "тест.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "server": "198.51.100.1",
+     "server_port": 53
+    },
+    {
+     "type": "dnstt",
+     "tag": "empty backend object",
+     "domain": "t.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "socks": {}
+    },
+    {
+     "type": "dnstt",
+     "tag": "two backends",
+     "domain": "t.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "ssh": {
+      "user": "a"
+     },
+     "socks": {
+      "username": "b"
+     }
+    },
+    {
+     "type": "dnstt",
+     "tag": "stored objects",
+     "domain": "t.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "resolvers": [
+      {
+       "type": "udp",
+       "server": "1.1.1.1",
+       "tcp_fallback": true
+      },
+      {
+       "type": "https",
+       "server": "dns.example",
+       "path": "q"
+      },
+      "8.8.8.8"
+     ]
+    },
+    {
+     "type": "dnstt",
+     "tag": "full range",
+     "domain": "t.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "resolvers": [
+      "10.1.2.0/24",
+      "10.1.2.7"
+     ]
+    },
+    {
+     "type": "dnstt",
+     "tag": "bad line",
+     "domain": "t.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "resolvers": [
+      "8.8.8.8",
+      "not a resolver"
+     ]
+    },
+    {
+     "type": "dnstt",
+     "tag": "oversized range",
+     "domain": "t.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "resolvers": [
+      "10.0.0.0/16"
+     ]
+    },
+    {
+     "type": "dnstt",
+     "tag": "path on tcp",
+     "domain": "t.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "resolvers": [
+      "tcp://1.1.1.1/x"
+     ]
+    },
+    {
+     "type": "dnstt",
+     "tag": "resolver list",
+     "domain": "t.example.com",
+     "public_key": "3f0a5c2b9e8d7f6a1b2c3d4e5f60718293a4b5c6d7e8f9011223344556677889",
+     "resolver_list": 1
+    },
+    {
+     "type": "dnstt",
+     "tag": "bare",
+     "domain": "t.example.com"
+    }
+   ]
+  }
+ ]
+}

@@ -479,6 +479,7 @@ pub fn export_link(outbound: &Outbound) -> Option<String> {
         "ssh" => ssh(bean),
         "hysteria" | "hysteria2" => hysteria(bean)?,
         "wireguard" => wireguard(bean),
+        "dnstt" | "masterdns" => crate::dnstunnel::export_link(bean),
         _ if crate::xray::is_xray_bean(bean) => xray_vless(bean)?,
         _ => return None,
     };

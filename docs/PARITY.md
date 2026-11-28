@@ -87,7 +87,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | tailscale (editor-only in 1.4.5; endpoint, Tailscale DNS) | — | — | ✅ | — | ✅ | ⬜ |
 | openvpn (`.ovpn`), openconnect (+ AnyConnect XML) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | ssh | ✅ | 🟡 (typed host keys) | ✅ | 🟡 (typed host keys) | ✅ | ⬜ |
-| dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| dnstt (`dnst://` readable and JSON forms, VayDNS knobs, SSH keys as PEM, SlipNet `slipnet://` v16+), masterdns (`dnst://`, yptun `v1?`, WhiteDNS/Hidden-Node profiles, lucx-ui TOML) | ✅ | ✅ | ✅ | — | ✅ (resolver IP lists ⬜) | ⬜ |
 | direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom; Xray outbounds and full configs → custom Xray) | — | — | 🟡 (custom Xray outbounds and full configs) | ⬜ |
 
 | Common block | Source | Status |
@@ -98,7 +98,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | Transports: ws (+early data), grpc, http/h2, httpupgrade, quic, raw http header | `transport.cpp` | ✅ |
 | Transport build: headers, WebSocket Host, `?ed=` paths, http host lists, per-type key filtering, `websocket` alias, uTLS dropped on QUIC | `transport.cpp` | ✅ |
 | Multiplex (tri-state with the global preset, custom settings, brutal), dial fields, QUIC fields with the HTTP/2 & QUIC preset | `common/*.cpp` | ✅ |
-| DnsTunnel, ResolverSource | `common/*.cpp` | ⬜ |
+| DnsTunnel, ResolverSource (dnst:// codec, resolver lines, ranges, URL resolvers with the uTLS preset, build) | `common/*.cpp` | ✅ (resolver IP lists ⬜: no IP-list database yet) |
 | xray stream settings: link, Xray JSON and Clash parse (case-folded keys, sing-box-fork spellings, Python-repr `extra`, download legs, finalmask upgrades, legacy mKCP masks), export, `Validate`, `StripForeignState`, build (download-leg binding, dialerProxy, system CA); xray mux tri-state with the preset | `xrayStreamSetting.cpp`, `xrayMultiplex.cpp` | ✅ (XDNS resolver lists ⬜) |
 | Parse diagnostics (errors/warnings per field, translated) | `ParseDiagnostics.cpp` | 🟡 (hard errors only) |
 | Subscription: `ParseDocument` decoding (base64, wrapped base64, base64 per line), line items, comments, unknown-scheme refusals, case-sensitive schemes | `SubscriptionParser.cpp`, `SubscriptionScan.hpp` | ✅ |
@@ -127,7 +127,8 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | Tun inbound: address/IPv6, MTU, strict route, auto_redirect, private-range bypass (addresses or inline rule-set), `::1` exclusion, kill switch | ✅ (Linux, Windows); ⬜ macOS (system-DNS inbound, subnet subtraction) |
 | L3 bridge outbound, final rule and rule twins | ✅ |
 | DNS: address parsing incl. dhcp and legacy fallback, multi-server races, final direct/remote, IPv6 guards, predefined answers, hosts, FakeIP, underlying/local resolver, cache/expire/reverse/timeout/optimistic, DNS object, UDP/QUIC remote DNS as DoH when the proxy path uses Xray | ✅ |
-| DNS: ECH resolvers, DNS tunnels, VPN endpoint DNS, Tailscale, extra core | ⬜ |
+| DNS: DNS tunnel domains (dnstt, masterdns hops and rule targets) to dns-direct | ✅ |
+| DNS: ECH resolvers, VPN endpoint DNS, Tailscale, extra core | ⬜ |
 | NTP, certificate store, Clash API, cache file, api service with dashboard and secret | ✅ |
 | Route: sniff/resolve/hijack-dns/dns-in reject, adblock rule and rule-set with mirrors, final per default outbound (proxy/direct/block/warp-bypass), find_process, default resolver strategy, auto_detect_interface | ✅ |
 | Routing profile selection (group route, global `current_route_id`, dangling ids) and per-profile DNS | ✅ |

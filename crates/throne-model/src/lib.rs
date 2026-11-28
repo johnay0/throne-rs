@@ -5,6 +5,7 @@
 //! Keeping that shape lets throne-rs open an existing `throne.db` unchanged.
 
 mod clash;
+pub mod dnstunnel;
 pub mod export;
 pub mod import;
 pub mod links;
