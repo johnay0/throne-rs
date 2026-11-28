@@ -1,0 +1,44 @@
+//! Throne (Rust). Ships as `Throne`/`Throne.exe` next to `ThroneCore`: release cores only
+//! accept a parent with that name in their own directory.
+
+mod controller;
+mod paths;
+mod smoke;
+
+use anyhow::{Context, Result};
+
+slint::include_modules!();
+
+fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+
+    let args = paths::Args::parse(std::env::args().skip(1))?;
+    if args.version {
+        println!("Throne (throne-rs) {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let data_dir = args.data_dir()?;
+    std::fs::create_dir_all(&data_dir)
+        .with_context(|| format!("create data dir {}", data_dir.display()))?;
+    let core = args.core_launch(&data_dir)?;
+    let db = throne_db::Database::open(&data_dir.join("throne.db")).context("open throne.db")?;
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .build()?;
+
+    if let Some(link) = args.smoke_link {
+        return rt.block_on(smoke::run(core, db, &link));
+    }
+
+    let ui = MainWindow::new()?;
+    let app = controller::App::new(db, core, rt.handle().clone(), &ui)?;
+    ui.run()?;
+    rt.block_on(app.shutdown());
+    Ok(())
+}

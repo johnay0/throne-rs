@@ -1,0 +1,114 @@
+// Main window. Mirrors the layout of Throne's include/ui/mainwindow.ui at a first-slice level:
+// groups on the left, the profiles table in the centre, logs at the bottom, start/stop in the toolbar.
+import { Button, LineEdit, StandardTableView, StandardListView, ListView, HorizontalBox, VerticalBox, GroupBox } from "std-widgets.slint";
+
+export component MainWindow inherits Window {
+    title: "Throne";
+    preferred-width: 1000px;
+    preferred-height: 680px;
+    min-width: 640px;
+    min-height: 420px;
+
+    in property <[StandardListViewItem]> groups;
+    in-out property <int> current-group: 0;
+    in property <[[StandardListViewItem]]> profiles;
+    in-out property <int> current-profile: -1;
+    in property <[string]> logs;
+    in property <string> status: "Stopped";
+    in property <bool> running: false;
+    in property <bool> busy: false;
+
+    callback group-selected(int);
+    callback import-text(string);
+    callback paste-clipboard();
+    callback start-profile(int);
+    callback stop();
+    callback delete-profile(int);
+
+    VerticalBox {
+        HorizontalBox {
+            padding: 0;
+            import-edit := LineEdit {
+                placeholder-text: "Paste a share link or subscription body, then press Enter";
+                accepted(text) => {
+                    root.import-text(text);
+                    self.text = "";
+                }
+            }
+            Button {
+                text: "Import";
+                clicked => {
+                    root.import-text(import-edit.text);
+                    import-edit.text = "";
+                }
+            }
+            Button {
+                text: root.running ? "Stop" : "Start";
+                primary: true;
+                enabled: !root.busy && (root.running || root.current-profile >= 0);
+                clicked => {
+                    if (root.running) {
+                        root.stop();
+                    } else {
+                        root.start-profile(root.current-profile);
+                    }
+                }
+            }
+        }
+
+        HorizontalBox {
+            padding: 0;
+            vertical-stretch: 3;
+            GroupBox {
+                title: "Groups";
+                width: 180px;
+                StandardListView {
+                    model: root.groups;
+                    current-item <=> root.current-group;
+                    current-item-changed(i) => { root.group-selected(i); }
+                }
+            }
+            VerticalBox {
+                padding: 0;
+                StandardTableView {
+                    columns: [
+                        { title: "Type", min-width: 90px },
+                        { title: "Address", min-width: 200px },
+                        { title: "Name", min-width: 220px },
+                        { title: "Latency", min-width: 80px },
+                    ];
+                    rows: root.profiles;
+                    current-row <=> root.current-profile;
+                }
+                HorizontalBox {
+                    padding: 0;
+                    alignment: end;
+                    Button {
+                        text: "Delete profile";
+                        enabled: root.current-profile >= 0;
+                        clicked => { root.delete-profile(root.current-profile); }
+                    }
+                }
+            }
+        }
+
+        GroupBox {
+            title: "Logs";
+            vertical-stretch: 1;
+            ListView {
+                for line in root.logs: Text {
+                    text: line;
+                    font-family: "monospace";
+                    font-size: 12px;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+        }
+
+        Text {
+            text: root.status;
+            color: #888;
+        }
+    }
+}

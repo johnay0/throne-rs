@@ -1,0 +1,31 @@
+[package]
+name = "throne-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# Release cores only accept a parent executable named Throne in their own directory.
+[[bin]]
+name = "Throne"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+serde_json = "1.0.154"
+slint = "1.16.1"
+throne-config = { version = "0.1.0", path = "../throne-config" }
+throne-db = { version = "0.1.0", path = "../throne-db" }
+throne-ipc = { version = "0.1.0", path = "../throne-ipc" }
+throne-model = { version = "0.1.0", path = "../throne-model" }
+throne-proto = { version = "0.1.0", path = "../throne-proto" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[lints]
+workspace = true
+
+[build-dependencies]
+slint-build = "1.16.1"

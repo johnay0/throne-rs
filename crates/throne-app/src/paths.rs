@@ -1,0 +1,86 @@
+//! Command-line flags and data/core locations (`src/engine/app/Bootstrap.cpp`).
+
+use std::path::PathBuf;
+
+use anyhow::{Result, bail};
+use throne_ipc::CoreLaunch;
+
+#[derive(Debug, Default)]
+pub struct Args {
+    pub data_dir: Option<PathBuf>,
+    pub core: Option<PathBuf>,
+    pub debug: bool,
+    pub version: bool,
+    /// Headless check: start `link` through the core, report, stop.
+    pub smoke_link: Option<String>,
+}
+
+impl Args {
+    pub fn parse(mut it: impl Iterator<Item = String>) -> Result<Self> {
+        let mut a = Self::default();
+        while let Some(arg) = it.next() {
+            let mut value = |name: &str| {
+                it.next()
+                    .ok_or_else(|| anyhow::anyhow!("{name} needs a value"))
+            };
+            match arg.as_str() {
+                "--data-dir" => a.data_dir = Some(value("--data-dir")?.into()),
+                "--core" => a.core = Some(value("--core")?.into()),
+                "--smoke" => a.smoke_link = Some(value("--smoke")?),
+                "-debug" | "--debug" => a.debug = true,
+                "--version" | "-v" => a.version = true,
+                other => bail!(
+                    "unknown argument {other:?}\nusage: Throne [--data-dir DIR] [--core PATH] [--debug] [--smoke LINK] [--version]"
+                ),
+            }
+        }
+        Ok(a)
+    }
+
+    /// `--data-dir`, then `THRONE_DATA_DIR`, then portable `<app dir>/config` like Throne's default.
+    pub fn data_dir(&self) -> Result<PathBuf> {
+        if let Some(d) = &self.data_dir {
+            return Ok(d.clone());
+        }
+        if let Some(d) = std::env::var_os("THRONE_DATA_DIR").filter(|d| !d.is_empty()) {
+            return Ok(d.into());
+        }
+        let exe = std::env::current_exe()?;
+        Ok(exe
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_default()
+            .join("config"))
+    }
+
+    pub fn core_launch(&self, data_dir: &std::path::Path) -> Result<CoreLaunch> {
+        let mut launch = CoreLaunch::beside_current_exe()?;
+        if let Some(core) = &self.core {
+            launch.core_path = core.clone();
+        }
+        launch.asset_dir = data_dir.to_path_buf();
+        launch.debug = self.debug;
+        Ok(launch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_flags() {
+        let a = Args::parse(
+            ["--data-dir", "/x", "--core", "/c", "--debug"]
+                .map(String::from)
+                .into_iter(),
+        )
+        .unwrap();
+        assert_eq!(
+            (a.data_dir.unwrap(), a.core.unwrap(), a.debug),
+            (PathBuf::from("/x"), PathBuf::from("/c"), true)
+        );
+        assert!(Args::parse(["--bogus".to_owned()].into_iter()).is_err());
+        assert!(Args::parse(["--core".to_owned()].into_iter()).is_err());
+    }
+}

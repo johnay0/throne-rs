@@ -1,0 +1,147 @@
+# Parity with Throne 1.4.5
+
+throne-rs 1.0.0 ships when every row below is ✅. "Throne" means the C++/Qt app at tag `1.4.5`
+(<https://github.com/throneproj/Throne/tree/1.4.5>). Paths in the *Source* column are in that repo.
+
+Legend: ✅ done · 🟡 partial · ⬜ not started · ➖ kept as is (Go core, not rewritten)
+
+## How parity is proven
+
+"Same as 1.4.5" is checked, not eyeballed:
+
+1. **Same data.** throne-rs opens a `throne.db` written by Throne 1.4.5 and writes one Throne can open.
+   A corpus of real-world databases (anonymised) is round-tripped in CI.
+2. **Same config.** For every profile/route/settings combination in the corpus, throne-rs generates the
+   same sing-box and xray JSON as `Throne -dump-configs` (compared as JSON values, not text).
+3. **Same import.** A link/subscription corpus (one file per scheme and format) imports to the same
+   `outbound_json` as Throne's `ParseFromLink`/`SubscriptionParser`, including diagnostics.
+4. **Same wire.** The core IPC and the Throne API are byte-compatible: the unmodified 1.4.5 `ThroneCore`,
+   `thronectl` and ThroneForAndroid work against throne-rs.
+5. **Same UI surface.** Every window, menu action and setting listed in §5 exists and behaves the same,
+   checked by a manual test script per release plus screenshot tests.
+
+## 1. Core IPC and process (`src/api/RPC.cpp`, `src/engine/supervisor`, `src/sys/Process.cpp`)
+
+| Item | Source | Status |
+|---|---|---|
+| ThroneCore itself (sing-box, xray, probes, scans, guard) | `core/` | ➖ |
+| Listen on `throneIPC-<uuid>` (Unix socket / named pipe), user-only access | `CoreSupervisor::listen` | ✅ |
+| Frame codec `[id][len][method][len][proto]` / `[id][status][len][data]` | `core/internal/rpc/dispatch.go` | ✅ |
+| Multiplexed client, 30 s timeout, all 40 RPC methods typed | `include/api/RPC.h` | ✅ |
+| Declared `[default]` fields always on the wire (simple-protobuf behaviour the core depends on) | `3rdparty/simple-protobuf` | ✅ |
+| Peer-PID check of the connecting core | `CoreSupervisor::verifyCorePid` | ✅ (Unix), 🟡 (Windows: written, untested) |
+| Spawn env: `THRONE_CORE_SOCKET`, `GOTRACEBACK`, `XRAY_LOCATION_ASSET`, `THRONE_CORE_DEBUG`, `THRONE_GUARD` | `src/sys/Process.cpp` | ✅ |
+| Spawn env: `THRONE_ELEVATION_TASK` (Windows grant) | `src/sys/windows/CoreElevation.cpp` | ⬜ |
+| Process group isolation, kill on exit | `src/sys/Process.cpp` | ✅ |
+| Binary named `Throne` beside `ThroneCore` (release parent check) | `core/internal/parentcheck` | ✅ |
+| Supervisor states, restart with backoff, GaveUp, connect timeout | `CoreSupervisor.cpp` | 🟡 (connect timeout only) |
+| stderr tail, panic (exit 2) report, `IsPrivileged` probe after connect | `CoreSupervisor.cpp` | 🟡 (logs streamed; no tail/panic report) |
+| Guard process `--guard` (kill switch) handshake | `src/sys/KillSwitch.cpp` | ⬜ |
+
+## 2. Persistence (`src/database`, `include/database`)
+
+| Item | Source | Status |
+|---|---|---|
+| Open with Throne's pragmas (FK, WAL, synchronous, busy timeout) | `include/database/Database.h` | ✅ |
+| `entity_ids`, `settings`, `groups`, `groups_order`, `profiles` DDL + ALTER migrations | `*Repo.cpp` | ✅ |
+| Default group on first run | `src/global/Configs.cpp` | ✅ |
+| Profiles: add/save/delete, order via `profiles_json` | `ProfilesRepo.cpp` | ✅ |
+| Profiles: `latency_at`, `endpoint_json`, `service_checks` read/write | `ProfilesRepo.cpp` | ⬜ |
+| Groups: all columns (sub options/metadata, pinned, custom order, sort, columns) | `GroupsRepo.cpp` | 🟡 (id/name/url/archive/order) |
+| `sub_country_verdicts` | `GroupsRepo.cpp` | ⬜ |
+| `route_profiles`, `route_rules` (~45 rule columns) | `RoutesRepo.cpp` | ⬜ |
+| `otp_profiles` | `OtpProfilesRepo.cpp` | ⬜ |
+| `markers` + data migrations | `DatabaseManager::applyMigrations` | ⬜ |
+| `ip_lists`, `ip_list_entries`, `ip_scans` | `IpListsRepo.cpp`, `IpScansRepo.cpp` | ⬜ |
+| `throne_stats.db` (minute/hour traffic per config and app) | `TrafficStatsRepo.cpp` | ⬜ |
+| Settings schema: ~222 keys with scope, effects, ranges, legacy key migration | `SettingsSchema.cpp`, `SettingsRepo.cpp` | 🟡 (raw KV get/set) |
+| Snapshot/backup, corrupt-file quarantine, deferred maintenance | `Database.cpp` | ⬜ |
+| Data dir: portable `<app>/config`, `-appdata`, unwritable fallback, headless chain | `src/engine/app/Bootstrap.cpp` | 🟡 (portable, `--data-dir`, `THRONE_DATA_DIR`) |
+
+## 3. Profiles, links and subscriptions (`src/configs/outbounds`, `src/configs/common`, `src/configs/sub`)
+
+Each type needs: JSON load/save, share-link import **and export**, Clash import, editor, build.
+
+| Type | Link import | Link export | Clash | Build | Editor |
+|---|---|---|---|---|---|
+| socks (`socks5://`, `socks://`) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| socks4/4a | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| http/https | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| shadowsocks (SIP002, legacy, plugins, UoT) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| trojan | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| vmess (v2rayN JSON) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| vless (sing-box) | ✅ | ⬜ | ⬜ | ✅ | ⬜ |
+| xrayvless (xhttp, kcp, xdrive, …) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| hysteria / hysteria2 (+ realm) | 🟡 (hy2) | ⬜ | ⬜ | 🟡 (hy2) | ⬜ |
+| tuic, naive, trusttunnel, anytls, mieru, snell, shadowtls | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| wireguard / AmneziaWG (+ `.conf`) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| ssh, dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | — | — | ⬜ | ⬜ |
+
+| Common block | Source | Status |
+|---|---|---|
+| TLS link params: security, sni/peer, insecure, alpn, fp (uTLS), Reality pbk/sid | `TLS.cpp` | ✅ |
+| TLS: versions, ciphers, curves, certs/pins, client certs, ECH, fragment, record fragment, spoof, tricks | `TLS.cpp` | ⬜ |
+| Transports: ws (+early data), grpc, http/h2, httpupgrade, quic, raw http header | `transport.cpp` | ✅ |
+| Transports: headers, method validation, idle/ping timeouts | `transport.cpp` | ⬜ |
+| Multiplex, dial fields, QUIC fields, DnsTunnel, ResolverSource | `common/*.cpp` | ⬜ |
+| xray stream settings (2.8k lines) | `xrayStreamSetting.cpp` | ⬜ |
+| Parse diagnostics (errors/warnings per field, translated) | `ParseDiagnostics.cpp` | 🟡 (hard errors only) |
+| Subscription: base64/plain link lists | `SubscriptionParser.cpp` | ✅ |
+| Subscription: sing-box JSON, xray JSON, SIP008, Clash YAML, WG INI, ovpn/OpenConnect, `json://`, `throne://`, `vpn://`, `happ://` | `SubscriptionParser.cpp`, `clash.cpp`, `vpnFileImport.cpp` | ⬜ |
+| Subscription update: headers (userinfo, interval, title, support, announce, HWID), reconcile keeping ids/results, filters, import report | `GroupUpdater.cpp`, `SubscriptionFilter.cpp` | ⬜ |
+| Remote routing profiles | `RouteUpdater.cpp` | ⬜ |
+
+## 4. Config generation (`src/configs/generate*.cpp`)
+
+| Item | Status |
+|---|---|
+| Single profile + mixed inbound + direct, Throne tags (`proxy`, `direct`, `dns-direct`, `dns-remote`) | ✅ |
+| DNS address parsing (udp/tcp/tls/https/h3/quic/local) | 🟡 (no dhcp, fakeip, hosts, races, rules) |
+| Log, NTP, certificates, clash API, cache file, stats tracker (`api` service) | 🟡 (log, stats tracker) |
+| Routing profiles → route rules, rule-sets with mirrors, raw JSON routes | ⬜ |
+| Chains, front/landing proxies, endpoint overrides | ⬜ |
+| xray bridge (socks pairs, port allocation, lazy start, full configs) | ⬜ |
+| Extra core process | ⬜ |
+| Auto-selector pools and tiers | ⬜ |
+| Tun inbound, L3 bridge twins, macOS system-DNS inbound | ⬜ |
+| Test configs (batch, scan clones, chain hop probes) | ⬜ |
+| `CheckConfig` validation before start | ✅ (smoke path) |
+
+## 5. Runtime features (`src/engine`, `src/sys`, `src/stats`, `src/scanner`)
+
+All ⬜ unless noted: start coordinator (✅ minimal start/stop), system proxy (Win/Linux GNOME+KDE/macOS),
+Tun mode, privilege flows (Linux pkexec/setuid/setcap, macOS setuid, Windows task-scheduler elevation),
+kill switch, tests (latency, exit IP/country, speed, service check, chain hop-by-hop, offline "unknown"),
+traffic looper + stats DB, connections list/close, auto-selector monitor, OpenVPN/OpenConnect sign-in
+challenges + OTP auto-answer, WARP register/toggle/find endpoint, resolver scanner, IP lists, rule tester,
+resolve domains, diagnostics capture, rule-set/geo asset updates, dashboard install, autorun, URL scheme
+and file associations, global hotkeys, single instance with URL hand-over, data-dir lock, updater,
+backup/restore (`.thrbackup`) and WebDAV backup, headless mode (`--headless`, systemd/SCM, sd_notify,
+preflight), Throne API server (encrypted, port 9095, all `/v1` routes, events stream).
+
+## 6. UI (`src/ui`, `include/ui`)
+
+| Surface | Status |
+|---|---|
+| Main window: groups, profiles table, start/stop, logs, status line, import from text | 🟡 |
+| Profiles table: columns, visibility, reorder, sort, filter, pinning, custom order, multi-select | ⬜ |
+| Subscription info card, connections pane, runtime stats, traffic graph, command palette | ⬜ |
+| Menus: Program, Profile, Groups, context menu, hidden menu | ⬜ |
+| Tray icon states and popup (profiles, routing, OTP) | ⬜ |
+| Profile editor + 31 per-type editors + xray/xhttp/kcp/xdrive/singbox sub-editors + JSON editor with schema | ⬜ |
+| Group editor, advanced (filters, HWID, UA, interval), manage groups | ⬜ |
+| Settings: Basic (10 tabs), Routing (route editor, DNS, Exit), Tun, Presets, Integration, OTP manager | ⬜ |
+| Rule tester, traffic statistics, auto-selector, endpoint details, IP lists, scan instance, WARP finder | ⬜ |
+| About, update dialog, VPN sign-in dialog, QR share and QR screen scan | ⬜ |
+| Themes (system, dark, flat gray, macOS-like), fonts, emoji flags on Windows | ⬜ |
+| Translations: zh_CN, ru_RU (complete), fa_IR (RTL) | ⬜ |
+
+## 7. Platforms and packaging
+
+| Item | Status |
+|---|---|
+| Linux x86_64 build + run | ✅ (needs `libxkbcommon-x11` at runtime) |
+| Windows, macOS builds | ⬜ (CI compiles; not run) |
+| Packages: deb, rpm, AUR, Homebrew, Windows installer, portable zips, docker, systemd units | ⬜ |

@@ -1,0 +1,43 @@
+# Roadmap to 1.0.0
+
+Target: **throne-rs 1.0.0 = Throne 1.4.5**, proven by the checks in [PARITY.md](PARITY.md#how-parity-is-proven).
+Versions before that are `0.x` and say what they cover, so nobody mistakes a partial port for a replacement.
+
+Size reference (Throne 1.4.5): ~160k lines of C++/Qt to port (UI 44k, config generation 27k, engine 15k,
+database 8k, sys 6k, API 5k, other 14k, headers/forms 43k). The Go core (~25k lines) is reused unchanged.
+
+## Principles
+
+- **Data compatibility first.** Every milestone keeps reading and writing Throne 1.4.5's `throne.db`.
+- **Differential tests over hand-written expectations.** Build Throne 1.4.5 once in CI, run it with
+  `-dump-configs` on a corpus, and diff throne-rs's output against it. Port a module, turn its diff green.
+- **No silent gaps.** Anything not ported fails loudly ("not supported by throne-rs yet"), never half-works.
+- **Engine/UI split, as in Throne.** Engine crates never depend on Slint; headless mode and the API reuse them.
+
+## Milestones
+
+| Version | Scope | Exit criteria |
+|---|---|---|
+| **0.1** scaffold *(this commit)* | Workspace; core IPC (all 40 RPCs typed); DB core tables; 7 link types; minimal sing-box config; main window; `--smoke` | Unit and fake-core tests green; a real 1.4.5 ThroneCore starts and stops a profile |
+| **0.2** engine foundations | Full supervisor (restart/backoff/GaveUp, stderr tail, panic report); full settings schema (222 keys, scopes, effects, legacy keys); all DB tables, markers, snapshots, stats DB; data-dir rules; single instance + data-dir lock; logging | 1.4.5 DB corpus round-trips with zero diffs |
+| **0.3** import | All 25 bean types: JSON, link import/export, Clash; full subscription parser; group updater (headers, reconcile, filters, report); diagnostics with translations | Link/subscription corpus matches 1.4.5 output |
+| **0.4** config generation | Routing profiles and rules, DNS, chains, front/landing, xray bridge, extra core, auto-selector, Tun, L3 bridge, test configs | `-dump-configs` corpus diff is empty |
+| **0.5** runtime | System proxy, Tun, elevation on all three OSes, kill switch, all tests, stats, connections, auto-selector, VPN sign-in + OTP, WARP, scanner, rule tester, assets, dashboard | Manual runtime script passes on Linux, Windows, macOS |
+| **0.6** UI I | Main window at full fidelity, tray, menus, profile editors, group dialogs | UI checklist sections 1–3 |
+| **0.7** UI II | Settings dialogs, route editor, rule tester, stats dialogs, IP lists, WARP finder, JSON editor, QR | UI checklist complete |
+| **0.8** integration | Throne API server (wire-compatible with thronectl and ThroneForAndroid), headless mode and service units, backup/restore + WebDAV, autorun, URL scheme, hotkeys, updater | thronectl and Android app pass against throne-rs |
+| **0.9** release candidate | i18n (zh_CN, ru_RU, fa_IR RTL), themes, packaging for every 1.4.5 channel, migration testing from 1.4.5 installs | Every PARITY.md row ✅ |
+| **1.0.0** | Same feature set as Throne 1.4.5 | RC soak with no parity bugs open |
+
+## Hard parts, called out early
+
+1. **Config generation** is dense and has no golden tests in Throne; the differential harness is the
+   first thing to build in 0.2 so 0.3/0.4 have a target.
+2. **Slint gaps**: tray popups, native menus, a data-heavy table with filtering header and pinning, the
+   traffic chart, RTL. Prototype each in 0.2 so a blocker shows up before 0.6, not during it.
+3. **Elevation** differs per OS and the Windows path (task-scheduler stub that hands over its pipe and job
+   object) is intricate; it reuses the Go core's `--attach` flow unchanged.
+4. **Throne API crypto** (custom handshake + ChaCha20-Poly1305) must interoperate with existing clients;
+   test against thronectl from the start of 0.8.
+5. **Translations**: Qt `.ts` (≈4.1k strings) need converting to a Rust i18n format with plural and
+   RTL support, without losing the completed zh_CN/ru_RU work.
