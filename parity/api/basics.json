@@ -562,6 +562,69 @@
    "DELETE",
    "/v1/restores/2",
    null
+  ],
+  [
+   "GET",
+   "/v1/warp",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/warp",
+   {}
+  ],
+  [
+   "PUT",
+   "/v1/warp",
+   {
+    "mode": "bogus"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/warp",
+   {
+    "enabled": true
+   }
+  ],
+  [
+   "PUT",
+   "/v1/warp",
+   {
+    "mode": "masque"
+   }
+  ],
+  [
+   "GET",
+   "/v1/warp",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/warp",
+   {
+    "enabled": false,
+    "mode": "wireguard"
+   }
+  ],
+  [
+   "POST",
+   "/v1/warp/register",
+   {
+    "mode": "bogus"
+   }
+  ],
+  [
+   "POST",
+   "/v1/warp/register",
+   null
+  ],
+  [
+   "POST",
+   "/v1/warp/register",
+   {
+    "accept_terms": "yes"
+   }
   ]
  ],
  "mask": [

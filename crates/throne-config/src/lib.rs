@@ -20,6 +20,7 @@ use serde_json::{Map, Value, json};
 use throne_model::route::{BLOCK_ID, DIRECT_ID, PROXY_ID, WARP_BYPASS_ID, outbound_id_to_string};
 use throne_model::{Group, Outbound, RouteDns, RouteProfile, Settings};
 
+pub use beans::warp_configured;
 pub use dns::{DnsAddress, parse_dns_address, parse_predefined_dns, split_dns_addresses};
 pub use test::{TestInput, TestOutput, TestProfile, build_test};
 

@@ -58,6 +58,40 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
     Ok(key)
 }
 
+const WARP_TERMS_URL: &str = "https://www.cloudflare.com/application/terms/";
+static WARP_REGISTERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn warp_check_mode(mode: &str) -> Result<(), Response> {
+    if matches!(mode, "wireguard" | "amnezia" | "masque") {
+        Ok(())
+    } else {
+        Err(Response::bad_request(format!(
+            "Unknown WARP mode \"{mode}\"; use wireguard, amnezia or masque"
+        )))
+    }
+}
+
+/// `warpJson`.
+fn warp_json(db: &throne_db::Database) -> Value {
+    let s = crate::assemble::settings(db);
+    let masque = s.warp_mode == "masque";
+    let terms = db
+        .setting("warp_tos_accepted")
+        .ok()
+        .flatten()
+        .is_some_and(|v| v == "true" || v == "1");
+    json!({
+        "enabled": s.exit_through == "warp",
+        "mode": s.warp_mode,
+        "configured": throne_config::warp_configured(&s),
+        "endpoint": if masque { &s.warp_masque_ep } else { &s.warp_ep },
+        "addresses": if masque { &s.warp_masque_ifc_addrs } else { &s.warp_ifc_addrs },
+        "terms_accepted": terms,
+        "terms_url": WARP_TERMS_URL,
+        "registering": WARP_REGISTERING.load(std::sync::atomic::Ordering::SeqCst),
+    })
+}
+
 /// `LiveRates` holds whole bytes per second (`static_cast<qint64>`).
 fn rate_json(v: f64) -> Value {
     json!(if v.is_finite() { v as i64 } else { 0 })
@@ -454,6 +488,9 @@ impl Router {
             ("GET", "/v1/events") => self.get_events(r).await,
             ("GET", "/v1/stats/live") => Ok(self.get_live_stats()),
             ("GET", "/v1/connections") => self.get_connections().await,
+            ("GET", "/v1/warp") => self.db().map(|db| Response::ok(warp_json(&db))),
+            ("PUT", "/v1/warp") => self.put_warp(r).await,
+            ("POST", "/v1/warp/register") => self.post_warp_register(r).await,
             ("POST", "/v1/backups") => self.post_backup(r).await,
             ("GET", "/v1/backups/{id}") => {
                 crate::backup_api::get_backup(&self.transfers, &r.query, id).await
@@ -1193,6 +1230,285 @@ impl Router {
             "skipped_rules": skipped,
             "restarting": true,
         })))
+    }
+
+    /// `putWarp`: turns the WARP exit on or off, or switches its mode.
+    async fn put_warp(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        let enabled = read_bool(&body, "enabled")?;
+        let mode = read_str(&body, "mode")?.map(str::to_owned);
+        if enabled.is_none() && mode.is_none() {
+            return Err(Response::bad_request("Set \"enabled\", \"mode\" or both"));
+        }
+        if let Some(m) = &mode {
+            warp_check_mode(m)?;
+        }
+        let changed = {
+            let _guard = self.db_lock.lock().await;
+            let db = self.db()?;
+            let settings = crate::assemble::settings(&db);
+            let was_enabled = settings.exit_through == "warp";
+            let enabled = enabled.unwrap_or(was_enabled);
+            let mode = mode.unwrap_or_else(|| settings.warp_mode.clone());
+            if enabled == was_enabled && mode == settings.warp_mode {
+                None
+            } else {
+                let mut next = settings.clone();
+                next.warp_mode = mode.clone();
+                if enabled && !throne_config::warp_configured(&next) {
+                    return Err(Response::error(
+                        409,
+                        "warp_not_configured",
+                        format!("WARP has no device for the {mode} mode yet; register one first"),
+                    ));
+                }
+                if !matches!(
+                    self.engine.state(),
+                    ConnectionState::Idle | ConnectionState::Running
+                ) {
+                    return Err(Response::error(
+                        409,
+                        "busy",
+                        "A profile is starting or stopping",
+                    ));
+                }
+                let internal =
+                    |e: throne_db::DbError| Response::error(500, "internal", e.to_string());
+                db.set_setting("exit_through", if enabled { "warp" } else { "server" })
+                    .map_err(internal)?;
+                db.set_setting("warp_mode", &mode).map_err(internal)?;
+                Some(was_enabled || enabled)
+            }
+        };
+        if changed == Some(true) && self.engine.running_profile().await.is_some() {
+            self.restart_pending
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        let mut out = warp_json(&self.db()?);
+        out["restart_needed"] = self
+            .restart_pending
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .into();
+        Ok(Response::ok(out))
+    }
+
+    /// `postWarpRegister`: registers a WARP device through the core and stores its identity.
+    async fn post_warp_register(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, false)?;
+        let mode = read_str(&body, "mode")?.map(str::to_owned);
+        let accept_terms = read_bool(&body, "accept_terms")?.unwrap_or(false);
+        let running = self.engine.running_profile().await.is_some();
+        let (mode, proxy, hosts, fragment, record_fragment, fallback) = {
+            let db = self.db()?;
+            let settings = crate::assemble::settings(&db);
+            let mode = mode.unwrap_or_else(|| settings.warp_mode.clone());
+            warp_check_mode(&mode)?;
+            if WARP_REGISTERING.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(Response::error(
+                    409,
+                    "busy",
+                    "Another WARP registration is running",
+                ));
+            }
+            let flag = |k: &str| {
+                db.setting(k)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|v| v == "true" || v == "1")
+            };
+            if !flag("warp_tos_accepted") {
+                if !accept_terms {
+                    return Err(Response::error(
+                        409,
+                        "terms_required",
+                        format!(
+                            "Registering a WARP device needs acceptance of Cloudflare's WARP terms: {WARP_TERMS_URL}"
+                        ),
+                    ));
+                }
+                let _ = db.set_setting("warp_tos_accepted", "true");
+            }
+            // `warpProxy`: through the running profile when requests use the proxy.
+            let proxy = if settings.net_use_proxy || self.engine.system_proxy() {
+                if !running {
+                    return Err(Response::error(
+                        502,
+                        "warp_failed",
+                        "Request with proxy but no profile started.",
+                    ));
+                }
+                if settings.disable_mixed_inbound {
+                    String::new()
+                } else {
+                    let host = match settings.inbound_address.trim() {
+                        "" | "0.0.0.0" | "::" => "127.0.0.1".to_owned(),
+                        h if h.contains(':') => format!("[{h}]"),
+                        h => h.to_owned(),
+                    };
+                    let creds = if settings.inbound_auth {
+                        format!(
+                            "{}:{}@",
+                            throne_model::export::to_percent_encoding(&settings.inbound_user),
+                            throne_model::export::to_percent_encoding(&settings.inbound_pass)
+                        )
+                    } else {
+                        String::new()
+                    };
+                    format!("http://{creds}{host}:{}", settings.inbound_socks_port)
+                }
+            } else {
+                String::new()
+            };
+            let hosts: Vec<String> = db
+                .setting("warp_api_hosts")
+                .ok()
+                .flatten()
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default();
+            let fragment = flag("warp_api_tls_fragment");
+            let fallback = if fragment {
+                db.setting("warp_api_tls_fragment_fallback_delay")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned()
+            } else {
+                String::new()
+            };
+            (
+                mode,
+                proxy,
+                hosts,
+                fragment,
+                flag("warp_api_tls_record_fragment"),
+                fallback,
+            )
+        };
+        let client = self
+            .engine
+            .client(std::time::Duration::from_secs(10))
+            .await
+            .ok_or_else(|| Response::error(502, "warp_failed", "Failed to reach the core."))?;
+        WARP_REGISTERING.store(true, std::sync::atomic::Ordering::SeqCst);
+        let outcome = async {
+            let reply = client
+                .call::<_, throne_proto::WarpRegisterResponse>(
+                    "WarpRegister",
+                    &throne_proto::WarpRegisterRequest {
+                        tunnel_type: Some(
+                            if mode == "masque" {
+                                "masque"
+                            } else {
+                                "wireguard"
+                            }
+                            .into(),
+                        ),
+                        proxy: Some(proxy),
+                        api_hosts: hosts,
+                        tls_fragment: Some(fragment),
+                        tls_record_fragment: Some(record_fragment),
+                        tls_fragment_fallback_delay: Some(fallback),
+                    },
+                    std::time::Duration::from_secs(90),
+                )
+                .await
+                .map_err(|_| "Failed to reach the core.".to_owned())?;
+            if !reply.error().is_empty() {
+                return Err(reply.error().to_owned());
+            }
+            let mut packets = Vec::new();
+            if mode == "amnezia" {
+                let sig = client
+                    .gen_quic_signature(&throne_proto::GenQuicSignatureRequest {
+                        domain: Some("www.cloudflare.com".into()),
+                    })
+                    .await
+                    .map_err(|_| "Failed to reach the core.".to_owned())?;
+                let mut error = sig.error().to_owned();
+                if error.is_empty()
+                    && (sig.packets.is_empty()
+                        || sig.packets.len() > 5
+                        || sig.packets.iter().any(String::is_empty))
+                {
+                    error = "The core returned an invalid QUIC signature.".into();
+                }
+                if !error.is_empty() {
+                    return Err(format!("Failed to generate WARP QUIC signature: {error}"));
+                }
+                packets = sig.packets;
+            }
+            Ok((reply, packets))
+        }
+        .await;
+        WARP_REGISTERING.store(false, std::sync::atomic::Ordering::SeqCst);
+        let (reply, packets) = outcome.map_err(|e| {
+            Response::error(
+                502,
+                "warp_failed",
+                if e.is_empty() {
+                    "The WARP registration failed".to_owned()
+                } else {
+                    e
+                },
+            )
+        })?;
+        if !matches!(
+            self.engine.state(),
+            ConnectionState::Idle | ConnectionState::Running
+        ) {
+            return Err(Response::error(
+                409,
+                "busy",
+                "A profile is starting or stopping",
+            ));
+        }
+        let enabled = {
+            let _guard = self.db_lock.lock().await;
+            let db = self.db()?;
+            let mut addresses = Vec::new();
+            if !reply.ipv4().is_empty() {
+                addresses.push(format!("{}/32", reply.ipv4().trim()));
+            }
+            if !reply.ipv6().is_empty() {
+                addresses.push(format!("{}/128", reply.ipv6().trim()));
+            }
+            let list = |v: &[String]| serde_json::to_string(v).unwrap_or_default();
+            let set = |k: &str, v: &str| {
+                let _ = db.set_setting(k, v);
+            };
+            if mode == "masque" {
+                set("warp_masque_private_key", reply.private_key().trim());
+                set(
+                    "warp_masque_peer_public_key",
+                    reply.peer_public_key().trim(),
+                );
+                set("warp_masque_ep", reply.endpoint().trim());
+                set("warp_masque_ifc_addrs", &list(&addresses));
+            } else {
+                set("warp_private_key", reply.private_key().trim());
+                set("warp_public_key", reply.peer_public_key().trim());
+                set("warp_ep", reply.endpoint().trim());
+                set("warp_ifc_addrs", &list(&addresses));
+                let reserved: Vec<String> = reply.reserved.iter().map(i32::to_string).collect();
+                set("warp_reserved", &list(&reserved));
+                if mode == "amnezia" {
+                    set("warp_amnezia_packets", &list(&packets));
+                }
+            }
+            set("warp_mode", &mode);
+            crate::assemble::settings(&db).exit_through == "warp"
+        };
+        if enabled && self.engine.running_profile().await.is_some() {
+            self.restart_pending
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        let mut out = warp_json(&self.db()?);
+        out["restart_needed"] = self
+            .restart_pending
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .into();
+        Ok(Response::ok(out))
     }
 
     /// `getConnections`: the running profile's connections, open ones first, then the recently closed.

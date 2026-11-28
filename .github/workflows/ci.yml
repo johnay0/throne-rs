@@ -68,6 +68,11 @@ jobs:
         run: target/debug/throne-parity import --reference ref/Throne --candidate target/debug/Throne
       - name: Subscription parity (scripted server, ratchet against parity/sub-baseline.json)
         run: target/debug/throne-parity sub --reference ref/Throne --candidate target/debug/Throne
+      - name: Throne API parity (headless 1.4.5 and throne-rs, ratchet against parity/api-baseline.json)
+        run: |
+          # Release cores only accept a parent named Throne in their own directory.
+          cp ref/Throne/ThroneCore target/debug/
+          target/debug/throne-parity api --reference ref/Throne --candidate target/debug/Throne
       - name: Parity reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -78,8 +83,6 @@ jobs:
             target/parity-import/report.md
             target/parity-sub/report.md
             target/parity-api/report.md
-      - name: Throne API parity (headless 1.4.5 and throne-rs, ratchet against parity/api-baseline.json)
-        run: target/debug/throne-parity api --reference ref/Throne --candidate target/debug/Throne
       - name: Backups between 1.4.5 and throne-rs, both ways
         run: bash parity/backup-interop.sh ref/Throne target/debug/Throne backup-interop
       - name: Throne API against the released thronectl (headless throne-rs)

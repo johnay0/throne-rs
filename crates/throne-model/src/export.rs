@@ -16,7 +16,7 @@ fn hex_val(c: u8) -> bool {
 }
 
 /// `QUrl::toPercentEncoding`: everything but ALPHA DIGIT `-._~` as `%XX`.
-pub(crate) fn to_percent_encoding(s: &str) -> String {
+pub fn to_percent_encoding(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
