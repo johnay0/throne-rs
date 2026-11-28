@@ -165,6 +165,7 @@ impl Outbound {
                 None => "https://controlplane.tailscale.com".to_owned(),
             },
             "chain" => String::new(),
+            "dnstt" | "masterdns" => crate::dnstunnel::display_address(&self.json),
             "custom" => {
                 if self.str("subtype") == "outbound" {
                     let config: Map<String, Value> =

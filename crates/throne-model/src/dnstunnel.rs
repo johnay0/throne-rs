@@ -3157,6 +3157,21 @@ pub(crate) fn export_link(bean: &Obj) -> String {
     }
 }
 
+/// `DisplayAddress` of a stored DNS tunnel bean: the domain, or the first domain and how many more.
+pub(crate) fn display_address(bean: &Obj) -> String {
+    if s(bean, "type") == "masterdns" {
+        let domains = MasterDns::from_json(bean, false).domains;
+        match domains.len() {
+            0 | 1 => domains.first().cloned().unwrap_or_default(),
+            n => format!("{} +{}", domains[0], n - 1),
+        }
+    } else {
+        Dnstt::from_json(bean, false)
+            .map(|d| d.domain)
+            .unwrap_or_default()
+    }
+}
+
 /// `ExportIdentity` of a stored DNS tunnel bean.
 pub(crate) fn export_identity(bean: &Obj) -> Value {
     if s(bean, "type") == "masterdns" {
