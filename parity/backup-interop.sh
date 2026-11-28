@@ -44,4 +44,36 @@ start $REL/Throne $W/ref2 47303
 ctl $W/ref2 47303 profiles | grep -q from-cand
 ctl $W/ref2 47303 profiles | grep -q ref-socks
 ctl $W/ref2 47303 shutdown --yes >/dev/null
+# 4. An archive whose VPN profiles carry installation state (an OTP binding, wrapper programs): both refuse
+#    it from a remote client with the same message.
+DIR=$(dirname "$(realpath "$0")")
+start $REL/Throne $W/vpn 47304
+ctl $W/vpn 47304 import "$DIR/import/openvpn-inline.ovpn" > /dev/null
+ctl $W/vpn 47304 import "$DIR/import/openconnect-cli.txt" > /dev/null
+ctl $W/vpn 47304 shutdown --yes > /dev/null; sleep 2
+python3 - "$W/vpn/config/throne.db" <<'PY'
+import json, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+for i, t, j in list(c.execute("SELECT id, type, outbound_json FROM profiles")):
+    o = json.loads(j)
+    if t == "openvpn":
+        o["otp_profile_id"] = 4
+    else:
+        o["hip"] = {"wrapper_path": "/bin/hip"}
+        o["tncc"] = {"wrapper_path": "/bin/tncc"}
+    c.execute("UPDATE profiles SET outbound_json = ? WHERE id = ?", (json.dumps(o), i))
+c.commit()
+PY
+start $REL/Throne $W/vpn 47304
+ctl $W/vpn 47304 backup create -o $W/vpn.thrbackup > /dev/null
+ctl $W/vpn 47304 shutdown --yes > /dev/null; sleep 2
+refuse() { # bin dir port
+  start "$1" "$2" "$3"
+  ctl "$2" "$3" backup restore $W/vpn.thrbackup --parts profiles --yes 2>&1 | tail -1 || true
+  ctl "$2" "$3" shutdown --yes > /dev/null 2>&1 || true; sleep 1; }
+ref_msg=$(refuse $REL/Throne $W/vpn-ref 47305)
+cand_msg=$(refuse $CAND $W/vpn-cand 47306)
+echo "== 1.4.5:     $ref_msg"
+echo "== throne-rs: $cand_msg"
+[[ $ref_msg == *"it sets otp_profile_id"*"it sets hip.wrapper_path"* && $ref_msg == "$cand_msg" ]]
 echo "backup interop: ok"

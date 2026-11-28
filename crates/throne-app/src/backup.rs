@@ -413,23 +413,43 @@ fn untrusted_refusal(db_path: &Path, parts: Parts) -> Result<Option<String>, Str
     };
     let mut check = || -> rusqlite::Result<Result<(), String>> {
         if parts.profiles && has_table("profiles") {
-            let mut stmt = c.prepare("SELECT id, type, COALESCE(name, '') FROM profiles")?;
-            let rows: Vec<(i64, String, String)> = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            let mut stmt = c.prepare(
+                "SELECT id, type, COALESCE(name, ''), COALESCE(outbound_json, '') FROM profiles",
+            )?;
+            let rows: Vec<(i64, String, String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
                 .collect::<rusqlite::Result<_>>()?;
-            for (id, kind, name) in rows {
-                match kind.as_str() {
-                    "extracore" => offend(format!(
-                        "Extra Core profile {}",
-                        shown_name(&name, format!("profile {id}"))
-                    )),
+            for (id, kind, name, json) in rows {
+                // Read as a load would (`profileFromRow`): the bean's own name wins.
+                let bean = serde_json::from_str::<serde_json::Value>(&json)
+                    .ok()
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                let name = bean
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .filter(|n| !n.is_empty())
+                    .map_or(name, str::to_owned);
+                let shown = shown_name(&name, format!("profile {id}"));
+                let foreign = match kind.as_str() {
+                    "extracore" => {
+                        offend(format!("Extra Core profile {shown}"));
+                        continue;
+                    }
+                    "openvpn" => throne_model::vpn::OpenVpn::from_json(&bean, false)
+                        .and_then(|p| p.foreign_state_field()),
+                    "openconnect" => throne_model::vpn::OpenConnect::from_json(&bean, false)
+                        .and_then(|p| p.foreign_state_field()),
                     // StripForeignState is not ported for these yet.
-                    "custom" | "xrayvless" | "openvpn" | "openconnect" => {
+                    "custom" | "xrayvless" => {
                         return Ok(Err(format!(
                             "checking {kind} profiles of an uploaded archive"
                         )));
                     }
-                    _ => {}
+                    _ => None,
+                };
+                if let Some(field) = foreign {
+                    offend(format!("profile {shown} (it sets {field})"));
                 }
             }
         }

@@ -167,7 +167,7 @@ kill switch, ✅ traffic looper (rates, per-profile totals, `throne_stats.db` mi
 challenges + OTP auto-answer, WARP register/toggle/find endpoint, resolver scanner, IP lists, rule tester,
 resolve domains, diagnostics capture, rule-set/geo asset updates, dashboard install, autorun, URL scheme
 and file associations, global hotkeys, single instance with URL hand-over, data-dir lock, updater,
-✅ backup/restore (`.thrbackup`, both ways with 1.4.5; restoring custom, Xray, OpenVPN or OpenConnect profiles through the API ⬜), WebDAV backup, headless mode (`--headless`, systemd/SCM, sd_notify,
+✅ backup/restore (`.thrbackup`, both ways with 1.4.5; OpenVPN and OpenConnect archives checked as 1.4.5 checks them; restoring custom or Xray VLESS profiles through the API ⬜), WebDAV backup, headless mode (`--headless`, systemd/SCM, sd_notify,
 preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP), Throne API server (✅ wire protocol and keys; ✅ status, groups, profiles, connection, modes, routes list/activate, routing-profile schema, read, create, update and delete, tests (latency, exit IP, speed, services) with cancel, results, import, groups add/update/delete, profiles delete, profile config, settings get/put, logs, events, live and traffic stats, connections list/close, backups and restores (`.thrbackup` read and written by both 1.4.5 and throne-rs), WARP status/switch/register (registration untested live), rule-set and geo asset updates, restart, shutdown, proven response-for-response by `throne-parity api`; ⬜ profile config editing).
 
 ## 6. UI (`src/ui`, `include/ui`)

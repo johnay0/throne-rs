@@ -1937,6 +1937,11 @@ impl OpenVpn {
     pub fn strip_foreign_state(&mut self) {
         self.otp_profile_id = -1;
     }
+
+    /// The field of the first issue `StripForeignState` would report, if any.
+    pub fn foreign_state_field(&self) -> Option<&'static str> {
+        (self.otp_profile_id >= 0).then_some("otp_profile_id")
+    }
 }
 
 /// `DialFields::Validate`.
@@ -3078,6 +3083,21 @@ impl OpenConnect {
         self.csd_wrapper_path.clear();
         self.hip_wrapper_path.clear();
         self.tncc.wrapper_path.clear();
+    }
+
+    /// The field of the first issue `StripForeignState` would report, if any.
+    pub fn foreign_state_field(&self) -> Option<&'static str> {
+        if self.otp_profile_id >= 0 {
+            Some("otp_profile_id")
+        } else if !self.csd_wrapper_path.is_empty() {
+            Some("csd.wrapper_path")
+        } else if !self.hip_wrapper_path.is_empty() {
+            Some("hip.wrapper_path")
+        } else if !self.tncc.wrapper_path.is_empty() {
+            Some("tncc.wrapper_path")
+        } else {
+            None
+        }
     }
 }
 
