@@ -146,8 +146,8 @@ impl App {
                     "{}:{}",
                     settings.inbound_address, settings.inbound_socks_port
                 );
-                let config = match built {
-                    Ok(out) => out.config,
+                let request = match built {
+                    Ok(out) => crate::assemble::load_request(&out),
                     Err(e) => {
                         ui.set_status(format!("Cannot start {}: {e}", profile.name()).into());
                         return;
@@ -157,7 +157,7 @@ impl App {
                 ui.set_status(format!("Starting {}…", profile.name()).into());
                 let (shared, weak) = (shared.clone(), weak.clone());
                 rt.spawn(async move {
-                    let result = shared.start(config.to_string(), weak.clone()).await;
+                    let result = shared.start(request, weak.clone()).await;
                     let name = profile.name().to_owned();
                     let _ = weak.upgrade_in_event_loop(move |ui| {
                         ui.set_busy(false);
@@ -241,16 +241,11 @@ impl Shared {
         Ok(client)
     }
 
-    async fn start(&self, core_config: String, ui: Weak<MainWindow>) -> Result<()> {
+    async fn start(&self, request: pb::LoadConfigReq, ui: Weak<MainWindow>) -> Result<()> {
         let client = self.ensure_core(ui).await?;
         // Throne stops the running profile before starting another.
         let _ = client.stop(&pb::EmptyReq {}).await;
-        let resp = client
-            .start(&pb::LoadConfigReq {
-                core_config: Some(core_config),
-                ..Default::default()
-            })
-            .await?;
+        let resp = client.start(&request).await?;
         if !resp.error().is_empty() {
             anyhow::bail!("{}", resp.error());
         }

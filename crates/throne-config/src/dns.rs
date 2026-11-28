@@ -397,6 +397,20 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
     }
     for (address, tag) in remote_addresses.iter().zip(&remote_tags) {
         let mut obj = build_dns_obj(ctx, address);
+        // Xray handles UDP DNS poorly.
+        if ctx.proxy_uses_xray
+            && matches!(
+                obj.get("type").and_then(Value::as_str),
+                Some("udp" | "quic")
+            )
+        {
+            let server = obj
+                .get("server")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            obj = build_dns_obj(ctx, &crate::xray::upgrade_udp_dns_to_doh(&server));
+        }
         obj.insert("tag".into(), tag.clone().into());
         obj.insert("domain_resolver".into(), tags::DNS_LOCAL.into());
         obj.insert("detour".into(), tags::PROXY.into());

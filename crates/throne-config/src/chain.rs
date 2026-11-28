@@ -72,10 +72,11 @@ fn missing_hop_error(env: &ChainEnv, id: i64) -> BuildError {
 /// `warpProfileID`: the WARP exit in a hop list.
 pub const WARP_PROFILE_ID: i64 = -2408;
 
-/// A resolved hop: a profile's bean, or the WARP exit built from settings.
+/// A resolved hop: a profile's bean, the WARP exit built from settings, or a profile Xray runs.
 pub(crate) enum Hop {
     Profile(Outbound),
     Warp(Map<String, Value>),
+    Xray(Outbound),
 }
 
 impl Hop {
@@ -83,6 +84,7 @@ impl Hop {
         match self {
             Hop::Profile(o) => o.kind(),
             Hop::Warp(_) => "wireguard",
+            Hop::Xray(_) => "xrayvless",
         }
     }
 }
@@ -105,6 +107,10 @@ pub(crate) fn resolve_hops(
             continue;
         }
         let hop = env.profile(id).ok_or_else(|| missing_hop_error(env, id))?;
+        if crate::xray::runs_on_xray(&hop) {
+            hops.push(Hop::Xray(hop));
+            continue;
+        }
         match hop.kind() {
             "chain" => return Err(BuildError::Refused("Chain in Chain is not allowed".into())),
             // A selector resolves to a different member over time; a chain hop has to stay put.
@@ -132,6 +138,7 @@ fn resolves_via_dns(hop: &Hop) -> bool {
             beans::is_endpoint(o.kind())
                 || (o.kind() == "socks" && socks_version(o).as_deref() == Some("4"))
         }
+        Hop::Xray(_) => false,
     }
 }
 
@@ -179,6 +186,12 @@ pub(crate) fn build_sing_chain(
         let mut object = match hop {
             Hop::Profile(o) => beans::build(o, settings)?,
             Hop::Warp(built) => built.clone(),
+            // crate::xray::build_outbound_chain hands Xray hops to Xray, never here.
+            Hop::Xray(_) => {
+                return Err(BuildError::NotPorted(
+                    "an Xray hop in a sing-box chain".into(),
+                ));
+            }
         };
         object.insert("tag".into(), tag.into());
         // Realm reads its STUN resolver off this key only.

@@ -5359,6 +5359,7 @@ dependencies = [
  "thiserror 2.0.21",
  "throne-model",
  "url",
+ "uuid",
 ]
 
 [[package]]

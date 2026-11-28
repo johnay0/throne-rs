@@ -520,7 +520,7 @@ impl XrayVless {
 }
 
 /// `profiles.type` of a stored bean: Xray-format beans carry `protocol` where sing-box ones carry `type`.
-pub(crate) fn is_xray_bean(o: &Obj) -> bool {
+pub fn is_xray_bean(o: &Obj) -> bool {
     !o.contains_key("type") && o.get("protocol").and_then(Value::as_str) == Some("vless")
 }
 

@@ -20,7 +20,8 @@ build. For each `fixtures/*.json` the tool builds two identical data dirs, runs
 | candidate / reference error | only one side refused |
 | missing | the reference lists something the candidate does not |
 
-`target/parity/report.md` has the details. `baseline.json` is a ratchet: every listed item must keep matching,
+`target/parity/report.md` has the details. 1.4.5 masks a test box's `bridge-<port>` inbound tag but not the
+route rule naming it, so the harness masks that rule's random port on both sides too. `baseline.json` is a ratchet: every listed item must keep matching,
 or the run fails. When a change makes more items match, lock them in with `--update-baseline` and commit the file.
 
 ## Fixtures

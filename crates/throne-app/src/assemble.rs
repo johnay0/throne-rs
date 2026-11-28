@@ -4,6 +4,21 @@ use throne_config::{BuildError, BuildInput, BuildOutput, Host};
 use throne_db::Database;
 use throne_model::{Profile, Settings};
 
+/// The `LoadConfigReq` a start sends for a built config (`StartCoordinator`'s stage 2): the sing-box config,
+/// and the Xray sidecar's config with its domain strategy when a hop runs on Xray.
+pub fn load_request(out: &BuildOutput) -> throne_proto::LoadConfigReq {
+    let mut req = throne_proto::LoadConfigReq {
+        core_config: Some(out.config.to_string()),
+        ..Default::default()
+    };
+    if let Some(xray) = &out.xray {
+        req.need_xray = Some(true);
+        req.xray_config = Some(xray.to_string());
+        req.xray_outbound_dns_strategy = Some(out.xray_dns_strategy.clone());
+    }
+    req
+}
+
 /// Settings for a build; mints the api secret first, as `SettingsRepo`'s constructor does.
 pub fn settings(db: &Database) -> Settings {
     if let Err(e) = db.ensure_api_secret() {

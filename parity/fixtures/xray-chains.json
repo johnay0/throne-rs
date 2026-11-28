@@ -1,0 +1,18 @@
+{
+  "description": "Chains mixing sing-box and Xray hops: sing-box behind Xray, Xray behind sing-box, two Xray hops, sing-box on both sides of Xray, and too many core switches; an XDNS profile with Throne's resolver lines (a declared gap).",
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "shadowsocks", "tag": "ss hop", "server": "203.0.113.10", "server_port": 8388, "method": "aes-128-gcm", "password": "pw"},
+    {"tag": "xray a", "protocol": "vless", "settings": {"address": "a.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "a.example.com"}, "xhttpSettings": {"path": "/a", "extra": {"downloadSettings": {"address": "dl.example.com", "port": 443, "network": "xhttp"}}}}},
+    {"tag": "xray b", "protocol": "vless", "settings": {"address": "b.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none", "flow": "xtls-rprx-vision"},
+     "streamSettings": {"network": "raw", "security": "reality", "realitySettings": {"serverName": "www.example.com", "password": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc", "fingerprint": "unsafe"}}},
+    {"type": "socks", "tag": "socks4 hop", "server": "socks4.example.com", "server_port": 1080, "version": "4"},
+    {"type": "chain", "tag": "ss then xray", "name": "ss then xray", "list": [1, 2]},
+    {"type": "chain", "tag": "xray then ss", "name": "xray then ss", "list": [2, 1]},
+    {"type": "chain", "tag": "two xray", "name": "two xray", "list": [2, 3]},
+    {"type": "chain", "tag": "ss xray socks4", "name": "ss xray socks4", "list": [1, 2, 4]},
+    {"type": "chain", "tag": "too many switches", "name": "too many switches", "list": [2, 1, 3, 4]},
+    {"tag": "xdns lines", "protocol": "vless", "settings": {"address": "k.example.com", "port": 53, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "kcp", "security": "none", "finalmask": {"udp": [{"type": "xdns", "settings": {"domains": [{"names": ["t.example.com"]}]}}]}, "xdnsResolvers": ["udp://1.1.1.1"]}}
+  ]}]
+}

@@ -20,7 +20,7 @@ Legend: ✅ done · 🟡 partial · ⬜ not started · ➖ kept as is (Go core, 
 5. **Same UI surface.** Every window, menu action and setting listed in §5 exists and behaves the same,
    checked by a manual test script per release plus screenshot tests.
 
-Status of the proofs: **2 (same config) and 3 (same import, for share-link lists, sing-box JSON, Clash YAML and subscription refreshes) are automated** by `throne-parity` against the official 1.4.5
+Status of the proofs: **2 (same config) and 3 (same import, for share-link lists, sing-box JSON, Xray JSON, Clash YAML and subscription refreshes) are automated** by `throne-parity` against the official 1.4.5
 release in CI, with ratchet baselines ([parity/README.md](../parity/README.md)). 1, 4 and 5 are not yet.
 
 ## 1. Core IPC and process (`src/api/RPC.cpp`, `src/engine/supervisor`, `src/sys/Process.cpp`)
@@ -74,8 +74,8 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | shadowsocks (SIP002, legacy, plugins, UoT) | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
 | trojan | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
 | vmess (v2rayN JSON) | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
-| vless (sing-box; links Throne sends to Xray are reported unported) | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
-| xrayvless (xhttp, kcp, xdrive, …) | ⬜ | — | ⬜ | ⬜ | ⬜ | ⬜ |
+| vless (sing-box flavour) | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
+| xrayvless (raw, xhttp, ws, httpupgrade, grpc, kcp/XDNS, xdrive; REALITY, Vision, VLESS encryption, mux) | ✅ (and Xray JSON) | — | ⬜ | ✅ | ✅ (XDNS resolver lists ⬜) | ⬜ |
 | hysteria / hysteria2 (+ realm) | 🟡 (v1 and v2 without gecko) | 🟡 (v1, v2 without realm or gecko) | ⬜ | 🟡 (v1, v2 without gecko) | ✅ | ⬜ |
 | tuic, anytls, shadowtls | ✅ | ✅ | ⬜ | ✅ (tuic, anytls) | ✅ | ⬜ |
 | naive, trusttunnel, mieru, snell | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -83,7 +83,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | ssh | ✅ | 🟡 (typed host keys) | ⬜ | 🟡 (typed host keys) | ✅ | ⬜ |
 | dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom) | — | — | ⬜ | ⬜ |
+| direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom; Xray outbounds and full configs → custom Xray) | — | — | 🟡 (custom Xray outbounds) | ⬜ |
 
 | Common block | Source | Status |
 |---|---|---|
@@ -94,15 +94,16 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | Transport build: headers, WebSocket Host, `?ed=` paths, http host lists, per-type key filtering, `websocket` alias, uTLS dropped on QUIC | `transport.cpp` | ✅ |
 | Multiplex (tri-state with the global preset, custom settings, brutal), dial fields, QUIC fields with the HTTP/2 & QUIC preset | `common/*.cpp` | ✅ |
 | DnsTunnel, ResolverSource | `common/*.cpp` | ⬜ |
-| xray stream settings (2.8k lines) | `xrayStreamSetting.cpp` | ⬜ |
+| xray stream settings: link, Xray JSON and Clash parse (case-folded keys, sing-box-fork spellings, Python-repr `extra`, download legs, finalmask upgrades, legacy mKCP masks), export, `Validate`, `StripForeignState`, build (download-leg binding, dialerProxy, system CA); xray mux tri-state with the preset | `xrayStreamSetting.cpp`, `xrayMultiplex.cpp` | ✅ (XDNS resolver lists ⬜) |
 | Parse diagnostics (errors/warnings per field, translated) | `ParseDiagnostics.cpp` | 🟡 (hard errors only) |
 | Subscription: `ParseDocument` decoding (base64, wrapped base64, base64 per line), line items, comments, unknown-scheme refusals, case-sensitive schemes | `SubscriptionParser.cpp`, `SubscriptionScan.hpp` | ✅ |
 | Import sanitizers and validation: values sing-box refuses dropped on import (durations, TLS versions/suites/curves/fingerprints, mux protocol, flows, packet encodings, …); server, port, required keys, UUIDs, Shadowsocks methods and 2022 keys, WireGuard keys/addresses refuse | `ParseFromJson`, per-type `Validate` | 🟡 (ported types) |
 | `profiles.type` as the registry id (`hysteria` for both versions), bean type kept apart | `ProfilesRepo.cpp` | ✅ |
 | Subscription: sing-box JSON (full configs with endpoints, outbound arrays, single outbound as custom; infra types skipped) | `SubscriptionParser.cpp` | ✅ |
-| Subscription: Clash/mihomo YAML (proxies list, YAML merge keys, infra types skipped, unreadable entries refused, Xray-bound VLESS reported) | `SubscriptionParser.cpp`, `clash.cpp` | ✅ |
+| Subscription: Clash/mihomo YAML (proxies list, YAML merge keys, infra types skipped, unreadable entries refused, VLESS on Xray as xrayvless with mihomo download settings) | `SubscriptionParser.cpp`, `clash.cpp` | ✅ |
 | Subscription: WireGuard/AmneziaWG `.conf` files (naming from `# Name` or the comment above `[Peer]`) | `SubscriptionParser.cpp`, `wireguard.cpp` | ✅ |
-| Subscription: xray JSON, SIP008, ovpn/OpenConnect, `json://`, `throne://`, `vpn://`, `happ://` | `SubscriptionParser.cpp`, `clash.cpp`, `vpnFileImport.cpp` | ⬜ |
+| Subscription: Xray JSON (single outbounds, outbound lists, full configs, config arrays; VLESS typed or kept verbatim as a custom Xray outbound, the others custom; custom Xray strip and checks) | `SubscriptionParser.cpp`, `custom.cpp` | ✅ |
+| Subscription: SIP008, ovpn/OpenConnect, `json://`, `throne://`, `vpn://`, `happ://` | `SubscriptionParser.cpp`, `clash.cpp`, `vpnFileImport.cpp` | ⬜ |
 | Subscription download: User-Agent (global and per group), HWID headers with device details and overrides, TLS/HTTP version, insecure TLS, redirects, size limit, proxy through the running profile | `GroupUpdater.cpp`, `HTTPRequestHelper.cpp`, `DeviceDetailsHelper.cpp` | ✅ (proxying needs the runtime, 0.5) |
 | Subscription metadata: Subscription-UserInfo, update interval, title, web page, support, announce (headers, `base64:` values, `#key: value` body lines, base64 bodies) | `GroupUpdater.cpp`, `Group.cpp` | ✅ |
 | Subscription refresh: reconcile keeping ids (content, identity, name), auto selectors kept in place, empty and web-page responses leave the group, `sub_clear`, keep working, name/type filters, duplicates, country rules on known countries | `GroupUpdater.cpp`, `SubscriptionReconcile.cpp`, `SubscriptionFilter.cpp` | ✅ |
@@ -111,7 +112,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 
 ## 4. Config generation (`src/configs/generate*.cpp`)
 
-✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun, route and test dumps, 29 fixtures) and the
+✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun, route and test dumps, 35 fixtures) and the
 full config was started on a real 1.4.5 ThroneCore with traffic and DNS through it.
 
 | Item | Status |
@@ -120,8 +121,8 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | Inbounds: mixed (auth, disable, random port masked in dumps), dns-in (LAN, port), custom inbounds | ✅ |
 | Tun inbound: address/IPv6, MTU, strict route, auto_redirect, private-range bypass (addresses or inline rule-set), `::1` exclusion, kill switch | ✅ (Linux, Windows); ⬜ macOS (system-DNS inbound, subnet subtraction) |
 | L3 bridge outbound, final rule and rule twins | ✅ |
-| DNS: address parsing incl. dhcp and legacy fallback, multi-server races, final direct/remote, IPv6 guards, predefined answers, hosts, FakeIP, underlying/local resolver, cache/expire/reverse/timeout/optimistic, DNS object | ✅ |
-| DNS: ECH resolvers, DNS tunnels, VPN endpoint DNS, Tailscale, Xray DoH upgrade, extra core | ⬜ |
+| DNS: address parsing incl. dhcp and legacy fallback, multi-server races, final direct/remote, IPv6 guards, predefined answers, hosts, FakeIP, underlying/local resolver, cache/expire/reverse/timeout/optimistic, DNS object, UDP/QUIC remote DNS as DoH when the proxy path uses Xray | ✅ |
+| DNS: ECH resolvers, DNS tunnels, VPN endpoint DNS, Tailscale, extra core | ⬜ |
 | NTP, certificate store, Clash API, cache file, api service with dashboard and secret | ✅ |
 | Route: sniff/resolve/hijack-dns/dns-in reject, adblock rule and rule-set with mirrors, final per default outbound (proxy/direct/block/warp-bypass), find_process, default resolver strategy, auto_detect_interface | ✅ |
 | Routing profile selection (group route, global `current_route_id`, dangling ids) and per-profile DNS | ✅ |
@@ -135,10 +136,11 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | Chains and group proxies behind routing rules (`route-N` numbering across multi-hop targets) | ✅ |
 | Endpoints (WireGuard) as profiles, chain hops (the hop before resolves directly), group proxies and rule targets | ✅ |
 | WARP exit in WireGuard and AmneziaWG modes (identity from settings, `warp-bypass` rules and default, refusal when not generated) | ✅ |
-| WARP exit over MASQUE, endpoint overrides, chains with an auto-selector hop, Xray or extra-core hops | ⬜ (reported as gaps) |
-| xray bridge (socks pairs, port allocation, lazy start, full configs), extra core | ⬜ |
+| WARP exit over MASQUE, endpoint overrides, chains with an auto-selector hop, extra-core hops | ⬜ (reported as gaps) |
+| Xray hops (`BuildXray`): sing-box ↔ Xray socks bridges both ways (ports, credentials, `bridge-` inbounds and rules), up to two core switches per chain, `dialerProxy` links, routing-rule targets and group proxies on Xray, WARP in front, custom Xray outbounds, `xray_use_system_ca`, `xray_mux_default_on`, the Xray domain strategy, the core's Xray config | ✅ |
+| Xray lazy start (auto selectors), custom Xray full configs, extra core | ⬜ (reported as gaps) |
 | Auto-selector pools and tiers | ⬜ |
-| Test configs: batch box with `proxy-<n>-<hop>` chains, group proxies, test DNS policy (direct only, as if Tun), skip/fail numbering, `outbound_tags`/`tag_profiles` | ✅ |
+| Test configs: batch box with `proxy-<n>-<hop>` chains, group proxies, test DNS policy (direct only, as if Tun), skip/fail numbering, `outbound_tags`/`tag_profiles`, Xray hops behind `bridge-<port>` bridges | ✅ |
 | Test configs: scan clones, chain hop-by-hop probes, Xray full configs, custom full configs, VPN endpoint tags | ⬜ |
 | Per-type `Build()` rules: vless/vmess `packet_encoding` (default xudp), vmess `security` auto dropped, socks `version` 4/4a only and `uot` → `udp_over_tcp` | ✅ |
 | `-dump-configs OUT -appdata DIR` offline dump, same layout, masking and route-dump profile choice as 1.4.5 | ✅ |

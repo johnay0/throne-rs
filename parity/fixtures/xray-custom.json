@@ -1,0 +1,10 @@
+{
+  "description": "Custom Xray outbounds run as written in the Xray sidecar, on their own and as a chain hop after an xrayvless hop; a custom Xray full config is a declared gap.",
+  "groups": [{"name": "Default", "profiles": [
+    {"name": "custom trojan", "type": "custom", "subtype": "xrayoutbound", "config": "{\n    \"protocol\": \"trojan\",\n    \"settings\": {\"servers\": [{\"address\": \"t.example.com\", \"port\": 443, \"password\": \"p\"}]},\n    \"streamSettings\": {\"network\": \"tcp\", \"security\": \"tls\", \"tlsSettings\": {\"serverName\": \"t.example.com\"}},\n    \"tag\": \"ignored\"\n}\n"},
+    {"tag": "xray hop", "protocol": "vless", "settings": {"address": "x.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+     "streamSettings": {"network": "ws", "security": "tls", "tlsSettings": {"serverName": "x.example.com"}, "wsSettings": {"path": "/w"}}},
+    {"type": "chain", "tag": "custom behind xray", "name": "custom behind xray", "list": [2, 1]},
+    {"name": "custom full", "type": "custom", "subtype": "xrayfullconfig", "config": "{\"outbounds\": [{\"protocol\": \"freedom\"}]}"}
+  ]}]
+}

@@ -40,8 +40,11 @@ pub async fn run(core: CoreLaunch, db: throne_db::Database, link: &str) -> Resul
         })
         .context("build config")?
     };
-    let config = built.config;
+    let config = built.config.clone();
     println!("config: {config}");
+    if let Some(xray) = &built.xray {
+        println!("xray: {xray}");
+    }
 
     let mut running = throne_ipc::launch(&core)
         .await
@@ -73,7 +76,7 @@ pub async fn run(core: CoreLaunch, db: throne_db::Database, link: &str) -> Resul
         bail!("CheckConfig: {}", check.error());
     }
     println!("CheckConfig: ok");
-    let started = client.start(&req).await?;
+    let started = client.start(&crate::assemble::load_request(&built)).await?;
     if !started.error().is_empty() {
         bail!("Start: {}", started.error());
     }
@@ -149,7 +152,20 @@ pub async fn url_test(core: CoreLaunch, db: throne_db::Database, ids: &[i64]) ->
     Ok(())
 }
 
-/// `--check-dump DIR`: the core's `CheckConfig` on every sing-box config of a `-dump-configs` directory.
+/// A dump masks bridge ports as "<port>"; the core wants numbers.
+fn unmask_ports(v: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match v {
+        Value::String(s) if s == "<port>" => 20000.into(),
+        Value::Array(items) => items.into_iter().map(unmask_ports).collect(),
+        Value::Object(o) => {
+            Value::Object(o.into_iter().map(|(k, v)| (k, unmask_ports(v))).collect())
+        }
+        other => other,
+    }
+}
+
+/// `--check-dump DIR`: the core's `CheckConfig` on every sing-box and Xray config of a `-dump-configs` directory.
 pub async fn check_dump(core: CoreLaunch, dir: &std::path::Path) -> Result<()> {
     let running = throne_ipc::launch(&core)
         .await
@@ -169,19 +185,29 @@ pub async fn check_dump(core: CoreLaunch, dir: &std::path::Path) -> Result<()> {
         let Some(config) = doc.get("singbox") else {
             continue;
         };
-        checked += 1;
-        let req = pb::LoadConfigReq {
-            core_config: Some(config.to_string()),
+        // The Xray sidecar's config is checked on its own (`need_xray` makes CheckConfig check only it).
+        let mut requests = vec![pb::LoadConfigReq {
+            core_config: Some(unmask_ports(config.clone()).to_string()),
             ..Default::default()
-        };
-        let resp = running.client.check_config(&req).await?;
-        if !resp.error().is_empty() {
-            failed += 1;
-            println!(
-                "{}: {}",
-                path.file_name().unwrap_or_default().to_string_lossy(),
-                resp.error()
-            );
+        }];
+        if let Some(xray) = doc.get("xray") {
+            requests.push(pb::LoadConfigReq {
+                need_xray: Some(true),
+                xray_config: Some(unmask_ports(xray.clone()).to_string()),
+                ..Default::default()
+            });
+        }
+        for req in requests {
+            checked += 1;
+            let resp = running.client.check_config(&req).await?;
+            if !resp.error().is_empty() {
+                failed += 1;
+                println!(
+                    "{}: {}",
+                    path.file_name().unwrap_or_default().to_string_lossy(),
+                    resp.error()
+                );
+            }
         }
     }
     println!("checked {checked} configs, {failed} refused by the core");

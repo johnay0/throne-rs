@@ -6,8 +6,10 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 use throne_model::{Group, Outbound, RouteDns, RouteProfile, Settings};
 
-use crate::chain::{ChainEnv, build_sing_chain, chain_list, main_hop_ids, resolve_hops};
-use crate::{BuildError, Ctx, Host, SUPPORTED_TYPES, direct_domain_resolver_for, rules, tags};
+use crate::chain::{ChainEnv, chain_list, main_hop_ids, resolve_hops};
+use crate::{
+    BuildError, Ctx, Host, SUPPORTED_TYPES, direct_domain_resolver_for, rules, tags, xray,
+};
 
 /// One profile to test: its id, name, bean and group.
 pub struct TestProfile<'a> {
@@ -36,6 +38,10 @@ pub struct TestOutput {
     pub tag_profiles: BTreeMap<String, i64>,
     /// Profiles skipped as untestable or failed to build, with Throne's reason; they count as failed.
     pub skipped: Vec<(i64, String)>,
+    /// The Xray sidecar's config when a tested hop runs on Xray.
+    pub xray: Option<Value>,
+    /// `xrayDnsStrategy`, set with an Xray config.
+    pub xray_dns_strategy: String,
 }
 
 enum Candidate {
@@ -48,6 +54,9 @@ fn classify(
     p: &TestProfile,
     lookup: &dyn Fn(i64) -> Option<(Outbound, Group)>,
 ) -> Result<Candidate, BuildError> {
+    if xray::runs_on_xray(p.outbound) {
+        return Ok(Candidate::Build);
+    }
     let kind = p.outbound.kind();
     Ok(match kind {
         "extracore" => Candidate::Skip("Skipping extra-core conf"),
@@ -111,7 +120,21 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
         dns_direct: None,
         dns_proxy: None,
         direct_ips: rules::Selectors::default(),
+        proxy_uses_xray: false,
     };
+
+    // Ports for the bridges, assuming every chain switches cores twice.
+    let xray_count = profiles
+        .iter()
+        .filter(|p| xray::runs_on_xray(p.outbound))
+        .count();
+    let chain_count = profiles
+        .iter()
+        .filter(|p| p.outbound.kind() == "chain")
+        .count();
+    let mut ports = xray::free_ports(xray_count + 2 * chain_count).into_iter();
+    let mut bridges = xray::Bridges::default();
+    let mut xray_outbounds = Vec::new();
 
     let mut outbounds: Vec<Value> = Vec::new();
     let mut endpoints: Vec<Value> = Vec::new();
@@ -144,17 +167,28 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
             }
             Err(gap) => return Err(gap),
         };
-        let built = match build_sing_chain(
-            &hops,
-            &prefix,
-            false,
-            true,
-            0,
-            false,
-            &direct_resolver,
-            settings,
-        ) {
-            Ok(built) => built,
+        let (sing_to_xray_port, xray_to_sing_port) = if xray::runs_on_xray(p.outbound) {
+            (ports.next(), None)
+        } else if p.outbound.kind() == "chain" {
+            (ports.next(), ports.next())
+        } else {
+            (None, None)
+        };
+        let request = xray::ChainRequest {
+            prefix: &prefix,
+            include_proxy: false,
+            link: true,
+            start_suffix: 0,
+            warp_wrap: false,
+            sing_to_xray_port,
+            xray_to_sing_port,
+        };
+        let built = match xray::build_outbound_chain(hops, &request, &direct_resolver, settings) {
+            Ok(out) => {
+                xray_outbounds.extend(out.xray_outbounds);
+                bridges.items.extend(out.bridges);
+                out.hops
+            }
             Err(BuildError::Refused(why)) => {
                 skipped.push((p.id, why));
                 continue;
@@ -197,16 +231,35 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
     }
     config.insert("outbounds".into(), outbounds.into());
     config.insert("endpoints".into(), endpoints.into());
+    let mut route =
+        json!({"auto_detect_interface": true, "default_domain_resolver": direct_resolver});
+    // There is no route.final here, so an unrouted bridge would exit through the batch's first outbound.
+    let bridge_rules = bridges.sing_route_rules(xray::TagScheme::ByPort);
+    if !bridge_rules.is_empty() {
+        route["rules"] = bridge_rules.into();
+    }
+    config.insert("route".into(), route);
     config.insert(
-        "route".into(),
-        json!({"auto_detect_interface": true, "default_domain_resolver": direct_resolver}),
+        "inbounds".into(),
+        bridges.sing_inbounds(xray::TagScheme::ByPort).into(),
     );
-    config.insert("inbounds".into(), json!([]));
+    let xray_config = xray::build_config(&xray_outbounds, &bridges, settings);
+    let xray_dns_strategy = if xray_config.is_some() {
+        xray::outbound_domain_strategy(
+            settings,
+            direct_resolver["strategy"].as_str().unwrap_or_default(),
+        )
+        .to_owned()
+    } else {
+        String::new()
+    };
     Ok(TestOutput {
         config: Value::Object(config),
         outbound_tags,
         tag_profiles,
         skipped,
+        xray: xray_config,
+        xray_dns_strategy,
     })
 }
 
