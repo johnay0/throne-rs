@@ -26,11 +26,15 @@ struct View {
     profiles: Vec<Profile>,
     log: Vec<String>,
     log_filter: String,
+    /// The connection ids of the Connections tab's rows.
+    connection_ids: Vec<String>,
 }
 
 pub struct App {
     engine: Engine,
     db_path: PathBuf,
+    /// Refreshes the Connections tab while it shows.
+    _connections_timer: slint::Timer,
 }
 
 #[derive(Clone)]
@@ -188,7 +192,20 @@ impl App {
             let ctx = ctx.clone();
             ui.on_action(move |name| ctx.action(name.as_str()));
         }
-        Ok(Self { engine, db_path })
+        let connections_timer = slint::Timer::default();
+        {
+            let ctx = ctx.clone();
+            connections_timer.start(
+                slint::TimerMode::Repeated,
+                std::time::Duration::from_secs(1),
+                move || ctx.render_connections(),
+            );
+        }
+        Ok(Self {
+            engine,
+            db_path,
+            _connections_timer: connections_timer,
+        })
     }
 
     /// `persistSessionState`, then stops the profile and the core before the runtime goes away.
@@ -406,6 +423,78 @@ impl Ctx {
                 .is_some_and(|v| v == "true"),
         );
         self.reload_profiles();
+    }
+
+    /// The Connections tab (`ConnectionsTreeModel`, flat): process and destination, source, protocol,
+    /// outbound, traffic and speed; open connections first.
+    fn render_connections(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_bottom_tab() != 1 {
+            return;
+        }
+        let (_, rows) = self.engine.connections();
+        let open: Vec<_> = rows.into_iter().filter(|c| c.closed_at_ms == 0).collect();
+        let cells: Vec<ModelRc<StandardListViewItem>> = open
+            .iter()
+            .map(|c| {
+                let target = if c.domain.is_empty() {
+                    c.destination.clone()
+                } else {
+                    c.domain.clone()
+                };
+                let process = if c.process.is_empty() {
+                    "System"
+                } else {
+                    c.process.as_str()
+                };
+                let source = if c.source_local {
+                    "Local".to_owned()
+                } else {
+                    c.source_host.clone()
+                };
+                let protocol = if c.protocol.is_empty() {
+                    c.network.clone()
+                } else {
+                    c.protocol.clone()
+                };
+                let items: Vec<StandardListViewItem> = [
+                    format!("{process}: {target}"),
+                    source,
+                    protocol,
+                    c.outbound_name.clone(),
+                    format!(
+                        "{}↑ {}↓",
+                        readable_size(c.upload),
+                        readable_size(c.download)
+                    ),
+                    format!(
+                        "{}/s↑ {}/s↓",
+                        readable_size(c.upload_speed),
+                        readable_size(c.download_speed)
+                    ),
+                ]
+                .into_iter()
+                .map(|t| StandardListViewItem::from(SharedString::from(t)))
+                .collect();
+                ModelRc::new(VecModel::from(items))
+            })
+            .collect();
+        self.view.borrow_mut().connection_ids = open.into_iter().map(|c| c.id).collect();
+        ui.set_connections(ModelRc::new(VecModel::from(cells)));
+    }
+
+    fn close_connections(&self, ids: Vec<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        let (engine, weak) = (self.engine.clone(), self.ui.clone());
+        self.rt.spawn(async move {
+            let result = engine.close_connections(ids).await;
+            let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                Ok(n) => push_log(&ui, format!("Closed {n} connection(s).")),
+                Err(e) => push_log(&ui, format!("[ERROR] Closing connections failed: {e}")),
+            });
+        });
     }
 
     fn render_log(&self) {
@@ -658,6 +747,20 @@ impl Ctx {
             "refresh_labels" => self.refresh_labels(),
             "reload_groups" => self.reload_groups(),
             "reload_profiles" => self.reload_profiles(),
+            "close_connection" => {
+                let id = self.ui.upgrade().and_then(|ui| {
+                    self.view
+                        .borrow()
+                        .connection_ids
+                        .get(ui.get_current_connection() as usize)
+                        .cloned()
+                });
+                self.close_connections(id.into_iter().collect());
+            }
+            "close_all_connections" => {
+                let ids = self.view.borrow().connection_ids.clone();
+                self.close_connections(ids);
+            }
 
             "menu_start" => {
                 if let Some(p) = self.current_profile() {

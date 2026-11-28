@@ -63,6 +63,10 @@ export component MainWindow inherits Window {
     in property <[GroupItem]> groups;
     in-out property <int> current-group: 0;
     in property <[[StandardListViewItem]]> profiles;
+    // The Connections tab: rows, and the bottom tab shown (1 = Connections), so they refresh only while seen.
+    in property <[[StandardListViewItem]]> connections;
+    in-out property <int> bottom-tab;
+    in-out property <int> current-connection: -1;
     in-out property <int> current-profile: -1;
     in property <[string]> logs;
     in property <string> running-label: "";
@@ -295,6 +299,7 @@ export component MainWindow inherits Window {
         // Logs, Connections, Traffic Graph, Runtime Stats.
         TabWidget {
             vertical-stretch: 1;
+            current-index <=> root.bottom-tab;
             Tab {
                 title: "Logs";
                 VerticalBox {
@@ -321,7 +326,32 @@ export component MainWindow inherits Window {
             }
             Tab {
                 title: "Connections";
-                Text { text: "The connections list is not supported by throne-rs yet."; color: Palette.foreground; }
+                connections-area := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: "Close connection"; activated => { root.action("close_connection"); } }
+                        MenuItem { title: "Close all connections"; activated => { root.action("close_all_connections"); } }
+                    }
+                    StandardTableView {
+                        width: 100%;
+                        height: 100%;
+                        columns: [
+                            { title: "Process / Destination", min-width: 260px },
+                            { title: "Source", min-width: 90px },
+                            { title: "Protocol", min-width: 80px },
+                            { title: "Outbound", min-width: 140px },
+                            { title: "Traffic", min-width: 140px },
+                            { title: "Speed", min-width: 140px },
+                        ];
+                        rows: root.connections;
+                        current-row <=> root.current-connection;
+                        row-pointer-event(row, e, p) => {
+                            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                                root.current-connection = row;
+                                connections-area.show({ x: p.x, y: p.y });
+                            }
+                        }
+                    }
+                }
             }
             Tab {
                 title: "Traffic Graph";
