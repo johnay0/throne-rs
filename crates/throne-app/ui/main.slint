@@ -1,114 +1,398 @@
-// Main window. Mirrors the layout of Throne's include/ui/mainwindow.ui at a first-slice level:
-// groups on the left, the profiles table in the centre, logs at the bottom, start/stop in the toolbar.
-import { Button, LineEdit, StandardTableView, StandardListView, ListView, HorizontalBox, VerticalBox, GroupBox } from "std-widgets.slint";
+// Main window, laid out like Throne 1.4.5's include/ui/mainwindow.ui: a toolbar of drop-down menus
+// (Program, Settings, Groups, Routing, Tools), Start/Stop and the Tun / System proxy switches; group tabs
+// over the profiles table; Logs / Connections / Traffic Graph / Runtime Stats below; the status labels last.
+// Every menu item reports its 1.4.5 action name (menu_start, actionUrl_Test_Selected, …) through `action`.
+import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
+
+// A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
+component MenuButton inherits Rectangle {
+    in property <string> text;
+    callback open(Point);
+    height: 30px;
+    min-width: label.preferred-width + 20px;
+    border-radius: 4px;
+    background: touch.has-hover ? Palette.alternate-background : transparent;
+    label := Text {
+        text: root.text + " ▾";
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => { root.open({ x: 0px, y: root.height }); }
+    }
+}
+
+// One group tab.
+component GroupTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    callback context(Point);
+    height: 28px;
+    min-width: tab-label.preferred-width + 24px;
+    border-radius: 4px;
+    background: root.selected ? Palette.selection-background : (tab-touch.has-hover ? Palette.alternate-background : transparent);
+    tab-label := Text {
+        text: root.text;
+        color: root.selected ? Palette.selection-foreground : Palette.foreground;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    tab-touch := TouchArea {
+        clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                root.context({ x: self.mouse-x, y: self.mouse-y });
+            }
+        }
+    }
+}
+
+export struct GroupItem {
+    name: string,
+    subscription: bool,
+}
 
 export component MainWindow inherits Window {
     title: "Throne";
-    preferred-width: 1000px;
-    preferred-height: 680px;
-    min-width: 640px;
-    min-height: 420px;
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    min-width: 680px;
+    min-height: 440px;
 
-    in property <[StandardListViewItem]> groups;
+    in property <[GroupItem]> groups;
     in-out property <int> current-group: 0;
     in property <[[StandardListViewItem]]> profiles;
     in-out property <int> current-profile: -1;
     in property <[string]> logs;
-    in property <string> status: "Stopped";
+    in property <string> running-label: "";
+    in property <string> inbound-label: "";
+    in property <string> speed-label: "";
     in property <bool> running: false;
     in property <bool> busy: false;
+    in-out property <bool> tun: false;
+    in-out property <bool> system-proxy: false;
+    in property <bool> remember-last: false;
+    in property <bool> allow-lan: false;
+    // A modal prompt: kind is what the controller asked for ("new_profile", "add_subscription", …).
+    in-out property <string> prompt-kind: "";
+    in-out property <string> prompt-title: "";
+    in-out property <string> prompt-label1: "";
+    in-out property <string> prompt-label2: "";
+    in-out property <string> prompt-text1: "";
+    in-out property <string> prompt-text2: "";
+    // A message box; empty when none is open.
+    in-out property <string> message: "";
 
+    callback action(string);
     callback group-selected(int);
-    callback import-text(string);
-    callback paste-clipboard();
-    callback start-profile(int);
-    callback stop();
-    callback delete-profile(int);
+    callback profile-activated(int);
+    callback start-stop();
+    callback tun-toggled(bool);
+    callback system-proxy-toggled(bool);
+    callback prompt-accepted(string, string, string);
+    callback log-filter(string);
 
     VerticalBox {
+        // Toolbar.
         HorizontalBox {
             padding: 0;
-            import-edit := LineEdit {
-                placeholder-text: "Paste a share link or subscription body, then press Enter";
-                accepted(text) => {
-                    root.import-text(text);
-                    self.text = "";
+            spacing: 4px;
+            program := MenuButton {
+                text: "Program";
+                open(p) => { program-menu.show(p); }
+                program-menu := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: "Hide window"; activated => { root.action("actionHide_window"); } }
+                        MenuSeparator { }
+                        MenuItem { title: "New profile"; activated => { root.action("menu_add_from_input"); } }
+                        MenuItem { title: "Paste from clipboard"; activated => { root.action("menu_add_from_clipboard"); } }
+                        MenuItem { title: "Import from file"; activated => { root.action("actionAdd_profile_from_File"); } }
+                        MenuItem { title: "Scan QR code"; activated => { root.action("menu_scan_qr"); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Start with system"; activated => { root.action("actionStart_with_system"); } }
+                        MenuItem { title: root.remember-last ? "✓ Remember last profile" : "Remember last profile"; activated => { root.action("actionRemember_last_proxy"); } }
+                        MenuItem { title: root.allow-lan ? "✓ Allow other devices to connect" : "Allow other devices to connect"; activated => { root.action("actionAllow_LAN"); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Check for updates"; activated => { root.action("actionCheck_For_Update"); } }
+                        MenuItem { title: "About"; activated => { root.action("actionAbout"); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Quit"; activated => { root.action("menu_exit"); } }
+                    }
                 }
             }
-            Button {
-                text: "Import";
-                clicked => {
-                    root.import-text(import-edit.text);
-                    import-edit.text = "";
+            settings := MenuButton {
+                text: "Settings";
+                open(p) => { settings-menu.show(p); }
+                settings-menu := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: "Basic Settings"; activated => { root.action("menu_basic_settings"); } }
+                        MenuItem { title: "Routing Settings"; activated => { root.action("menu_routing_settings"); } }
+                        MenuItem { title: "Tun Settings"; activated => { root.action("menu_vpn_settings"); } }
+                        MenuItem { title: "Preset Settings"; activated => { root.action("menu_preset_settings"); } }
+                        MenuItem { title: "Integration Settings"; activated => { root.action("menu_integration_settings"); } }
+                        MenuItem { title: "Open config folder"; activated => { root.action("menu_open_config_folder"); } }
+                    }
                 }
+            }
+            testing := MenuButton {
+                text: "Groups";
+                open(p) => { groups-menu.show(p); }
+                groups-menu := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: "New group"; activated => { root.action("actionAdd_New_Group"); } }
+                        MenuItem { title: "Edit group"; activated => { root.action("actionEdit_Group"); } }
+                        MenuItem { title: "Delete group"; activated => { root.action("actionDelete_Group"); } }
+                        Menu {
+                            title: "Test";
+                            MenuItem { title: "URL test"; activated => { root.action("actionUrl_Test_Group"); } }
+                            MenuItem { title: "Speed test"; activated => { root.action("actionSpeedtest_Group"); } }
+                            MenuItem { title: "Service check"; activated => { root.action("actionService_Check_Group"); } }
+                            MenuItem { title: "Exit IP"; activated => { root.action("actionResolve_Out_IP"); } }
+                            MenuItem { title: "Resolve domains"; activated => { root.action("menu_resolve_domain"); } }
+                            MenuSeparator { }
+                            MenuItem { title: "Stop testing"; activated => { root.action("menu_stop_testing"); } }
+                            MenuItem { title: "Clear results"; activated => { root.action("menu_clear_test_result"); } }
+                        }
+                        Menu {
+                            title: "Clean up";
+                            MenuItem { title: "Remove duplicates"; activated => { root.action("menu_delete_repeat"); } }
+                            MenuItem { title: "Remove unavailable"; activated => { root.action("menu_remove_unavailable"); } }
+                            MenuItem { title: "Remove invalid"; activated => { root.action("menu_remove_invalid"); } }
+                            MenuItem { title: "Remove insecure profiles"; activated => { root.action("menu_remove_insecure"); } }
+                        }
+                        MenuSeparator { }
+                        MenuItem { title: "Update subscription"; activated => { root.action("menu_update_subscription"); } }
+                        MenuItem { title: "Update all subscriptions"; activated => { root.action("actionUpdate_All_Subscriptions"); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Add subscription"; activated => { root.action("menu_add_subscription"); } }
+                        MenuItem { title: "Manage groups"; activated => { root.action("menu_manage_groups"); } }
+                    }
+                }
+            }
+            routing := MenuButton {
+                text: "Routing";
+                open(p) => { routing-menu.show(p); }
+                routing-menu := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: "Routing Settings"; activated => { root.action("menu_routing_settings"); } }
+                    }
+                }
+            }
+            tools := MenuButton {
+                text: "Tools";
+                open(p) => { tools-menu.show(p); }
+                tools-menu := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: "Auto Selector Stats"; activated => { root.action("actionAuto_Selector"); } }
+                        MenuItem { title: "Open web dashboard"; activated => { root.action("menu_open_dashboard"); } }
+                        MenuItem { title: "Speed test current connection"; activated => { root.action("actionSpeedtest_Current"); } }
+                        MenuSeparator { }
+                        MenuItem { title: "OTP Manager"; activated => { root.action("menu_otp_manager"); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Traffic Statistics"; activated => { root.action("actionTraffic_Stats"); } }
+                    }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            CheckBox {
+                text: "Tun Mode";
+                checked <=> root.tun;
+                toggled => { root.tun-toggled(self.checked); }
+            }
+            CheckBox {
+                text: "System Proxy";
+                checked <=> root.system-proxy;
+                toggled => { root.system-proxy-toggled(self.checked); }
             }
             Button {
                 text: root.running ? "Stop" : "Start";
                 primary: true;
                 enabled: !root.busy && (root.running || root.current-profile >= 0);
-                clicked => {
-                    if (root.running) {
-                        root.stop();
-                    } else {
-                        root.start-profile(root.current-profile);
-                    }
-                }
+                clicked => { root.start-stop(); }
             }
         }
 
+        // Group tabs.
         HorizontalBox {
             padding: 0;
-            vertical-stretch: 3;
-            GroupBox {
-                title: "Groups";
-                width: 180px;
-                StandardListView {
-                    model: root.groups;
-                    current-item <=> root.current-group;
-                    current-item-changed(i) => { root.group-selected(i); }
+            spacing: 2px;
+            for g[i] in root.groups: GroupTab {
+                text: g.subscription ? g.name + " ⟳" : g.name;
+                selected: i == root.current-group;
+                clicked => {
+                    root.current-group = i;
+                    root.group-selected(i);
+                }
+                context(p) => {
+                    root.current-group = i;
+                    root.group-selected(i);
+                    groups-menu.show({ x: self.x + p.x, y: self.y + p.y });
                 }
             }
-            VerticalBox {
-                padding: 0;
-                StandardTableView {
-                    columns: [
-                        { title: "Type", min-width: 90px },
-                        { title: "Address", min-width: 200px },
-                        { title: "Name", min-width: 220px },
-                        { title: "Latency", min-width: 80px },
-                    ];
-                    rows: root.profiles;
-                    current-row <=> root.current-profile;
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        // The profiles table and its Profile menu.
+        profile-area := ContextMenuArea {
+            vertical-stretch: 3;
+            Menu {
+                MenuItem { title: "Start"; activated => { root.action("menu_start"); } }
+                MenuItem { title: "Stop"; activated => { root.action("menu_stop"); } }
+                MenuItem { title: "Edit"; activated => { root.action("menu_edit"); } }
+                MenuItem { title: "Find WARP endpoint"; activated => { root.action("menu_find_warp_endpoint"); } }
+                MenuSeparator { }
+                Menu {
+                    title: "Test";
+                    MenuItem { title: "URL test"; activated => { root.action("actionUrl_Test_Selected"); } }
+                    MenuItem { title: "Speed test"; activated => { root.action("actionSpeedtest_Selected"); } }
+                    MenuItem { title: "Service check"; activated => { root.action("actionService_Check_Selected"); } }
+                    MenuItem { title: "Exit IP"; activated => { root.action("actionResolve_Selected_Out_IP"); } }
+                    MenuItem { title: "Resolve domain"; activated => { root.action("menu_resolve_selected"); } }
+                    MenuSeparator { }
+                    MenuItem { title: "Stop testing"; activated => { root.action("menu_stop_testing"); } }
+                    MenuItem { title: "Clear results"; activated => { root.action("actionClear_Test_Result"); } }
                 }
-                HorizontalBox {
-                    padding: 0;
-                    alignment: end;
-                    Button {
-                        text: "Delete profile";
-                        enabled: root.current-profile >= 0;
-                        clicked => { root.delete-profile(root.current-profile); }
+                Menu {
+                    title: "Share";
+                    MenuItem { title: "QR code and link"; activated => { root.action("menu_qr"); } }
+                    MenuItem { title: "Copy link"; activated => { root.action("menu_copy_links"); } }
+                    MenuItem { title: "Copy deep link"; activated => { root.action("menu_copy_links_nkr"); } }
+                    MenuItem { title: "Copy test result"; activated => { root.action("actionCopy_Test_Result"); } }
+                    MenuSeparator { }
+                    MenuItem { title: "Export config"; activated => { root.action("menu_export_config"); } }
+                }
+                MenuItem { title: "Clone"; activated => { root.action("menu_clone"); } }
+                MenuItem { title: "Pin to top"; activated => { root.action("menu_pin"); } }
+                MenuSeparator { }
+                MenuItem { title: "Reset traffic"; activated => { root.action("menu_reset_traffic"); } }
+                MenuItem { title: "Delete"; activated => { root.action("menu_delete"); } }
+            }
+            table := StandardTableView {
+                width: 100%;
+                height: 100%;
+                columns: [
+                    { title: "Type", min-width: 90px },
+                    { title: "Address", min-width: 190px },
+                    { title: "Name", min-width: 240px },
+                    { title: "Latency", min-width: 90px },
+                    { title: "Traffic", min-width: 100px },
+                ];
+                rows: root.profiles;
+                current-row <=> root.current-profile;
+                row-pointer-event(row, e, p) => {
+                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                        root.current-profile = row;
+                        profile-area.show({ x: p.x, y: p.y });
+                    }
+                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down && e.modifiers.control) {
+                        root.profile-activated(row);
                     }
                 }
             }
         }
 
-        GroupBox {
-            title: "Logs";
+        // Logs, Connections, Traffic Graph, Runtime Stats.
+        TabWidget {
             vertical-stretch: 1;
-            ListView {
-                for line in root.logs: Text {
-                    text: line;
-                    font-family: "monospace";
-                    font-size: 12px;
-                    wrap: no-wrap;
-                    overflow: elide;
+            Tab {
+                title: "Logs";
+                VerticalBox {
+                    padding: 0;
+                    LineEdit {
+                        placeholder-text: "Search logs";
+                        edited(text) => { root.log-filter(text); }
+                    }
+                    ListView {
+                        for line in root.logs: Text {
+                            text: line;
+                            font-family: "monospace";
+                            font-size: 12px;
+                            wrap: no-wrap;
+                            overflow: elide;
+                        }
+                    }
                 }
+            }
+            Tab {
+                title: "Connections";
+                Text { text: "The connections list is not supported by throne-rs yet."; color: Palette.foreground; }
+            }
+            Tab {
+                title: "Traffic Graph";
+                Text { text: "The traffic graph is not supported by throne-rs yet."; color: Palette.foreground; }
+            }
+            Tab {
+                title: "Runtime Stats";
+                Text { text: "Runtime statistics are not supported by throne-rs yet."; color: Palette.foreground; }
             }
         }
 
-        Text {
-            text: root.status;
-            color: #888;
+        // label_running, label_inbound, label_speed.
+        HorizontalBox {
+            padding: 0;
+            Text { text: root.running-label; overflow: elide; horizontal-stretch: 1; }
+            Text { text: root.inbound-label; }
+            Text { text: root.speed-label; }
+        }
+    }
+
+    // The prompt (New profile, Add subscription, New group, …).
+    if root.prompt-kind != "": Rectangle {
+        background: #00000080;
+        TouchArea { }
+        Rectangle {
+            width: min(520px, parent.width - 40px);
+            height: prompt-box.preferred-height;
+            background: Palette.background;
+            border-radius: 6px;
+            prompt-box := VerticalBox {
+                Text { text: root.prompt-title; font-weight: 700; }
+                if root.prompt-label1 != "": Text { text: root.prompt-label1; }
+                if root.prompt-label1 != "": LineEdit { text <=> root.prompt-text1; }
+                if root.prompt-label2 != "": Text { text: root.prompt-label2; }
+                if root.prompt-label2 != "": LineEdit { text <=> root.prompt-text2; }
+                HorizontalBox {
+                    alignment: end;
+                    padding: 0;
+                    Button {
+                        text: "Cancel";
+                        clicked => { root.prompt-kind = ""; }
+                    }
+                    Button {
+                        text: "OK";
+                        primary: true;
+                        clicked => {
+                            root.prompt-accepted(root.prompt-kind, root.prompt-text1, root.prompt-text2);
+                            root.prompt-kind = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // A message box.
+    if root.message != "": Rectangle {
+        background: #00000080;
+        TouchArea { }
+        Rectangle {
+            width: min(520px, parent.width - 40px);
+            height: message-box.preferred-height;
+            background: Palette.background;
+            border-radius: 6px;
+            message-box := VerticalBox {
+                Text { text: root.message; wrap: word-wrap; }
+                HorizontalBox {
+                    alignment: end;
+                    padding: 0;
+                    Button {
+                        text: "OK";
+                        primary: true;
+                        clicked => { root.message = ""; }
+                    }
+                }
+            }
         }
     }
 }

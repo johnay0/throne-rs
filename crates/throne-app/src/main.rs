@@ -135,8 +135,9 @@ fn main() -> Result<()> {
         return rt.block_on(smoke::run(core, db, &link));
     }
 
+    drop(db);
     let ui = MainWindow::new()?;
-    let app = controller::App::new(db, core, rt.handle().clone(), &ui)?;
+    let app = controller::App::new(data_dir, core, rt.handle().clone(), &ui)?;
     ui.run()?;
     rt.block_on(app.shutdown());
     Ok(())

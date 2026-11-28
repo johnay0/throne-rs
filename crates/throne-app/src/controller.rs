@@ -1,341 +1,687 @@
-//! Glue between the Slint window, the database and the core. UI state lives on the UI thread;
-//! core calls run on the tokio runtime and post results back with `invoke_from_event_loop`.
+//! Glue between the Slint window and the engine, the database and the import/subscription/test code.
+//! UI state lives on the UI thread; slow work runs on the tokio runtime and posts results back with
+//! `upgrade_in_event_loop`. Menu items arrive as their 1.4.5 action names.
 
+use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::Result;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem, VecModel, Weak};
 use throne_db::Database;
-use throne_ipc::{CoreClient, CoreLaunch, CoreProcess};
+use throne_engine::{Engine, Notice, StartOutcome, TunError};
+use throne_ipc::CoreLaunch;
 use throne_model::{Group, Profile};
-use throne_proto as pb;
 use tokio::runtime::Handle;
 
-use crate::MainWindow;
+use crate::{GroupItem, MainWindow};
 
 const MAX_LOG_LINES: usize = 2000;
 
-struct CoreSession {
-    client: CoreClient,
-    process: CoreProcess,
-}
-
-struct Shared {
-    db: Mutex<Database>,
-    core_launch: CoreLaunch,
-    core: tokio::sync::Mutex<Option<CoreSession>>,
-}
-
-pub struct App {
-    shared: Arc<Shared>,
-}
-
 /// UI-thread-only view state.
+#[derive(Default)]
 struct View {
     groups: Vec<Group>,
     profiles: Vec<Profile>,
+    log: Vec<String>,
+    log_filter: String,
+}
+
+pub struct App {
+    engine: Engine,
+}
+
+#[derive(Clone)]
+struct Ctx {
+    engine: Engine,
+    rt: Handle,
+    db_path: PathBuf,
+    data_dir: PathBuf,
+    view: Rc<RefCell<View>>,
+    ui: Weak<MainWindow>,
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 impl App {
-    pub fn new(db: Database, core_launch: CoreLaunch, rt: Handle, ui: &MainWindow) -> Result<Self> {
-        let shared = Arc::new(Shared {
-            db: Mutex::new(db),
-            core_launch,
-            core: tokio::sync::Mutex::new(None),
-        });
-        let view = Rc::new(std::cell::RefCell::new(View {
-            groups: Vec::new(),
-            profiles: Vec::new(),
-        }));
+    pub fn new(data_dir: PathBuf, core: CoreLaunch, rt: Handle, ui: &MainWindow) -> Result<Self> {
+        let db_path = data_dir.join("throne.db");
+        let engine = {
+            let _guard = rt.enter();
+            Engine::new(core.clone(), Arc::new(crate::run::DbBuilder { db_path: db_path.clone() }), None)
+        };
+        let ctx = Ctx {
+            engine: engine.clone(),
+            rt: rt.clone(),
+            db_path,
+            data_dir,
+            view: Rc::new(RefCell::new(View::default())),
+            ui: ui.as_weak(),
+        };
         ui.set_logs(ModelRc::new(VecModel::<SharedString>::default()));
+        if !core.core_path.exists() {
+            ctx.log(format!("ThroneCore not found at {} (use --core PATH)", core.core_path.display()));
+        }
+        ctx.reload_groups();
+        ctx.refresh_labels();
 
-        reload_groups(&shared, &view, ui);
-        if !shared.core_launch.core_path.exists() {
-            ui.set_status(
-                format!(
-                    "ThroneCore not found at {} (use --core PATH)",
-                    shared.core_launch.core_path.display()
-                )
-                .into(),
-            );
+        // Engine notices: state, running profile, core log lines.
+        {
+            let mut notices = engine.subscribe();
+            let ctx2 = ctx.clone_sendable();
+            rt.spawn(async move {
+                while let Ok(n) = notices.recv().await {
+                    let line = match &n {
+                        Notice::CoreLog(l) => Some(l.clone()),
+                        Notice::CoreGaveUp(r) => Some(format!("[ERROR] {r}")),
+                        Notice::ResumeDeclined => Some("[ERROR] Core exits too frequently, stop automatic restart this profile.".into()),
+                        _ => None,
+                    };
+                    let refresh = matches!(n, Notice::Running(_) | Notice::State(_));
+                    let _ = ctx2.ui.upgrade_in_event_loop(move |ui| {
+                        if let Some(line) = line {
+                            push_log(&ui, line);
+                        }
+                        if refresh {
+                            ui.invoke_action("refresh_labels".into());
+                        }
+                    });
+                }
+            });
         }
 
         {
-            let (shared, view, weak) = (shared.clone(), view.clone(), ui.as_weak());
-            ui.on_group_selected(move |_| {
-                if let Some(ui) = weak.upgrade() {
-                    reload_profiles(&shared, &view, &ui);
+            let ctx = ctx.clone();
+            ui.on_group_selected(move |_| ctx.reload_profiles());
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_profile_activated(move |row| ctx.start_row(row));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_start_stop(move || {
+                if ctx.engine.state() == throne_engine::ConnectionState::Running {
+                    ctx.stop();
+                } else if let Some(ui) = ctx.ui.upgrade() {
+                    ctx.start_row(ui.get_current_profile());
                 }
             });
         }
         {
-            let (shared, view, weak) = (shared.clone(), view.clone(), ui.as_weak());
-            ui.on_import_text(move |text| {
-                let Some(ui) = weak.upgrade() else { return };
-                let Some(gid) = current_gid(&view, &ui) else {
-                    return;
-                };
-                let outcome = throne_model::parse_subscription(&text);
-                let mut added = 0;
-                {
-                    let mut db = shared.db.lock().expect("db lock");
-                    for o in outcome.outbounds {
-                        match db.add_profile(&mut Profile::new(gid, o)) {
-                            Ok(_) => added += 1,
-                            Err(e) => push_log(&ui, format!("import: {e}")),
+            let ctx = ctx.clone();
+            ui.on_tun_toggled(move |on| ctx.set_tun(on));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_system_proxy_toggled(move |on| {
+                let (engine, weak) = (ctx.engine.clone(), ctx.ui.clone());
+                ctx.rt.spawn(async move {
+                    let ok = engine.set_system_proxy(on).await;
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        if !ok {
+                            ui.set_system_proxy(false);
+                            ui.set_message("The system proxy needs the mixed inbound, which is disabled.".into());
                         }
-                    }
+                    });
+                });
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_prompt_accepted(move |kind, a, b| ctx.prompt_accepted(&kind, a.as_str(), b.as_str()));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_log_filter(move |text| {
+                ctx.view.borrow_mut().log_filter = text.to_string();
+                ctx.render_log();
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_action(move |name| ctx.action(name.as_str()));
+        }
+        Ok(Self { engine })
+    }
+
+    /// Stops the profile and the core before the runtime goes away.
+    pub async fn shutdown(&self) {
+        self.engine.shutdown().await;
+    }
+}
+
+/// What background tasks may hold: no `Rc`.
+#[derive(Clone)]
+struct SendCtx {
+    ui: Weak<MainWindow>,
+}
+
+impl Ctx {
+    fn clone_sendable(&self) -> SendCtx {
+        SendCtx { ui: self.ui.clone() }
+    }
+
+    fn db(&self) -> Option<Database> {
+        match Database::open(&self.db_path) {
+            Ok(db) => Some(db),
+            Err(e) => {
+                self.log(format!("database: {e}"));
+                None
+            }
+        }
+    }
+
+    fn log(&self, line: String) {
+        if let Some(ui) = self.ui.upgrade() {
+            push_log(&ui, line);
+        }
+    }
+
+    fn message(&self, text: impl Into<String>) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_message(text.into().into());
+        }
+    }
+
+    fn not_ported(&self, what: &str) {
+        self.message(format!("{what} is not supported by throne-rs yet."));
+    }
+
+    fn prompt(&self, kind: &str, title: &str, label1: &str, label2: &str) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_prompt_title(title.into());
+            ui.set_prompt_label1(label1.into());
+            ui.set_prompt_label2(label2.into());
+            ui.set_prompt_text1("".into());
+            ui.set_prompt_text2("".into());
+            ui.set_prompt_kind(kind.into());
+        }
+    }
+
+    fn current_gid(&self) -> Option<i64> {
+        let ui = self.ui.upgrade()?;
+        self.view.borrow().groups.get(ui.get_current_group() as usize).map(|g| g.id)
+    }
+
+    fn current_profile(&self) -> Option<Profile> {
+        let ui = self.ui.upgrade()?;
+        self.view.borrow().profiles.get(ui.get_current_profile() as usize).cloned()
+    }
+
+    fn reload_groups(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let groups = self.db().and_then(|db| db.groups().ok()).unwrap_or_default();
+        let items: Vec<GroupItem> = groups
+            .iter()
+            .map(|g| GroupItem {
+                name: g.name.as_str().into(),
+                subscription: !g.url.is_empty(),
+            })
+            .collect();
+        ui.set_groups(ModelRc::new(VecModel::from(items)));
+        if ui.get_current_group() < 0 || ui.get_current_group() as usize >= groups.len() {
+            ui.set_current_group(0);
+        }
+        self.view.borrow_mut().groups = groups;
+        self.reload_profiles();
+    }
+
+    fn reload_profiles(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some(gid) = self.current_gid() else {
+            ui.set_profiles(ModelRc::new(VecModel::<ModelRc<StandardListViewItem>>::default()));
+            return;
+        };
+        let profiles = self.db().and_then(|db| db.profiles_in_group(gid).ok()).unwrap_or_default();
+        let running = self.rt.block_on(self.engine.running_profile());
+        let rows: Vec<ModelRc<StandardListViewItem>> = profiles
+            .iter()
+            .map(|p| {
+                let latency = match p.latency {
+                    0 => String::new(),
+                    -2 => "Connect OK".into(),
+                    l if l < 0 => "Unavailable".into(),
+                    l => format!("{l} ms"),
+                };
+                let traffic = if p.traffic_dl + p.traffic_up == 0 {
+                    String::new()
+                } else {
+                    format!("{}↑ {}↓", readable_size(p.traffic_up), readable_size(p.traffic_dl))
+                };
+                let name = if running == Some(p.id) { format!("✓ {}", p.name()) } else { p.name().to_owned() };
+                let cells: Vec<StandardListViewItem> = [p.profile_type.clone(), p.outbound.address(), name, latency, traffic]
+                    .into_iter()
+                    .map(|s| StandardListViewItem::from(SharedString::from(s)))
+                    .collect();
+                ModelRc::new(VecModel::from(cells))
+            })
+            .collect();
+        ui.set_profiles(ModelRc::new(VecModel::from(rows)));
+        if ui.get_current_profile() as usize >= profiles.len() {
+            ui.set_current_profile(-1);
+        }
+        self.view.borrow_mut().profiles = profiles;
+    }
+
+    /// `label_running`, `label_inbound`, the switches.
+    fn refresh_labels(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let db = self.db();
+        let settings = db.as_ref().map(crate::assemble::settings).unwrap_or_default();
+        let running = self.rt.block_on(self.engine.running_profile());
+        let label = match (running, &db) {
+            (Some(id), Some(db)) => match db.profile(id).ok().flatten() {
+                Some(p) => {
+                    let group = db.group(p.gid).ok().flatten().map(|g| g.name).unwrap_or_default();
+                    format!("[{group}] {}", throne_model::subscription::display_name(&p.outbound))
                 }
-                for (line, e) in &outcome.failed {
-                    push_log(&ui, format!("import: {e}: {}", elide(line, 80)));
+                None => "Not Running".into(),
+            },
+            _ => "Not Running".into(),
+        };
+        ui.set_running_label(label.into());
+        let host = &settings.inbound_address;
+        let address = if host.contains(':') {
+            format!("[{host}]:{}", settings.inbound_socks_port)
+        } else {
+            format!("{host}:{}", settings.inbound_socks_port)
+        };
+        ui.set_inbound_label(
+            format!("Mixed: {}", if settings.disable_mixed_inbound { "Disabled".to_owned() } else { address }).into(),
+        );
+        ui.set_running(running.is_some());
+        ui.set_busy(matches!(
+            self.engine.state(),
+            throne_engine::ConnectionState::Connecting | throne_engine::ConnectionState::Stopping
+        ));
+        ui.set_tun(self.engine.tun());
+        ui.set_system_proxy(self.engine.system_proxy());
+        ui.set_allow_lan(matches!(settings.inbound_address.as_str(), "0.0.0.0" | "::"));
+        ui.set_remember_last(db.as_ref().and_then(|d| d.setting("remember_enable").ok().flatten()).is_some_and(|v| v == "true"));
+        self.reload_profiles();
+    }
+
+    fn render_log(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let view = self.view.borrow();
+        let filter = view.log_filter.to_lowercase();
+        let lines: Vec<SharedString> = view
+            .log
+            .iter()
+            .filter(|l| filter.is_empty() || l.to_lowercase().contains(&filter))
+            .map(|l| l.as_str().into())
+            .collect();
+        ui.set_logs(ModelRc::new(VecModel::from(lines)));
+    }
+
+    fn start_row(&self, row: i32) {
+        let Some(id) = self.view.borrow().profiles.get(row as usize).map(|p| p.id) else { return };
+        self.start(id);
+    }
+
+    fn start(&self, id: i64) {
+        let (engine, weak) = (self.engine.clone(), self.ui.clone());
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_busy(true);
+        }
+        self.rt.spawn(async move {
+            let outcome = engine.start(id).await;
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_busy(false);
+                if outcome != StartOutcome::Started {
+                    let why = match &outcome {
+                        StartOutcome::BuildFailed(e)
+                        | StartOutcome::StartFailed(e)
+                        | StartOutcome::TunFailed(e)
+                        | StartOutcome::StrictRouteUnavailable(e)
+                        | StartOutcome::CoreUnavailable(e) => e.clone(),
+                        other => format!("{other:?}"),
+                    };
+                    push_log(&ui, format!("[ERROR] Start failed: {why}"));
+                    ui.set_message(format!("Could not start the profile: {why}").into());
                 }
-                for (_, name, what) in &outcome.unported {
-                    push_log(
-                        &ui,
-                        format!(
-                            "import: {what} are not supported by throne-rs yet{}",
-                            if name.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" ({name})")
-                            }
-                        ),
+                ui.invoke_action("refresh_labels".into());
+            });
+        });
+    }
+
+    fn stop(&self) {
+        let (engine, weak) = (self.engine.clone(), self.ui.clone());
+        self.rt.spawn(async move {
+            engine.stop().await;
+            let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_action("refresh_labels".into()));
+        });
+    }
+
+    fn set_tun(&self, on: bool) {
+        let (engine, weak) = (self.engine.clone(), self.ui.clone());
+        self.rt.spawn(async move {
+            let r = engine.set_tun(on).await;
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if r == Err(TunError::NeedsPrivileges) {
+                    ui.set_tun(false);
+                    ui.set_message(
+                        "Tun mode needs the core to run with privileges. Grant them once with `Throne --grant-core` (it asks for your password), then restart Throne."
+                            .into(),
                     );
                 }
-                ui.set_status(
-                    format!(
-                        "Imported {added} profile(s), {} refused, {} not supported yet",
-                        outcome.failed.len(),
-                        outcome.unported.len()
-                    )
-                    .into(),
-                );
-                reload_profiles(&shared, &view, &ui);
+                ui.invoke_action("refresh_labels".into());
             });
-        }
-        {
-            let (shared, view, weak) = (shared.clone(), view.clone(), ui.as_weak());
-            ui.on_delete_profile(move |row| {
-                let Some(ui) = weak.upgrade() else { return };
-                let Some(id) = view.borrow().profiles.get(row as usize).map(|p| p.id) else {
-                    return;
-                };
-                if let Err(e) = shared.db.lock().expect("db lock").delete_profile(id) {
-                    push_log(&ui, format!("delete: {e}"));
+        });
+    }
+
+    fn import_text(&self, text: &str) {
+        let Some(mut db) = self.db() else { return };
+        let gid = self.current_gid();
+        match crate::import::import_text(&mut db, text, gid) {
+            Ok(report) => {
+                if report.get("error").is_some() {
+                    self.message("No profiles were found.");
+                } else {
+                    let unported = report["unported"].as_array().map_or(0, Vec::len);
+                    self.log(format!(
+                        "Imported {} profile(s). {} could not be imported.{}",
+                        report["imported"],
+                        report["failed"],
+                        if unported > 0 { format!(" {unported} are not supported by throne-rs yet.") } else { String::new() }
+                    ));
                 }
-                ui.set_current_profile(-1);
-                reload_profiles(&shared, &view, &ui);
-            });
+            }
+            Err(e) => self.message(format!("Import failed: {e}")),
         }
-        {
-            let (shared, view, weak, rt) = (shared.clone(), view.clone(), ui.as_weak(), rt.clone());
-            ui.on_start_profile(move |row| {
-                let Some(ui) = weak.upgrade() else { return };
-                let Some(profile) = view.borrow().profiles.get(row as usize).cloned() else {
+        self.reload_profiles();
+    }
+
+    /// A subscription refresh on a blocking thread.
+    fn refresh_groups(&self, gids: Vec<i64>) {
+        let (db_path, data_dir, weak) = (self.db_path.clone(), self.data_dir.clone(), self.ui.clone());
+        let running = self.rt.block_on(self.engine.running_profile());
+        self.rt.spawn_blocking(move || {
+            for gid in gids {
+                let Ok(mut db) = Database::open(&db_path) else { return };
+                let settings = crate::assemble::settings(&db);
+                let ctx = throne_sub::Context {
+                    settings: &settings,
+                    config_dir: &data_dir,
+                    mixed_proxy: None,
+                    running_profile: running,
+                    now: now(),
+                };
+                let outcome = throne_sub::refresh(&mut db, &ctx, gid);
+                let mut lines = outcome.log.clone();
+                if !outcome.ok() {
+                    lines.push(format!("[ERROR] {}", outcome.error));
+                }
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    for l in lines {
+                        push_log(&ui, l);
+                    }
+                    ui.invoke_action("reload_groups".into());
+                });
+            }
+        });
+    }
+
+    fn url_test(&self, ids: Vec<i64>) {
+        let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
+        self.rt.spawn(async move {
+            let result = crate::testrunner::url_test(&engine, &db_path, &ids).await;
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                match result {
+                    Ok(_) => push_log(&ui, "URL test finished!".into()),
+                    Err(e) => push_log(&ui, format!("[ERROR] URL test failed: {e}")),
+                }
+                ui.invoke_action("reload_profiles".into());
+            });
+        });
+    }
+
+    fn prompt_accepted(&self, kind: &str, a: &str, b: &str) {
+        match kind {
+            "new_profile" => self.import_text(a),
+            "import_file" => match std::fs::read_to_string(a.trim()) {
+                Ok(text) => self.import_text(&text),
+                Err(e) => self.message(format!("Could not read {}: {e}", a.trim())),
+            },
+            "new_group" => {
+                let name = a.trim();
+                if name.is_empty() {
                     return;
-                };
-                let (settings, built) = {
-                    let db = shared.db.lock().expect("db lock");
-                    let settings = crate::assemble::settings(&db);
-                    let built =
-                        crate::assemble::build_profile(&db, &settings, &profile, None, false);
-                    (settings, built)
-                };
-                let listen = format!(
-                    "{}:{}",
-                    settings.inbound_address, settings.inbound_socks_port
-                );
-                let config = match built {
-                    Ok(out) => out.config,
-                    Err(e) => {
-                        ui.set_status(format!("Cannot start {}: {e}", profile.name()).into());
+                }
+                if let Some(db) = self.db()
+                    && let Err(e) = db.add_group(name, "")
+                {
+                    self.message(e.to_string());
+                }
+                self.reload_groups();
+            }
+            "add_subscription" => {
+                let (name, url) = (a.trim(), b.trim());
+                let Some(db) = self.db() else { return };
+                let name = if name.is_empty() { throne_sub::url_host(url) } else { name.to_owned() };
+                if !(url.starts_with("http://") || url.starts_with("https://")) {
+                    self.message("The subscription URL must be an http or https URL");
+                    return;
+                }
+                match db.add_subscription_group(&name, url, true, -1, false) {
+                    Ok(gid) => {
+                        self.reload_groups();
+                        self.refresh_groups(vec![gid]);
+                    }
+                    Err(e) => self.message(e.to_string()),
+                }
+            }
+            "rename_group" => {
+                if let (Some(db), Some(gid)) = (self.db(), self.current_gid()) {
+                    let _ = db.rename_group(gid, a.trim());
+                }
+                self.reload_groups();
+            }
+            _ => {}
+        }
+    }
+
+    fn action(&self, name: &str) {
+        match name {
+            // Internal refreshes posted from background tasks.
+            "refresh_labels" => self.refresh_labels(),
+            "reload_groups" => self.reload_groups(),
+            "reload_profiles" => self.reload_profiles(),
+
+            "menu_start" => {
+                if let Some(p) = self.current_profile() {
+                    self.start(p.id);
+                }
+            }
+            "menu_stop" => self.stop(),
+            "menu_add_from_input" => self.prompt("new_profile", "New profile", "Share link or subscription body", ""),
+            "actionAdd_profile_from_File" => self.prompt("import_file", "Import from file", "File path", ""),
+            "menu_add_from_clipboard" => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+                Ok(text) => self.import_text(&text),
+                Err(e) => self.message(format!("Could not read the clipboard: {e}")),
+            },
+            "menu_add_subscription" => self.prompt("add_subscription", "Add subscription", "Name", "URL"),
+            "actionAdd_New_Group" => self.prompt("new_group", "New group", "Name", ""),
+            "actionEdit_Group" => self.prompt("rename_group", "Edit group", "Name", ""),
+            "actionDelete_Group" => {
+                if let (Some(mut db), Some(gid)) = (self.db(), self.current_gid()) {
+                    if db.groups().map(|g| g.len()).unwrap_or(0) <= 1 {
+                        self.message("The last group cannot be deleted.");
                         return;
                     }
-                };
-                ui.set_busy(true);
-                ui.set_status(format!("Starting {}…", profile.name()).into());
-                let (shared, weak) = (shared.clone(), weak.clone());
-                rt.spawn(async move {
-                    let result = shared.start(config.to_string(), weak.clone()).await;
-                    let name = profile.name().to_owned();
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.set_busy(false);
-                        match result {
-                            Ok(()) => {
-                                ui.set_running(true);
-                                ui.set_status(
-                                    format!("Running {name} — mixed proxy on {listen}").into(),
-                                );
-                            }
-                            Err(e) => {
-                                ui.set_running(false);
-                                ui.set_status(format!("Start failed: {e}").into());
-                            }
-                        }
-                    });
-                });
-            });
-        }
-        {
-            let (shared, weak) = (shared.clone(), ui.as_weak());
-            ui.on_stop(move || {
-                let (shared, weak) = (shared.clone(), weak.clone());
-                if let Some(ui) = weak.upgrade() {
-                    ui.set_busy(true);
-                }
-                rt.spawn(async move {
-                    let result = shared.stop().await;
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.set_busy(false);
-                        ui.set_running(false);
-                        ui.set_status(match result {
-                            Ok(()) => "Stopped".into(),
-                            Err(e) => format!("Stop failed: {e}").into(),
-                        });
-                    });
-                });
-            });
-        }
-        Ok(Self { shared })
-    }
-
-    /// Stops the proxy and the core before the runtime goes away.
-    pub async fn shutdown(&self) {
-        let mut guard = self.shared.core.lock().await;
-        if let Some(mut s) = guard.take() {
-            let _ = tokio::time::timeout(
-                std::time::Duration::from_secs(3),
-                s.client.stop(&pb::EmptyReq {}),
-            )
-            .await;
-            let _ = s.process.kill().await;
-        }
-    }
-}
-
-impl Shared {
-    async fn ensure_core(&self, ui: Weak<MainWindow>) -> Result<CoreClient> {
-        let mut guard = self.core.lock().await;
-        if let Some(s) = guard.as_ref().filter(|s| !s.client.is_closed()) {
-            return Ok(s.client.clone());
-        }
-        let mut running = throne_ipc::launch(&self.core_launch).await?;
-        let mut logs =
-            std::mem::replace(&mut running.logs, tokio::sync::mpsc::unbounded_channel().1);
-        tokio::spawn(async move {
-            while let Some(line) = logs.recv().await {
-                let ui = ui.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui.upgrade() {
-                        push_log(&ui, line.text);
+                    if let Err(e) = db.delete_group(gid) {
+                        self.message(e.to_string());
                     }
-                });
+                }
+                self.reload_groups();
             }
-        });
-        let client = running.client.clone();
-        *guard = Some(CoreSession {
-            client: running.client,
-            process: running.process,
-        });
-        Ok(client)
-    }
-
-    async fn start(&self, core_config: String, ui: Weak<MainWindow>) -> Result<()> {
-        let client = self.ensure_core(ui).await?;
-        // Throne stops the running profile before starting another.
-        let _ = client.stop(&pb::EmptyReq {}).await;
-        let resp = client
-            .start(&pb::LoadConfigReq {
-                core_config: Some(core_config),
-                ..Default::default()
-            })
-            .await?;
-        if !resp.error().is_empty() {
-            anyhow::bail!("{}", resp.error());
-        }
-        Ok(())
-    }
-
-    async fn stop(&self) -> Result<()> {
-        let guard = self.core.lock().await;
-        if let Some(s) = guard.as_ref() {
-            let resp = s.client.stop(&pb::EmptyReq {}).await?;
-            if !resp.error().is_empty() {
-                anyhow::bail!("{}", resp.error());
+            "menu_update_subscription" => {
+                if let Some(gid) = self.current_gid() {
+                    self.refresh_groups(vec![gid]);
+                }
             }
+            "actionUpdate_All_Subscriptions" => {
+                let gids = self
+                    .view
+                    .borrow()
+                    .groups
+                    .iter()
+                    .filter(|g| !g.url.is_empty() && !g.archive)
+                    .map(|g| g.id)
+                    .collect();
+                self.refresh_groups(gids);
+            }
+            "actionUrl_Test_Selected" => {
+                if let Some(p) = self.current_profile() {
+                    self.url_test(vec![p.id]);
+                }
+            }
+            "actionUrl_Test_Group" => {
+                let ids = self.view.borrow().profiles.iter().map(|p| p.id).collect();
+                self.url_test(ids);
+            }
+            "actionClear_Test_Result" | "menu_clear_test_result" => {
+                let ids: Vec<i64> = if name == "actionClear_Test_Result" {
+                    self.current_profile().map(|p| vec![p.id]).unwrap_or_default()
+                } else {
+                    self.view.borrow().profiles.iter().map(|p| p.id).collect()
+                };
+                if let Some(db) = self.db() {
+                    for id in ids {
+                        let _ = db.clear_test_results(id);
+                    }
+                }
+                self.reload_profiles();
+            }
+            "menu_copy_links" => {
+                let Some(p) = self.current_profile() else { return };
+                match throne_model::export_link(&p.outbound) {
+                    Some(link) => match arboard::Clipboard::new().and_then(|mut c| c.set_text(link)) {
+                        Ok(()) => self.log(format!("Copied the link of {}", p.name())),
+                        Err(e) => self.message(format!("Could not set the clipboard: {e}")),
+                    },
+                    None => self.message("This profile type has no share link."),
+                }
+            }
+            "menu_clone" => {
+                let Some(p) = self.current_profile() else { return };
+                if let Some(mut db) = self.db() {
+                    let _ = db.add_profile(&mut Profile::new(p.gid, p.outbound.clone()));
+                }
+                self.reload_profiles();
+            }
+            "menu_delete" => {
+                let Some(p) = self.current_profile() else { return };
+                if self.rt.block_on(self.engine.running_profile()) == Some(p.id) {
+                    self.stop();
+                }
+                if let Some(mut db) = self.db() {
+                    let _ = db.delete_profiles(&[p.id]);
+                }
+                self.reload_profiles();
+            }
+            "menu_delete_repeat" | "menu_remove_unavailable" => {
+                let profiles = self.view.borrow().profiles.clone();
+                let mut doomed = Vec::new();
+                if name == "menu_delete_repeat" {
+                    let mut seen = std::collections::HashSet::new();
+                    for p in &profiles {
+                        let mut bean = p.outbound.json().clone();
+                        bean.remove("tag");
+                        if !seen.insert(serde_json::Value::Object(bean).to_string()) {
+                            doomed.push(p.id);
+                        }
+                    }
+                } else {
+                    doomed = profiles.iter().filter(|p| p.latency < 0 && p.latency != -2).map(|p| p.id).collect();
+                }
+                if let Some(mut db) = self.db() {
+                    let _ = db.delete_profiles(&doomed);
+                }
+                self.log(format!("Removed {} profiles.", doomed.len()));
+                self.reload_profiles();
+            }
+            "menu_reset_traffic" => {
+                if let (Some(db), Some(mut p)) = (self.db(), self.current_profile()) {
+                    p.traffic_dl = 0;
+                    p.traffic_up = 0;
+                    let _ = db.save_profile(&p);
+                }
+                self.reload_profiles();
+            }
+            "actionRemember_last_proxy" => {
+                if let Some(db) = self.db() {
+                    let on = db.setting("remember_enable").ok().flatten().is_some_and(|v| v == "true");
+                    let _ = db.set_setting("remember_enable", if on { "false" } else { "true" });
+                }
+                self.refresh_labels();
+            }
+            "actionAllow_LAN" => {
+                if let Some(db) = self.db() {
+                    let lan = matches!(crate::assemble::settings(&db).inbound_address.as_str(), "0.0.0.0" | "::");
+                    let _ = db.set_setting("inbound_address", if lan { "127.0.0.1" } else { "0.0.0.0" });
+                    self.log("The inbound address changed; it applies on the next start.".into());
+                }
+                self.refresh_labels();
+            }
+            "menu_open_config_folder" => {
+                let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                if let Err(e) = std::process::Command::new(opener).arg(&self.data_dir).spawn() {
+                    self.message(format!("Could not open {}: {e}", self.data_dir.display()));
+                }
+            }
+            "actionAbout" => self.message(format!(
+                "Throne (throne-rs) {}\nA Rust rewrite of Throne 1.4.5.\nhttps://github.com/johnay0/throne-rs",
+                env!("CARGO_PKG_VERSION")
+            )),
+            "menu_exit" => {
+                let _ = slint::quit_event_loop();
+            }
+            other => self.not_ported(match other {
+                "actionHide_window" => "Hiding to the tray",
+                "menu_scan_qr" | "menu_qr" => "QR codes",
+                "actionStart_with_system" => "Start with system",
+                "actionCheck_For_Update" => "The updater",
+                "menu_basic_settings" | "menu_routing_settings" | "menu_vpn_settings" | "menu_preset_settings"
+                | "menu_integration_settings" => "The settings dialogs",
+                "menu_edit" => "The profile editor",
+                "menu_find_warp_endpoint" => "The WARP endpoint finder",
+                "actionSpeedtest_Selected" | "actionSpeedtest_Group" | "actionSpeedtest_Current" => "The speed test",
+                "actionService_Check_Selected" | "actionService_Check_Group" => "The service check",
+                "actionResolve_Selected_Out_IP" | "actionResolve_Out_IP" => "The exit IP test",
+                "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
+                "menu_stop_testing" => "Stopping a test",
+                "menu_copy_links_nkr" => "Deep links",
+                "actionCopy_Test_Result" => "Copying test results",
+                "menu_export_config" => "Exporting a config",
+                "menu_pin" => "Pinning",
+                "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
+                "menu_manage_groups" => "The group manager",
+                "actionAuto_Selector" => "Auto Selector stats",
+                "menu_open_dashboard" => "The web dashboard",
+                "menu_otp_manager" => "The OTP manager",
+                "actionTraffic_Stats" => "Traffic statistics",
+                _ => "This action",
+            }),
         }
-        Ok(())
     }
 }
 
-fn current_gid(view: &Rc<std::cell::RefCell<View>>, ui: &MainWindow) -> Option<i64> {
-    view.borrow()
-        .groups
-        .get(ui.get_current_group() as usize)
-        .map(|g| g.id)
-}
-
-fn reload_groups(shared: &Shared, view: &Rc<std::cell::RefCell<View>>, ui: &MainWindow) {
-    let groups = shared
-        .db
-        .lock()
-        .expect("db lock")
-        .groups()
-        .unwrap_or_else(|e| {
-            push_log(ui, format!("groups: {e}"));
-            Vec::new()
-        });
-    let items: Vec<StandardListViewItem> = groups
-        .iter()
-        .map(|g| StandardListViewItem::from(SharedString::from(g.name.as_str())))
-        .collect();
-    ui.set_groups(ModelRc::new(VecModel::from(items)));
-    view.borrow_mut().groups = groups;
-    if ui.get_current_group() < 0 || ui.get_current_group() as usize >= view.borrow().groups.len() {
-        ui.set_current_group(0);
+fn readable_size(bytes: i64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut v = bytes as f64;
+    let mut u = 0;
+    while v >= 1024.0 && u < UNITS.len() - 1 {
+        v /= 1024.0;
+        u += 1;
     }
-    reload_profiles(shared, view, ui);
-}
-
-fn reload_profiles(shared: &Shared, view: &Rc<std::cell::RefCell<View>>, ui: &MainWindow) {
-    let Some(gid) = current_gid(view, ui) else {
-        return;
-    };
-    let profiles = shared
-        .db
-        .lock()
-        .expect("db lock")
-        .profiles_in_group(gid)
-        .unwrap_or_else(|e| {
-            push_log(ui, format!("profiles: {e}"));
-            Vec::new()
-        });
-    let rows: Vec<ModelRc<StandardListViewItem>> = profiles
-        .iter()
-        .map(|p| {
-            let latency = match p.latency {
-                0 => String::new(),
-                l if l < 0 => "Unavailable".into(),
-                l => format!("{l} ms"),
-            };
-            let cells: Vec<StandardListViewItem> = [
-                p.kind().to_owned(),
-                p.outbound.address(),
-                p.name().to_owned(),
-                latency,
-            ]
-            .into_iter()
-            .map(|s| StandardListViewItem::from(SharedString::from(s)))
-            .collect();
-            ModelRc::new(VecModel::from(cells))
-        })
-        .collect();
-    ui.set_profiles(ModelRc::new(VecModel::from(rows)));
-    if ui.get_current_profile() as usize >= profiles.len() {
-        ui.set_current_profile(-1);
-    }
-    view.borrow_mut().profiles = profiles;
+    if u == 0 { format!("{bytes} B") } else { format!("{v:.2} {}", UNITS[u]) }
 }
 
 fn push_log(ui: &MainWindow, line: String) {
@@ -345,13 +691,5 @@ fn push_log(ui: &MainWindow, line: String) {
             vec.remove(0);
         }
         vec.push(line.into());
-    }
-}
-
-fn elide(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_owned()
-    } else {
-        format!("{}…", s.chars().take(max).collect::<String>())
     }
 }
