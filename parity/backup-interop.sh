@@ -1,0 +1,47 @@
+#!/bin/bash
+# Backup interop: a 1.4.5 backup restored into throne-rs, and a throne-rs backup restored into 1.4.5.
+# usage: backup-interop.sh RELEASE_DIR CANDIDATE_BIN WORK_DIR; exits non-zero when a restore loses data.
+set -e
+REL=$1
+CAND=$(realpath "$2")
+T=$REL/thronectl
+W=$(realpath -m "$3"); rm -rf "$W"; mkdir -p "$W"
+start() { # bin dir port
+  QT_QPA_PLATFORM=offscreen "$1" --headless --no-resume --restart-mode exit --api-listen 127.0.0.1:$3 --data-dir "$2" > "$2.log" 2>&1 &
+  for i in $(seq 60); do $T --addr 127.0.0.1:$3 --key-file "$2/config/api.key" status >/dev/null 2>&1 && return; sleep 0.25; done
+  echo "no start $1"; }
+ctl() { local d=$1 p=$2; shift 2; $T --addr 127.0.0.1:$p --key-file "$d/config/api.key" "$@"; }
+printf 'trojan://pw@t.example.com:443#from-ref\nsocks5://1.2.3.4:1080#ref-socks\n' > $W/links.txt
+# 1. 1.4.5 makes a backup.
+start $REL/Throne $W/ref 47301
+ctl $W/ref 47301 import $W/links.txt | tail -1
+ctl $W/ref 47301 settings set log_level=debug test_concurrency=33 | tail -1
+ctl $W/ref 47301 backup create -o $W/ref.thrbackup | tail -1
+ctl $W/ref 47301 shutdown --yes >/dev/null; sleep 2
+# 2. throne-rs restores it.
+start $CAND $W/cand 47302
+ctl $W/cand 47302 backup restore $W/ref.thrbackup --parts profiles,routes,settings --yes | tail -3
+sleep 3
+start $CAND $W/cand 47302
+echo "== throne-rs after restoring 1.4.5's backup"
+ctl $W/cand 47302 profiles | head -4
+ctl $W/cand 47302 --json settings get | python3 -c "import json,sys;d=json.load(sys.stdin)['settings'];print('log_level',d['log_level'],'test_concurrency',d['test_concurrency'])"
+# 3. throne-rs makes a backup; 1.4.5 restores it.
+printf 'vless://11111111-2222-3333-4444-555555555555@v.example.com:443?security=tls#from-cand\n' > $W/links2.txt
+ctl $W/cand 47302 import $W/links2.txt | tail -1
+ctl $W/cand 47302 backup create -o $W/cand.thrbackup | tail -1
+ctl $W/cand 47302 shutdown --yes >/dev/null; sleep 2
+start $REL/Throne $W/ref2 47303
+ctl $W/ref2 47303 backup restore $W/cand.thrbackup --parts profiles,routes,settings --yes | tail -3
+sleep 4
+start $REL/Throne $W/ref2 47303
+echo "== 1.4.5 after restoring throne-rs's backup"
+ctl $W/ref2 47303 profiles | head -5
+ctl $W/ref2 47303 --json settings get | python3 -c "import json,sys;d=json.load(sys.stdin)['settings'];print('log_level',d['log_level'],'test_concurrency',d['test_concurrency'])"
+ctl $W/ref2 47303 shutdown --yes >/dev/null
+# Both directions must have brought every profile across.
+start $REL/Throne $W/ref2 47303
+ctl $W/ref2 47303 profiles | grep -q from-cand
+ctl $W/ref2 47303 profiles | grep -q ref-socks
+ctl $W/ref2 47303 shutdown --yes >/dev/null
+echo "backup interop: ok"

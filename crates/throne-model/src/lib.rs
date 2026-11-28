@@ -35,6 +35,7 @@ pub mod validation {
     }
 }
 pub mod route;
+pub mod setting_scopes;
 pub mod settings;
 pub mod subscription;
 

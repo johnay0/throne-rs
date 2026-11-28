@@ -124,6 +124,8 @@ struct Router {
     api_port: Option<u16>,
     /// A settings change waits for the running profile to restart (`restartPending`).
     restart_pending: Arc<std::sync::atomic::AtomicBool>,
+    /// Backups being built or read, restores being uploaded (`backups_`, `restores_`).
+    transfers: Mutex<crate::backup_api::Transfers>,
     /// `changeSeq_` and `topicSeqs_` of GET /v1/events.
     feeds: Arc<std::sync::Mutex<Feeds>>,
 }
@@ -452,6 +454,22 @@ impl Router {
             ("GET", "/v1/events") => self.get_events(r).await,
             ("GET", "/v1/stats/live") => Ok(self.get_live_stats()),
             ("GET", "/v1/connections") => self.get_connections().await,
+            ("POST", "/v1/backups") => self.post_backup(r).await,
+            ("GET", "/v1/backups/{id}") => {
+                crate::backup_api::get_backup(&self.transfers, &r.query, id).await
+            }
+            ("DELETE", "/v1/backups/{id}") => {
+                crate::backup_api::delete_backup(&self.transfers, id).await
+            }
+            ("POST", "/v1/restores") => self.post_restore(r).await,
+            ("PUT", "/v1/restores/{id}") => self.put_restore(r, id).await,
+            ("GET", "/v1/restores/{id}") => {
+                crate::backup_api::get_restore(&self.transfers, id).await
+            }
+            ("DELETE", "/v1/restores/{id}") => {
+                crate::backup_api::delete_restore(&self.transfers, id).await
+            }
+            ("POST", "/v1/restores/{id}/apply") => self.post_restore_apply(r, id).await,
             ("DELETE", "/v1/connections") => self.delete_connections(r).await,
             ("GET", "/v1/stats/traffic") => self.get_traffic_stats(r).await,
             ("GET", "/v1/settings") => self
@@ -1099,6 +1117,82 @@ impl Router {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
         Ok(Response::ok(self.events_json(after, false)))
+    }
+
+    async fn post_backup(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, false)?;
+        crate::backup_api::post_backup(&self.transfers, &self.data_dir, &body).await
+    }
+
+    async fn post_restore(&self, r: &Request) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        crate::backup_api::post_restore(&self.transfers, &self.data_dir, &body).await
+    }
+
+    async fn put_restore(&self, r: &Request, id: i64) -> Result<Response, Response> {
+        let body = body_object(r, true)?;
+        crate::backup_api::put_restore(&self.transfers, &body, id).await
+    }
+
+    /// `postRestoreApply`: checks the archive, stops the running profile, restores and restarts Throne.
+    async fn post_restore_apply(&self, r: &Request, id: i64) -> Result<Response, Response> {
+        let body = body_object(r, false)?;
+        crate::backup_api::read_wait(&body, true, 60)?;
+        let (archive, parts) = crate::backup_api::prepare_apply(&self.transfers, &body, id).await?;
+        let busy = |m: &str| Response::error(409, "busy", m.to_owned());
+        if !matches!(
+            self.engine.state(),
+            ConnectionState::Idle | ConnectionState::Running
+        ) {
+            return Err(busy("A profile is starting or stopping"));
+        }
+        if self.jobs.lock().await.iter().any(|j| j.state == "running") {
+            return Err(busy("A test is running"));
+        }
+        let to_response = |e: crate::backup::ApplyError| match e {
+            crate::backup::ApplyError::Refused(m) => Response::error(422, "invalid_archive", m),
+            crate::backup::ApplyError::NotPorted(what) => Response::not_ported(&what),
+            crate::backup::ApplyError::Failed(m) => Response::error(500, "internal", m),
+        };
+        // The content check comes before the stop, so a refused archive leaves the running profile alone.
+        {
+            let (dir, archive) = (self.data_dir.clone(), archive.clone());
+            tokio::task::spawn_blocking(move || {
+                crate::backup::check_untrusted(&dir, &archive, parts)
+            })
+            .await
+            .map_err(|e| Response::error(500, "internal", e.to_string()))?
+            .map_err(to_response)?;
+        }
+        if *self.shutdown.borrow() {
+            return Err(Response::error(503, "exiting", "Throne is shutting down"));
+        }
+        self.engine.stop().await;
+        let result = {
+            let _guard = self.db_lock.lock().await;
+            let (dir, archive) = (self.data_dir.clone(), archive.clone());
+            tokio::task::spawn_blocking(move || {
+                crate::backup::apply_untrusted(
+                    &dir,
+                    &archive,
+                    parts,
+                    throne_model::setting_scopes::HOST_KEYS,
+                )
+            })
+            .await
+            .map_err(|e| Response::error(500, "internal", e.to_string()))?
+        };
+        let (restored, skipped) = result.map_err(to_response)?;
+        crate::backup_api::finish_apply(&self.transfers, id).await;
+        // The restored database must not keep running: Throne restarts.
+        self.restart
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = self.shutdown.send(true);
+        Ok(Response::ok(json!({
+            "restored": restored.names(),
+            "skipped_rules": skipped,
+            "restarting": true,
+        })))
     }
 
     /// `getConnections`: the running profile's connections, open ones first, then the recently closed.
@@ -1806,6 +1900,7 @@ pub async fn run(
         api_port: listen.map(|a| a.port()),
         restart_pending: Arc::default(),
         feeds: Arc::default(),
+        transfers: Mutex::default(),
     });
     // `pollStatus` / `pollRepos`: what changed in the status and the stored data becomes an event.
     {

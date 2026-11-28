@@ -80,6 +80,8 @@ jobs:
             target/parity-api/report.md
       - name: Throne API parity (headless 1.4.5 and throne-rs, ratchet against parity/api-baseline.json)
         run: target/debug/throne-parity api --reference ref/Throne --candidate target/debug/Throne
+      - name: Backups between 1.4.5 and throne-rs, both ways
+        run: bash parity/backup-interop.sh ref/Throne target/debug/Throne backup-interop
       - name: Throne API against the released thronectl (headless throne-rs)
         run: |
           mkdir -p apitest && cp ref/Throne/ThroneCore apitest/ && cp target/debug/Throne apitest/

@@ -414,6 +414,154 @@
    "DELETE",
    "/v1/connections",
    null
+  ],
+  [
+   "POST",
+   "/v1/backups",
+   {
+    "parts": [
+     "bogus"
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/backups",
+   {
+    "parts": []
+   }
+  ],
+  [
+   "POST",
+   "/v1/backups",
+   {
+    "parts": "profiles"
+   }
+  ],
+  [
+   "GET",
+   "/v1/backups/9",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/backups/9",
+   null
+  ],
+  [
+   "POST",
+   "/v1/restores",
+   {}
+  ],
+  [
+   "POST",
+   "/v1/restores",
+   {
+    "size": 0,
+    "sha256": "00"
+   }
+  ],
+  [
+   "POST",
+   "/v1/restores",
+   {
+    "size": 10,
+    "sha256": "zz"
+   }
+  ],
+  [
+   "POST",
+   "/v1/restores",
+   {
+    "size": 2000000000,
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  ],
+  [
+   "POST",
+   "/v1/restores",
+   {
+    "size": 4,
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/restores/1",
+   {
+    "offset": 2,
+    "data": "AAAA"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/restores/1",
+   {
+    "offset": 0,
+    "data": "!!"
+   }
+  ],
+  [
+   "GET",
+   "/v1/restores/1",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/restores/1",
+   {
+    "offset": 0,
+    "data": "AAAAAA=="
+   }
+  ],
+  [
+   "PUT",
+   "/v1/restores/1",
+   {
+    "offset": 0,
+    "data": "AAAAAA=="
+   }
+  ],
+  [
+   "POST",
+   "/v1/restores/1/apply",
+   null
+  ],
+  [
+   "POST",
+   "/v1/restores",
+   {
+    "size": 4,
+    "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/restores/2",
+   {
+    "offset": 0,
+    "data": "AAAAAA=="
+   }
+  ],
+  [
+   "GET",
+   "/v1/restores/2",
+   null
+  ],
+  [
+   "POST",
+   "/v1/restores/2/apply",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/restores/2",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/restores/2",
+   null
   ]
  ],
  "mask": [

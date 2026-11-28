@@ -26,6 +26,7 @@ pub enum DbError {
 
 pub type Result<T> = std::result::Result<T, DbError>;
 
+pub mod backup;
 pub mod stats;
 
 /// `BUSY_TIMEOUT_MS` in `include/database/Database.h`.
