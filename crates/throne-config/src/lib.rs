@@ -633,7 +633,11 @@ mod tests {
 
     #[test]
     fn tun_on_linux_with_resolved() {
-        let settings = Settings::default();
+        // Pinned: Throne's default differs on Windows.
+        let settings = Settings {
+            vpn_strict_route: false,
+            ..Settings::default()
+        };
         let o = throne_model::parse_link("trojan://p@t.example:443#T").unwrap();
         let out = build(&input(
             &settings,
