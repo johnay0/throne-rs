@@ -119,6 +119,37 @@ struct Router {
     api_port: Option<u16>,
     /// A settings change waits for the running profile to restart (`restartPending`).
     restart_pending: Arc<std::sync::atomic::AtomicBool>,
+    /// `changeSeq_` and `topicSeqs_` of GET /v1/events.
+    feeds: Arc<std::sync::Mutex<Feeds>>,
+}
+
+/// Topics of GET /v1/events, in `kTopics` order.
+const TOPICS: [&str; 5] = ["status", "groups", "profiles", "tests", "settings"];
+const T_STATUS: u8 = 1;
+const T_GROUPS: u8 = 2;
+const T_PROFILES: u8 = 4;
+const T_TESTS: u8 = 8;
+const T_SETTINGS: u8 = 16;
+
+#[derive(Default)]
+struct Feeds {
+    change_seq: u64,
+    topic_seqs: [u64; 5],
+}
+
+/// `noteChanged`.
+fn note_changed(feeds: &std::sync::Mutex<Feeds>, topics: u8) {
+    if topics == 0 {
+        return;
+    }
+    let mut f = feeds.lock().expect("feeds");
+    f.change_seq += 1;
+    let seq = f.change_seq;
+    for (i, slot) in f.topic_seqs.iter_mut().enumerate() {
+        if topics & (1 << i) != 0 {
+            *slot = seq;
+        }
+    }
 }
 
 fn now() -> i64 {
@@ -409,6 +440,7 @@ impl Router {
             ("DELETE", "/v1/tests/{id}") => self.delete_test(id).await,
             ("DELETE", "/v1/results") => self.delete_results(r).await,
             ("GET", "/v1/logs") => self.get_logs(r).await,
+            ("GET", "/v1/events") => self.get_events(r).await,
             ("GET", "/v1/settings") => self
                 .db()
                 .map(|db| Response::ok(json!({"settings": crate::settings_api::values(&db)}))),
@@ -713,15 +745,17 @@ impl Router {
             cancel: Arc::default(),
         };
         jobs.insert(0, job.clone());
+        self.note_changed(T_TESTS);
         jobs.truncate(32);
         drop(jobs);
         let task = {
-            let (engine, db_path, jobs, id, cancel) = (
+            let (engine, db_path, jobs, id, cancel, feeds) = (
                 self.engine.clone(),
                 self.db_path.clone(),
                 self.jobs.clone(),
                 job.id,
                 job.cancel.clone(),
+                self.feeds.clone(),
             );
             async move {
                 let _ =
@@ -735,6 +769,7 @@ impl Router {
                     };
                     j.finished_at = now();
                 }
+                note_changed(&feeds, T_TESTS | T_PROFILES);
             }
         };
         if wait {
@@ -938,6 +973,96 @@ impl Router {
             "changed": changed,
             "restart_needed": restart_needed,
         })))
+    }
+
+    fn note_changed(&self, topics: u8) {
+        note_changed(&self.feeds, topics);
+    }
+
+    fn changed_after(&self, after: u64) -> bool {
+        self.feeds
+            .lock()
+            .expect("feeds")
+            .topic_seqs
+            .iter()
+            .any(|s| *s > after)
+    }
+
+    /// Status (traffic counters left out), groups, profiles, routes and settings, hashed.
+    async fn fingerprints(&self) -> [u64; 5] {
+        use std::hash::{Hash, Hasher};
+        let hash = |v: &Value| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            v.to_string().hash(&mut h);
+            h.finish()
+        };
+        let mut status = self.status_json().await;
+        if let Some(p) = status.get_mut("profile").and_then(Value::as_object_mut) {
+            p.remove("traffic_up");
+            p.remove("traffic_down");
+        }
+        let Ok(db) = self.db() else {
+            return [hash(&status), 0, 0, 0, 0];
+        };
+        [
+            hash(&status),
+            db.table_fingerprint("groups").unwrap_or(0),
+            db.table_fingerprint("profiles").unwrap_or(0),
+            db.table_fingerprint("route_profiles").unwrap_or(0),
+            hash(&crate::settings_api::values(&db)),
+        ]
+    }
+
+    /// `eventsResponse`.
+    fn events_json(&self, after: u64, everything: bool) -> Value {
+        let f = self.feeds.lock().expect("feeds");
+        let changes: Vec<&str> = TOPICS
+            .iter()
+            .zip(f.topic_seqs)
+            .filter(|(_, seq)| everything || *seq > after)
+            .map(|(name, _)| *name)
+            .collect();
+        json!({
+            "instance": crate::logbuf::instance_id(),
+            "cursor": f.change_seq,
+            "changes": changes,
+        })
+    }
+
+    /// `getEvents`: the topics changed after a cursor, held up to `timeout` s for a change.
+    async fn get_events(&self, r: &Request) -> Result<Response, Response> {
+        let int = |key: &str, max: i64| -> Option<i64> {
+            match r.query.get(key) {
+                None => Some(0),
+                Some(v) => v
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|n| (0..=max).contains(n)),
+            }
+        };
+        let after = int("after", i64::MAX)
+            .ok_or_else(|| Response::bad_request("\"after\" must be an integer, 0 or more"))?
+            as u64;
+        let timeout = int("timeout", 300).ok_or_else(|| {
+            Response::bad_request("\"timeout\" must be an integer from 0 to 300 seconds")
+        })?;
+        if r.query.get("instance").map(String::as_str) != Some(crate::logbuf::instance_id()) {
+            return Ok(Response::ok(self.events_json(after, true)));
+        }
+        if timeout > 0 && !self.changed_after(after) {
+            let deadline =
+                tokio::time::Instant::now() + std::time::Duration::from_secs(timeout as u64);
+            while !self.changed_after(after) && tokio::time::Instant::now() < deadline {
+                if *self.shutdown.borrow() {
+                    return Err(Response::error(503, "exiting", "Throne is shutting down"));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            // `kSettleMs`: changes arriving together answer once.
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        Ok(Response::ok(self.events_json(after, false)))
     }
 
     /// `deleteResults`: clears every test result of the selected profiles.
@@ -1451,7 +1576,39 @@ pub async fn run(
         resume,
         api_port: listen.map(|a| a.port()),
         restart_pending: Arc::default(),
+        feeds: Arc::default(),
     });
+    // `pollStatus` / `pollRepos`: what changed in the status and the stored data becomes an event.
+    {
+        let router = router.clone();
+        tokio::spawn(async move {
+            let mut last: Option<[u64; 5]> = None;
+            loop {
+                let now = router.fingerprints().await;
+                if let Some(prev) = last {
+                    let mut topics = 0;
+                    if now[0] != prev[0] {
+                        topics |= T_STATUS;
+                    }
+                    if now[1] != prev[1] {
+                        topics |= T_GROUPS | T_PROFILES;
+                    }
+                    if now[2] != prev[2] {
+                        topics |= T_PROFILES;
+                    }
+                    if now[3] != prev[3] {
+                        topics |= T_STATUS;
+                    }
+                    if now[4] != prev[4] {
+                        topics |= T_SETTINGS | T_STATUS;
+                    }
+                    router.note_changed(topics);
+                }
+                last = Some(now);
+                tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+            }
+        });
+    }
     let mut log = engine.subscribe();
     let pending = router.restart_pending.clone();
     tokio::spawn(async move {

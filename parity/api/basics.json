@@ -287,6 +287,30 @@
    "POST",
    "/v1/status",
    null
+  ],
+  [
+   "GET",
+   "/v1/events",
+   null
+  ],
+  [
+   "GET",
+   "/v1/events",
+   null,
+   [
+    "after=x"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/events",
+   null,
+   [
+    "timeout=301"
+   ]
   ]
+ ],
+ "mask": [
+  "cursor"
  ]
 }

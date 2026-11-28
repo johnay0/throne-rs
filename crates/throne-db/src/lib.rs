@@ -253,6 +253,15 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("route_rules", "disabled", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
+/// Only the tables `table_fingerprint` serves.
+fn anyhow_free_check(table: &str) -> Result<()> {
+    if matches!(table, "groups" | "profiles" | "route_profiles") {
+        Ok(())
+    } else {
+        Err(rusqlite::Error::InvalidParameterName(table.to_owned()).into())
+    }
+}
+
 /// One row of `route_summaries`.
 #[derive(Debug, Clone)]
 pub struct RouteSummary {
@@ -743,6 +752,31 @@ impl Database {
     }
 
     /// Routing profile ids in id order (`GetAllRouteProfileIds`, sorted as the dump sorts them).
+    /// A fingerprint of every row of `table` (`groups`, `profiles`, `route_profiles`): changes when any value does.
+    pub fn table_fingerprint(&self, table: &str) -> Result<u64> {
+        use std::hash::{Hash, Hasher};
+        anyhow_free_check(table)?;
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT * FROM {table} ORDER BY id"))?;
+        let columns = stmt.column_count();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            for i in 0..columns {
+                match row.get_ref(i)? {
+                    rusqlite::types::ValueRef::Null => 0u8.hash(&mut hasher),
+                    rusqlite::types::ValueRef::Integer(v) => v.hash(&mut hasher),
+                    rusqlite::types::ValueRef::Real(v) => v.to_bits().hash(&mut hasher),
+                    rusqlite::types::ValueRef::Text(v) | rusqlite::types::ValueRef::Blob(v) => {
+                        v.hash(&mut hasher)
+                    }
+                }
+            }
+        }
+        Ok(hasher.finish())
+    }
+
     /// A routing profile as the route list shows it (`GetAllRouteProfiles` order).
     pub fn route_summaries(&self) -> Result<Vec<RouteSummary>> {
         let mut stmt = self.conn.prepare(
