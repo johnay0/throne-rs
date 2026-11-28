@@ -150,6 +150,9 @@ pub fn fetch(
     })
 }
 
+/// Status, headers and body of `http_get`.
+pub type HttpResponse = (u16, Vec<(String, String)>, Vec<u8>);
+
 /// A plain GET (`NetworkRequestHelper::HttpGet` with `HttpGetOptions`): status, headers and at most
 /// `max_bytes` of body; a 304 is an answer, not an error.
 pub fn http_get(
@@ -158,7 +161,7 @@ pub fn http_get(
     max_bytes: u64,
     user_agent: &str,
     insecure: bool,
-) -> Result<(u16, Vec<(String, String)>, Vec<u8>), String> {
+) -> Result<HttpResponse, String> {
     install_crypto();
     let host = url_host(url);
     let client = reqwest::blocking::Client::builder()
