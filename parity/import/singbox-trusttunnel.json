@@ -1,0 +1,82 @@
+{
+ "outbounds": [
+  {
+   "type": "trusttunnel",
+   "tag": "json basic",
+   "server": "tt.example.com",
+   "server_port": 443,
+   "username": "u",
+   "password": "p",
+   "tls": {
+    "enabled": true,
+    "server_name": "tt.example.com"
+   }
+  },
+  {
+   "type": "trusttunnel",
+   "tag": "json no tls",
+   "server": "tt.example.com",
+   "server_port": 443,
+   "username": "u",
+   "password": "p"
+  },
+  {
+   "type": "trusttunnel",
+   "tag": "json quic",
+   "server": "tt.example.com",
+   "server_port": 443,
+   "username": "u",
+   "password": "p",
+   "quic": true,
+   "quic_congestion_control": "BBR v2",
+   "health_check": true,
+   "custom_sni": "Front.Example.com",
+   "tls": {
+    "enabled": true,
+    "utls": {
+     "enabled": true,
+     "fingerprint": "chrome"
+    }
+   }
+  },
+  {
+   "type": "trusttunnel",
+   "tag": "json junk cc",
+   "server": "tt.example.com",
+   "server_port": 443,
+   "username": "u",
+   "password": "p",
+   "quic": true,
+   "quic_congestion_control": "vegas"
+  },
+  {
+   "type": "trusttunnel",
+   "tag": "json auth key",
+   "server": "tt.example.com",
+   "server_port": 443,
+   "username": "u",
+   "password": "p",
+   "client_random_auth_key": "0011",
+   "tls": {
+    "enabled": true,
+    "server_name": "tt.example.com"
+   }
+  },
+  {
+   "type": "trusttunnel",
+   "tag": "json auth key ip",
+   "server": "1.2.3.4",
+   "server_port": 443,
+   "username": "u",
+   "password": "p",
+   "client_random_auth_key": "0011"
+  },
+  {
+   "type": "trusttunnel",
+   "tag": "json no user",
+   "server": "tt.example.com",
+   "server_port": 443,
+   "password": "p"
+  }
+ ]
+}

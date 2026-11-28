@@ -1,0 +1,78 @@
+{
+ "description": "TrustTunnel: Chrome uTLS by default on TCP, no uTLS/REALITY on QUIC, tricks dropped with an auth key, custom fragment on TCP only.",
+ "settings": {
+  "fragment_implementation": "custom",
+  "fragment_default_on": "true",
+  "tls_tricks_default_on": "true"
+ },
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "type": "trusttunnel",
+     "tag": "tcp",
+     "server": "t.example.com",
+     "server_port": 443,
+     "username": "u",
+     "password": "p",
+     "tcp_fast_open": true,
+     "tls": {
+      "enabled": true,
+      "server_name": "t.example.com",
+      "fragment": true
+     }
+    },
+    {
+     "type": "trusttunnel",
+     "tag": "tcp own utls",
+     "server": "t.example.com",
+     "server_port": 443,
+     "username": "u",
+     "password": "p",
+     "client_random_auth_key": "0011",
+     "tls": {
+      "enabled": true,
+      "server_name": "t.example.com",
+      "utls": {
+       "enabled": true,
+       "fingerprint": "firefox"
+      }
+     }
+    },
+    {
+     "type": "trusttunnel",
+     "tag": "quic",
+     "server": "t.example.com",
+     "server_port": 443,
+     "username": "u",
+     "password": "p",
+     "quic": true,
+     "quic_congestion_control": "\u0412\u0430\u0440\u0438\u0430\u043d\u0442 BBR",
+     "custom_sni": "f.example.com",
+     "tls": {
+      "enabled": true,
+      "utls": {
+       "enabled": true,
+       "fingerprint": "chrome"
+      },
+      "reality": {
+       "enabled": true,
+       "public_key": "Z4dJ5i0DBaobvD2Qy3MZNr4hSZhexzkxwPYhUY9z3Ew",
+       "short_id": "ab"
+      }
+     }
+    },
+    {
+     "type": "trusttunnel",
+     "tag": "no tls",
+     "server": "t.example.com",
+     "server_port": 443,
+     "username": "u",
+     "password": "p",
+     "health_check": true
+    }
+   ]
+  }
+ ]
+}

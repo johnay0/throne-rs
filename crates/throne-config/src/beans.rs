@@ -771,6 +771,7 @@ pub const BUILT_TYPES: &[&str] = &[
     "naive",
     "snell",
     "mieru",
+    "trusttunnel",
 ];
 
 /// Types sing-box runs as endpoints (`IsEndpoint`): they go in `endpoints` and resolve server names via DNS rules.
@@ -979,6 +980,52 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
             custom_fragment(&mut out, &tls, true, st)?;
             if tls.enabled {
                 out.insert("tls".into(), tls.build(st, true)?.into());
+            }
+        }
+        "trusttunnel" => {
+            let quic = b(bean, "quic");
+            custom_fragment(&mut out, &tls, !quic, st)?;
+            put_str(&mut out, "username", &s(bean, "username"));
+            put_str(&mut out, "password", &s(bean, "password"));
+            if b(bean, "health_check") {
+                out.insert("health_check".into(), true.into());
+            }
+            if quic {
+                out.insert("quic".into(), true.into());
+                let cc = legacy_combo(
+                    &s(bean, "quic_congestion_control"),
+                    &[
+                        "bbr",
+                        "cubic",
+                        "reno",
+                        "bbr_standard",
+                        "bbr2",
+                        "bbr_variant",
+                    ],
+                );
+                put_str(&mut out, "quic_congestion_control", &cc);
+            }
+            put_str(&mut out, "custom_sni", &to_ace_host(&s(bean, "custom_sni")));
+            put_str(&mut out, "client_random", &s(bean, "client_random"));
+            let auth_key = s(bean, "client_random_auth_key");
+            put_str(&mut out, "client_random_auth_key", &auth_key);
+            if tls.enabled {
+                let mut t = tls.build(st, true)?;
+                // QUIC dials through qtls: uTLS and REALITY would fail on every connection.
+                if quic {
+                    t.remove("utls");
+                    t.remove("reality");
+                } else if !t.contains_key("utls") {
+                    // The official client mimics Chrome by default.
+                    t.insert(
+                        "utls".into(),
+                        json!({"enabled": true, "fingerprint": "chrome"}),
+                    );
+                }
+                if !auth_key.is_empty() {
+                    t.remove("tls_tricks");
+                }
+                out.insert("tls".into(), t.into());
             }
         }
         "mieru" => {

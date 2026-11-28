@@ -222,6 +222,235 @@ pub(crate) fn parse_naive(link: &str) -> Result<Outbound, LinkError> {
     finish(out, "naive", u.fragment.clone().unwrap_or_default())
 }
 
+/// RFC 9000 variable-length integer (the TrustTunnel deep link TLV).
+fn read_varint(data: &[u8], pos: &mut usize) -> Option<u64> {
+    let first = *data.get(*pos)?;
+    let length = 1usize << (first >> 6);
+    if *pos + length > data.len() {
+        return None;
+    }
+    let mut value = u64::from(first & 0x3f);
+    for i in 1..length {
+        value = (value << 8) | u64::from(data[*pos + i]);
+    }
+    *pos += length;
+    Some(value)
+}
+
+/// `derChainToPem`: concatenated DER certificates as PEM lines; empty when the chain does not parse.
+fn der_chain_to_pem(chain: &[u8]) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut pos = 0usize;
+    while pos + 2 <= chain.len() && chain[pos] == 0x30 {
+        let mut header = 2usize;
+        let mut length = u64::from(chain[pos + 1]);
+        if length & 0x80 != 0 {
+            let bytes = (length & 0x7f) as usize;
+            if bytes == 0 || bytes > 4 || pos + 2 + bytes > chain.len() {
+                return Vec::new();
+            }
+            length = 0;
+            for i in 0..bytes {
+                length = (length << 8) | u64::from(chain[pos + 2 + i]);
+            }
+            header += bytes;
+        }
+        let total = header as u64 + length;
+        if pos as u64 + total > chain.len() as u64 {
+            return Vec::new();
+        }
+        let total = total as usize;
+        lines.push("-----BEGIN CERTIFICATE-----".to_owned());
+        let encoded = STANDARD.encode(&chain[pos..pos + total]);
+        for piece in encoded.as_bytes().chunks(64) {
+            lines.push(String::from_utf8_lossy(piece).into_owned());
+        }
+        lines.push("-----END CERTIFICATE-----".to_owned());
+        pos += total;
+    }
+    if pos == chain.len() {
+        lines
+    } else {
+        Vec::new()
+    }
+}
+
+/// `QByteArray::fromBase64(Base64UrlEncoding | OmitTrailingEquals)`: lenient, skipping other characters.
+fn lenient_base64url(text: &str) -> Vec<u8> {
+    let mut bits = 0u32;
+    let mut count = 0u32;
+    let mut out = Vec::new();
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            _ => continue,
+        };
+        bits = (bits << 6) | u32::from(v);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+            bits &= (1 << count) - 1;
+        }
+    }
+    out
+}
+
+/// `trusttunnel::ParseFromDeepLink`: `tt://?<base64url TLV>` (DEEP_LINK.md, version 2).
+fn parse_trusttunnel_deep_link(payload: &str) -> Result<Outbound, LinkError> {
+    use crate::singbox::TrustTunnel;
+    let data = lenient_base64url(payload);
+    if data.is_empty() {
+        return Err(not_parsed());
+    }
+    let mut tt = TrustTunnel {
+        username: String::new(),
+        password: String::new(),
+        health_check: false,
+        quic: false,
+        congestion: String::new(),
+        custom_sni: String::new(),
+        client_random: String::new(),
+        client_random_auth_key: String::new(),
+    };
+    let mut tls = TlsBean::default();
+    let (mut server, mut port, mut name) = (String::new(), 0i64, String::new());
+    let mut have_address = false;
+    let mut pos = 0usize;
+    while pos < data.len() {
+        let (Some(tag), Some(length)) =
+            (read_varint(&data, &mut pos), read_varint(&data, &mut pos))
+        else {
+            return Err(not_parsed());
+        };
+        if length > (data.len() - pos) as u64 {
+            return Err(not_parsed());
+        }
+        let value = &data[pos..pos + length as usize];
+        pos += length as usize;
+        let text = String::from_utf8_lossy(value).into_owned();
+        let flag = value.first().is_some_and(|v| *v != 0);
+        match tag {
+            0x00 => {
+                let mut at = 0;
+                if read_varint(value, &mut at).is_none_or(|v| v > 2) {
+                    return Err(not_parsed());
+                }
+            }
+            0x01 => tls.server_name = text,
+            0x02 => {
+                if !have_address {
+                    let address =
+                        QtUrl::parse(&format!("tt://{text}")).map_err(|_| not_parsed())?;
+                    if address.host.is_empty() || address.bad_port.is_some() {
+                        return Err(not_parsed());
+                    }
+                    server = address.host;
+                    // QUrl::port(443): the default only when no port is written.
+                    let zero = text
+                        .rsplit_once(':')
+                        .is_some_and(|(_, p)| !p.is_empty() && p.bytes().all(|c| c == b'0'));
+                    port = match address.port {
+                        0 if zero => 0,
+                        0 => 443,
+                        p => i64::from(p),
+                    };
+                    have_address = true;
+                }
+            }
+            0x03 => tt.custom_sni = text.trim().to_owned(),
+            0x05 => tt.username = text,
+            0x06 => tt.password = text,
+            0x07 => tls.insecure = flag,
+            0x08 => {
+                tls.certificate = der_chain_to_pem(value);
+                if tls.certificate.is_empty() {
+                    return Err(not_parsed());
+                }
+            }
+            0x09 => tt.quic = value.first() == Some(&2),
+            0x0A => {
+                if flag {
+                    tls.fragment = Some(true);
+                }
+            }
+            0x0B => tt.client_random = text.trim().to_owned(),
+            0x0C => name = text,
+            0x0E => {
+                if !text.starts_with("https://") {
+                    return Err(not_parsed());
+                }
+            }
+            0x0F => tt.client_random_auth_key = text.trim().to_owned(),
+            _ => {}
+        }
+    }
+    if !tt.client_random_auth_key.is_empty() {
+        tt.client_random.clear();
+    }
+    if !have_address
+        || tls.server_name.is_empty()
+        || tt.username.is_empty()
+        || tt.password.is_empty()
+    {
+        return Err(not_parsed());
+    }
+    tls.enabled = true;
+    let mut out = Obj::new();
+    out.insert("type".into(), "trusttunnel".into());
+    put_str(&mut out, "tag", &name);
+    put_str(&mut out, "server", &server);
+    put_positive(&mut out, "server_port", port);
+    tt.export_into(&mut out);
+    out.insert("tls".into(), tls.export().into());
+    finish(out, "trusttunnel", name)
+}
+
+/// `trusttunnel::ParseFromLink`.
+pub(crate) fn parse_trusttunnel(link: &str) -> Result<Outbound, LinkError> {
+    use crate::singbox::{TrustTunnel, trusttunnel_import_congestion};
+    let rest = link.split_once("://").map(|(_, r)| r).unwrap_or_default();
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    if authority_end == 0 && rest.starts_with('?') {
+        let query = rest[1..].split('#').next().unwrap_or_default();
+        return parse_trusttunnel_deep_link(query);
+    }
+    let u = QtUrl::parse(link)?;
+    if u.bad_port.is_some() {
+        return Err(not_parsed());
+    }
+    let q = &u.query;
+    let mut out = u.base("trusttunnel");
+    let congestion = q.get("congestion_control");
+    let tt = TrustTunnel {
+        username: u.user.clone(),
+        password: u.password.clone().unwrap_or_default(),
+        health_check: q.value("health_check") == "true",
+        quic: congestion.is_some(),
+        congestion: congestion
+            .map(|c| trusttunnel_import_congestion(&c))
+            .unwrap_or_default(),
+        custom_sni: q.value("custom_sni").trim().to_owned(),
+        client_random: q.value("client_random").trim().to_owned(),
+        client_random_auth_key: q.value("client_random_auth_key").trim().to_owned(),
+    };
+    let mut tls = TlsBean::from_link(q, &u.scheme, true).map_err(LinkError::Invalid)?;
+    tls.enabled = true;
+    if u.port == 0 {
+        out.insert("server_port".into(), 443.into());
+    }
+    if tt.username.is_empty() || tt.password.is_empty() || u.host.is_empty() {
+        return Err(not_parsed());
+    }
+    tt.export_into(&mut out);
+    out.insert("tls".into(), tls.export().into());
+    finish(out, "trusttunnel", u.fragment.clone().unwrap_or_default())
+}
+
 /// `mieru::ParseFromLink`: the "simple" link only (`mieru://`, `mierus://`).
 pub(crate) fn parse_mieru(link: &str) -> Result<Outbound, LinkError> {
     use crate::singbox::{mieru_fields, mieru_import_tuning, mieru_port_range_ok};

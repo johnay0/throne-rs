@@ -34,7 +34,6 @@ fn is_infra(kind: &str) -> bool {
 /// `Protocols::ForSingBox` for the types throne-rs does not import yet: their registry ids.
 fn unported_registry_id(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "trusttunnel" => "trusttunnel",
         "masque" => "masque",
         "dnstt" => "dnstt",
         "masterdns" => "masterdns",
@@ -68,6 +67,7 @@ pub(crate) fn entry(value: &Value) -> Entry {
         "naive" => naive(o),
         "snell" => snell(o),
         "mieru" => mieru(o),
+        "trusttunnel" => trusttunnel(o),
         _ if is_infra(kind) => return Entry::Skip,
         "" => return Entry::Refused("Missing \"type\".".into()),
         _ => match unported_registry_id(kind) {
@@ -1490,6 +1490,166 @@ fn mieru(o: &Obj) -> Parsed {
     Ok(out)
 }
 
+/// `trustTunnelCongestionControls` without the empty entry.
+pub(crate) const TRUSTTUNNEL_CONGESTION: &[&str] = &[
+    "bbr",
+    "cubic",
+    "reno",
+    "bbr_standard",
+    "bbr2",
+    "bbr_variant",
+];
+
+/// `trustTunnelImportCongestion`: legacy labels mapped back, unknown names dropped.
+pub(crate) fn trusttunnel_import_congestion(value: &str) -> String {
+    let cc = legacy_combo_value(value, TRUSTTUNNEL_CONGESTION);
+    if one_of(&cc, TRUSTTUNNEL_CONGESTION) {
+        cc
+    } else {
+        String::new()
+    }
+}
+
+/// The fields `trusttunnel::ExportToJson` writes after the base, except TLS.
+pub(crate) struct TrustTunnel {
+    pub username: String,
+    pub password: String,
+    pub health_check: bool,
+    pub quic: bool,
+    pub congestion: String,
+    pub custom_sni: String,
+    pub client_random: String,
+    pub client_random_auth_key: String,
+}
+
+impl TrustTunnel {
+    pub(crate) fn export_into(&self, out: &mut Obj) {
+        put_str(out, "username", &self.username);
+        put_str(out, "password", &self.password);
+        put_true(out, "health_check", self.health_check);
+        if self.quic {
+            out.insert("quic".into(), true.into());
+            put_str(out, "quic_congestion_control", &self.congestion);
+        }
+        put_str(out, "custom_sni", &to_ace_host(&self.custom_sni));
+        put_str(out, "client_random", &self.client_random);
+        put_str(out, "client_random_auth_key", &self.client_random_auth_key);
+    }
+}
+
+/// `trusttunnel::ParseFromJson` (importing) + `ExportToJson`.
+fn trusttunnel(o: &Obj) -> Parsed {
+    let mut out = base(o, "trusttunnel");
+    TrustTunnel {
+        username: s(o, "username").to_owned(),
+        password: s(o, "password").to_owned(),
+        health_check: b(o, "health_check"),
+        quic: b(o, "quic"),
+        congestion: if o.contains_key("quic_congestion_control") {
+            trusttunnel_import_congestion(s(o, "quic_congestion_control"))
+        } else {
+            String::new()
+        },
+        custom_sni: s(o, "custom_sni").to_owned(),
+        client_random: s(o, "client_random").to_owned(),
+        client_random_auth_key: s(o, "client_random_auth_key").to_owned(),
+    }
+    .export_into(&mut out);
+    let tls = tls(o, true);
+    if tls.enabled {
+        out.insert("tls".into(), tls.json.into());
+    }
+    Ok(out)
+}
+
+/// `Validation::Hex(text, min, max)` with an even length, empty allowed.
+fn hex_ok(text: &str, min: usize, max: usize) -> bool {
+    let t = text.trim();
+    t.is_empty()
+        || (t.bytes().all(|c| c.is_ascii_hexdigit())
+            && t.len().is_multiple_of(2)
+            && (max == 0 || t.len() <= max)
+            && (min == 0 || t.len() >= min))
+}
+
+/// `trusttunnel::Validate`.
+fn trusttunnel_problem(out: &Obj) -> Option<String> {
+    let username = s(out, "username");
+    let password = s(out, "password");
+    if username.trim().is_empty() || password.is_empty() {
+        return Some("TrustTunnel needs both a username and a password.".into());
+    }
+    let custom_sni = s(out, "custom_sni");
+    if !custom_sni.trim().is_empty()
+        && let Some(p) = host_problem(custom_sni.trim())
+    {
+        return Some(p.into());
+    }
+    let client_random = s(out, "client_random");
+    let value = client_random.trim();
+    if !value.is_empty() {
+        let (prefix, mask) = match value.split_once('/') {
+            Some((p, m)) => (p, Some(m)),
+            None => (value, None),
+        };
+        let ok = !prefix.is_empty()
+            && hex_ok(prefix, 2, 64)
+            && mask.is_none_or(|m| m.len() == prefix.len() && hex_ok(m, 0, 0));
+        if !ok {
+            return Some("Use 1 to 32 bytes in hex, optionally followed by /mask of the same length, for example a0b0/f0f0.".into());
+        }
+    }
+    let auth_key = s(out, "client_random_auth_key");
+    if !hex_ok(auth_key, 0, 0) {
+        return Some("Must be hexadecimal (0-9, a-f).".into());
+    }
+    if !client_random.is_empty() && !auth_key.is_empty() {
+        return Some("Use either Client Random or Client Random Key, not both.".into());
+    }
+    let tls = obj(out, "tls");
+    let disable_sni = b(&tls, "disable_sni");
+    let tricks = b(&obj(&tls, "tls_tricks"), "mixedcase_sni");
+    if !auth_key.is_empty() {
+        let sni = [custom_sni, s(&tls, "server_name"), s(out, "server")]
+            .into_iter()
+            .find(|v| !v.is_empty())
+            .unwrap_or_default();
+        if disable_sni {
+            return Some("Client Random Key cannot be combined with Disable SNI.".into());
+        }
+        if tricks {
+            return Some("Client Random Key cannot be combined with mixed-case SNI.".into());
+        }
+        let name = sni.trim().trim_end_matches('.');
+        if name.is_empty() || name.parse::<std::net::IpAddr>().is_ok() {
+            return Some("Client Random Key needs a domain name as the SNI; set Custom SNI or the TLS server name.".into());
+        }
+    }
+    let client_random_on = !client_random.is_empty() || !auth_key.is_empty();
+    let custom = !custom_sni.is_empty();
+    let ech = b(&obj(&tls, "ech"), "enabled");
+    if client_random_on && ech {
+        return Some("Client random cannot be combined with ECH.".into());
+    }
+    if custom && ech {
+        return Some("Custom SNI cannot be combined with ECH.".into());
+    }
+    if custom && disable_sni {
+        return Some("Custom SNI cannot be combined with Disable SNI.".into());
+    }
+    if b(out, "quic") {
+        return None;
+    }
+    if (client_random_on || custom) && b(&obj(&tls, "reality"), "enabled") {
+        return Some("Client random and custom SNI cannot be combined with REALITY.".into());
+    }
+    let utls = obj(&tls, "utls");
+    if client_random_on && b(&utls, "enabled") && s(&utls, "fingerprint") == "custom" {
+        return Some("Client random cannot be combined with the custom uTLS fingerprint.".into());
+    }
+    None
+}
+
 fn shadowtls(o: &Obj) -> Parsed {
     let mut out = base(o, "shadowtls");
     let version = if o.contains_key("version") {
@@ -2103,6 +2263,11 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
             }
         }
         "trojan" | "anytls" => required("password")?,
+        "trusttunnel" => {
+            if let Some(problem) = trusttunnel_problem(out) {
+                return Err(Problem::Refused(problem));
+            }
+        }
         "mieru" => {
             required("username")?;
             required("password")?;
@@ -2250,7 +2415,7 @@ mod tests {
             Entry::Refused(_)
         ));
         assert!(matches!(
-            entry(&json!({"type": "trusttunnel", "server": "a", "server_port": 1})),
+            entry(&json!({"type": "dnstt", "server": "a", "server_port": 1})),
             Entry::Unported(..)
         ));
         assert!(matches!(entry(&json!({"type": "nope"})), Entry::Refused(_)));

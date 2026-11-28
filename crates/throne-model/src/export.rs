@@ -68,6 +68,9 @@ fn query_part(s: &str) -> String {
     })
 }
 
+/// A query value written as the bare key (`QUrlQuery` with a null value).
+const BARE: &str = "\u{0}";
+
 /// A URL being built the way the exporters build a `QUrl`.
 #[derive(Default)]
 pub(crate) struct UrlOut {
@@ -150,7 +153,13 @@ impl UrlOut {
             let items: Vec<String> = self
                 .query
                 .iter()
-                .map(|(k, v)| format!("{}={}", query_part(k), query_part(v)))
+                .map(|(k, v)| {
+                    if v == BARE {
+                        query_part(k)
+                    } else {
+                        format!("{}={}", query_part(k), query_part(v))
+                    }
+                })
                 .collect();
             out += &items.join("&");
         }
@@ -329,7 +338,9 @@ fn tls_items(tls: &Obj) -> Vec<(String, String)> {
     }
     if b(&reality, "enabled") {
         u.q("pbk", s(&reality, "public_key"));
-        u.q("sid", s(&reality, "short_id"));
+        // An empty short ID is a null QString: QUrlQuery writes the bare key.
+        let sid = s(&reality, "short_id");
+        u.q("sid", if sid.is_empty() { BARE } else { sid });
     }
     u.query
 }
@@ -462,6 +473,7 @@ pub fn export_link(outbound: &Outbound) -> Option<String> {
         "naive" => naive(bean),
         "snell" => snell(bean),
         "mieru" => mieru(bean),
+        "trusttunnel" => trusttunnel(bean),
         "shadowtls" => shadowtls(bean),
         "ssh" => ssh(bean),
         "hysteria" | "hysteria2" => hysteria(bean)?,
@@ -768,6 +780,26 @@ fn naive(bean: &Obj) -> String {
         u.q("tls_fragment", if f { "true" } else { "false" });
     }
     u.query.extend(ech_items(&tls));
+    dial(&mut u, bean);
+    u.finish()
+}
+
+/// `trusttunnel::ExportToLink`.
+fn trusttunnel(bean: &Obj) -> String {
+    let mut u = UrlOut::new("tt");
+    u.user = Some(s(bean, "username").to_owned()).filter(|v| !v.is_empty());
+    u.password = Some(s(bean, "password").to_owned()).filter(|v| !v.is_empty());
+    u.set_server(bean);
+    u.set_name(bean);
+    u.q_bool("health_check", b(bean, "health_check"));
+    if b(bean, "quic") {
+        let cc = s(bean, "quic_congestion_control");
+        u.q("congestion_control", if cc.is_empty() { "bbr" } else { cc });
+    }
+    u.q_str("custom_sni", s(bean, "custom_sni"));
+    u.q_str("client_random", s(bean, "client_random"));
+    u.q_str("client_random_auth_key", s(bean, "client_random_auth_key"));
+    u.query.extend(tls_items(&sub(bean, "tls")));
     dial(&mut u, bean);
     u.finish()
 }

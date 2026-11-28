@@ -1,0 +1,35 @@
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQITdHQuZXhhbXBsZS5jb206ODQ0MwUEdXNlcgYEcGFzcwwKZGVlcCBiYXNpYw
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQITdHQuZXhhbXBsZS5jb206ODQ0MwUEdXNlcgYEcGFzcwwLZGVlcCBwYWRkZWQ=
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQIHMS4yLjMuNAILNS42LjcuODo0NDMFBHVzZXIGBHBhc3MMH2RlZXAgdHdvIGFkZHJlc3NlcyBkZWZhdWx0IHBvcnQ
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQITdHQuZXhhbXBsZS5jb206ODQ0MwUEdXNlcgYEcGFzcwMTIGZyb250LmV4YW1wbGUuY29tIAcBAQkBAgoBAQsLIGEwYjAvZjBmMCAMEmRlZXAgcXVpYyBhbnRpIGRwaQ
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQITdHQuZXhhbXBsZS5jb206ODQ0MwUEdXNlcgYEcGFzcwhAiDADAgEFMIGAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8MCmRlZXAgY2VydHM
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQITdHQuZXhhbXBsZS5jb206ODQ0MwUEdXNlcgYEcGFzcwgCMQAMDWRlZXAgYmFkIGNlcnQ
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQITdHQuZXhhbXBsZS5jb206ODQ0MwUEdXNlcgYEcGFzcw8IMDAxMTIyMzMLBGEwYjAMEmRlZXAgYXV0aCBrZXkgd2lucw
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQITdHQuZXhhbXBsZS5jb206ODQ0MwUEdXNlcgYEcGFzcw4WaHR0cDovL3N1Yi5leGFtcGxlLmNvbQwVZGVlcCBiYWQgc3Vic2NyaXB0aW9u
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQITdHQuZXhhbXBsZS5jb206ODQ0MwUEdXNlcgYEcGFzcw4XaHR0cHM6Ly9zdWIuZXhhbXBsZS5jb20NB2lnbm9yZWQEAQEMFGRlZXAgc3Vic2NyaXB0aW9uIG9r
+tt://?AAEDAQ50dC5leGFtcGxlLmNvbQITdHQuZXhhbXBsZS5jb206ODQ0MwUEdXNlcgYEcGFzcwwOZGVlcCB2ZXJzaW9uIDM
+tt://?AQ50dC5leGFtcGxlLmNvbQIOdHQuZXhhbXBsZS5jb20FBHVzZXIMEGRlZXAgbm8gcGFzc3dvcmQ
+tt://?Ag50dC5leGFtcGxlLmNvbQUEdXNlcgYEcGFzcwwLZGVlcCBubyBzbmk
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQITdHQuZXhhbXBsZS5jb206ODQ0MwUEdXNlcgYEcGFzcwIRWzIwMDE6ZGI4OjoxXTo0NDMMEGRlZXAgaXB2NiBzZWNvbmQ
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQINWzIwMDE6ZGI4OjoxXQUBdQYBcAwOZGVlcCBpcHY2IG9ubHk
+tt://?!!!notbase64
+tt://?AAECAQ50dC5leGFtcGxlLmNvbQITdHQuZXhhbXBsZS5jb206ODQ0MwUEdXNlcgYEcGF#frag
+tt://user:pass@tt.example.com:443#plain basic
+tt://user:pass@tt.example.com#plain no port
+tt://user:pass@tt.example.com:443?congestion_control=CUBIC&health_check=true#plain quic cubic
+tt://user:pass@tt.example.com:443?congestion_control=vegas#plain quic junk cc
+tt://user:pass@tt.example.com:443?congestion_control=#plain quic empty cc
+tt://user:pass@tt.example.com:443?custom_sni=%20front.example.com%20&sni=tt.example.com&fp=firefox&alpn=h2#plain custom sni
+tt://user:pass@tt.example.com:443?client_random=a0b0%2Ff0f0#plain client random
+tt://user:pass@tt.example.com:443?client_random=abc#plain bad client random
+tt://user:pass@tt.example.com:443?client_random_auth_key=0011&sni=1.2.3.4#plain auth key ip sni
+tt://user:pass@tt.example.com:443?client_random_auth_key=0011&client_random=aa#plain both randoms
+tt://user:pass@tt.example.com:443?client_random_auth_key=0011&tls_tricks=true#plain auth key tricks
+tt://user:pass@tt.example.com:443?custom_sni=front.example.com&ech=1#plain custom sni ech
+tt://user:pass@tt.example.com:443?client_random=aa&security=reality&pbk=Z4dJ5i0DBaobvD2Qy3MZNr4hSZhexzkxwPYhUY9z3Ew&sid=ab#plain random reality
+tt://user:pass@tt.example.com:443?congestion_control=bbr&client_random=aa&security=reality&pbk=Z4dJ5i0DBaobvD2Qy3MZNr4hSZhexzkxwPYhUY9z3Ew#plain quic reality ok
+tt://user:pass@tt.example.com:443?client_random=aa&fp=custom#plain random custom fp
+tt://user:pass@tt.example.com:443?security=none&insecure=1&tls_fragment=true&tcp_fast_open=true#plain security none
+tt://user@tt.example.com:443#plain no password
+tt://:pass@tt.example.com:443#plain no user
+tt://user:pass@TT.Example.com:8443?custom_sni=B%C3%BCcher.example#plain idn custom sni
