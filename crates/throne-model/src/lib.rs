@@ -205,6 +205,8 @@ pub struct Profile {
     pub ip_out: String,
     pub traffic_dl: i64,
     pub traffic_up: i64,
+    /// `service_checks`: the last service check's result as compact JSON (`ServiceChecks::ResultJson`).
+    pub service_checks: String,
 }
 
 impl Profile {
@@ -226,6 +228,7 @@ impl Profile {
             ip_out: String::new(),
             traffic_dl: 0,
             traffic_up: 0,
+            service_checks: String::new(),
         }
     }
 

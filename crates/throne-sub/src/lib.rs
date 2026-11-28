@@ -19,7 +19,7 @@ use throne_model::subscription::{
 use throne_model::{Profile, Settings, parse_subscription};
 
 pub use device::device_details;
-pub use fetch::{FetchOptions, Fetched, MixedProxy, fetch, url_host};
+pub use fetch::{FetchOptions, Fetched, MixedProxy, fetch, http_get, url_host};
 
 /// The User-Agent Throne 1.4.5 sends by default (`SettingsRepo::GetUserAgent`): throne-rs 1.0.0 stands
 /// in for 1.4.5, and panels pick their response format by this string.

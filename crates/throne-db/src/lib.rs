@@ -597,6 +597,15 @@ impl Database {
         Ok(())
     }
 
+    /// A service check result (`ServiceChecks::ResultJson`).
+    pub fn set_service_checks(&self, id: i64, json: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET service_checks = ? WHERE id = ?",
+            params![json, id],
+        )?;
+        Ok(())
+    }
+
     /// A speed test result (`dl_speed`, `ul_speed`, e.g. "12.3 Mbps" or "N/A").
     pub fn set_speed(&self, id: i64, dl: &str, ul: &str) -> Result<()> {
         self.conn.execute(
@@ -1020,7 +1029,8 @@ impl Database {
 }
 
 const PROFILE_SELECT: &str = "SELECT id, gid, latency, COALESCE(dl_speed, ''), COALESCE(ul_speed, ''), COALESCE(test_country, ''), \
-    COALESCE(ip_out, ''), outbound_json, traffic_dl, traffic_up, type, COALESCE(name, ''), latency_at FROM profiles";
+    COALESCE(ip_out, ''), outbound_json, traffic_dl, traffic_up, type, COALESCE(name, ''), latency_at, \
+    COALESCE(service_checks, '') FROM profiles";
 
 type RawProfile = (Profile, String, String, String);
 
@@ -1038,6 +1048,7 @@ fn profile_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawProfile> {
         ip_out: r.get(6)?,
         traffic_dl: r.get(8)?,
         traffic_up: r.get(9)?,
+        service_checks: r.get(13)?,
     };
     Ok((profile, r.get(7)?, r.get(10)?, r.get(11)?))
 }

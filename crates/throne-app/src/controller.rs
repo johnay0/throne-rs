@@ -569,6 +569,23 @@ impl Ctx {
         });
     }
 
+    /// `runServiceChecks`: which services `ids` reach.
+    fn service_check(&self, ids: Vec<i64>) {
+        let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
+        self.rt.spawn(async move {
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let result =
+                crate::services::service_test_cancellable(&engine, &db_path, &ids, &stop).await;
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                match result {
+                    Ok(_) => push_log(&ui, "Service check finished!".into()),
+                    Err(e) => push_log(&ui, format!("[ERROR] {e}")),
+                }
+                ui.invoke_action("reload_profiles".into());
+            });
+        });
+    }
+
     /// `runIpTests`: exit IP and country of `ids`.
     fn ip_test(&self, ids: Vec<i64>) {
         let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
@@ -689,6 +706,15 @@ impl Ctx {
                 if let Some(p) = self.current_profile() {
                     self.url_test(vec![p.id]);
                 }
+            }
+            "actionService_Check_Selected" => {
+                if let Some(p) = self.current_profile() {
+                    self.service_check(vec![p.id]);
+                }
+            }
+            "actionService_Check_Group" => {
+                let ids = self.view.borrow().profiles.iter().map(|p| p.id).collect();
+                self.service_check(ids);
             }
             "actionSpeedtest_Selected" => {
                 if let Some(p) = self.current_profile() {
@@ -819,7 +845,6 @@ impl Ctx {
                 "menu_edit" => "The profile editor",
                 "menu_find_warp_endpoint" => "The WARP endpoint finder",
                 "actionSpeedtest_Current" => "Testing the running connection's speed",
-                "actionService_Check_Selected" | "actionService_Check_Group" => "The service check",
                 "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
                 "menu_stop_testing" => "Stopping a test",
                 "menu_copy_links_nkr" => "Deep links",

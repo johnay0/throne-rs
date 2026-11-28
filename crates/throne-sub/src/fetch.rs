@@ -149,3 +149,55 @@ pub fn fetch(
         routing,
     })
 }
+
+/// A plain GET (`NetworkRequestHelper::HttpGet` with `HttpGetOptions`): status, headers and at most
+/// `max_bytes` of body; a 304 is an answer, not an error.
+pub fn http_get(
+    url: &str,
+    headers: &[(&str, String)],
+    max_bytes: u64,
+    user_agent: &str,
+    insecure: bool,
+) -> Result<(u16, Vec<(String, String)>, Vec<u8>), String> {
+    install_crypto();
+    let host = url_host(url);
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(user_agent.to_owned())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .tls_danger_accept_invalid_certs(insecure)
+        .no_proxy()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut request = client.get(url);
+    for (name, value) in headers {
+        request = request.header(*name, value);
+    }
+    let redact = |e: &dyn std::fmt::Display| e.to_string().replace(url, &host);
+    let response = request.send().map_err(|e| redact(&e))?;
+    let status = response.status().as_u16();
+    let response_headers: Vec<(String, String)> = response
+        .headers()
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.as_str().to_owned(),
+                String::from_utf8_lossy(v.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
+    let mut body = Vec::new();
+    response
+        .take(max_bytes + 1)
+        .read_to_end(&mut body)
+        .map_err(|e| redact(&e))?;
+    if body.len() as u64 > max_bytes {
+        return Err(format!("Response larger than {max_bytes} bytes"));
+    }
+    if status >= 400 {
+        return Err(format!(
+            "Error transferring {host} - server replied: {status}"
+        ));
+    }
+    Ok((status, response_headers, body))
+}

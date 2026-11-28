@@ -10,6 +10,7 @@ mod logbuf;
 mod paths;
 mod restart;
 mod run;
+mod services;
 mod session;
 mod settings_api;
 mod smoke;

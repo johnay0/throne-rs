@@ -261,7 +261,11 @@ impl Router {
             "upload_bps": bits_per_second(&p.ul_speed),
             "country": p.test_country,
             "ip_out": p.ip_out,
-            "service_checks": {},
+            // `QJsonDocument::fromJson(service_checks).object()`: {} unless it is an object.
+            "service_checks": match serde_json::from_str::<Value>(&p.service_checks) {
+                Ok(v @ Value::Object(_)) => v,
+                _ => json!({}),
+            },
             "traffic_up": p.traffic_up,
             "traffic_down": p.traffic_dl,
             "running": running == Some(p.id),
@@ -716,7 +720,7 @@ impl Router {
                 "\"kind\" must be latency, ip, speed or services",
             ));
         }
-        if !matches!(kind.as_str(), "latency" | "ip" | "speed") {
+        if !matches!(kind.as_str(), "latency" | "ip" | "speed" | "services") {
             return Ok(Response::not_ported(&format!("the {kind} test")));
         }
         let ids = self.read_selection(&body)?;
@@ -743,6 +747,10 @@ impl Router {
             return Err(Response::error(409, "busy", "A test is already running"));
         }
         let test_kind = kind.clone();
+        // `runServiceSession` refuses more than 100 profiles, which the API reports as busy.
+        if kind == "services" && ids.len() > crate::services::MAX_PROFILES {
+            return Err(Response::error(409, "busy", "A test is already running"));
+        }
         let job = Job {
             id: jobs.first().map_or(1, |j| j.id + 1),
             kind,
@@ -770,6 +778,13 @@ impl Router {
                     let _ =
                         crate::testrunner::ip_test_cancellable(&engine, &db_path, &ids, &cancel)
                             .await;
+                } else if test_kind == "services" {
+                    if let Err(e) =
+                        crate::services::service_test_cancellable(&engine, &db_path, &ids, &cancel)
+                            .await
+                    {
+                        crate::logbuf::push(&e.to_string());
+                    }
                 } else if test_kind == "speed" {
                     let _ =
                         crate::testrunner::speed_test_cancellable(&engine, &db_path, &ids, &cancel)
