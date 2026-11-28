@@ -139,25 +139,48 @@ pub(crate) fn secure_suites(names: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// A share link's query, read as `QUrlQuery` does: values percent-decoded, `+` kept as it is.
+/// `QUrl::PrettyDecoded` in a query value: these escapes stay encoded (checked against 1.4.5).
+const KEPT_ENCODED: &[u8] = b"+/,%?:@[]$!'()*;";
+
+/// Percent-decodes `s`, keeping the escapes of `keep` as written (upper-case hex); `+` is never a space.
+fn percent_decode_keeping(s: &str, keep: &[u8]) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            if keep.contains(&v) {
+                out.extend(format!("%{v:02X}").into_bytes());
+            } else {
+                out.push(v);
+            }
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A share link's query, read as `QUrlQuery` does: `value` is the default PrettyDecoded form,
+/// `full` the FullyDecoded one; `+` stays a plus in both.
 pub(crate) struct LinkQuery {
     items: Vec<(String, String)>,
 }
 
 impl LinkQuery {
     pub fn new(query: &str) -> Self {
-        let decode = |s: &str| {
-            percent_encoding::percent_decode_str(s)
-                .decode_utf8_lossy()
-                .into_owned()
-        };
         Self {
             items: query
                 .split('&')
                 .filter(|p| !p.is_empty())
                 .map(|p| match p.split_once('=') {
-                    Some((k, v)) => (decode(k), decode(v)),
-                    None => (decode(p), String::new()),
+                    Some((k, v)) => (percent_decode_keeping(k, b""), v.to_owned()),
+                    None => (percent_decode_keeping(p, b""), String::new()),
                 })
                 .collect(),
         }
@@ -167,17 +190,27 @@ impl LinkQuery {
         self.items.iter().any(|(k, _)| k == key)
     }
 
-    /// `queryItemValue`: the first value, empty when absent.
-    pub fn value(&self, key: &str) -> String {
+    fn raw(&self, key: &str) -> Option<&str> {
         self.items
             .iter()
             .find(|(k, _)| k == key)
-            .map(|(_, v)| v.clone())
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// `queryItemValue(key)`: the first value, empty when absent.
+    pub fn value(&self, key: &str) -> String {
+        self.raw(key)
+            .map(|v| percent_decode_keeping(v, KEPT_ENCODED))
             .unwrap_or_default()
     }
 
     pub fn get(&self, key: &str) -> Option<String> {
         self.has(key).then(|| self.value(key))
+    }
+
+    /// `queryItemValue(key, QUrl::FullyDecoded)`.
+    pub fn full(&self, key: &str) -> Option<String> {
+        self.raw(key).map(|v| percent_decode_keeping(v, b""))
     }
 }
 
@@ -209,7 +242,7 @@ impl TlsBean {
                 t.insecure = one_or_true(&v);
             }
         }
-        if let Some(v) = q.get("alpn") {
+        if let Some(v) = q.full("alpn") {
             t.alpn = link_list(&v);
         }
         for (key, target) in [
@@ -231,10 +264,10 @@ impl TlsBean {
                 .map(str::to_owned)
                 .collect()
         };
-        if let Some(v) = q.get("tls_cipher_suites") {
+        if let Some(v) = q.full("tls_cipher_suites") {
             t.cipher_suites = secure_suites(&split_suites(&v));
         }
-        if let Some(v) = q.get("cs") {
+        if let Some(v) = q.full("cs") {
             t.cipher_suites = secure_suites(&split_suites(&v));
         }
         if let Some(v) = q.get("tls_curve_preferences") {
@@ -247,9 +280,9 @@ impl TlsBean {
         if let Some(v) = q.get("tls_certificate_path") {
             t.certificate_path = v;
         }
-        if let Some(v) = q.get("pcs") {
+        if let Some(v) = q.full("pcs") {
             t.certificate_sha256 = pins_from_pcs(&v)?;
-        } else if let Some(v) = q.get("pinSHA256")
+        } else if let Some(v) = q.full("pinSHA256")
             && !matches!(
                 scheme.to_lowercase().as_str(),
                 "hysteria" | "hysteria2" | "hy2"
@@ -297,7 +330,7 @@ impl TlsBean {
             t.enabled = true;
         }
         // ECH::ParseFromLink.
-        if let Some(v) = q.get("ech") {
+        if let Some(v) = q.full("ech") {
             let v = v.trim().to_owned();
             t.ech_enabled = !v.is_empty() && v != "0" && v != "false";
             if t.ech_enabled && v != "1" && v != "true" {

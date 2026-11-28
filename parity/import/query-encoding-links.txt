@@ -1,0 +1,5 @@
+trojan://pw@h.example.com:443?sni=a%2Bb%2Fc%2Cd%20e%26f%3Dg%25h%23i%3Fj%3Ak%40l%5Bm%5Dn%24o%21p%27q%28r%29s%2At%3Bu%7Ev%5Fw%2Dx%2Ey%22z%3Cq%3E%7B%7D%7C%5C%5E%60+plus&alpn=h2%2Chttp%2F1.1#Pretty decoding
+vless://b831381d-6324-4d53-ad4f-8cda48b30811@v.example.com:443?security=tls&sni=v.example.com&type=ws&path=%2Fa%2Bb%3Fed%3D2048&host=cdn%2Eexample.com#Full decoding path
+trojan://p%2Bw@t.example.com:443?sni=t.example.com&fp=random#Plus password
+ss://YWVzLTEyOC1nY206cGFzcw@198.51.100.9:8388?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Da%2Bb.example.com#SS plugin plus
+tuic://b831381d-6324-4d53-ad4f-8cda48b30811:p%2Bq@q.example.com:443?sni=q.example.com&alpn=h3%2Ch3-29#TUIC plus

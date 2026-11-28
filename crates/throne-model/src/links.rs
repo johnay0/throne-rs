@@ -202,11 +202,14 @@ impl Parsed {
             .map_err(|e| LinkError::Invalid(format!("{e}")))
     }
 
+    /// `queryItemValue(key)` (PrettyDecoded; `+` stays a plus).
     fn q(&self, key: &str) -> Option<String> {
-        self.url
-            .query_pairs()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.into_owned())
+        crate::tls::LinkQuery::new(self.url.query().unwrap_or_default()).get(key)
+    }
+
+    /// `queryItemValue(key, QUrl::FullyDecoded)`.
+    fn qf(&self, key: &str) -> Option<String> {
+        crate::tls::LinkQuery::new(self.url.query().unwrap_or_default()).full(key)
     }
 
     fn has(&self, key: &str) -> bool {
@@ -276,73 +279,15 @@ fn truthy(v: &str) -> bool {
     matches!(v.trim(), "1" | "true")
 }
 
-fn list(v: &str) -> Vec<Value> {
-    v.split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| Value::String(s.to_owned()))
-        .collect()
-}
-
-/// `TLS::ParseFromLink`: `security`, `sni`/`peer`, insecure flags, `alpn`, `fp`, Reality `pbk`/`sid`.
+/// `TLS::ParseFromLink`; `default_on` is TLS a scheme implies (`https://`) unless `security` says otherwise.
 fn tls_from_query(p: &Parsed, default_on: bool) -> Result<Map<String, Value>, LinkError> {
-    let security = p
-        .q("security")
-        .map(|s| s.trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    let off = matches!(security.as_str(), "none" | "false" | "0");
-    let mut enabled = if security.is_empty() {
-        default_on
-    } else {
-        matches!(security.as_str(), "tls" | "true" | "1" | "reality")
-    };
-    let server_name = p.q("peer").or_else(|| p.q("sni")).unwrap_or_default();
-    if !off && !server_name.is_empty() {
-        enabled = true;
+    let q = crate::tls::LinkQuery::new(p.url.query().unwrap_or_default());
+    let mut tls =
+        crate::tls::TlsBean::from_link(&q, p.url.scheme(), true).map_err(LinkError::Invalid)?;
+    if default_on && q.value("security").trim().is_empty() {
+        tls.enabled = true;
     }
-    let mut tls = Map::new();
-    if !enabled {
-        return Ok(tls);
-    }
-    tls.insert("enabled".into(), true.into());
-    if !server_name.is_empty() {
-        tls.insert("server_name".into(), server_name.into());
-    }
-    for key in ["allowInsecure", "allow_insecure", "insecure"] {
-        if let Some(v) = p.q(key) {
-            if truthy(&v) {
-                tls.insert("insecure".into(), true.into());
-            } else {
-                tls.remove("insecure");
-            }
-        }
-    }
-    if let Some(alpn) = p.q("alpn") {
-        let alpn = list(&alpn);
-        if !alpn.is_empty() {
-            tls.insert("alpn".into(), alpn.into());
-        }
-    }
-    if let Some(fp) = p
-        .q("fp")
-        .map(|f| f.trim().to_ascii_lowercase())
-        .filter(|f| !f.is_empty() && f != "none")
-    {
-        tls.insert("utls".into(), json!({"enabled": true, "fingerprint": fp}));
-    }
-    if security == "reality" {
-        let pbk = p.q("pbk").filter(|k| !k.is_empty()).ok_or_else(|| {
-            LinkError::Invalid("REALITY needs the server's public key (pbk)".into())
-        })?;
-        let mut reality = Map::new();
-        reality.insert("enabled".into(), true.into());
-        reality.insert("public_key".into(), pbk.into());
-        if let Some(sid) = p.q("sid").filter(|s| !s.is_empty()) {
-            reality.insert("short_id".into(), sid.into());
-        }
-        tls.insert("reality".into(), reality.into());
-    }
-    Ok(tls)
+    Ok(tls.export())
 }
 
 /// `Transport::ParseFromLink` for the transports sing-box shares with xray links.
@@ -364,8 +309,8 @@ fn transport_from_query(p: &Parsed) -> Result<Map<String, Value>, LinkError> {
     if kind == "http" && (header_http || raw_type == "h2") {
         t.insert("method".into(), "GET".into());
     }
-    let host = p.q("host").unwrap_or_default();
-    let mut path = p.q("path").unwrap_or_default();
+    let host = p.qf("host").unwrap_or_default();
+    let mut path = p.qf("path").unwrap_or_default();
     if header_http {
         path = path
             .split(',')
@@ -394,7 +339,7 @@ fn transport_from_query(p: &Parsed) -> Result<Map<String, Value>, LinkError> {
         t.insert("host".into(), host.into());
     }
     if kind == "grpc" {
-        if let Some(service) = p.q("serviceName").filter(|s| !s.is_empty()) {
+        if let Some(service) = p.qf("serviceName").filter(|s| !s.is_empty()) {
             t.insert("service_name".into(), service.into());
         }
     } else if !path.is_empty() {
@@ -507,7 +452,7 @@ fn parse_shadowsocks(link: &str) -> Result<Outbound, LinkError> {
     }
     o.set("method", method);
     o.set("password", password);
-    if let Some(plugin) = p.q("plugin") {
+    if let Some(plugin) = p.qf("plugin") {
         let (name, opts) = plugin
             .split_once(';')
             .map_or((plugin.as_str(), ""), |(n, o)| (n, o));

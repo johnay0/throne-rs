@@ -296,8 +296,8 @@ pub(crate) fn parse_ssh(link: &str) -> Result<Outbound, LinkError> {
     let u = QtUrl::parse(link)?;
     let q = &u.query;
     let mut out = u.base("ssh");
-    let mut user = q.get("user").unwrap_or_default();
-    let mut password = q.get("password").unwrap_or_default();
+    let mut user = q.full("user").unwrap_or_default();
+    let mut password = q.full("password").unwrap_or_default();
     if !q.has("user") && !u.user.is_empty() {
         user = u.user.clone();
     }
@@ -314,7 +314,11 @@ pub(crate) fn parse_ssh(link: &str) -> Result<Outbound, LinkError> {
             &String::from_utf8_lossy(&lenient_base64(&key)),
         );
     }
-    put_str(&mut out, "private_key_path", &q.value("private_key_path"));
+    put_str(
+        &mut out,
+        "private_key_path",
+        &q.full("private_key_path").unwrap_or_default(),
+    );
     put_str(
         &mut out,
         "private_key_passphrase",
@@ -326,7 +330,11 @@ pub(crate) fn parse_ssh(link: &str) -> Result<Outbound, LinkError> {
         "host_key_algorithms",
         &ssh_link_items(&q.value("host_key_algorithms")),
     );
-    put_str(&mut out, "client_version", q.value("client_version").trim());
+    put_str(
+        &mut out,
+        "client_version",
+        q.full("client_version").unwrap_or_default().trim(),
+    );
     if u.host.is_empty() {
         return Err(not_parsed());
     }
@@ -370,10 +378,10 @@ pub(crate) fn parse_hysteria(link: &str) -> Result<Outbound, LinkError> {
                 "Only the udp protocol is supported, so this server cannot be reached.".into(),
             ));
         }
-        if let Some(v) = q.get("obfsParam") {
+        if let Some(v) = q.full("obfsParam") {
             obfs = v;
         }
-        if let Some(v) = q.get("auth_base64") {
+        if let Some(v) = q.full("auth_base64") {
             out.insert("auth".into(), v.into());
         }
         if let Some(v) = q.get("auth") {
@@ -387,7 +395,7 @@ pub(crate) fn parse_hysteria(link: &str) -> Result<Outbound, LinkError> {
             _ => u.user.clone(),
         };
         put_str(&mut out, "password", &password);
-        if let Some(v) = q.get("obfs-password") {
+        if let Some(v) = q.full("obfs-password") {
             obfs = v;
         }
         obfs_type = if let Some(t) = q.get("obfs") {
@@ -433,14 +441,14 @@ pub(crate) fn parse_hysteria(link: &str) -> Result<Outbound, LinkError> {
         );
     }
     for (key, field) in [("upmbps", "up_mbps"), ("downmbps", "down_mbps")] {
-        if let Some(v) = q.get(key) {
+        if let Some(v) = q.full(key) {
             put_positive(&mut out, field, bandwidth(&v));
         }
     }
     if let Some(v) = q.get("hop_interval") {
         put_str(&mut out, "hop_interval", &import_duration_text(&v));
     }
-    if let Some(v) = q.get("mport") {
+    if let Some(v) = q.full("mport") {
         server_ports = v
             .split(',')
             .filter(|s| !s.is_empty())
@@ -461,7 +469,7 @@ pub(crate) fn parse_hysteria(link: &str) -> Result<Outbound, LinkError> {
     let mut tls = TlsBean::from_link(q, &u.scheme, false).map_err(LinkError::Invalid)?;
     tls.enabled = true;
     // Hex here, base64 in sing-box; the official client strips ':' and '-'.
-    if let Some(pins) = q.get("pinSHA256") {
+    if let Some(pins) = q.full("pinSHA256") {
         for pin in pins.split(',').map(str::trim).filter(|p| !p.is_empty()) {
             let hex: String = pin.chars().filter(|&c| c != ':' && c != '-').collect();
             let hash = if hex.len() == 64 && hex.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -558,7 +566,7 @@ pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
         "random_trailers",
         "disable_cookies",
     ];
-    if q.value("enable_amnezia") == "true" || AMNEZIA.iter().any(|k| q.has(k)) {
+    if q.full("enable_amnezia").unwrap_or_default() == "true" || AMNEZIA.iter().any(|k| q.has(k)) {
         return Err(LinkError::Unported {
             kind: "wireguard".into(),
             name,
@@ -569,19 +577,19 @@ pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
     put_str(&mut out, "tag", &name);
     dial_from_link(q, &mut out);
     let private_key = q
-        .get("private_key")
-        .or_else(|| q.get("privatekey"))
+        .full("private_key")
+        .or_else(|| q.full("privatekey"))
         .unwrap_or_else(|| u.user.clone());
     put_str(&mut out, "private_key", &private_key);
-    let first = |keys: &[&str]| keys.iter().find_map(|k| q.get(k)).unwrap_or_default();
+    let first = |keys: &[&str]| keys.iter().find_map(|k| q.full(k)).unwrap_or_default();
     let public_key = first(&["public_key", "publickey", "peer_public_key"]);
     let psk = first(&["pre_shared_key", "preshared_key", "presharedkey", "psk"]);
-    let address_text = if let Some(v) = q.get("local_address") {
+    let address_text = if let Some(v) = q.full("local_address") {
         v.replace(' ', "").replace('-', ",")
-    } else if let Some(v) = q.get("address") {
+    } else if let Some(v) = q.full("address") {
         v.replace(' ', "")
     } else {
-        q.get("ip").map(|v| v.replace(' ', "")).unwrap_or_default()
+        q.full("ip").map(|v| v.replace(' ', "")).unwrap_or_default()
     };
     let address: Vec<String> = address_text
         .split(',')
@@ -602,7 +610,7 @@ pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
     let mut mtu = 1420;
     let mut workers = 0;
     for (key, target) in [("mtu", &mut mtu), ("workers", &mut workers)] {
-        if let Some(v) = q.get(key)
+        if let Some(v) = q.full(key)
             && let Ok(n) = v.trim().parse::<i32>()
             && n >= 0
         {
@@ -613,10 +621,10 @@ pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
     put_true(
         &mut out,
         "system",
-        q.value("use_system_interface") == "true",
+        q.full("use_system_interface").unwrap_or_default() == "true",
     );
     put_positive(&mut out, "worker_count", workers);
-    if let Some(v) = q.get("udp_timeout") {
+    if let Some(v) = q.full("udp_timeout") {
         put_str(&mut out, "udp_timeout", &import_duration_text(&v));
     }
     let port = if u.port == 0 {
@@ -629,7 +637,7 @@ pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
     put_positive(&mut peer, "port", port);
     put_str(&mut peer, "public_key", &public_key);
     put_str(&mut peer, "pre_shared_key", &psk);
-    if let Some(raw) = q.get("reserved")
+    if let Some(raw) = q.full("reserved")
         && let Some(bytes) = wireguard_reserved(&raw)
     {
         peer.insert("reserved".into(), json!(bytes));
@@ -639,7 +647,7 @@ pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
         "persistent_keepalive",
         "keepalive",
     ] {
-        let Some(v) = q.get(key) else { continue };
+        let Some(v) = q.full(key) else { continue };
         let v = v.trim().to_owned();
         if !v.is_empty() && int_or_range_ok(&v, i64::from(i32::MAX)) {
             if let Ok(seconds) = v.parse::<i32>() {
