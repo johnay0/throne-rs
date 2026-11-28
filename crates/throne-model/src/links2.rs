@@ -22,24 +22,24 @@ fn decode(s: &str) -> String {
 }
 
 /// The parts of a link as `QUrl` gives them.
-struct QtUrl {
-    scheme: String,
+pub(crate) struct QtUrl {
+    pub(crate) scheme: String,
     /// `userName()`, fully decoded.
-    user: String,
+    pub(crate) user: String,
     /// `password()`, fully decoded; `None` without a `:` in the userinfo.
-    password: Option<String>,
+    pub(crate) password: Option<String>,
     /// `host(FullyEncoded)`: IDN as ACE, IPv6 without brackets.
-    host: String,
+    pub(crate) host: String,
     /// `port(0)`; 0 also when the port is not a number (a Hysteria range).
-    port: u16,
+    pub(crate) port: u16,
     /// The text after the host's `:` when `QUrl` calls the port invalid.
-    bad_port: Option<String>,
-    query: LinkQuery,
-    fragment: Option<String>,
+    pub(crate) bad_port: Option<String>,
+    pub(crate) query: LinkQuery,
+    pub(crate) fragment: Option<String>,
 }
 
 impl QtUrl {
-    fn parse(link: &str) -> Result<Self, LinkError> {
+    pub(crate) fn parse(link: &str) -> Result<Self, LinkError> {
         let invalid = || LinkError::Invalid("Could not be parsed.".into());
         let (scheme, rest) = link.split_once("://").ok_or_else(invalid)?;
         let (rest, fragment) = match rest.split_once('#') {

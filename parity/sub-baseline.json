@@ -79,5 +79,13 @@
   "webpage/step-2/group",
   "webpage/step-2/profiles",
   "webpage/step-2/request",
-  "webpage/step-2/update"
+  "webpage/step-2/update",
+  "xray/step-1/group",
+  "xray/step-1/profiles",
+  "xray/step-1/request",
+  "xray/step-1/update",
+  "xray/step-2/group",
+  "xray/step-2/profiles",
+  "xray/step-2/request",
+  "xray/step-2/update"
 ]

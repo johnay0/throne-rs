@@ -190,7 +190,8 @@ impl LinkQuery {
         self.items.iter().any(|(k, _)| k == key)
     }
 
-    fn raw(&self, key: &str) -> Option<&str> {
+    /// `queryItemValue(key, QUrl::FullyEncoded)`: the value as written.
+    pub fn raw(&self, key: &str) -> Option<&str> {
         self.items
             .iter()
             .find(|(k, _)| k == key)

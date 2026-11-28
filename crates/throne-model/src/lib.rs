@@ -11,6 +11,7 @@ mod links2;
 mod singbox;
 mod tls;
 mod wireguard;
+pub mod xray;
 pub use singbox::to_ace_host;
 pub mod route;
 pub mod settings;
@@ -140,7 +141,11 @@ impl Profile {
         Self {
             id: -1,
             gid,
-            profile_type: registry_id(outbound.kind()).to_owned(),
+            profile_type: if xray::is_xray_bean(outbound.json()) {
+                "xrayvless".to_owned()
+            } else {
+                registry_id(outbound.kind()).to_owned()
+            },
             outbound,
             latency: 0,
             dl_speed: String::new(),

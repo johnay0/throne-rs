@@ -176,6 +176,15 @@ pub struct Settings {
     pub sub_show_change_popup: bool,
     pub sub_send_hwid: bool,
     pub sub_custom_hwid_params: String,
+
+    // Xray (Basic Settings > Core, Preset Settings > Xray mux).
+    pub xray_log_level: String,
+    pub xray_mux_concurrency: i64,
+    pub xray_mux_max_connections: i64,
+    pub xray_mux_xudp_concurrency: i64,
+    pub xray_mux_xudp_proxy_udp443: String,
+    pub xray_mux_default_on: bool,
+    pub xray_use_system_ca: bool,
 }
 
 impl Default for Settings {
@@ -297,6 +306,13 @@ impl Default for Settings {
             sub_show_change_popup: true,
             sub_send_hwid: false,
             sub_custom_hwid_params: String::new(),
+            xray_log_level: "warning".into(),
+            xray_mux_concurrency: 8,
+            xray_mux_max_connections: 0,
+            xray_mux_xudp_concurrency: 16,
+            xray_mux_xudp_proxy_udp443: "reject".into(),
+            xray_mux_default_on: false,
+            xray_use_system_ca: false,
         }
     }
 }
@@ -377,6 +393,8 @@ impl Settings {
             bool net_use_proxy, bool net_insecure, str user_agent, int sub_tls_version, int sub_http_version,
             int sub_auto_update, bool sub_respect_server_interval, bool sub_clear, bool sub_show_change_popup,
             bool sub_send_hwid, str sub_custom_hwid_params,
+            str xray_log_level, int xray_mux_concurrency, int xray_mux_max_connections, int xray_mux_xudp_concurrency,
+            str xray_mux_xudp_proxy_udp443, bool xray_mux_default_on, bool xray_use_system_ca,
         }
         // Members whose database key differs from their name (`SettingsSchema.cpp`).
         if let Some(v) = get("domain_strategy") {

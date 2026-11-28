@@ -140,13 +140,13 @@ fn merge_mapping(out: &mut Hash, source: &Hash, depth: usize) {
 // ---- clash::Proxies decoding --------------------------------------------------------------------------
 
 /// Thrown by fkYAML when a value has the wrong type for its field: the entry is refused.
-struct Unreadable(String);
+pub(crate) struct Unreadable(pub(crate) String);
 
-fn get<'a>(h: &'a Hash, key: &str) -> Option<&'a Yaml> {
+pub(crate) fn get<'a>(h: &'a Hash, key: &str) -> Option<&'a Yaml> {
     h.get(&Yaml::String(key.to_owned()))
 }
 
-fn number_text(y: &Yaml) -> Option<String> {
+pub(crate) fn number_text(y: &Yaml) -> Option<String> {
     match y {
         Yaml::String(s) => Some(s.clone()),
         Yaml::Integer(i) => Some(i.to_string()),
@@ -161,12 +161,12 @@ fn number_text(y: &Yaml) -> Option<String> {
 }
 
 /// `load_opt<std::string>`: scalars as text, anything else leaves it empty.
-fn string(h: &Hash, key: &str) -> String {
+pub(crate) fn string(h: &Hash, key: &str) -> String {
     get(h, key).and_then(number_text).unwrap_or_default()
 }
 
 /// `clashReadInt`: a whole number in int range, as a number or decimal text; else 0.
-fn my_int(h: &Hash, key: &str) -> i64 {
+pub(crate) fn my_int(h: &Hash, key: &str) -> i64 {
     let range = |v: i64| (i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&v);
     match get(h, key) {
         Some(Yaml::Integer(v)) if range(*v) => *v,
@@ -180,7 +180,7 @@ fn my_int(h: &Hash, key: &str) -> i64 {
 }
 
 /// `clashReadBool`: true/false/1/0 only (mihomo refuses yes/no/on/off).
-fn my_bool(h: &Hash, key: &str) -> bool {
+pub(crate) fn my_bool(h: &Hash, key: &str) -> bool {
     match get(h, key) {
         Some(Yaml::Boolean(b)) => *b,
         Some(Yaml::Integer(1)) => true,
@@ -190,7 +190,7 @@ fn my_bool(h: &Hash, key: &str) -> bool {
 }
 
 /// A nested options mapping; any other value reads as empty options.
-fn sub<'a>(h: &'a Hash, key: &str) -> std::borrow::Cow<'a, Hash> {
+pub(crate) fn sub<'a>(h: &'a Hash, key: &str) -> std::borrow::Cow<'a, Hash> {
     match get(h, key) {
         Some(Yaml::Hash(m)) => std::borrow::Cow::Borrowed(m),
         _ => std::borrow::Cow::Owned(Hash::new()),
@@ -198,7 +198,7 @@ fn sub<'a>(h: &'a Hash, key: &str) -> std::borrow::Cow<'a, Hash> {
 }
 
 /// A string or a list of strings (`alpn`, `host-key`, `h2-opts.host`); a non-string item is unreadable.
-fn str_list(h: &Hash, key: &str) -> Result<Vec<String>, Unreadable> {
+pub(crate) fn str_list(h: &Hash, key: &str) -> Result<Vec<String>, Unreadable> {
     match get(h, key) {
         Some(Yaml::String(s)) => Ok(vec![s.clone()]),
         Some(Yaml::Array(items)) => items
@@ -222,7 +222,7 @@ fn strict_list(h: &Hash, key: &str) -> Result<Vec<String>, Unreadable> {
 }
 
 /// `std::map<std::string, std::string>`: a mapping of text to text, in key order (std::map).
-fn str_map(h: &Hash, key: &str) -> Result<Vec<(String, String)>, Unreadable> {
+pub(crate) fn str_map(h: &Hash, key: &str) -> Result<Vec<(String, String)>, Unreadable> {
     let bad = || Unreadable(format!("{key}: expected a mapping of text"));
     match get(h, key) {
         None => Ok(Vec::new()),
@@ -326,10 +326,10 @@ fn proxy(node: &Yaml) -> Entry {
         "trojan" => trojan(h),
         "vmess" => vmess(h),
         "vless" if uses_xray_vless(h) => {
-            return Entry::Unported(
-                "xrayvless".into(),
-                "Clash VLESS proxies Throne runs on Xray".into(),
-            );
+            return match crate::xray::clash::Proxy::read(h) {
+                Ok(p) => crate::xray::clash::proxy(&p),
+                Err(Unreadable(reason)) => Entry::Refused(format!("Could not be read: {reason}")),
+            };
         }
         "vless" => vless(h),
         "hysteria2" => hysteria2(h),

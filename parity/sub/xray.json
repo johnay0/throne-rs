@@ -1,0 +1,6 @@
+{
+  "steps": [
+    {"body": "vless://11111111-2222-3333-4444-555555555555@x.example.com:443?type=xhttp&security=tls&sni=x.example.com&path=%2Fa#X1\nvless://11111111-2222-3333-4444-555555555555@r.example.com:443?security=reality&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&sni=www.example.com&fp=chrome&sid=ab#R1\nvless://11111111-2222-3333-4444-555555555555@k.example.com:443?type=kcp&mtu=1300#K\n"},
+    {"body": "vless://11111111-2222-3333-4444-555555555555@x.example.com:443?type=xhttp&security=tls&sni=x.example.com&path=%2Fb#X2\nvless://11111111-2222-3333-4444-555555555555@r.example.com:443?security=reality&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&sni=www.example.com&fp=firefox&sid=ab#R1\nvless://11111111-2222-3333-4444-555555555555@n.example.com:443?type=grpc&security=reality&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&serviceName=s#N\n"}
+  ]
+}

@@ -1,0 +1,187 @@
+proxies:
+  - name: reality vision
+    type: vless
+    server: r.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: tcp
+    tls: true
+    udp: true
+    flow: xtls-rprx-vision
+    servername: www.microsoft.com
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc=
+      short-id: 6ba85179e30d4fc2
+  - name: reality grpc no fp
+    type: vless
+    server: g.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: grpc
+    tls: true
+    sni: g.example.com
+    client-fingerprint: none
+    grpc-opts:
+      grpc-service-name: svc
+    reality-opts:
+      public-key: SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc
+  - name: xhttp full
+    type: vless
+    server: x.example.com
+    port: 8443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: xhttp
+    tls: true
+    servername: x.example.com
+    alpn: [h2, "http/1.1"]
+    client-fingerprint: firefox
+    fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    xhttp-opts:
+      host: x.example.com
+      path: /xh
+      mode: packet-up
+      headers:
+        Host: ignored.example.com
+        User-Agent: curl/8
+      no-grpc-header: true
+      x-padding-bytes: 100-1000
+      x-padding-obfs-mode: true
+      x-padding-key: k
+      uplink-http-method: PUT
+      session-id-placement: header
+      session-placement: cookie
+      session-key: sid
+      seq-placement: query
+      uplink-data-placement: body
+      sc-max-each-post-bytes: 1000000
+      sc-min-posts-interval-ms: 30
+      reuse-settings:
+        max-concurrency: 16-32
+        h-keep-alive-period: 30
+      download-settings:
+        server: dl.example.com
+        port: 443
+        path: /dl
+        headers:
+          Host: dlhost.example.com
+          X-Down: "1"
+        x-padding-method: tokenish
+        reuse-settings:
+          max-connections: 4
+  - name: xhttp download inherits reality
+    type: vless
+    server: x2.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: xhttp
+    tls: true
+    servername: www.example.com
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc
+      short-id: ab
+    xhttp-opts:
+      path: /up
+      download-settings:
+        server: dl2.example.com
+  - name: xhttp download bad reality
+    type: vless
+    server: x3.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: xhttp
+    tls: true
+    xhttp-opts:
+      path: /up
+      download-settings:
+        reality-opts:
+          public-key: tooshort
+  - name: xhttp download tls own pin
+    type: vless
+    server: x4.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: xhttp
+    tls: false
+    xhttp-opts:
+      path: /up
+      download-settings:
+        tls: true
+        servername: dl4.example.com
+        alpn: h2
+        client-fingerprint: none
+        fingerprint: zz
+  - name: ws upgrade encrypted
+    type: vless
+    server: hu.example.com
+    port: 80
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: ws
+    encryption: mlkem768x25519plus.native.0rtt.SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc
+    ws-opts:
+      path: /up?ed=2048
+      v2ray-http-upgrade: true
+      headers:
+        host: hu.example.com
+        X-Custom: v
+  - name: ws udp443
+    type: vless
+    server: w.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: ws
+    tls: true
+    servername: w.example.com
+    flow: xtls-rprx-vision-udp443
+    ws-opts:
+      path: /ws
+    smux:
+      enabled: true
+      max-connections: 4
+      min-streams: 2
+  - name: h2 encrypted
+    type: vless
+    server: h2.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: h2
+    encryption: mlkem768x25519plus.native.0rtt.SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc
+  - name: reality bad short id
+    type: vless
+    server: rb.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    tls: true
+    reality-opts:
+      public-key: SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc
+      short-id: xyz
+  - name: plain vless stays sing-box
+    type: vless
+    server: p.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    tls: true
+    servername: p.example.com
+  - name: xhttp smux streams
+    type: vless
+    server: sm.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: xhttp
+    tls: true
+    smux:
+      enabled: true
+      max-streams: 8
+    xhttp-opts:
+      path: /s
+      download-settings: ~
+  - name: xhttp bad headers type
+    type: vless
+    server: bh.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: xhttp
+    xhttp-opts:
+      download-settings:
+        headers: [a, b]
