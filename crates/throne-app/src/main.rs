@@ -8,6 +8,7 @@ mod headless;
 mod import;
 mod logbuf;
 mod paths;
+mod restart;
 mod run;
 mod session;
 mod smoke;
@@ -95,13 +96,18 @@ fn main() -> Result<()> {
                 .as_deref()
                 .unwrap_or(headless::DEFAULT_LISTEN),
         )?;
-        return rt.block_on(headless::run(
+        let restart = rt.block_on(headless::run(
             core,
             data_dir,
             listen,
             args.api_admin_lan,
             !args.no_resume,
-        ));
+        ))?;
+        if restart {
+            drop(rt);
+            std::process::exit(restart::perform(args.restart_mode));
+        }
+        return Ok(());
     }
     if let Some(id) = args.run {
         drop(db);

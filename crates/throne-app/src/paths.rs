@@ -41,6 +41,8 @@ pub struct Args {
     pub sub_add: Option<String>,
     /// `--no-resume` or `THRONE_RESUME=0`: headless does not reconnect the last profile.
     pub no_resume: bool,
+    /// `--restart-mode auto|exit|exec` or `THRONE_RESTART_MODE`.
+    pub restart_mode: crate::restart::Mode,
     pub sub_name: Option<String>,
     pub sub_no_update: bool,
     pub sub_no_auto_update: bool,
@@ -55,6 +57,7 @@ pub struct Args {
 impl Args {
     pub fn parse(mut it: impl Iterator<Item = String>) -> Result<Self> {
         let mut a = Self::default();
+        let mut explicit_restart_mode = false;
         while let Some(arg) = it.next() {
             let mut value = |name: &str| {
                 it.next()
@@ -72,6 +75,13 @@ impl Args {
                 "--api-admin-lan" => a.api_admin_lan = true,
                 "--print-connection" => a.print_connection = true,
                 "--no-resume" => a.no_resume = true,
+                "--restart-mode" => {
+                    let v = value("--restart-mode")?;
+                    explicit_restart_mode = true;
+                    a.restart_mode = crate::restart::parse(&v).ok_or_else(|| {
+                        anyhow::anyhow!("--restart-mode must be auto, exit or exec, not \"{v}\"")
+                    })?;
+                }
                 // Accepted for 1.4.5 command lines; throne-rs has no log format choice yet.
                 "--log-format" => {
                     value("--log-format")?;
@@ -109,6 +119,14 @@ impl Args {
                     "unknown argument {other:?}\nusage: Throne [--data-dir DIR | -appdata DIR] [--core PATH] [--debug] [--smoke LINK|profile:ID] [--url-test ID,…] [--import FILE] [--sub-add URL [--name N] [--no-update] [--no-auto-update]] [--sub-update ID,…|all] [-dump-configs OUT -appdata DIR] [--version]"
                 ),
             }
+        }
+        if !explicit_restart_mode
+            && let Ok(v) = std::env::var("THRONE_RESTART_MODE")
+            && !v.is_empty()
+        {
+            a.restart_mode = crate::restart::parse(&v).ok_or_else(|| {
+                anyhow::anyhow!("THRONE_RESTART_MODE must be auto, exit or exec, not \"{v}\"")
+            })?;
         }
         if let Ok(v) = std::env::var("THRONE_RESUME")
             && !v.is_empty()

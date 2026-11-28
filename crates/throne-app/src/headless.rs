@@ -79,6 +79,10 @@ struct Router {
     jobs: Arc<Mutex<Vec<Job>>>,
     /// Database writes from different requests run one at a time.
     db_lock: Mutex<()>,
+    /// POST /v1/restart asked for the exit.
+    restart: std::sync::atomic::AtomicBool,
+    /// Resume is on (no --no-resume).
+    resume: bool,
 }
 
 fn now() -> i64 {
@@ -354,10 +358,8 @@ impl Router {
             ("DELETE", "/v1/groups/{id}") => self.delete_group(id).await,
             ("DELETE", "/v1/profiles") => self.delete_profiles(r).await,
             ("GET", "/v1/profiles/{id}/config") => self.get_profile_config(id),
-            ("POST", "/v1/shutdown") => {
-                let _ = self.shutdown.send(true);
-                Ok(Response::ok(json!({"shutting_down": true})))
-            }
+            ("POST", "/v1/shutdown") => self.post_exit(r, false).await,
+            ("POST", "/v1/restart") => self.post_exit(r, true).await,
             _ => Ok(Response::not_ported(&format!("{method} {pattern}"))),
         };
         result.unwrap_or_else(|e| e)
@@ -780,6 +782,38 @@ impl Router {
             "dropped": dropped,
             "lines": lines,
         })))
+    }
+
+    /// `postShutdown` / `postRestart`: 202 at once; the exit is queued behind the reply.
+    async fn post_exit(&self, r: &Request, restart: bool) -> Result<Response, Response> {
+        body_object(r, false)?;
+        if !matches!(
+            self.engine.state(),
+            ConnectionState::Idle | ConnectionState::Running
+        ) {
+            return Err(Response::error(
+                409,
+                "busy",
+                "A profile is starting or stopping",
+            ));
+        }
+        if *self.shutdown.borrow() {
+            return Err(Response::error(503, "exiting", "Throne is shutting down"));
+        }
+        if restart {
+            // Resumes when a profile runs: the next process starts remember_id.
+            let resume = self.resume && self.engine.running_profile().await.is_some();
+            self.restart
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = self.shutdown.send(true);
+            Ok(Response::ok_with(
+                202,
+                json!({"restarting": true, "resume": resume}),
+            ))
+        } else {
+            let _ = self.shutdown.send(true);
+            Ok(Response::ok_with(202, json!({"stopping": true})))
+        }
     }
 
     /// `deleteResults`: clears every test result of the selected profiles.
@@ -1221,14 +1255,14 @@ pub fn parse_listen(text: &str) -> Result<Option<SocketAddr>> {
         .with_context(|| format!("not a listen address: {t}"))
 }
 
-/// Runs headless until `POST /v1/shutdown` or Ctrl-C.
+/// Runs headless until `POST /v1/shutdown`, `POST /v1/restart` or Ctrl-C; true when a restart was asked for.
 pub async fn run(
     core: CoreLaunch,
     data_dir: PathBuf,
     listen: Option<SocketAddr>,
     admin_lan: bool,
     resume: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let db_path = data_dir.join("throne.db");
     let key = load_or_create_key(&data_dir)?;
     let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
@@ -1249,6 +1283,8 @@ pub async fn run(
         shutdown,
         jobs: Arc::default(),
         db_lock: Mutex::new(()),
+        restart: std::sync::atomic::AtomicBool::new(false),
+        resume,
     });
     let mut log = engine.subscribe();
     tokio::spawn(async move {
@@ -1287,15 +1323,32 @@ pub async fn run(
         None => None,
     };
     let mut stop = shutdown_rx.clone();
+    // SIGHUP restarts, as in 1.4.5's headless runtime.
+    #[cfg(unix)]
+    let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+    #[cfg(unix)]
+    let hup = hangup.recv();
+    #[cfg(not(unix))]
+    let hup = std::future::pending::<Option<()>>();
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = stop.wait_for(|s| *s) => {}
+        _ = hup => {
+            router.restart.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
     }
-    tracing::info!("EXIT 0: shutdown requested");
+    let restart = router.restart.load(std::sync::atomic::Ordering::SeqCst);
+    let message = if restart {
+        "Exiting to be restarted."
+    } else {
+        "Exiting."
+    };
+    crate::logbuf::push(message);
+    tracing::info!("{message}");
     let _ = router.shutdown.send(true);
     engine.shutdown().await;
     if let Some(s) = server {
         let _ = s.await;
     }
-    Ok(())
+    Ok(restart)
 }
