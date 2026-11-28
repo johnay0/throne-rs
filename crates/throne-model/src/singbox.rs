@@ -35,7 +35,6 @@ fn is_infra(kind: &str) -> bool {
 fn unported_registry_id(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "trusttunnel" => "trusttunnel",
-        "mieru" => "mieru",
         "masque" => "masque",
         "dnstt" => "dnstt",
         "masterdns" => "masterdns",
@@ -68,6 +67,7 @@ pub(crate) fn entry(value: &Value) -> Entry {
         "wireguard" => wireguard(o),
         "naive" => naive(o),
         "snell" => snell(o),
+        "mieru" => mieru(o),
         _ if is_infra(kind) => return Entry::Skip,
         "" => return Entry::Refused("Missing \"type\".".into()),
         _ => match unported_registry_id(kind) {
@@ -1344,6 +1344,152 @@ fn snell(o: &Obj) -> Parsed {
     Ok(out)
 }
 
+/// `mieruMultiplexingLevels()` without the empty entry.
+pub(crate) const MIERU_MULTIPLEXING: &[&str] = &[
+    "MULTIPLEXING_OFF",
+    "MULTIPLEXING_LOW",
+    "MULTIPLEXING_MIDDLE",
+    "MULTIPLEXING_HIGH",
+    "MULTIPLEXING_DEFAULT",
+];
+
+/// `Validation::Base64` (standard alphabet, empty allowed).
+fn qt_base64_ok(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return true;
+    }
+    let equals = t.len() - t.trim_end_matches('=').len();
+    let data = t.len() - equals;
+    data > 0
+        && equals <= 2
+        && if equals > 0 {
+            t.len() % 4 == 0
+        } else {
+            t.len() % 4 != 1
+        }
+        && t[..data]
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/')
+}
+
+/// `Checks::MieruTrafficPattern`: padded standard base64.
+pub(crate) fn mieru_traffic_pattern_ok(pattern: &str) -> bool {
+    qt_base64_ok(pattern) && pattern.trim().len() % 4 == 0
+}
+
+/// `mieruImportTuning`: unknown multiplexing levels and patterns are dropped; unpadded base64 is padded.
+pub(crate) fn mieru_import_tuning(multiplexing: &str, pattern: &str) -> (String, String) {
+    let multiplexing = multiplexing.trim();
+    let multiplexing = if one_of(multiplexing, MIERU_MULTIPLEXING) {
+        multiplexing.to_owned()
+    } else {
+        String::new()
+    };
+    let mut pattern = pattern.trim().to_owned();
+    if !pattern.is_empty() && qt_base64_ok(&pattern) {
+        while pattern.len() % 4 != 0 {
+            pattern.push('=');
+        }
+    }
+    if !mieru_traffic_pattern_ok(&pattern) {
+        pattern.clear();
+    }
+    (multiplexing, pattern)
+}
+
+/// `validationParseUint16`: digits only (leading zeros allowed), at most 65535.
+fn parse_u16_digits(s: &str) -> Option<u16> {
+    if s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let digits = s.trim_start_matches('0');
+    if digits.len() > 5 {
+        return None;
+    }
+    let v: u32 = if digits.is_empty() {
+        0
+    } else {
+        digits.parse().ok()?
+    };
+    u16::try_from(v).ok()
+}
+
+/// `mieruPortRange`: `begin-end`, both 1-65535, begin <= end.
+pub(crate) fn mieru_port_range_ok(item: &str) -> bool {
+    let t = item.trim();
+    if t.is_empty() {
+        return true;
+    }
+    let Some((left, right)) = t.split_once('-') else {
+        return false;
+    };
+    match (parse_u16_digits(left), parse_u16_digits(right)) {
+        (Some(a), Some(z)) => a != 0 && z != 0 && a <= z,
+        _ => false,
+    }
+}
+
+/// `mieru::ExportToJson` after the base.
+pub(crate) fn mieru_fields(
+    out: &mut Obj,
+    transport: &str,
+    username: &str,
+    password: &str,
+    multiplexing: &str,
+    pattern: &str,
+    server_ports: &str,
+) {
+    let transport = if transport.is_empty() {
+        "TCP"
+    } else {
+        transport
+    };
+    out.insert("transport".into(), transport.into());
+    put_str(out, "username", username);
+    put_str(out, "password", password);
+    put_str(out, "multiplexing", multiplexing);
+    put_str(out, "traffic_pattern", pattern);
+    let ports: Vec<String> = server_ports
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect();
+    put_list(out, "server_ports", &ports);
+}
+
+/// `mieru::ParseFromJson` (importing) + `ExportToJson`.
+fn mieru(o: &Obj) -> Parsed {
+    let mut out = base(o, "mieru");
+    let transport = if o.contains_key("transport") {
+        s(o, "transport").trim().to_uppercase()
+    } else {
+        "TCP".to_owned()
+    };
+    let server_ports = match o.get("server_ports") {
+        Some(Value::String(v)) => v.trim().to_owned(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| v.as_str().unwrap_or_default().trim())
+            .collect::<Vec<_>>()
+            .join(","),
+        _ => String::new(),
+    };
+    let (multiplexing, pattern) =
+        mieru_import_tuning(s(o, "multiplexing"), s(o, "traffic_pattern"));
+    mieru_fields(
+        &mut out,
+        &transport,
+        s(o, "username"),
+        s(o, "password"),
+        &multiplexing,
+        &pattern,
+        &server_ports,
+    );
+    Ok(out)
+}
+
 fn shadowtls(o: &Obj) -> Parsed {
     let mut out = base(o, "shadowtls");
     let version = if o.contains_key("version") {
@@ -1927,6 +2073,7 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
         }
         // The core dials port 22 when none is set.
         "ssh" => validate_server(out, true)?,
+        "mieru" => validate_server(out, !string_list(out.get("server_ports")).is_empty())?,
         _ => validate_server(out, false)?,
     }
     match kind {
@@ -1956,6 +2103,28 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
             }
         }
         "trojan" | "anytls" => required("password")?,
+        "mieru" => {
+            required("username")?;
+            required("password")?;
+            let unknown = |v: &str| refuse(&format!("Unknown value \"{}\".", v.trim()));
+            let transport = s(out, "transport");
+            if !one_of(transport, &["TCP", "UDP"]) {
+                return Err(unknown(transport));
+            }
+            let multiplexing = s(out, "multiplexing");
+            if !one_of(multiplexing, MIERU_MULTIPLEXING) {
+                return Err(unknown(multiplexing));
+            }
+            if let Some(bad) = string_list(out.get("server_ports"))
+                .iter()
+                .find(|p| !mieru_port_range_ok(p))
+            {
+                return Err(refuse(&format!("Not a port range: {bad}")));
+            }
+            if !mieru_traffic_pattern_ok(s(out, "traffic_pattern")) {
+                return Err(refuse("Not valid base64."));
+            }
+        }
         "snell" => {
             required("psk")?;
             let userkey = s(out, "userkey").len();
@@ -2081,7 +2250,7 @@ mod tests {
             Entry::Refused(_)
         ));
         assert!(matches!(
-            entry(&json!({"type": "mieru", "server": "a", "server_port": 1})),
+            entry(&json!({"type": "trusttunnel", "server": "a", "server_port": 1})),
             Entry::Unported(..)
         ));
         assert!(matches!(entry(&json!({"type": "nope"})), Entry::Refused(_)));

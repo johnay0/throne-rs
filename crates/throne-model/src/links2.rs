@@ -222,6 +222,68 @@ pub(crate) fn parse_naive(link: &str) -> Result<Outbound, LinkError> {
     finish(out, "naive", u.fragment.clone().unwrap_or_default())
 }
 
+/// `mieru::ParseFromLink`: the "simple" link only (`mieru://`, `mierus://`).
+pub(crate) fn parse_mieru(link: &str) -> Result<Outbound, LinkError> {
+    use crate::singbox::{mieru_fields, mieru_import_tuning, mieru_port_range_ok};
+    let u = QtUrl::parse(link)?;
+    let query_text = link
+        .split_once('?')
+        .map(|(_, q)| q.split('#').next().unwrap_or_default())
+        .unwrap_or_default();
+    if u.bad_port.is_some() || u.host.is_empty() || query_text.is_empty() {
+        return Err(not_parsed());
+    }
+    let q = &u.query;
+    let mut out = u.base("mieru");
+    out.remove("server_port");
+    let transport = q
+        .all("protocol")
+        .first()
+        .map(|p| p.to_uppercase())
+        .unwrap_or_else(|| "TCP".into());
+    let mut ranges = Vec::new();
+    let mut single: Option<i64> = None;
+    for port in q.all("port") {
+        let port = port.trim().to_owned();
+        if port.is_empty() {
+            continue;
+        }
+        if port.contains('-') {
+            if mieru_port_range_ok(&port) {
+                ranges.push(port);
+            }
+            continue;
+        }
+        let valid = port
+            .parse::<i64>()
+            .ok()
+            .filter(|p| (1..=65535).contains(p) && !port.starts_with('+'));
+        let Some(p) = valid else { continue };
+        if single.is_none() {
+            single = Some(p);
+        } else {
+            ranges.push(format!("{port}-{port}"));
+        }
+    }
+    if let Some(p) = single {
+        out.insert("server_port".into(), p.into());
+    }
+    let (multiplexing, pattern) = mieru_import_tuning(
+        &q.get("multiplexing").unwrap_or_default(),
+        &q.full("traffic-pattern").unwrap_or_default(),
+    );
+    mieru_fields(
+        &mut out,
+        &transport,
+        &u.user,
+        u.password.as_deref().unwrap_or_default(),
+        &multiplexing,
+        &pattern,
+        &ranges.join(","),
+    );
+    finish(out, "mieru", u.fragment.clone().unwrap_or_default())
+}
+
 /// `snell::ParseFromLink`.
 pub(crate) fn parse_snell(link: &str) -> Result<Outbound, LinkError> {
     use crate::singbox::{snell_fields, snell_import_network, snell_version_problem};

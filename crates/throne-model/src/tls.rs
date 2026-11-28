@@ -197,6 +197,15 @@ impl LinkQuery {
             .map(|(_, v)| v.as_str())
     }
 
+    /// `allQueryItemValues(key)`, PrettyDecoded.
+    pub fn all(&self, key: &str) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|(k, _)| k == key)
+            .map(|(_, v)| percent_decode_keeping(v, KEPT_ENCODED))
+            .collect()
+    }
+
     /// `queryItemValue(key)`: the first value, empty when absent.
     pub fn value(&self, key: &str) -> String {
         self.raw(key)

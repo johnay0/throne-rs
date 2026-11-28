@@ -770,6 +770,7 @@ pub const BUILT_TYPES: &[&str] = &[
     "wireguard",
     "naive",
     "snell",
+    "mieru",
 ];
 
 /// Types sing-box runs as endpoints (`IsEndpoint`): they go in `endpoints` and resolve server names via DNS rules.
@@ -979,6 +980,27 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
             if tls.enabled {
                 out.insert("tls".into(), tls.build(st, true)?.into());
             }
+        }
+        "mieru" => {
+            let transport = s(bean, "transport");
+            let transport = if transport.is_empty() {
+                "TCP".to_owned()
+            } else {
+                transport
+            };
+            out.insert("transport".into(), transport.into());
+            put_str(&mut out, "username", &s(bean, "username"));
+            put_str(&mut out, "password", &s(bean, "password"));
+            put_str(&mut out, "multiplexing", &s(bean, "multiplexing"));
+            put_str(&mut out, "traffic_pattern", &s(bean, "traffic_pattern"));
+            let ports: Vec<String> = list(bean.get("server_ports"))
+                .join(",")
+                .split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned)
+                .collect();
+            put_list(&mut out, "server_ports", &ports);
         }
         "snell" => {
             let version = if bean.contains_key("version") {

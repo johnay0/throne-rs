@@ -1,0 +1,12 @@
+{"outbounds":[
+ {"type":"mieru","tag":"json basic","server":"mieru.example.com","server_port":6666,"username":"u","password":"p"},
+ {"type":"mieru","tag":"json full","server":"Mieru.Example.com","server_port":6666,"transport":" udp ","username":"u","password":"p","multiplexing":"MULTIPLEXING_LOW","traffic_pattern":"CAEQAQ","server_ports":["7000-7010"," 8000-8100 "]},
+ {"type":"mieru","tag":"json ports string","server":"mieru.example.com","username":"u","password":"p","server_ports":" 7000-7010 "},
+ {"type":"mieru","tag":"json ports single","server":"mieru.example.com","username":"u","password":"p","server_ports":["7000"]},
+ {"type":"mieru","tag":"json ports reversed","server":"mieru.example.com","username":"u","password":"p","server_ports":["9000-8000"]},
+ {"type":"mieru","tag":"json no port","server":"mieru.example.com","username":"u","password":"p"},
+ {"type":"mieru","tag":"json transport junk","server":"mieru.example.com","server_port":1,"transport":"sctp","username":"u","password":"p"},
+ {"type":"mieru","tag":"json transport empty","server":"mieru.example.com","server_port":1,"transport":"","username":"u","password":"p"},
+ {"type":"mieru","tag":"json mux junk","server":"mieru.example.com","server_port":1,"username":"u","password":"p","multiplexing":"x","traffic_pattern":"@@"},
+ {"type":"mieru","tag":"json no user","server":"mieru.example.com","server_port":1,"password":"p"}
+]}

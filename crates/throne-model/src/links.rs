@@ -112,6 +112,7 @@ pub fn parse_link(link: &str) -> Result<Outbound, LinkError> {
         (_, "wireguard") => crate::links2::parse_wireguard(link),
         (_, "naive") => crate::links2::parse_naive(link),
         (_, "snell") => crate::links2::parse_snell(link),
+        (_, "mieru") => crate::links2::parse_mieru(link),
         (_, kind) => unported(kind),
     }
 }
@@ -747,14 +748,14 @@ mod tests {
             "schemes are case-sensitive"
         );
         assert!(
-            matches!(parse_link("mieru://u:p@t:443#T"), Err(LinkError::Unported { ref kind, ref name }) if kind == "mieru" && name == "T")
+            matches!(parse_link("tt://u:p@t:443#T"), Err(LinkError::Unported { ref kind, ref name }) if kind == "trusttunnel" && name == "T")
         );
     }
 
     #[test]
     fn subscription_base64_mixed() {
         let list =
-            "trojan://p@a.example:443#A\nmieru://u:p@b:443#B\n\nss://YWVzLTEyOC1nY206dGVzdA@c:1#C\n";
+            "trojan://p@a.example:443#A\ntt://u:p@b:443#B\n\nss://YWVzLTEyOC1nY206dGVzdA@c:1#C\n";
         let out = parse_subscription(&STANDARD.encode(list));
         assert_eq!(
             out.outbounds.iter().map(Outbound::name).collect::<Vec<_>>(),

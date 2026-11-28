@@ -80,7 +80,8 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | tuic, anytls, shadowtls | ✅ | ✅ | ✅ | ✅ (tuic, anytls) | ✅ | ⬜ |
 | naive (`naive+https://`, `naive+quic://`) | ✅ | ✅ | ✅ | — | ✅ | ⬜ |
 | snell (v4, v6) | ✅ | ✅ | ✅ | ✅ | ✅ | ⬜ |
-| trusttunnel, mieru | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| mieru (simple `mieru://`/`mierus://` links) | ✅ | ✅ | ✅ | — | ✅ | ⬜ |
+| trusttunnel | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | wireguard / AmneziaWG (+ `.conf`) | ✅ (links and `.conf` files) | ✅ | ✅ | ✅ (incl. GFW-knocker noise) | ✅ (endpoint) | ⬜ |
 | masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | ssh | ✅ | 🟡 (typed host keys) | ✅ | 🟡 (typed host keys) | ✅ | ⬜ |

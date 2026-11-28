@@ -461,6 +461,7 @@ pub fn export_link(outbound: &Outbound) -> Option<String> {
         "anytls" => anytls(bean),
         "naive" => naive(bean),
         "snell" => snell(bean),
+        "mieru" => mieru(bean),
         "shadowtls" => shadowtls(bean),
         "ssh" => ssh(bean),
         "hysteria" | "hysteria2" => hysteria(bean)?,
@@ -767,6 +768,38 @@ fn naive(bean: &Obj) -> String {
         u.q("tls_fragment", if f { "true" } else { "false" });
     }
     u.query.extend(ech_items(&tls));
+    dial(&mut u, bean);
+    u.finish()
+}
+
+/// `mieru::ExportToLink`: no authority port, every port a repeated `port` item with its `protocol`.
+fn mieru(bean: &Obj) -> String {
+    let mut u = UrlOut::new("mierus");
+    u.user = Some(s(bean, "username").to_owned()).filter(|v| !v.is_empty());
+    u.password = Some(s(bean, "password").to_owned()).filter(|v| !v.is_empty());
+    u.host = s(bean, "server").to_owned();
+    u.set_name(bean);
+    u.q("profile", "default");
+    let transport = s(bean, "transport");
+    let protocol = if transport.is_empty() {
+        "TCP".to_owned()
+    } else {
+        transport.to_uppercase()
+    };
+    let port = int(bean, "server_port");
+    if port > 0 {
+        u.q("port", port.to_string());
+        u.q("protocol", protocol.clone());
+    }
+    for range in list(bean, "server_ports") {
+        let range = range.trim();
+        if !range.is_empty() {
+            u.q("port", range);
+            u.q("protocol", protocol.clone());
+        }
+    }
+    u.q_str("multiplexing", s(bean, "multiplexing"));
+    u.q_str("traffic-pattern", s(bean, "traffic_pattern"));
     dial(&mut u, bean);
     u.finish()
 }

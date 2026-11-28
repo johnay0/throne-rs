@@ -425,7 +425,7 @@ mod tests {
     #[test]
     fn lines_comments_and_unknown_schemes() {
         let out = parse_document(
-            "# c\n  trojan://pw@t:443?sni=t#A\n\nnot a link\nftp://x/y\nmieru://u:p@t:443#T\n",
+            "# c\n  trojan://pw@t:443?sni=t#A\n\nnot a link\nftp://x/y\ntt://u:p@t:443#T\n",
         );
         assert_eq!(out.outbounds.len(), 1);
         assert_eq!(

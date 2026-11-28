@@ -1,0 +1,19 @@
+mierus://user:pass@mieru.example.com?profile=default&port=6666&protocol=TCP#basic
+mieru://user:pass@mieru.example.com?port=6666&protocol=udp&port=7000-7010&protocol=UDP#range udp
+mierus://user:pass@mieru.example.com?port=6666&port=6667&port=8000-8100&port=9000-8000&port=0-5&port=x&port=70000#many ports
+mierus://user:pass@mieru.example.com?port=7000-7010#only range
+mierus://user:pass@mieru.example.com?multiplexing=MULTIPLEXING_HIGH&port=1#mux high
+mierus://user:pass@mieru.example.com?multiplexing=%20MULTIPLEXING_DEFAULT%20&port=1#mux default
+mierus://user:pass@mieru.example.com?multiplexing=turbo&port=1#mux junk
+mierus://user:pass@mieru.example.com?traffic-pattern=CAEQAQ&port=1#pattern unpadded
+mierus://user:pass@mieru.example.com?traffic-pattern=a%2Bb%2Fcw%3D%3D&port=1#pattern encoded plus slash
+mierus://user:pass@mieru.example.com?traffic-pattern=a+b/cw==&port=1#pattern raw plus
+mierus://user:pass@mieru.example.com?traffic-pattern=!!!&port=1#pattern junk
+mierus://user:pass@mieru.example.com:5555?port=6666#authority port ignored
+mierus://user:pass@mieru.example.com:5555#no query
+mierus://user:pass@mieru.example.com?profile=default#no ports
+mierus://user@mieru.example.com?port=1#no password
+mierus://mieru.example.com?port=1#no userinfo
+mierus://us%40er:pa%3Ass@Mieru.Example.com?port=1&protocol=tcp&tcp_fast_open=true&connect_timeout=5s#encoded userinfo dial
+mierus://user:pass@[2001:db8::9]?port=443#ipv6
+mierus://user:pass@mieru.example.com?port=%2B443#plus port

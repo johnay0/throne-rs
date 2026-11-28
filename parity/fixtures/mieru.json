@@ -1,0 +1,42 @@
+{
+ "description": "Mieru: transport defaults to TCP, server_ports as ranges.",
+ "groups": [
+  {
+   "name": "Default",
+   "profiles": [
+    {
+     "type": "mieru",
+     "tag": "tcp",
+     "server": "m.example.com",
+     "server_port": 6666,
+     "transport": "TCP",
+     "username": "u",
+     "password": "p",
+     "multiplexing": "MULTIPLEXING_HIGH",
+     "traffic_pattern": "CAEQAQ==",
+     "tcp_fast_open": true
+    },
+    {
+     "type": "mieru",
+     "tag": "udp ranges",
+     "server": "m.example.com",
+     "transport": "UDP",
+     "username": "u",
+     "password": "p",
+     "server_ports": [
+      "7000-7010",
+      "8000-8100"
+     ]
+    },
+    {
+     "type": "mieru",
+     "tag": "no transport",
+     "server": "m.example.com",
+     "server_port": 6666,
+     "username": "u",
+     "password": "p"
+    }
+   ]
+  }
+ ]
+}
