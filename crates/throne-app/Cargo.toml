@@ -16,12 +16,13 @@ anyhow = "1.0.105"
 serde_json = "1.0.154"
 slint = "1.16.1"
 throne-config = { version = "0.1.0", path = "../throne-config" }
+throne-engine = { version = "0.1.0", path = "../throne-engine" }
 throne-db = { version = "0.1.0", path = "../throne-db" }
 throne-ipc = { version = "0.1.0", path = "../throne-ipc" }
 throne-model = { version = "0.1.0", path = "../throne-model" }
 throne-sub = { version = "0.1.0", path = "../throne-sub" }
 throne-proto = { version = "0.1.0", path = "../throne-proto" }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 

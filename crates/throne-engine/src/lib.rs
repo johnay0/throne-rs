@@ -1,0 +1,276 @@
+//! The runtime: ThroneCore supervision ([`supervisor`]) and the connection lifecycle of Throne 1.4.5's
+//! `Engine::StartCoordinator` / `ConnectionManager` (`src/engine/connection`): one profile runs at a time,
+//! a start replaces the running one, and a profile running when the core died starts again on the next core.
+//!
+//! The engine does not build configs itself: the app hands it a [`Builder`], so the engine stays free of the
+//! database and the generator.
+
+pub mod supervisor;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use throne_ipc::{CoreClient, CoreLaunch, LogLine};
+use throne_proto as pb;
+use tokio::sync::{Mutex, broadcast, watch};
+
+pub use supervisor::{CoreState, Supervisor};
+
+/// `Engine::ConnectionState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionState {
+    Idle,
+    Connecting,
+    Running,
+    Stopping,
+}
+
+/// `Engine::StartOutcome`, with the core's or the builder's message where 1.4.5 shows one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartOutcome {
+    Started,
+    NotFound,
+    GroupUnavailable,
+    CoreUnavailable(String),
+    BuildFailed(String),
+    Busy,
+    TunFailed(String),
+    StrictRouteUnavailable(String),
+    StartFailed(String),
+    Exiting,
+}
+
+impl StartOutcome {
+    /// The API's error code (`startFailure` in `src/api/remote/Router.cpp`).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Started => "",
+            Self::NotFound => "not_found",
+            Self::GroupUnavailable => "group_archived",
+            Self::CoreUnavailable(_) => "core_unavailable",
+            Self::BuildFailed(_) => "build_failed",
+            Self::Busy => "busy",
+            Self::TunFailed(_) => "tun_failed",
+            Self::StrictRouteUnavailable(_) => "strict_route_unavailable",
+            Self::StartFailed(_) => "start_failed",
+            Self::Exiting => "exiting",
+        }
+    }
+}
+
+/// Why a profile cannot be built, or its `Start` request.
+pub enum Built {
+    Request(Box<pb::LoadConfigReq>),
+    Refused(StartOutcome),
+}
+
+/// Builds the `Start` request of a profile (`Configs::BuildSingBoxConfig` plus the request fields).
+pub trait Builder: Send + Sync + 'static {
+    fn build(&self, profile_id: i64) -> Built;
+}
+
+/// What the engine reports as it runs.
+#[derive(Debug, Clone)]
+pub enum Notice {
+    State(ConnectionState),
+    /// A profile is running (`profile_id`), or nothing is (`None`).
+    Running(Option<i64>),
+    CoreGaveUp(String),
+    /// A line the core wrote.
+    CoreLog(String),
+    /// "Core exits too frequently, stop automatic restart this profile."
+    ResumeDeclined,
+}
+
+struct Shared {
+    client: Option<CoreClient>,
+    running: Option<i64>,
+}
+
+/// The engine: one core, at most one running profile.
+#[derive(Clone)]
+pub struct Engine {
+    supervisor: Supervisor,
+    shared: Arc<Mutex<Shared>>,
+    builder: Arc<dyn Builder>,
+    state: Arc<watch::Sender<ConnectionState>>,
+    /// Starts and stops run one at a time.
+    ops: Arc<Mutex<()>>,
+    notices: broadcast::Sender<Notice>,
+    core_up: watch::Receiver<bool>,
+}
+
+impl Engine {
+    /// Starts the core; `resume` starts once it connects (the profile running at the last exit).
+    pub fn new(launch: CoreLaunch, builder: Arc<dyn Builder>, resume: Option<i64>) -> Self {
+        let (supervisor, mut events) = Supervisor::spawn(launch, resume);
+        let shared = Arc::new(Mutex::new(Shared {
+            client: None,
+            running: None,
+        }));
+        let (state, _) = watch::channel(ConnectionState::Idle);
+        let (notices, _) = broadcast::channel(1024);
+        let (core_up_tx, core_up) = watch::channel(false);
+        let engine = Self {
+            supervisor,
+            shared,
+            builder,
+            state: Arc::new(state),
+            ops: Arc::new(Mutex::new(())),
+            notices,
+            core_up,
+        };
+        let e = engine.clone();
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                match event {
+                    supervisor::Event::Started { client, resume, .. } => {
+                        e.shared.lock().await.client = Some(client);
+                        let _ = core_up_tx.send(true);
+                        if let Some(id) = resume {
+                            let e = e.clone();
+                            tokio::spawn(async move {
+                                let outcome = e.start(id).await;
+                                if outcome != StartOutcome::Started {
+                                    tracing::warn!("resuming profile {id} failed: {outcome:?}");
+                                }
+                            });
+                        }
+                    }
+                    supervisor::Event::Exited { .. } => {
+                        let _ = core_up_tx.send(false);
+                        let mut s = e.shared.lock().await;
+                        s.client = None;
+                        // The profile that ran starts again on the next core.
+                        let resume = s.running.take();
+                        drop(s);
+                        e.supervisor.set_resume(resume);
+                        e.set_state(ConnectionState::Idle);
+                        let _ = e.notices.send(Notice::Running(None));
+                    }
+                    supervisor::Event::GaveUp(reason) => {
+                        let _ = e.notices.send(Notice::CoreGaveUp(reason));
+                    }
+                    supervisor::Event::ResumeDeclined => {
+                        let _ = e.notices.send(Notice::ResumeDeclined);
+                    }
+                    supervisor::Event::Log(LogLine { text, .. }) => {
+                        let _ = e.notices.send(Notice::CoreLog(text));
+                    }
+                }
+            }
+        });
+        engine
+    }
+
+    fn set_state(&self, s: ConnectionState) {
+        self.state.send_replace(s);
+        let _ = self.notices.send(Notice::State(s));
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<Notice> {
+        self.notices.subscribe()
+    }
+
+    pub fn state(&self) -> ConnectionState {
+        *self.state.borrow()
+    }
+
+    pub fn core_state(&self) -> CoreState {
+        self.supervisor.state()
+    }
+
+    pub fn supervisor(&self) -> &Supervisor {
+        &self.supervisor
+    }
+
+    pub async fn running_profile(&self) -> Option<i64> {
+        self.shared.lock().await.running
+    }
+
+    /// The connected core, waiting up to `wait` for one that is starting.
+    pub async fn client(&self, wait: Duration) -> Option<CoreClient> {
+        let mut up = self.core_up.clone();
+        let mut core = self.supervisor.state_watch();
+        // A core that gave up is not coming back until a restart: fail at once.
+        let _ = tokio::time::timeout(wait, async {
+            tokio::select! {
+                _ = up.wait_for(|u| *u) => {}
+                _ = core.wait_for(|s| *s == CoreState::GaveUp) => {}
+            }
+        })
+        .await;
+        self.shared.lock().await.client.clone()
+    }
+
+    /// `requestStart`: builds the profile and starts it, replacing the running one.
+    pub async fn start(&self, profile_id: i64) -> StartOutcome {
+        let _op = self.ops.lock().await;
+        let req = match self.builder.build(profile_id) {
+            Built::Request(req) => req,
+            Built::Refused(outcome) => return outcome,
+        };
+        let Some(client) = self.client(supervisor::CONNECT_TIMEOUT).await else {
+            let reason = self.supervisor.last_core_error();
+            return StartOutcome::CoreUnavailable(reason);
+        };
+        if self.shared.lock().await.running.is_some() {
+            // Switching: the running profile stops first.
+            self.set_state(ConnectionState::Stopping);
+            if let Err(e) = client.stop(&pb::EmptyReq {}).await {
+                tracing::warn!("stopping the running profile failed: {e}");
+            }
+            self.shared.lock().await.running = None;
+        }
+        self.set_state(ConnectionState::Connecting);
+        let outcome = match client.start(&req).await {
+            Err(e) => StartOutcome::CoreUnavailable(e.to_string()),
+            Ok(resp) if !resp.error().is_empty() => {
+                let error = resp.error().to_owned();
+                if error.to_ascii_lowercase().contains("fwpm") {
+                    StartOutcome::StrictRouteUnavailable(error)
+                } else if error.contains("configure tun interface") {
+                    StartOutcome::TunFailed(error)
+                } else {
+                    StartOutcome::StartFailed(error)
+                }
+            }
+            Ok(_) => StartOutcome::Started,
+        };
+        if outcome == StartOutcome::Started {
+            self.shared.lock().await.running = Some(profile_id);
+            self.set_state(ConnectionState::Running);
+            let _ = self.notices.send(Notice::Running(Some(profile_id)));
+        } else {
+            self.set_state(ConnectionState::Idle);
+        }
+        outcome
+    }
+
+    /// `requestStop`: stops the running profile; nothing to do when none runs.
+    pub async fn stop(&self) {
+        let _op = self.ops.lock().await;
+        let mut s = self.shared.lock().await;
+        if s.running.is_none() {
+            return;
+        }
+        let client = s.client.clone();
+        s.running = None;
+        drop(s);
+        self.supervisor.set_resume(None);
+        self.set_state(ConnectionState::Stopping);
+        if let Some(client) = client
+            && let Err(e) = client.stop(&pb::EmptyReq {}).await
+        {
+            tracing::warn!("Stop failed: {e}");
+        }
+        self.set_state(ConnectionState::Idle);
+        let _ = self.notices.send(Notice::Running(None));
+    }
+
+    /// Stops the running profile, then the core.
+    pub async fn shutdown(&self) {
+        self.stop().await;
+        self.supervisor.shutdown().await;
+    }
+}

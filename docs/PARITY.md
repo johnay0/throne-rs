@@ -37,8 +37,8 @@ release in CI, with ratchet baselines ([parity/README.md](../parity/README.md)).
 | Spawn env: `THRONE_ELEVATION_TASK` (Windows grant) | `src/sys/windows/CoreElevation.cpp` | ⬜ |
 | Process group isolation, kill on exit | `src/sys/Process.cpp` | ✅ |
 | Binary named `Throne` beside `ThroneCore` (release parent check) | `core/internal/parentcheck` | ✅ |
-| Supervisor states, restart with backoff, GaveUp, connect timeout | `CoreSupervisor.cpp` | 🟡 (connect timeout only) |
-| stderr tail, panic (exit 2) report, `IsPrivileged` probe after connect | `CoreSupervisor.cpp` | 🟡 (logs streamed; no tail/panic report) |
+| Supervisor states, restart with backoff, GaveUp, connect timeout, resume of the running profile, "exits too frequently" | `CoreSupervisor.cpp` | ✅ (`throne-engine`; kill-switch identity and Windows elevation not yet) |
+| stderr tail, panic (exit 2) report, `IsPrivileged` probe after connect | `CoreSupervisor.cpp` | ✅ (fatal-line cause as `lastCoreError`) |
 | Guard process `--guard` (kill switch) handshake | `src/sys/KillSwitch.cpp` | ⬜ |
 
 ## 2. Persistence (`src/database`, `include/database`)

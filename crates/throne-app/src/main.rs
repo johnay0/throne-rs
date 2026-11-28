@@ -6,6 +6,7 @@ mod controller;
 mod dump;
 mod import;
 mod paths;
+mod run;
 mod smoke;
 mod sub;
 
@@ -63,6 +64,10 @@ fn main() -> Result<()> {
         .worker_threads(2)
         .build()?;
 
+    if let Some(id) = args.run {
+        drop(db);
+        return rt.block_on(run::run(core, data_dir.join("throne.db"), id));
+    }
     if let Some(dir) = &args.check_dump {
         return rt.block_on(smoke::check_dump(core, dir));
     }

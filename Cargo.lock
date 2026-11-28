@@ -5341,6 +5341,7 @@ dependencies = [
  "slint-build",
  "throne-config",
  "throne-db",
+ "throne-engine",
  "throne-ipc",
  "throne-model",
  "throne-proto",
@@ -5370,6 +5371,17 @@ dependencies = [
  "thiserror 2.0.21",
  "throne-model",
  "uuid",
+]
+
+[[package]]
+name = "throne-engine"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "throne-ipc",
+ "throne-proto",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -19,6 +19,8 @@ pub struct Args {
     pub check_dump: Option<PathBuf>,
     /// `--import FILE`: import share links or a subscription body into the current group, headless.
     pub import: Option<PathBuf>,
+    /// `--run ID`: run a saved profile through the supervised engine until interrupted, headless.
+    pub run: Option<i64>,
     /// `--export-links`: print every profile's share link as JSON (`{"id": "link"}`), headless.
     pub export_links: bool,
     /// `--sub-add URL [--name NAME] [--no-update] [--no-auto-update]`: add a subscription group, headless.
@@ -49,6 +51,13 @@ impl Args {
                 "--check-dump" => a.check_dump = Some(value("--check-dump")?.into()),
                 "--import" => a.import = Some(value("--import")?.into()),
                 "--export-links" => a.export_links = true,
+                "--run" => {
+                    a.run = Some(
+                        value("--run")?
+                            .parse()
+                            .map_err(|e| anyhow::anyhow!("--run takes a profile id: {e}"))?,
+                    )
+                }
                 "--sub-add" => a.sub_add = Some(value("--sub-add")?),
                 "--name" => a.sub_name = Some(value("--name")?),
                 "--no-update" => a.sub_no_update = true,

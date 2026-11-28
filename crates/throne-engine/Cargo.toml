@@ -1,0 +1,21 @@
+[package]
+name = "throne-engine"
+description = "The runtime: ThroneCore supervision and the connection lifecycle (src/engine)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror = "2.0.21"
+throne-ipc = { version = "0.1.0", path = "../throne-ipc" }
+throne-proto = { version = "0.1.0", path = "../throne-proto" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "process"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "process", "test-util"] }
+
+[lints]
+workspace = true
