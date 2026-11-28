@@ -938,16 +938,73 @@ fn reserved(v: Option<&Yaml>) -> Option<Vec<i64>> {
 }
 
 fn wireguard(h: &Hash) -> Parsed {
-    if matches!(get(h, "amnezia-wg-option"), Some(Yaml::Hash(_))) {
-        return Err(Problem::Unported("AmneziaWG proxies".into()));
+    let mut amnezia: Option<crate::wireguard::Amnezia> = None;
+    let awg = match get(h, "amnezia-wg-option") {
+        Some(Yaml::Hash(m)) => Some(m.clone()),
+        _ => None,
+    };
+    if let Some(awg) = &awg {
+        let a = amnezia.get_or_insert_with(Default::default);
+        for key in [
+            "jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4", "i1", "i2", "i3",
+            "i4", "i5",
+        ] {
+            let text = string(awg, key);
+            if !text.is_empty()
+                && let Some(Err(e)) = a.set_text(key, text.trim())
+            {
+                return Err(refuse(&e));
+            }
+        }
+        for (yaml, key) in [
+            ("header-protection-key", "header_protection_key"),
+            ("content-padding-addition", "content_padding_addition"),
+            ("rekey-after-time", "rekey_after_time"),
+            ("rekey-timeout", "rekey_timeout"),
+            ("reject-after-time", "reject_after_time"),
+            ("keepalive-timeout", "keepalive_timeout"),
+            ("max-handshake-attempts", "max_handshake_attempts"),
+        ] {
+            let text = string(awg, yaml);
+            if !text.is_empty() {
+                a.set_text(key, text.trim());
+            }
+        }
+        a.random_trailers = my_bool(awg, "random-trailers");
+        a.disable_cookies = my_bool(awg, "disable-cookies");
     }
-    let wnoise = string(h, "wnoise");
-    if !wnoise.trim().is_empty() && wnoise.trim() != "none" {
-        return Err(Problem::Unported("WireGuard noise (wnoise)".into()));
+    // GFW-knocker noise datagrams precede each handshake, as AmneziaWG junk packets do.
+    let mut quic_opener = false;
+    let wnoise = string(h, "wnoise").trim().to_owned();
+    if crate::wireguard::noise_on(&wnoise) {
+        let count = crate::wireguard::noise_range(&string(h, "wnoisecount"), 1, 2, 50).1;
+        if count > 0 {
+            quic_opener = wnoise == "quicinit";
+            let explicit_junk = awg.as_ref().is_some_and(|m| {
+                ["jc", "jmin", "jmax"]
+                    .iter()
+                    .any(|k| !string(m, k).is_empty())
+            });
+            if !explicit_junk {
+                let (jmin, jmax) =
+                    crate::wireguard::noise_range(&string(h, "wpayloadsize"), 5, 10, 100);
+                let a = amnezia.get_or_insert_with(Default::default);
+                a.jmin = jmin;
+                a.jmax = jmax;
+                a.jc = count;
+            }
+        }
     }
     let mut out = Obj::new();
     out.insert("type".into(), "wireguard".into());
     put_str(&mut out, "tag", &string(h, "name"));
+    put_true(&mut out, "quic_opener", quic_opener);
+    if let Some(a) = &amnezia {
+        let o = a.export();
+        if !o.is_empty() {
+            out.insert("amnezia_wg".into(), o.into());
+        }
+    }
     let private_key = string(h, "private-key").trim().to_owned();
     put_str(&mut out, "private_key", &private_key);
 

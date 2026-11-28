@@ -10,6 +10,7 @@ pub mod links;
 mod links2;
 mod singbox;
 mod tls;
+mod wireguard;
 pub use singbox::to_ace_host;
 pub mod route;
 pub mod settings;

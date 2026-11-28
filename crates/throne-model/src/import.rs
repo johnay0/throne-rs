@@ -280,15 +280,25 @@ fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: u
         }
         return;
     }
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("[interface]") && lower.contains("[peer]") {
-        out.unported.push((
-            "wireguard".into(),
-            String::new(),
-            "WireGuard configuration files".into(),
-        ));
+    if crate::wireguard::has_sections(text) {
+        // Parser::wireguardFile: the whole text is one configuration.
+        let entry = match crate::wireguard::parse_conf(text, "") {
+            Ok(bean) => {
+                let json = bean.export();
+                match singbox::validate(&json) {
+                    Ok(()) => singbox::Entry::Profile(Outbound::from_json(json)),
+                    Err(singbox::Problem::Refused(r)) => singbox::Entry::Refused(r),
+                    Err(singbox::Problem::Unported(w)) => {
+                        singbox::Entry::Unported("wireguard".into(), w)
+                    }
+                }
+            }
+            Err(reason) => singbox::Entry::Refused(reason),
+        };
+        accept(out, entry, "WireGuard config".into(), String::new());
         return;
     }
+    let lower = text.to_ascii_lowercase();
     if (lower.starts_with("client") || lower.contains("\nclient")) && lower.contains("remote ") {
         out.unported.push((
             "openvpn".into(),

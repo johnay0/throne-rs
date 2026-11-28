@@ -537,6 +537,7 @@ pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
     let u = QtUrl::parse(link)?;
     let q = &u.query;
     let name = u.fragment.clone().unwrap_or_default();
+    // AmneziaWG: the alternative spellings first, so the primary one wins as in 1.4.5.
     const AMNEZIA: &[&str] = &[
         "jc",
         "jmin",
@@ -554,10 +555,10 @@ pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
         "i3",
         "i4",
         "i5",
-        "header_protection_key",
         "headerprotectionkey",
-        "content_padding_addition",
+        "header_protection_key",
         "contentpaddingaddition",
+        "content_padding_addition",
         "rekey_after_time",
         "rekey_timeout",
         "reject_after_time",
@@ -566,11 +567,15 @@ pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
         "random_trailers",
         "disable_cookies",
     ];
-    if q.full("enable_amnezia").unwrap_or_default() == "true" || AMNEZIA.iter().any(|k| q.has(k)) {
-        return Err(LinkError::Unported {
-            kind: "wireguard".into(),
-            name,
-        });
+    let mut amnezia: Option<crate::wireguard::Amnezia> =
+        (q.full("enable_amnezia").unwrap_or_default() == "true").then(Default::default);
+    for key in AMNEZIA {
+        if let Some(v) = q.full(key) {
+            let a = amnezia.get_or_insert_with(Default::default);
+            if let Some(Err(e)) = a.set_text(key, &v) {
+                return Err(LinkError::Invalid(e));
+            }
+        }
     }
     let mut out = Obj::new();
     out.insert("type".into(), "wireguard".into());
@@ -661,6 +666,12 @@ pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
             }
         }
         break;
+    }
+    if let Some(a) = &amnezia {
+        let o = a.export();
+        if !o.is_empty() {
+            out.insert("amnezia_wg".into(), o.into());
+        }
     }
     if !peer.is_empty() {
         out.insert("peers".into(), json!([peer]));

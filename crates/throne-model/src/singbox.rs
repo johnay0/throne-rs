@@ -1544,12 +1544,6 @@ pub(crate) fn wireguard_reserved(text: &str) -> Option<Vec<i64>> {
 }
 
 fn wireguard(o: &Obj) -> Parsed {
-    if o.get("amnezia_wg")
-        .and_then(Value::as_object)
-        .is_some_and(|a| !a.is_empty())
-    {
-        return Err(Problem::Unported("AmneziaWG endpoints".into()));
-    }
     let mut out = Obj::new();
     out.insert("type".into(), "wireguard".into());
     put_str(&mut out, "tag", s(o, "tag"));
@@ -1664,6 +1658,17 @@ fn wireguard(o: &Obj) -> Parsed {
             }
         }
     }
+    if let Some(a) = o
+        .get("amnezia_wg")
+        .and_then(Value::as_object)
+        .filter(|a| !a.is_empty())
+    {
+        put_obj(
+            &mut out,
+            "amnezia_wg",
+            crate::wireguard::Amnezia::from_json(a).export(),
+        );
+    }
     if !peer.is_empty() {
         out.insert("peers".into(), json!([peer]));
     }
@@ -1730,6 +1735,13 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
                 return Err(refuse(
                     "At least one local address is required, for example 10.0.0.2/32.",
                 ));
+            }
+            if let Some(problem) = out
+                .get("amnezia_wg")
+                .and_then(Value::as_object)
+                .and_then(crate::wireguard::amnezia_problem)
+            {
+                return Err(Problem::Refused(problem));
             }
             return Ok(());
         }

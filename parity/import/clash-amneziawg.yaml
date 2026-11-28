@@ -1,0 +1,38 @@
+proxies:
+  - name: awg-clash
+    type: wireguard
+    server: 162.159.192.1
+    port: 2408
+    ip: 172.16.0.2
+    private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=
+    public-key: bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
+    amnezia-wg-option:
+      jc: 5
+      jmin: "50"
+      jmax: 1000
+      s1: 30
+      s2: 40
+      h1: 11
+      h2: 22
+      h3: 33
+      h4: 44
+      random-trailers: true
+  - name: wnoise-clash
+    type: wireguard
+    server: 162.159.192.2
+    port: 2408
+    ip: 172.16.0.3
+    private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=
+    public-key: bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
+    wnoise: quicinit
+    wnoisecount: 10-5
+    wpayloadsize: 200
+  - name: awg-bad-s
+    type: wireguard
+    server: 162.159.192.3
+    port: 2408
+    ip: 172.16.0.4
+    private-key: eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=
+    public-key: bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
+    amnezia-wg-option:
+      s1: 70000

@@ -1,4 +1,10 @@
 [
+  "amneziawg-bad-conf.conf/report",
+  "amneziawg-conf.conf/profile-1",
+  "amneziawg-conf.conf/report",
+  "clash-amneziawg.yaml/profile-1",
+  "clash-amneziawg.yaml/profile-2",
+  "clash-amneziawg.yaml/report",
   "clash-base64.txt/profile-1",
   "clash-base64.txt/profile-2",
   "clash-base64.txt/profile-3",
@@ -92,6 +98,7 @@
   "singbox-single.json/report",
   "singbox-wireguard.json/profile-1",
   "singbox-wireguard.json/profile-2",
+  "singbox-wireguard.json/profile-3",
   "singbox-wireguard.json/report",
   "socks-http-links.txt/profile-1",
   "socks-http-links.txt/profile-2",
@@ -117,6 +124,7 @@
   "ssh-wireguard-links.txt/profile-3",
   "ssh-wireguard-links.txt/profile-4",
   "ssh-wireguard-links.txt/profile-5",
+  "ssh-wireguard-links.txt/profile-6",
   "ssh-wireguard-links.txt/report",
   "sub-base64-urlsafe-wrapped.txt/report",
   "sub-base64.txt/profile-1",
@@ -155,5 +163,7 @@
   "vmess-links.txt/profile-3",
   "vmess-links.txt/profile-4",
   "vmess-links.txt/profile-5",
-  "vmess-links.txt/report"
+  "vmess-links.txt/report",
+  "wireguard-conf.conf/profile-1",
+  "wireguard-conf.conf/report"
 ]

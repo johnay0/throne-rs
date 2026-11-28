@@ -79,7 +79,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | hysteria / hysteria2 (+ realm) | 🟡 (v1 and v2 without gecko) | 🟡 (v1, v2 without realm or gecko) | ⬜ | 🟡 (v1, v2 without gecko) | ✅ | ⬜ |
 | tuic, anytls, shadowtls | ✅ | ✅ | ⬜ | ✅ (tuic, anytls) | ✅ | ⬜ |
 | naive, trusttunnel, mieru, snell | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| wireguard / AmneziaWG (+ `.conf`) | 🟡 (WireGuard links) | 🟡 (WireGuard endpoints) | ⬜ | 🟡 (WireGuard) | ✅ (endpoint) | ⬜ |
+| wireguard / AmneziaWG (+ `.conf`) | ✅ (links and `.conf` files) | ✅ | ⬜ | ✅ (incl. GFW-knocker noise) | ✅ (endpoint) | ⬜ |
 | masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | ssh | ✅ | 🟡 (typed host keys) | ⬜ | 🟡 (typed host keys) | ✅ | ⬜ |
 | dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -101,7 +101,8 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | `profiles.type` as the registry id (`hysteria` for both versions), bean type kept apart | `ProfilesRepo.cpp` | ✅ |
 | Subscription: sing-box JSON (full configs with endpoints, outbound arrays, single outbound as custom; infra types skipped) | `SubscriptionParser.cpp` | ✅ |
 | Subscription: Clash/mihomo YAML (proxies list, YAML merge keys, infra types skipped, unreadable entries refused, Xray-bound VLESS reported) | `SubscriptionParser.cpp`, `clash.cpp` | ✅ |
-| Subscription: xray JSON, SIP008, WG INI, ovpn/OpenConnect, `json://`, `throne://`, `vpn://`, `happ://` | `SubscriptionParser.cpp`, `clash.cpp`, `vpnFileImport.cpp` | ⬜ |
+| Subscription: WireGuard/AmneziaWG `.conf` files (naming from `# Name` or the comment above `[Peer]`) | `SubscriptionParser.cpp`, `wireguard.cpp` | ✅ |
+| Subscription: xray JSON, SIP008, ovpn/OpenConnect, `json://`, `throne://`, `vpn://`, `happ://` | `SubscriptionParser.cpp`, `clash.cpp`, `vpnFileImport.cpp` | ⬜ |
 | Subscription download: User-Agent (global and per group), HWID headers with device details and overrides, TLS/HTTP version, insecure TLS, redirects, size limit, proxy through the running profile | `GroupUpdater.cpp`, `HTTPRequestHelper.cpp`, `DeviceDetailsHelper.cpp` | ✅ (proxying needs the runtime, 0.5) |
 | Subscription metadata: Subscription-UserInfo, update interval, title, web page, support, announce (headers, `base64:` values, `#key: value` body lines, base64 bodies) | `GroupUpdater.cpp`, `Group.cpp` | ✅ |
 | Subscription refresh: reconcile keeping ids (content, identity, name), auto selectors kept in place, empty and web-page responses leave the group, `sub_clear`, keep working, name/type filters, duplicates, country rules on known countries | `GroupUpdater.cpp`, `SubscriptionReconcile.cpp`, `SubscriptionFilter.cpp` | ✅ |
