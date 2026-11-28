@@ -18,7 +18,8 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use throne_db::Database;
-use throne_model::{Outbound, Profile, RouteDns, RouteProfile};
+use throne_model::route::{ATTRIBUTES, AttrValue};
+use throne_model::{Outbound, Profile, RouteDns, RouteProfile, RouteRule};
 
 pub fn build(fixture: &Path, appdata: &Path) -> Result<()> {
     let text =
@@ -56,6 +57,14 @@ pub fn build(fixture: &Path, appdata: &Path) -> Result<()> {
         }
         if let Some(Value::Object(dns)) = route.get("dns") {
             r.dns = Some(RouteDns::from_json(dns));
+        }
+        for rule in route
+            .get("rules")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            r.rules.push(parse_rule(rule)?);
         }
         db.add_route_profile(&r)?;
     }
@@ -105,4 +114,54 @@ pub fn build(fixture: &Path, appdata: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A rule as `{"name", "type", "outbound_id", "action", "disabled", <attribute>: value…}`, attribute names as
+/// in `RouteRule::attribute_table()` (lists as arrays, flags as bools, the rest as strings).
+fn parse_rule(v: &Value) -> Result<RouteRule> {
+    let obj = v.as_object().context("rule is not an object")?;
+    let mut rule = RouteRule::default();
+    for (key, value) in obj {
+        let text = || {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| value.to_string())
+        };
+        match key.as_str() {
+            "name" => rule.name = text(),
+            "type" => rule.kind = value.as_i64().context("type is a number")?,
+            "outbound_id" => {
+                rule.outbound_id = value.as_i64().context("outbound_id is a number")?
+            }
+            "action" => rule.action = text(),
+            "disabled" => rule.disabled = value.as_bool().unwrap_or(false),
+            "comment" => {}
+            other => {
+                // Older builds wrote "reject_method"; set_field_value still reads it as method.
+                let other = if other == "reject_method" {
+                    "method"
+                } else {
+                    other
+                };
+                let attr = ATTRIBUTES
+                    .iter()
+                    .find(|a| a.name == other)
+                    .with_context(|| format!("unknown rule attribute {other}"))?;
+                match attr.value {
+                    AttrValue::Text(_, set) => *set(&mut rule) = text(),
+                    AttrValue::Flag(_, set) => *set(&mut rule) = value.as_bool().unwrap_or(false),
+                    AttrValue::List(_, set) => {
+                        *set(&mut rule) = value
+                            .as_array()
+                            .context("list attribute")?
+                            .iter()
+                            .map(|i| i.as_str().unwrap_or_default().to_owned())
+                            .collect()
+                    }
+                }
+            }
+        }
+    }
+    Ok(rule)
 }

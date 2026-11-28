@@ -1,0 +1,8 @@
+{
+  "description": "ip_is_private on a proxy rule hijacks every private range.",
+  "settings": {"current_route_id": "2"},
+  "routes": [{"name": "All private via proxy", "rules": [{"action": "route", "outbound_id": -1, "ip_is_private": true}]}],
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "socks", "tag": "s", "server": "192.0.2.1", "server_port": 1080}
+  ]}]
+}

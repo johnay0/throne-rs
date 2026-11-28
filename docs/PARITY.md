@@ -54,7 +54,7 @@ release in CI, with a ratchet baseline ([parity/README.md](../parity/README.md))
 | `sub_country_verdicts` | `GroupsRepo.cpp` | ⬜ |
 | `route_profiles`, `route_rules` DDL + ALTER migrations; default "Default" profile on first run | `RoutesRepo.cpp`, `Configs::initDB` | ✅ |
 | Routing profile rows (name, default outbound, raw, endpoints, custom DNS) | `RoutesRepo.cpp` | ✅ |
-| Route rules: load and save all ~45 columns | `RoutesRepo.cpp`, `RouteRule.cpp` | ⬜ (only counted, to report a gap) |
+| Route rules: load and save every column (`ruleFromRow` order, NULL as empty, endpoint rules never disabled) | `RoutesRepo.cpp`, `RouteRule.cpp` | ✅ |
 | `otp_profiles` | `OtpProfilesRepo.cpp` | ⬜ |
 | `markers` + data migrations | `DatabaseManager::applyMigrations` | 🟡 (Tun IPv6 private ranges, 5 MB speed-test URL; IP-scan ones left for tables not ported) |
 | `ip_lists`, `ip_list_entries`, `ip_scans` | `IpListsRepo.cpp`, `IpScansRepo.cpp` | ⬜ |
@@ -100,7 +100,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 
 ## 4. Config generation (`src/configs/generate*.cpp`)
 
-✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun and route dumps, 13 fixtures) and the
+✅ rows here are proven equal to 1.4.5 by `throne-parity` (full, Tun and route dumps, 18 fixtures) and the
 full config was started on a real 1.4.5 ThroneCore with traffic and DNS through it.
 
 | Item | Status |
@@ -108,13 +108,18 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | Section order and tags of `BuildSingBoxConfig` (log, NTP, certificate, inbounds, endpoints, outbounds, DNS, route, experimental, services) | ✅ |
 | Inbounds: mixed (auth, disable, random port masked in dumps), dns-in (LAN, port), custom inbounds | ✅ |
 | Tun inbound: address/IPv6, MTU, strict route, auto_redirect, private-range bypass (addresses or inline rule-set), `::1` exclusion, kill switch | ✅ (Linux, Windows); ⬜ macOS (system-DNS inbound, subnet subtraction) |
-| L3 bridge outbound and final rule | ✅ (rule twins come with route rules) |
+| L3 bridge outbound, final rule and rule twins | ✅ |
 | DNS: address parsing incl. dhcp and legacy fallback, multi-server races, final direct/remote, IPv6 guards, predefined answers, hosts, FakeIP, underlying/local resolver, cache/expire/reverse/timeout/optimistic, DNS object | ✅ |
-| DNS: routing-rule domains, ECH resolvers, DNS tunnels, VPN endpoint DNS, Tailscale, Xray DoH upgrade, extra core | ⬜ |
+| DNS: ECH resolvers, DNS tunnels, VPN endpoint DNS, Tailscale, Xray DoH upgrade, extra core | ⬜ |
 | NTP, certificate store, Clash API, cache file, api service with dashboard and secret | ✅ |
 | Route: sniff/resolve/hijack-dns/dns-in reject, adblock rule and rule-set with mirrors, final per default outbound (proxy/direct/block/warp-bypass), find_process, default resolver strategy, auto_detect_interface | ✅ |
 | Routing profile selection (group route, global `current_route_id`, dangling ids) and per-profile DNS | ✅ |
-| Routing rules → sing-box rules, rule-sets from srslist, raw JSON routes, endpoints | ⬜ (reported as gaps) |
+| Routing rules → sing-box rules: every attribute and action, scopes and dependent keys, reject methods, simple rules, adblock placement, L3 twins | ✅ |
+| Rules to other profiles (`route-N` outbounds, duplicates kept), missing-profile refusal | ✅ (front/landing, chains and unported types as gaps) |
+| Rule-sets: built-in names with the exact `srslist.h` 1.4.5 shipped (`crates/throne-config/data`), jsDelivr mirrors | ✅ |
+| Rule-sets given as `.srs` URLs (tag uses Qt `qHash`) | ⬜ (gap) |
+| Rule effects: DNS selectors (direct, proxy with a direct final DNS), Tun direct IPs and sets, private ranges a rule hijacks | ✅ |
+| Raw JSON routes, endpoints | ⬜ (reported as gaps) |
 | Chains, front/landing proxies, WARP exit, endpoint overrides | ⬜ (reported as gaps) |
 | xray bridge (socks pairs, port allocation, lazy start, full configs), extra core | ⬜ |
 | Auto-selector pools and tiers | ⬜ |

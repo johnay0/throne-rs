@@ -18,6 +18,13 @@ pub async fn run(core: CoreLaunch, db: throne_db::Database, link: &str) -> Resul
         route: route.as_ref(),
         tun: false,
         host: throne_config::Host::detect(),
+        lookup: &|id| {
+            let target = db.profile(id).ok().flatten()?;
+            Some((
+                target.outbound,
+                db.group(target.gid).ok().flatten().unwrap_or_default(),
+            ))
+        },
     })
     .context("build config")?;
     let config = built.config;

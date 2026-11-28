@@ -1,0 +1,8 @@
+{
+  "description": "A rule-set given as an .srs URL (its tag uses Qt's qHash): a declared gap for now.",
+  "settings": {"current_route_id": "2"},
+  "routes": [{"name": "URL set", "rules": [{"action": "route", "outbound_id": -2, "rule_set": ["https://example.com/sets/my.srs"]}]}],
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "socks", "tag": "s", "server": "192.0.2.1", "server_port": 1080}
+  ]}]
+}

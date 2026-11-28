@@ -34,3 +34,14 @@ Add a fixture for every feature you port, before porting it.
 Some 1.4.5 output depends on the host: the reference manifest records `systemd_resolved`, which changes the DNS
 setup on Linux. CI runs on Ubuntu 24.04 runners (systemd-resolved is the resolver there); local runs should
 match that or expect DNS differences.
+
+## Rule-set list
+
+Throne compiles `srslist.h` (rule-set name → URL) into the binary, downloaded unpinned from
+throneproj/routeprofiles at build time, so today's file is not what 1.4.5 shipped (`geosite-transtelecom`
+moved since). `extract_srslist.py` reads the exact list out of the non-PIE 1.4.5 Linux binary; its output is
+vendored as `crates/throne-config/data/srslist-1.4.5.tsv` (2325 entries).
+
+```sh
+python3 -I parity/extract_srslist.py Throne-1.4.5/Throne > crates/throne-config/data/srslist-1.4.5.tsv
+```

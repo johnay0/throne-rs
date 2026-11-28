@@ -10,7 +10,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::collections::HashMap;
 
-use throne_model::{Group, Outbound, Profile, RouteDns, RouteProfile, Settings};
+use throne_model::route::{ATTRIBUTES, AttrValue, rule_type};
+use throne_model::{Group, Outbound, Profile, RouteDns, RouteProfile, RouteRule, Settings};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -484,7 +485,79 @@ impl Database {
                 route.dns.is_some(),
             ],
         )?;
+        for (order, rule) in route.rules.iter().enumerate() {
+            self.insert_route_rule(id, order as i64, rule)?;
+        }
         Ok(id)
+    }
+
+    /// One `route_rules` row, columns in `routesRepoRuleColumns()` order.
+    fn insert_route_rule(&self, route_id: i64, order: i64, rule: &RouteRule) -> Result<()> {
+        let columns: Vec<&str> = ATTRIBUTES.iter().map(|a| a.column).collect();
+        let sql = format!(
+            "INSERT INTO route_rules (route_profile_id, rule_order, name, type, outbound_id, action, sniffers_json, disabled, {}) VALUES (?, ?, ?, ?, ?, ?, ?, ?{})",
+            columns.join(", "),
+            ", ?".repeat(columns.len())
+        );
+        let mut values: Vec<rusqlite::types::Value> = vec![
+            route_id.into(),
+            order.into(),
+            rule.name.clone().into(),
+            rule.kind.into(),
+            rule.outbound_id.into(),
+            rule.action.clone().into(),
+            list_json(&rule.sniffers).into(),
+            i64::from(rule.disabled).into(),
+        ];
+        for attr in ATTRIBUTES {
+            values.push(match attr.value {
+                AttrValue::Text(get, _) => get(rule).clone().into(),
+                AttrValue::List(get, _) => list_json(get(rule)).into(),
+                AttrValue::Flag(get, _) => i64::from(*get(rule)).into(),
+            });
+        }
+        self.conn
+            .execute(&sql, rusqlite::params_from_iter(values))?;
+        Ok(())
+    }
+
+    /// The profile's rules in order (`ruleFromRow`).
+    fn route_rules(&self, route_id: i64) -> Result<Vec<RouteRule>> {
+        let columns: Vec<&str> = ATTRIBUTES.iter().map(|a| a.column).collect();
+        let sql = format!(
+            "SELECT name, type, outbound_id, action, sniffers_json, disabled, {} FROM route_rules WHERE route_profile_id = ? ORDER BY rule_order",
+            columns.join(", ")
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([route_id], |row| {
+            // SQLite::Column::getText reads NULL as "".
+            let text = |i: usize| -> rusqlite::Result<String> {
+                Ok(row.get::<_, Option<String>>(i)?.unwrap_or_default())
+            };
+            let mut rule = RouteRule {
+                name: text(0)?,
+                kind: row.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                outbound_id: row.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                action: text(3)?,
+                sniffers: parse_string_list(&text(4)?),
+                ..RouteRule::default()
+            };
+            // The editor used to switch endpoint rules off by accident; they cannot be disabled.
+            rule.disabled = row.get::<_, Option<i64>>(5)?.unwrap_or(0) != 0
+                && rule.kind != rule_type::ENDPOINT_PREFERRED_BY;
+            for (i, attr) in ATTRIBUTES.iter().enumerate() {
+                let col = 6 + i;
+                match attr.value {
+                    AttrValue::Text(_, set) => *set(&mut rule) = text(col)?,
+                    AttrValue::List(_, set) => *set(&mut rule) = parse_string_list(&text(col)?),
+                    AttrValue::Flag(_, set) => {
+                        *set(&mut rule) = row.get::<_, Option<i64>>(col)?.unwrap_or(0) != 0
+                    }
+                }
+            }
+            Ok(rule)
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// Routing profile ids in id order (`GetAllRouteProfileIds`, sorted as the dump sorts them).
@@ -538,11 +611,6 @@ impl Database {
             Ok(Value::Object(obj)) if custom_dns => Some(RouteDns::from_json(&obj)),
             _ => None,
         };
-        let active_rule_count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM route_rules WHERE route_profile_id = ? AND disabled = 0",
-            [id],
-            |r| r.get(0),
-        )?;
         Ok(Some(RouteProfile {
             id,
             name,
@@ -552,7 +620,7 @@ impl Database {
             prevent_modifications,
             endpoint_profile_ids: parse_id_list(&endpoints),
             dns,
-            active_rule_count: active_rule_count as usize,
+            rules: self.route_rules(id)?,
         }))
     }
 
@@ -794,6 +862,21 @@ fn route_dns_json(d: &RouteDns) -> String {
     .to_string()
 }
 
+/// `QJsonArray2QListString`: a JSON array's items as strings (non-strings read as ""); anything else is empty.
+fn parse_string_list(json: &str) -> Vec<String> {
+    match serde_json::from_str::<Value>(json) {
+        Ok(Value::Array(items)) => items
+            .iter()
+            .map(|v| v.as_str().unwrap_or_default().to_owned())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn list_json(list: &[String]) -> String {
+    serde_json::to_string(list).expect("strings serialize")
+}
+
 fn parse_id_list(json: &str) -> Vec<i64> {
     serde_json::from_str::<Vec<Value>>(json)
         .unwrap_or_default()
@@ -852,7 +935,7 @@ mod tests {
                 r.name.as_str(),
                 r.default_outbound_id,
                 r.is_raw,
-                r.active_rule_count
+                r.rules.len()
             ),
             ("Default", -1, false, 0)
         );
@@ -902,6 +985,42 @@ mod tests {
         );
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn route_rules_round_trip() {
+        let db = Database::open_in_memory().unwrap();
+        let mut route = RouteProfile::default_chain();
+        route.rules = vec![
+            RouteRule {
+                name: "cn".into(),
+                domain_suffix: vec!["cn".into()],
+                rule_set: vec!["geosite-cn".into()],
+                ..RouteRule::default()
+            },
+            RouteRule {
+                kind: rule_type::ENDPOINT_PREFERRED_BY,
+                disabled: true,
+                outbound_id: 7,
+                ..RouteRule::default()
+            },
+            RouteRule {
+                action: "reject".into(),
+                reject_method: "drop".into(),
+                port: vec!["443".into()],
+                invert: true,
+                disabled: true,
+                ..RouteRule::default()
+            },
+        ];
+        let id = db.add_route_profile(&route).unwrap();
+        let loaded = db.route_profile(id).unwrap().unwrap();
+        assert_eq!(loaded.rules[0], route.rules[0]);
+        assert!(
+            !loaded.rules[1].disabled,
+            "endpoint rules cannot be disabled"
+        );
+        assert_eq!(loaded.rules[2], route.rules[2]);
     }
 
     #[test]

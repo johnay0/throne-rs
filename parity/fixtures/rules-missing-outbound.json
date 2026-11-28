@@ -1,0 +1,8 @@
+{
+  "description": "A rule sends traffic to a profile that no longer exists: Throne refuses to build.",
+  "settings": {"current_route_id": "2"},
+  "routes": [{"name": "Dangling", "rules": [{"action": "route", "outbound_id": 999, "domain": ["x.example"]}]}],
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "socks", "tag": "s", "server": "192.0.2.1", "server_port": 1080}
+  ]}]
+}

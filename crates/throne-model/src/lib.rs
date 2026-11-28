@@ -11,7 +11,7 @@ pub mod settings;
 use serde_json::{Map, Value};
 
 pub use links::{LinkError, parse_link, parse_subscription};
-pub use route::{RouteDns, RouteProfile};
+pub use route::{RouteDns, RouteProfile, RouteRule};
 pub use settings::Settings;
 
 /// The protocol bean of a profile, in sing-box outbound shape.

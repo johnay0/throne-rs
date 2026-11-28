@@ -329,6 +329,29 @@ fn append_dns_route(
     rules.push(fail.into());
 }
 
+/// `appendDnsRoutingRules`.
+fn append_dns_routing_rules(
+    rules: &mut Vec<Value>,
+    selectors: &crate::rules::Selectors,
+    server: &str,
+    disable_ipv6: bool,
+    race: &mut DnsRace,
+) {
+    if !selectors.rule_sets.is_empty() {
+        let mut cond = Map::new();
+        cond.insert("rule_set".into(), selectors.rule_sets.clone().into());
+        append_dns_route(rules, &cond, server, disable_ipv6, race);
+    }
+    if selectors.has_inline_domains() {
+        let mut cond = Map::new();
+        cond.insert("domain".into(), selectors.domains.clone().into());
+        cond.insert("domain_suffix".into(), selectors.suffixes.clone().into());
+        cond.insert("domain_keyword".into(), selectors.keywords.clone().into());
+        cond.insert("domain_regex".into(), selectors.regexes.clone().into());
+        append_dns_route(rules, &cond, server, disable_ipv6, race);
+    }
+}
+
 /// `buildDNSSection` for a run build.
 pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
     let settings = ctx.settings;
@@ -416,7 +439,26 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
         independent_cache = true;
     }
 
+    if let Some(direct) = &ctx.dns_direct {
+        append_dns_routing_rules(
+            &mut rules,
+            direct,
+            tags::DNS_DIRECT,
+            dns.direct_dns_disable_ipv6,
+            &mut race,
+        );
+    }
     let direct_final = dns.dns_final_out == tags::DIRECT;
+    // With a direct final DNS, names routed to the proxy need an explicit remote-DNS carve-out.
+    if let Some(proxy) = ctx.dns_proxy.as_ref().filter(|_| direct_final) {
+        append_dns_routing_rules(
+            &mut rules,
+            proxy,
+            tags::DNS_REMOTE,
+            dns.remote_dns_disable_ipv6,
+            &mut race,
+        );
+    }
     let (final_server, final_v6_off) = if direct_final {
         (tags::DNS_DIRECT, dns.direct_dns_disable_ipv6)
     } else {

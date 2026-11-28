@@ -1,0 +1,41 @@
+{
+  "description": "A routing profile using every rule attribute and action: simple rules (empty and set), block/direct/proxy/warp-bypass/profile outbounds (one profile used twice), sniff/resolve/hijack-dns/reject/route-options/bypass actions, scoped options, disabled rules, built-in rule-sets, plus adblock, DNS selectors with a direct final DNS, L3 bridge twins and Tun direct IPs.",
+  "settings": {
+    "current_route_id": "2",
+    "adblock_enable": "true",
+    "dns_final_out": "direct",
+    "direct_dns_disable_ipv6": "true",
+    "vpn_l3_bridge": "true",
+    "enable_tun_routing": "true",
+    "ruleset_mirror": "0"
+  },
+  "routes": [{
+    "name": "Everything",
+    "default_outbound_id": -2,
+    "rules": [
+      {"comment": "empty simple rules are skipped", "type": 1, "action": "route", "outbound_id": -1},
+      {"type": 4, "action": "route", "outbound_id": -1},
+      {"type": 3, "action": "reject", "domain_suffix": ["doubleclick.net"], "rule_set": ["geosite-category-ads-all"]},
+      {"type": 2, "action": "route", "outbound_id": -2, "domain": ["intranet.example"], "domain_suffix": ["cn", " ", "lan"], "domain_keyword": ["baidu"], "domain_regex": ["^.*\\.gov\\.cn$"], "rule_set": ["geosite-cn", "geoip-cn"], "ip_cidr": ["10.0.0.0/8", "fe80::1%eth0", "203.0.113.7"]},
+      {"type": 5, "action": "route", "outbound_id": -2, "process_name": ["steam.exe"], "process_path": ["/usr/bin/curl"]},
+      {"name": "sniff some", "action": "sniff", "inbound": ["mixed-in"], "override_destination": true, "outbound_id": -1},
+      {"name": "resolve", "action": "resolve", "strategy": "prefer_ipv4", "network": "udp"},
+      {"name": "dns via route", "action": "route", "outbound_id": -4, "port": ["53"]},
+      {"name": "block by route", "action": "route", "outbound_id": -3, "reject_method": "Reply", "no_drop": true, "protocol": "bittorrent"},
+      {"name": "drop", "action": "reject", "reject_method": "drop", "no_drop": true, "source_ip_cidr": ["192.168.0.0/24"], "source_ip_is_private": true},
+      {"name": "proxy streaming", "action": "route", "outbound_id": -1, "domain_suffix": ["netflix.com", "nflxvideo.net"], "rule_set": ["geosite-netflix"], "ip_version": "4", "invert": false},
+      {"name": "via profile 2", "action": "route", "outbound_id": 2, "domain": ["twitch.tv"], "port": ["443", " 8443 ", "abc"], "port_range": ["1000:2000"], "source_port": ["1234"], "source_port_range": [":100"], "override_address": " 1.1.1.1 ", "override_port": "8443", "tls_fragment": true, "tls_fragment_fallback_delay": "500ms", "tls_record_fragment": true, "tls_spoof": "www.example.com", "tls_spoof_method": "wrong-ack"},
+      {"name": "via profile 2 again", "action": "route", "outbound_id": 2, "package_name": ["com.example.app"], "wifi_ssid": ["Home"], "wifi_bssid": ["aa:bb:cc:dd:ee:ff"], "process_path_regex": ["^/opt/.*"], "override_port": "0"},
+      {"name": "warp bypass", "action": "route", "outbound_id": -5, "domain_suffix": ["openai.com"]},
+      {"name": "route options", "action": "route-options", "override_address": "2.2.2.2", "tls_fragment_fallback_delay": "1s", "tls_spoof_method": "wrong-md5"},
+      {"name": "bypass", "action": "bypass", "outbound_id": -2, "ip_cidr": ["100.64.0.0/10"]},
+      {"name": "disabled", "action": "route", "outbound_id": 2, "domain": ["disabled.example"], "rule_set": ["geosite-google"], "disabled": true},
+      {"name": "empty custom", "action": "route", "outbound_id": -2},
+      {"name": "unknown ruleset name", "action": "route", "outbound_id": -2, "rule_set": ["geosite-not-a-real-set", "geosite-transtelecom"]}
+    ]
+  }],
+  "groups": [{"name": "Default", "profiles": [
+    {"type": "trojan", "tag": "main", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}},
+    {"type": "vmess", "tag": "streaming exit", "server": "198.51.100.7", "server_port": 10086, "uuid": "11111111-2222-3333-4444-555555555555", "security": "auto", "tls": {"enabled": true, "server_name": "vm.example.com"}}
+  ]}]
+}

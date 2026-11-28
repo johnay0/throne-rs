@@ -98,6 +98,62 @@ pub fn normalize_ip(text: &str) -> Option<String> {
     bare.parse::<IpAddr>().ok().map(|ip| ip.to_string())
 }
 
+/// `QHostAddress::parseSubnet`: `addr/len` (or an IPv4 dotted netmask); `None` where Qt returns -1.
+pub fn qt_parse_subnet(text: &str) -> Option<(IpAddr, u8)> {
+    let (addr, mask) = text.trim().split_once('/')?;
+    let ip: IpAddr = addr.trim().parse().ok()?;
+    let max: u8 = if ip.is_ipv4() { 32 } else { 128 };
+    let mask = mask.trim();
+    let len = if let Ok(len) = mask.parse::<u8>() {
+        (len <= max).then_some(len)?
+    } else if ip.is_ipv4() {
+        let m: std::net::Ipv4Addr = mask.parse().ok()?;
+        let bits = u32::from(m);
+        let len = bits.leading_ones();
+        (bits.checked_shl(len).unwrap_or(0) == 0).then_some(len as u8)?
+    } else {
+        return None;
+    };
+    Some((ip, len))
+}
+
+fn in_subnet(addr: IpAddr, net: IpAddr, len: u8) -> bool {
+    match (addr, net) {
+        (IpAddr::V4(a), IpAddr::V4(n)) => {
+            let mask = if len == 0 {
+                0
+            } else {
+                u32::MAX << (32 - u32::from(len))
+            };
+            u32::from(a) & mask == u32::from(n) & mask
+        }
+        (IpAddr::V6(a), IpAddr::V6(n)) => {
+            let mask = if len == 0 {
+                0
+            } else {
+                u128::MAX << (128 - u32::from(len))
+            };
+            u128::from(a) & mask == u128::from(n) & mask
+        }
+        _ => false,
+    }
+}
+
+/// `prefixesOverlap`.
+pub fn prefixes_overlap(lhs: &str, rhs: &str) -> bool {
+    let (Some((a, al)), Some((b, bl))) = (qt_parse_subnet(lhs), qt_parse_subnet(rhs)) else {
+        return false;
+    };
+    if a.is_ipv4() != b.is_ipv4() {
+        return false;
+    }
+    if al <= bl {
+        in_subnet(b, a, al)
+    } else {
+        in_subnet(a, b, bl)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +167,22 @@ mod tests {
         assert_eq!(route_exclude_prefix("10.0.0.0/33"), "");
         assert_eq!(route_exclude_prefix("10.0.0.0/08"), "");
         assert_eq!(route_exclude_prefix("010.0.0.0/8"), "");
+    }
+
+    #[test]
+    fn overlaps() {
+        assert!(prefixes_overlap("10.0.0.0/8", "10.1.2.0/24"));
+        assert!(prefixes_overlap("10.1.2.0/24", "10.0.0.0/8"));
+        assert!(!prefixes_overlap("10.0.0.0/8", "192.168.0.0/16"));
+        assert!(
+            !prefixes_overlap("10.0.0.0/8", "10.1.2.3"),
+            "no prefix: Qt refuses it"
+        );
+        assert!(prefixes_overlap(
+            "192.168.0.0/16",
+            "192.168.1.0/255.255.255.0"
+        ));
+        assert!(!prefixes_overlap("fc00::/7", "10.0.0.0/8"));
     }
 
     #[test]

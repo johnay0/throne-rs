@@ -8,9 +8,12 @@
 
 mod dns;
 pub mod net;
+pub mod rules;
+
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
-use throne_model::route::{BLOCK_ID, DIRECT_ID, WARP_BYPASS_ID, outbound_id_to_string};
+use throne_model::route::{BLOCK_ID, DIRECT_ID, PROXY_ID, WARP_BYPASS_ID, outbound_id_to_string};
 use throne_model::{Group, Outbound, RouteDns, RouteProfile, Settings};
 
 pub use dns::{DnsAddress, parse_dns_address, parse_predefined_dns, split_dns_addresses};
@@ -105,6 +108,8 @@ pub struct BuildInput<'a> {
     /// `spmode_vpn`: Tun mode.
     pub tun: bool,
     pub host: Host,
+    /// Profiles routing rules send traffic to: the profile's bean and its group, `None` if it is gone.
+    pub lookup: &'a dyn Fn(i64) -> Option<(Outbound, Group)>,
 }
 
 /// `BuildConfigResult`, the parts this port produces.
@@ -126,6 +131,16 @@ pub(crate) struct Ctx<'a> {
     pub l3_bridge: bool,
     pub bypassed_private_ranges: Vec<String>,
     pub private_ranges_as_rule_set: bool,
+    /// Outbound id → tag for routing rules (`RoutingDeps::outboundMap`).
+    pub outbound_map: BTreeMap<i64, String>,
+    /// The `route-N` outbounds routing rules send traffic to, in build order.
+    pub route_outbounds: Vec<Map<String, Value>>,
+    pub needed_rule_sets: Vec<String>,
+    /// DNS selectors of rules to direct, and to proxy (`DNSDeps`).
+    pub dns_direct: Option<rules::Selectors>,
+    pub dns_proxy: Option<rules::Selectors>,
+    /// `TunDeps::directIPCIDRs` / `directIPSets`.
+    pub direct_ips: rules::Selectors,
 }
 
 /// `BuildSingBoxConfig` for a run (not a test) build.
@@ -137,6 +152,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         route,
         tun,
         host,
+        lookup,
     } = *input;
     let kind = outbound.kind();
     if !SUPPORTED_TYPES.contains(&kind) {
@@ -153,9 +169,6 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     })?;
     if route.is_raw {
         return Err(BuildError::NotPorted("raw routing profiles".into()));
-    }
-    if route.active_rule_count > 0 {
-        return Err(BuildError::NotPorted("routing rules".into()));
     }
     if !route.endpoint_profile_ids.is_empty() {
         return Err(BuildError::NotPorted("routing profile endpoints".into()));
@@ -175,16 +188,75 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     };
     let l3_bridge =
         tun && settings.vpn_l3_bridge && !(cfg!(windows) && cfg!(target_arch = "aarch64"));
+    rules::check_rule_sets(&route.rules)?;
+
+    // Routing rules that send traffic to a profile get that profile under a `route-N` tag.
+    let mut outbound_map: BTreeMap<i64, String> = BTreeMap::new();
+    outbound_map.insert(PROXY_ID, tags::PROXY.into());
+    outbound_map.insert(DIRECT_ID, tags::DIRECT.into());
+    // No exit wraps the proxy (exit_through is server), so warp-bypass is the proxy itself.
+    outbound_map.insert(WARP_BYPASS_ID, tags::PROXY.into());
+    let mut route_outbounds = Vec::new();
+    for id in route.used_outbounds().into_iter().filter(|id| *id >= 0) {
+        let (target, target_group) = lookup(id).ok_or_else(|| {
+            BuildError::Refused("The routing profile is referencing outbounds that no longer exist, consider revising your settings".into())
+        })?;
+        match target.kind() {
+            "chain" => {
+                return Err(BuildError::NotPorted(
+                    "chains as routing rule outbounds".into(),
+                ));
+            }
+            k if !SUPPORTED_TYPES.contains(&k) => {
+                return Err(BuildError::NotPorted(format!(
+                    "{k} profiles as routing rule outbounds"
+                )));
+            }
+            _ => {}
+        }
+        unported_bean_features(&target)?;
+        if target_group.front_proxy_id >= 0 || target_group.landing_proxy_id >= 0 {
+            return Err(BuildError::NotPorted("group front/landing proxies".into()));
+        }
+        let tag = format!("route-{}", route_outbounds.len());
+        let mut object = build_outbound(&target);
+        object.insert("tag".into(), tag.clone().into());
+        outbound_map.insert(id, tag);
+        route_outbounds.push(object);
+    }
+    let mut needed_rule_sets: Vec<String> = Vec::new();
+    for name in route.used_rule_sets() {
+        if !needed_rule_sets.contains(&name) {
+            needed_rule_sets.push(name);
+        }
+    }
+    let (mut dns_direct, mut dns_proxy) = (None, None);
+    if dns.enable_dns_routing {
+        let direct_sites = route.sites(DIRECT_ID);
+        if !direct_sites.is_empty() {
+            dns_direct = Some(rules::Selectors::parse(&direct_sites));
+        }
+        let proxy_sites = route.sites(PROXY_ID);
+        if !proxy_sites.is_empty() {
+            dns_proxy = Some(rules::Selectors::parse(&proxy_sites));
+        }
+    }
+    let direct_ips = rules::Selectors::parse(&route.direct_ips());
     let mut bypassed = Vec::new();
     if !settings.disable_private_range_bypass {
-        // No rules, so nothing hijacks a private range back into the Tun.
+        let hijacked = route.hijacked_ips(&settings.vpn_private_ranges);
         for saved in settings
             .vpn_private_ranges
             .iter()
             .filter(|s| !s.trim().is_empty())
         {
             let range = net::route_exclude_prefix(saved);
-            if !range.is_empty() {
+            // sing-tun keeps an excluded range out of the Tun entirely, so a rule aimed at one would never fire.
+            if !range.is_empty()
+                && !hijacked
+                    .iter()
+                    .any(|cidr| net::prefixes_overlap(&range, cidr))
+            {
                 bypassed.push(range);
             }
         }
@@ -204,6 +276,12 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         l3_bridge,
         bypassed_private_ranges: bypassed,
         private_ranges_as_rule_set,
+        outbound_map,
+        route_outbounds,
+        needed_rule_sets,
+        dns_direct,
+        dns_proxy,
+        direct_ips,
     };
 
     let mut config = Map::new();
@@ -234,10 +312,9 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
 
     let mut proxy = build_outbound(outbound);
     proxy.insert("tag".into(), tags::PROXY.into());
-    let mut outbounds = vec![
-        Value::Object(proxy),
-        json!({"type": "direct", "tag": tags::DIRECT}),
-    ];
+    let mut outbounds = vec![Value::Object(proxy)];
+    outbounds.extend(ctx.route_outbounds.iter().cloned().map(Value::Object));
+    outbounds.push(json!({"type": "direct", "tag": tags::DIRECT}));
     if ctx.l3_bridge {
         // The Linux kill switch recognises the bridge tun by this name prefix.
         outbounds
@@ -348,7 +425,25 @@ fn build_inbounds(ctx: &Ctx) -> (Value, String) {
         if ctx.private_ranges_as_rule_set {
             exclude_sets.push(tags::PRIVATE_RANGES_RULE_SET.into());
         }
-        // Direct IPs come from routing rules, and there are none here.
+        // The kill switch drops what leaves outside the Tun and the core, so direct IPs must reach the direct outbound.
+        if s.enable_tun_routing && !s.kill_switch {
+            for item in &ctx.direct_ips.ip_cidrs {
+                let mut text = item.trim().to_owned();
+                // The route rule drops a bare IPv6's zone, so the exclusion must too.
+                if let Some(zone) = text.find('%')
+                    && zone > 0
+                    && text[..zone].contains(':')
+                    && !text.contains('/')
+                {
+                    text.truncate(zone);
+                }
+                let prefix = net::route_exclude_prefix(&text);
+                if !prefix.is_empty() {
+                    exclude.push(prefix);
+                }
+            }
+            exclude_sets.extend(ctx.direct_ips.rule_sets.iter().cloned());
+        }
         // An IPv4-only Tun's strict route rejects every IPv6 flow, [::1] included.
         if ctx.host.os == Os::Linux && s.vpn_strict_route && !s.vpn_ipv6 {
             exclude.push("::1/128".into());
@@ -427,7 +522,7 @@ pub fn jsdelivr_link(link: &str, mirror: i64) -> String {
     result
 }
 
-/// `buildRouteSection` for a structured profile without active rules.
+/// `buildRouteSection` for a structured routing profile.
 fn build_route(ctx: &Ctx) -> Value {
     let s = ctx.settings;
     let mut rules: Vec<Value> = Vec::new();
@@ -440,10 +535,12 @@ fn build_route(ctx: &Ctx) -> Value {
     }
     rules.push(json!({"protocol": "dns", "action": "hijack-dns"}));
     rules.push(json!({"inbound": tags::DNS_IN, "action": "reject"}));
-    // `get_route_rules` with no rules: just the adblock rule when it is on.
-    if s.adblock_enable {
-        rules.push(json!({"action": "reject", "rule_set": [tags::ADBLOCK_RULE_SET]}));
+    let mut profile_rules =
+        rules::route_rules(&ctx.route.rules, &ctx.outbound_map, s.adblock_enable);
+    if ctx.l3_bridge {
+        profile_rules = rules::with_l3_bridge_twins(profile_rules);
     }
+    rules.extend(profile_rules);
 
     let def_out = ctx.route.default_outbound_id;
     let final_tag = match def_out {
@@ -459,7 +556,7 @@ fn build_route(ctx: &Ctx) -> Value {
         rules.push(json!({"action": "reject"}));
     }
 
-    let mut rule_sets: Vec<Value> = Vec::new();
+    let mut rule_sets = rules::rule_set_entries(&ctx.needed_rule_sets, s.ruleset_mirror);
     if s.adblock_enable {
         rule_sets.push(json!({
             "type": "remote",
@@ -563,6 +660,7 @@ mod tests {
             route: Some(route),
             tun,
             host: linux(),
+            lookup: &|_| None,
         }
     }
 
@@ -671,7 +769,7 @@ mod tests {
         let settings = Settings::default();
         let o = throne_model::parse_link("trojan://p@t.example:443#T").unwrap();
         let route = RouteProfile {
-            active_rule_count: 1,
+            is_raw: true,
             ..RouteProfile::default_chain()
         };
         assert!(matches!(
