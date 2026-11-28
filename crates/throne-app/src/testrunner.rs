@@ -213,3 +213,149 @@ pub async fn url_test_cancellable(
     }
     Ok(out)
 }
+
+/// `runIpProbe`: each profile's exit IP and country through the exit lookup provider; an error clears them.
+pub async fn ip_test_cancellable(
+    engine: &Engine,
+    db_path: &Path,
+    ids: &[i64],
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<usize> {
+    let db = throne_db::Database::open(db_path)?;
+    let settings = crate::assemble::settings(&db);
+    let provider = db
+        .setting("exit_lookup_provider")?
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "auto".into());
+    let client = engine
+        .client(throne_engine::supervisor::CONNECT_TIMEOUT)
+        .await
+        .context("the core is not running")?;
+    let mut profiles = Vec::new();
+    for &id in ids {
+        if let Some(p) = db.profile(id)?
+            && p.profile_type != "autoselector"
+        {
+            profiles.push(p);
+        }
+    }
+    let mut tested = 0;
+    for batch in profiles.chunks(BATCH_SIZE) {
+        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+        let built = match crate::assemble::build_test(&db, &settings, batch) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!("Failed to build test config for batch: {e}");
+                continue;
+            }
+        };
+        if built.outbound_tags.is_empty() {
+            continue;
+        }
+        let mut req = pb::IpTestRequest {
+            config: Some(built.config.to_string()),
+            outbound_tags: built.outbound_tags.clone(),
+            max_concurrency: Some(settings.test_concurrent as i32),
+            test_timeout_ms: Some(settings.url_test_timeout_ms as i32),
+            provider: Some(provider.clone()),
+            ..Default::default()
+        };
+        if let Some(xray) = &built.xray {
+            req.need_xray = Some(true);
+            req.xray_config = Some(xray.to_string());
+        }
+        req.xray_full_configs = built
+            .xray_full_configs
+            .iter()
+            .map(|c| c.to_string())
+            .collect();
+        if !built.xray_dns_strategy.is_empty() {
+            req.xray_outbound_dns_strategy = Some(built.xray_dns_strategy.clone());
+        }
+        let claimed: Arc<Mutex<HashSet<String>>> = Arc::default();
+        let tags: Arc<HashMap<String, i64>> =
+            Arc::new(built.tag_profiles.clone().into_iter().collect());
+        let apply = |db: &throne_db::Database, r: &pb::IpTestRes, id: i64| {
+            if r.error().is_empty() {
+                let _ = db.set_exit_ip(id, r.ip(), r.country_code());
+            } else {
+                tracing::info!("Exit IP test error: {}", r.error());
+                let _ = db.set_exit_ip(id, "", "");
+            }
+        };
+        let poller = {
+            let (client, claimed, tags, path) = (
+                client.clone(),
+                claimed.clone(),
+                tags.clone(),
+                db_path.to_owned(),
+            );
+            tokio::spawn(async move {
+                let Ok(db) = throne_db::Database::open(&path) else {
+                    return;
+                };
+                loop {
+                    tokio::time::sleep(POLL_INTERVAL).await;
+                    let Ok(resp) = client.query_ip_test(&pb::EmptyReq {}).await else {
+                        continue;
+                    };
+                    for r in &resp.results {
+                        if is_aborted(r.error()) {
+                            continue;
+                        }
+                        let Some(&id) = tags.get(r.outbound_tag()) else {
+                            continue;
+                        };
+                        if claimed
+                            .lock()
+                            .map(|mut c| c.insert(r.outbound_tag().to_owned()))
+                            .unwrap_or(false)
+                        {
+                            apply(&db, r, id);
+                        }
+                    }
+                }
+            })
+        };
+        let result = client
+            .call::<_, pb::IpTestResp>(
+                "IPTest",
+                &req,
+                batch_timeout(&settings, built.outbound_tags.len()),
+            )
+            .await;
+        poller.abort();
+        let resp = match result {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!("Exit IP test failed: {e}");
+                continue;
+            }
+        };
+        for r in &resp.results {
+            let Some(&id) = tags.get(r.outbound_tag()) else {
+                tracing::warn!("Something is very wrong, the subject ent cannot be found!");
+                continue;
+            };
+            if is_aborted(r.error()) {
+                continue;
+            }
+            if claimed
+                .lock()
+                .map(|mut c| c.insert(r.outbound_tag().to_owned()))
+                .unwrap_or(false)
+            {
+                apply(&db, r, id);
+                tested += 1;
+            }
+        }
+    }
+    Ok(tested)
+}
+
+/// `testRunnerIsTestAborted`.
+fn is_aborted(error: &str) -> bool {
+    error.contains("test aborted") || error.contains("context canceled")
+}

@@ -552,6 +552,23 @@ impl Ctx {
         });
     }
 
+    /// `runIpTests`: exit IP and country of `ids`.
+    fn ip_test(&self, ids: Vec<i64>) {
+        let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
+        self.rt.spawn(async move {
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let result =
+                crate::testrunner::ip_test_cancellable(&engine, &db_path, &ids, &stop).await;
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                match result {
+                    Ok(_) => push_log(&ui, "Exit IP test finished!".into()),
+                    Err(e) => push_log(&ui, format!("[ERROR] Exit IP test failed: {e}")),
+                }
+                ui.invoke_action("reload_profiles".into());
+            });
+        });
+    }
+
     fn prompt_accepted(&self, kind: &str, a: &str, b: &str) {
         match kind {
             "new_profile" => self.import_text(a),
@@ -655,6 +672,15 @@ impl Ctx {
                 if let Some(p) = self.current_profile() {
                     self.url_test(vec![p.id]);
                 }
+            }
+            "actionResolve_Selected_Out_IP" => {
+                if let Some(p) = self.current_profile() {
+                    self.ip_test(vec![p.id]);
+                }
+            }
+            "actionResolve_Out_IP" => {
+                let ids = self.view.borrow().profiles.iter().map(|p| p.id).collect();
+                self.ip_test(ids);
             }
             "actionUrl_Test_Group" => {
                 let ids = self.view.borrow().profiles.iter().map(|p| p.id).collect();
@@ -768,7 +794,6 @@ impl Ctx {
                 "menu_find_warp_endpoint" => "The WARP endpoint finder",
                 "actionSpeedtest_Selected" | "actionSpeedtest_Group" | "actionSpeedtest_Current" => "The speed test",
                 "actionService_Check_Selected" | "actionService_Check_Group" => "The service check",
-                "actionResolve_Selected_Out_IP" | "actionResolve_Out_IP" => "The exit IP test",
                 "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
                 "menu_stop_testing" => "Stopping a test",
                 "menu_copy_links_nkr" => "Deep links",

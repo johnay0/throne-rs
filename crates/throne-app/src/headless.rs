@@ -716,7 +716,7 @@ impl Router {
                 "\"kind\" must be latency, ip, speed or services",
             ));
         }
-        if kind != "latency" {
+        if kind != "latency" && kind != "ip" {
             return Ok(Response::not_ported(&format!("the {kind} test")));
         }
         let ids = self.read_selection(&body)?;
@@ -742,6 +742,7 @@ impl Router {
         if jobs.iter().any(|j| j.state == "running") {
             return Err(Response::error(409, "busy", "A test is already running"));
         }
+        let is_ip = kind == "ip";
         let job = Job {
             id: jobs.first().map_or(1, |j| j.id + 1),
             kind,
@@ -765,8 +766,15 @@ impl Router {
                 self.feeds.clone(),
             );
             async move {
-                let _ =
-                    crate::testrunner::url_test_cancellable(&engine, &db_path, &ids, &cancel).await;
+                if is_ip {
+                    let _ =
+                        crate::testrunner::ip_test_cancellable(&engine, &db_path, &ids, &cancel)
+                            .await;
+                } else {
+                    let _ =
+                        crate::testrunner::url_test_cancellable(&engine, &db_path, &ids, &cancel)
+                            .await;
+                }
                 let mut jobs = jobs.lock().await;
                 if let Some(j) = jobs.iter_mut().find(|j| j.id == id) {
                     j.state = if cancel.load(std::sync::atomic::Ordering::SeqCst) {

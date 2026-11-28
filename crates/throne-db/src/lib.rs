@@ -597,6 +597,15 @@ impl Database {
         Ok(())
     }
 
+    /// An exit IP result (`testRunnerIpUpdate`): empty strings clear it.
+    pub fn set_exit_ip(&self, id: i64, ip: &str, country: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET ip_out = ?, test_country = ? WHERE id = ?",
+            params![ip, country, id],
+        )?;
+        Ok(())
+    }
+
     pub fn clear_test_results(&self, id: i64) -> Result<()> {
         self.conn.execute(
             "UPDATE profiles SET test_country = '', ip_out = '', service_checks = '', latency = 0, latency_at = 0,
