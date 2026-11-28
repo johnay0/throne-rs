@@ -333,11 +333,12 @@ fn proxy(node: &Yaml) -> Entry {
         }
         "vless" => vless(h),
         "hysteria2" => hysteria2(h),
+        "hysteria" => hysteria1(h),
         "tuic" => tuic(h),
         "anytls" => anytls(h),
         "ssh" => ssh(h),
         "wireguard" => wireguard(h),
-        "hysteria" | "snell" | "masque" => {
+        "snell" | "masque" => {
             return Entry::Unported(
                 crate::registry_id(&kind).into(),
                 format!("Clash {kind} proxies"),
@@ -688,7 +689,7 @@ fn vmess(h: &Hash) -> Parsed {
 }
 
 /// `clashBandwidthToMbps`: `100`, `100 Mbps`, `50MB/s`, `1 Gbps`, …; 0 when not a bandwidth.
-fn bandwidth_mbps(text: &str) -> i64 {
+pub(crate) fn bandwidth_mbps(text: &str) -> i64 {
     let t = text.trim();
     let digits = t
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
@@ -737,6 +738,54 @@ fn bandwidth_mbps(text: &str) -> i64 {
         return 0;
     }
     (mbps.min(f64::from(i32::MAX)).round() as i64).max(1)
+}
+
+/// `hysteria::ParseFromClash` for version 1.
+fn hysteria1(h: &Hash) -> Parsed {
+    let mut out = base(h, "hysteria");
+    let protocol = string(h, "protocol");
+    if !protocol.trim().is_empty() && !protocol.trim().eq_ignore_ascii_case("udp") {
+        return Err(refuse(
+            "Only the udp protocol is supported, so this server cannot be reached.",
+        ));
+    }
+    let ports: Vec<String> = string(h, "ports")
+        .split([',', '/'])
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect();
+    put_list(&mut out, "server_ports", &ports_to_ports(&ports));
+    for (key, field) in [("up", "up_mbps"), ("down", "down_mbps")] {
+        let text = string(h, key);
+        if !text.is_empty() {
+            put_positive(&mut out, field, bandwidth_mbps(&text));
+        }
+    }
+    let auth = [string(h, "auth-str"), string(h, "auth_str")]
+        .into_iter()
+        .find(|a| !a.is_empty())
+        .unwrap_or_default();
+    put_str(&mut out, "auth_str", &auth);
+    put_str(&mut out, "obfs", &string(h, "obfs"));
+    out.insert("tls".into(), tls(h, true, true, false)?.into());
+    let conn = [my_int(h, "recv-window-conn"), my_int(h, "recv_window_conn")]
+        .into_iter()
+        .find(|v| *v > 0)
+        .unwrap_or(0);
+    let stream = [my_int(h, "recv-window"), my_int(h, "recv_window")]
+        .into_iter()
+        .find(|v| *v > 0)
+        .unwrap_or(0);
+    if conn > 0 {
+        out.insert("connection_receive_window".into(), conn.to_string().into());
+    }
+    if stream > 0 {
+        out.insert("stream_receive_window".into(), stream.to_string().into());
+    }
+    if my_bool(h, "disable_mtu_discovery") {
+        out.insert("disable_path_mtu_discovery".into(), true.into());
+    }
+    Ok(out)
 }
 
 fn hysteria2(h: &Hash) -> Parsed {

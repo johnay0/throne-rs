@@ -76,12 +76,12 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | vmess (v2rayN JSON) | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
 | vless (sing-box; links Throne sends to Xray are reported unported) | ✅ | ✅ | ⬜ | ✅ | ✅ | ⬜ |
 | xrayvless (xhttp, kcp, xdrive, …) | ⬜ | — | ⬜ | ⬜ | ⬜ | ⬜ |
-| hysteria / hysteria2 (+ realm) | 🟡 (hy2) | 🟡 (hy2 without realm or gecko) | ⬜ | 🟡 (hy2 without gecko) | ✅ | ⬜ |
-| tuic, anytls, shadowtls | ⬜ | ✅ | ⬜ | ✅ (tuic, anytls) | ✅ | ⬜ |
+| hysteria / hysteria2 (+ realm) | 🟡 (v1 and v2 without gecko) | 🟡 (v1, v2 without realm or gecko) | ⬜ | 🟡 (v1, v2 without gecko) | ✅ | ⬜ |
+| tuic, anytls, shadowtls | ✅ | ✅ | ⬜ | ✅ (tuic, anytls) | ✅ | ⬜ |
 | naive, trusttunnel, mieru, snell | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| wireguard / AmneziaWG (+ `.conf`) | ⬜ | 🟡 (WireGuard endpoints) | ⬜ | 🟡 (WireGuard) | ✅ (endpoint) | ⬜ |
+| wireguard / AmneziaWG (+ `.conf`) | 🟡 (WireGuard links) | 🟡 (WireGuard endpoints) | ⬜ | 🟡 (WireGuard) | ✅ (endpoint) | ⬜ |
 | masque, openvpn (`.ovpn`), openconnect (+ AnyConnect XML), tailscale | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| ssh | ⬜ | 🟡 (typed host keys) | ⬜ | 🟡 (typed host keys) | ✅ | ⬜ |
+| ssh | ✅ | 🟡 (typed host keys) | ⬜ | 🟡 (typed host keys) | ✅ | ⬜ |
 | dnstt, masterdns | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom) | — | — | ⬜ | ⬜ |
 
@@ -89,7 +89,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 |---|---|---|
 | TLS link params: security, sni/peer, insecure, alpn, fp (uTLS), Reality pbk/sid | `TLS.cpp` | ✅ |
 | TLS build: versions, ciphers, curves, certs/pins (PEM lines), client certs, ECH, fragment (built-in and dialer-level custom), record fragment, spoof with the global preset, tricks, uTLS default fingerprint and `unsafe`, Reality (forced random uTLS, short-ID check), `skip_cert` | `TLS.cpp`, `Outbound.cpp` | ✅ |
-| TLS link params beyond the common ones | `TLS.cpp` | ⬜ |
+| TLS link params beyond the common ones (versions, suites, curves, certificates, pins, fragment, spoof, tricks, ECH) | `TLS.cpp` | 🟡 (for tuic, anytls, shadowtls, hysteria) |
 | Transports: ws (+early data), grpc, http/h2, httpupgrade, quic, raw http header | `transport.cpp` | ✅ |
 | Transport build: headers, WebSocket Host, `?ed=` paths, http host lists, per-type key filtering, `websocket` alias, uTLS dropped on QUIC | `transport.cpp` | ✅ |
 | Multiplex (tri-state with the global preset, custom settings, brutal), dial fields, QUIC fields with the HTTP/2 & QUIC preset | `common/*.cpp` | ✅ |

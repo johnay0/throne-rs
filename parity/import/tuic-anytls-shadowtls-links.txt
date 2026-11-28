@@ -1,0 +1,12 @@
+tuic://b831381d-6324-4d53-ad4f-8cda48b30811:pass@q.example.com:8443?congestion_control=BBR&udp_relay_mode=quic&alpn=h3&sni=q.example.com&heartbeat=10s&zero_rtt_handshake=true#TUIC full
+tuic://b831381d-6324-4d53-ad4f-8cda48b30811:p@q2.example.com?udp_over_stream=true&udp_relay_mode=native&allow_insecure=1&quic_idle_timeout=30s&quic_initial_packet_size=1300&quic_disable_path_mtu_discovery=true#TUIC defaults
+tuic://:p@q3.example.com:443#TUIC no uuid
+tuic://not-a-uuid:p@q4.example.com:443#TUIC bad uuid
+tuic://b831381d-6324-4d53-ad4f-8cda48b30811:p@q5.example.com:443?fp=chrome&heartbeat=soon&congestion_control=vegas#TUIC drops
+anytls://secret@any.example.com:443?sni=any.example.com&fp=Firefox&idle_session_timeout=1m&min_idle_session=2#AnyTLS
+anytls://secret@any2.example.com?tcp_fast_open=true&reuse_addr=true&idle_session_check_interval=bad&min_idle_session=-1&insecure=true#AnyTLS defaults
+anytls://@any3.example.com:443#AnyTLS no password
+shadowtls://:sp@st.example.com:443?version=3&sni=www.apple.com&fp=chrome#ShadowTLS v3
+shadowtls://st2.example.com?sni=www.microsoft.com#ShadowTLS v1
+shadowtls://:@st3.example.com:443?version=2#ShadowTLS v2 no password
+shadowtls://:x@st4.example.com:443?version=9#ShadowTLS bad version

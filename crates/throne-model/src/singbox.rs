@@ -34,7 +34,6 @@ fn is_infra(kind: &str) -> bool {
 /// `Protocols::ForSingBox` for the types throne-rs does not import yet: their registry ids.
 fn unported_registry_id(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "hysteria" => "hysteria",
         "naive" => "naive",
         "trusttunnel" => "trusttunnel",
         "mieru" => "mieru",
@@ -67,6 +66,7 @@ pub(crate) fn entry(value: &Value) -> Entry {
         "shadowtls" => shadowtls(o),
         "ssh" => ssh(o),
         "hysteria2" => hysteria2(o),
+        "hysteria" => hysteria1(o),
         "wireguard" => wireguard(o),
         _ if is_infra(kind) => return Entry::Skip,
         "" => return Entry::Refused("Missing \"type\".".into()),
@@ -231,6 +231,16 @@ pub(crate) fn put_positive(out: &mut Obj, key: &str, value: i64) {
 pub(crate) fn one_of(value: &str, allowed: &[&str]) -> bool {
     let t = value.trim();
     t.is_empty() || allowed.contains(&t)
+}
+
+/// A link's duration value: trimmed, or empty when `Validation::Duration` refuses it.
+pub(crate) fn import_duration_text(v: &str) -> String {
+    let v = v.trim();
+    if is_valid_duration(v) {
+        v.to_owned()
+    } else {
+        String::new()
+    }
 }
 
 /// A duration kept on import: trimmed, and dropped when `Validation::Duration` refuses it.
@@ -845,7 +855,7 @@ fn multiplex(o: &Obj) -> Obj {
 }
 
 /// sing `byteformats` units `Validation::MemoryBytes` accepts.
-fn memory_bytes_ok(t: &str) -> bool {
+pub(crate) fn memory_bytes_ok(t: &str) -> bool {
     let t = t.trim();
     if t.is_empty() {
         return true;
@@ -1271,6 +1281,124 @@ fn hysteria_port_item_ok(item: &str) -> bool {
     }
 }
 
+/// `hysteriaJsonSpeedMbps`: a JSON number is bytes per second, a string digits and a unit.
+fn json_speed_mbps(v: &Value) -> Option<i64> {
+    let bytes_per_second = match v {
+        Value::Number(n) => {
+            let f = n.as_f64()?;
+            if f < 0.0 || f.fract() != 0.0 {
+                return None;
+            }
+            f
+        }
+        Value::String(text) => {
+            let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 || digits == text.len() {
+                return None;
+            }
+            let number = text[..digits].parse::<u64>().ok()?;
+            let unit = speed_unit(text[digits..].trim());
+            if unit == 0.0 {
+                return None;
+            }
+            number as f64 * unit
+        }
+        _ => return None,
+    };
+    if bytes_per_second <= 0.0 {
+        return Some(0);
+    }
+    let mbps = (bytes_per_second / 125_000.0).min(f64::from(i32::MAX));
+    Some((mbps.round() as i64).max(1))
+}
+
+/// `hysteriaSpeedUnit`: sing byteformats units; only `<prefix>bps` counts bits.
+fn speed_unit(unit: &str) -> f64 {
+    const PREFIXES: &str = "KMGTPE";
+    if unit == "Bps" {
+        return 1.0;
+    }
+    let chars: Vec<char> = unit.chars().collect();
+    if chars.len() == 4 && unit.ends_with("ps") && PREFIXES.contains(chars[0]) {
+        let scale = 1000f64.powi(PREFIXES.find(chars[0]).unwrap_or(0) as i32 + 1);
+        if chars[1] == 'B' {
+            return scale;
+        }
+        if chars[1] == 'b' {
+            return scale / 8.0;
+        }
+    }
+    let lower = unit.to_lowercase();
+    if lower == "b" {
+        return 1.0;
+    }
+    let Some(first) = lower.chars().next() else {
+        return 0.0;
+    };
+    let Some(power) = PREFIXES.find(first.to_ascii_uppercase()) else {
+        return 0.0;
+    };
+    let power = power as i32 + 1;
+    match &lower[first.len_utf8()..] {
+        "" | "b" => 1000f64.powi(power),
+        "i" | "ib" => 1024f64.powi(power),
+        _ => 0.0,
+    }
+}
+
+/// `hysteria::ParseFromJson` for version 1.
+fn hysteria1(o: &Obj) -> Parsed {
+    let mut out = base(o, "hysteria");
+    let server_ports = string_list(o.get("server_ports"));
+    put_list(&mut out, "server_ports", &ports_to_ports(&server_ports));
+    if let Some(v) = import_duration(o, "hop_interval") {
+        put_str(&mut out, "hop_interval", &v);
+    }
+    let mut up = i(o, "up_mbps");
+    let mut down = i(o, "down_mbps");
+    // The core prefers up/down over up_mbps/down_mbps when they are set.
+    for (key, target) in [("up", &mut up), ("down", &mut down)] {
+        if let Some(v) = o.get(key)
+            && let Some(mbps) = json_speed_mbps(v)
+            && mbps > 0
+        {
+            *target = mbps;
+        }
+    }
+    put_positive(&mut out, "up_mbps", up);
+    put_positive(&mut out, "down_mbps", down);
+    put_str(&mut out, "obfs", s(o, "obfs"));
+    if o.contains_key("auth_str") {
+        put_str(&mut out, "auth_str", s(o, "auth_str"));
+    } else if o.contains_key("auth") {
+        put_str(&mut out, "auth", s(o, "auth"));
+    }
+    out.insert("tls".into(), tls(o, false).json.into());
+    quic(o, &mut out);
+    // hysteriaFoldV1Quic: the deprecated windows fill only unset QUIC fields.
+    let window = |key: &str| match o.get(key) {
+        Some(Value::Number(n)) => n
+            .as_f64()
+            .filter(|f| *f > 0.0)
+            .map(|f| format!("{}", f as i64)),
+        _ => None,
+    };
+    if let Some(b) = window("recv_window_conn")
+        && !out.contains_key("connection_receive_window")
+    {
+        out.insert("connection_receive_window".into(), b.into());
+    }
+    if let Some(b) = window("recv_window")
+        && !out.contains_key("stream_receive_window")
+    {
+        out.insert("stream_receive_window".into(), b.into());
+    }
+    if b(o, "disable_mtu_discovery") {
+        out.insert("disable_path_mtu_discovery".into(), true.into());
+    }
+    Ok(out)
+}
+
 fn hysteria2(o: &Obj) -> Parsed {
     let mut out = base(o, "hysteria2");
     if o.get("realm").is_some_and(Value::is_object) {
@@ -1605,7 +1733,7 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
             }
             return Ok(());
         }
-        "hysteria2" => {
+        "hysteria2" | "hysteria" => {
             let ports = string_list(out.get("server_ports"));
             let hopping = ports.iter().any(|p| !p.trim().is_empty());
             validate_server(out, hopping)?;
@@ -1619,6 +1747,8 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
             }
             return Ok(());
         }
+        // The core dials port 22 when none is set.
+        "ssh" => validate_server(out, true)?,
         _ => validate_server(out, false)?,
     }
     match kind {

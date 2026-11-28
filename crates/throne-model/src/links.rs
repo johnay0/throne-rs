@@ -104,7 +104,12 @@ pub fn parse_link(link: &str) -> Result<Outbound, LinkError> {
         (_, "trojan") => parse_trojan(link),
         (_, "vless") => parse_vless(link),
         (_, "vmess") => parse_vmess(link),
-        ("hysteria2://" | "hy2://", _) => parse_hysteria2(link),
+        (_, "hysteria") => crate::links2::parse_hysteria(link),
+        (_, "tuic") => crate::links2::parse_tuic(link),
+        (_, "anytls") => crate::links2::parse_anytls(link),
+        (_, "shadowtls") => crate::links2::parse_shadowtls(link),
+        (_, "ssh") => crate::links2::parse_ssh(link),
+        (_, "wireguard") => crate::links2::parse_wireguard(link),
         (_, kind) => unported(kind),
     }
 }
@@ -643,43 +648,6 @@ fn parse_vmess(link: &str) -> Result<Outbound, LinkError> {
     Ok(o)
 }
 
-fn parse_hysteria2(link: &str) -> Result<Outbound, LinkError> {
-    let p = Parsed::new(link)?;
-    let mut o = p.base("hysteria2", Some(443))?;
-    let auth = match p.password() {
-        Some(pass) => format!("{}:{pass}", p.user()),
-        None => p.user(),
-    };
-    o.set("password", auth);
-    if let Some(mport) = p.q("mport").filter(|m| !m.is_empty()) {
-        o.set("server_ports", Value::Array(list(&mport.replace('-', ":"))));
-    }
-    if let Some(obfs) = p.q("obfs").filter(|v| !v.is_empty() && v != "none") {
-        // `hysteria::ExportToJson` keeps the gecko packet sizes, 0 when unset.
-        o.set(
-            "obfs",
-            json!({"type": obfs, "password": p.q("obfs-password").unwrap_or_default(), "min_packet_size": 0, "max_packet_size": 0}),
-        );
-    }
-    let mut tls = tls_from_query(&p, true)?;
-    if let Some(pin) = p.q("pinSHA256").filter(|v| !v.is_empty()) {
-        let hex = pin.replace(':', "");
-        let ok_hex = hex.len() == 64 && hex.bytes().all(|c| c.is_ascii_hexdigit());
-        let ok_b64 = pin.len() == 44 && STANDARD.decode(&pin).is_ok_and(|b| b.len() == 32);
-        if !ok_hex && !ok_b64 {
-            return Err(LinkError::Invalid(
-                "The certificate pin must be a SHA-256 hash in hex (64 characters) or base64 (44 characters).".into(),
-            ));
-        }
-        tls.insert(
-            "certificate_sha256".into(),
-            Value::Array(list(&pin.replace(':', "").to_ascii_lowercase())),
-        );
-    }
-    o.set("tls", tls);
-    Ok(o)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -832,13 +800,13 @@ mod tests {
             "schemes are case-sensitive"
         );
         assert!(
-            matches!(parse_link("tuic://u:p@t:443#T"), Err(LinkError::Unported { ref kind, ref name }) if kind == "tuic" && name == "T")
+            matches!(parse_link("naive+https://u:p@t:443#T"), Err(LinkError::Unported { ref kind, ref name }) if kind == "naive" && name == "T")
         );
     }
 
     #[test]
     fn subscription_base64_mixed() {
-        let list = "trojan://p@a.example:443#A\nwireguard://x@b:1#B\n\nss://YWVzLTEyOC1nY206dGVzdA@c:1#C\n";
+        let list = "trojan://p@a.example:443#A\nnaive+https://u:p@b:443#B\n\nss://YWVzLTEyOC1nY206dGVzdA@c:1#C\n";
         let out = parse_subscription(&STANDARD.encode(list));
         assert_eq!(
             out.outbounds.iter().map(Outbound::name).collect::<Vec<_>>(),

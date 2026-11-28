@@ -13,10 +13,12 @@ pub fn device_details(config_dir: &Path) -> DeviceDetails {
 }
 
 /// `deviceDetailsIsMachineId`: 32 hexadecimal digits.
+#[cfg(not(any(target_os = "macos", windows)))]
 fn is_machine_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
+#[cfg(target_os = "linux")]
 fn read_trimmed(path: &str) -> String {
     std::fs::read_to_string(path)
         .map(|s| s.chars().take(256).collect::<String>().trim().to_owned())
@@ -24,7 +26,7 @@ fn read_trimmed(path: &str) -> String {
 }
 
 /// `deviceDetailsPersistedId`: a generated ID kept in `<config>/hwid`, so the header stays the same across runs.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn persisted_id(config_dir: &Path) -> String {
     let path = config_dir.join("hwid");
     if let Ok(existing) = std::fs::read_to_string(&path) {

@@ -1,0 +1,7 @@
+hysteria://h1.example.com:443?protocol=udp&auth=hello&upmbps=10&downmbps=50&obfsParam=fuzzy&peer=h1.example.com&alpn=hysteria&insecure=1#HY1 string auth
+hysteria://h2.example.com:20000-30000?auth_base64=aGVsbG8=&upmbps=100%20Mbps&downmbps=1Gbps&recv_window_conn=16777216&recv_window=4194304&disable_mtu_discovery=true#HY1 range
+hysteria://h3.example.com:443?protocol=faketcp&auth=x#HY1 faketcp
+hysteria2://pw@y.example.com:443?pinSHA256=e3:b0:c4:42:98:fc:1c:14:9a:fb:f4:c8:99:6f:b9:24:27:ae:41:e4:64:9b:93:4c:a4:95:99:1b:78:52:b8:55&sni=y.example.com#HY2 hex pin
+hysteria2://pw@y2.example.com:443?pinSHA256=47DEQpj8HBSa%2B%2FTImW%2B5JCeuQeRkm5NMpJWZG3hSuFU%3D&obfs=salamander&obfs-password=ob&hop_interval=30s&mport=1000-2000,3000#HY2 b64 pin
+hy2://user:pass@y3.example.com:1000-2000?obfs=none&obfs-password=ignored&bbr_profile=aggressive&upmbps=50#HY2 userpass range
+hysteria2://pw@y4.example.com:443?pinSHA256=nothex#HY2 bad pin
