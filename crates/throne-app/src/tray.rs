@@ -2,6 +2,9 @@
 //! StatusNotifierItem over D-Bus; elsewhere throne-rs has no tray yet. Menu items send 1.4.5's action
 //! names to the window, as its own menus do.
 
+// The icon and menu state only feed the Linux tray so far.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
