@@ -8,6 +8,8 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+
+[target.'cfg(target_os = "linux")'.dependencies]
 tracing = "0.1.44"
 
 [target.'cfg(windows)'.dependencies]
