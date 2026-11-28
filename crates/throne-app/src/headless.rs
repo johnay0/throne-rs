@@ -976,16 +976,20 @@ pub async fn run(
     data_dir: PathBuf,
     listen: Option<SocketAddr>,
     admin_lan: bool,
+    resume: bool,
 ) -> Result<()> {
     let db_path = data_dir.join("throne.db");
     let key = load_or_create_key(&data_dir)?;
+    let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
     let engine = Engine::new(
         core,
         Arc::new(DbBuilder {
             db_path: db_path.clone(),
         }),
-        None,
+        boot.resume,
     );
+    engine.restore_modes(boot.tun, false);
+    crate::session::persist_starts(&engine, db_path.clone());
     let (shutdown, shutdown_rx) = watch::channel(false);
     let router = Arc::new(Router {
         engine: engine.clone(),

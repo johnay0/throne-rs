@@ -39,6 +39,8 @@ pub struct Args {
     pub export_links: bool,
     /// `--sub-add URL [--name NAME] [--no-update] [--no-auto-update]`: add a subscription group, headless.
     pub sub_add: Option<String>,
+    /// `--no-resume` or `THRONE_RESUME=0`: headless does not reconnect the last profile.
+    pub no_resume: bool,
     pub sub_name: Option<String>,
     pub sub_no_update: bool,
     pub sub_no_auto_update: bool,
@@ -69,8 +71,8 @@ impl Args {
                 "--api-listen" => a.api_listen = Some(value("--api-listen")?),
                 "--api-admin-lan" => a.api_admin_lan = true,
                 "--print-connection" => a.print_connection = true,
-                // Accepted for 1.4.5 command lines; throne-rs has no resume or log format choice yet.
-                "--no-resume" => {}
+                "--no-resume" => a.no_resume = true,
+                // Accepted for 1.4.5 command lines; throne-rs has no log format choice yet.
                 "--log-format" => {
                     value("--log-format")?;
                 }
@@ -105,6 +107,17 @@ impl Args {
                 "--version" | "-v" => a.version = true,
                 other => bail!(
                     "unknown argument {other:?}\nusage: Throne [--data-dir DIR | -appdata DIR] [--core PATH] [--debug] [--smoke LINK|profile:ID] [--url-test ID,…] [--import FILE] [--sub-add URL [--name N] [--no-update] [--no-auto-update]] [--sub-update ID,…|all] [-dump-configs OUT -appdata DIR] [--version]"
+                ),
+            }
+        }
+        if let Ok(v) = std::env::var("THRONE_RESUME")
+            && !v.is_empty()
+        {
+            match v.to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => {}
+                "0" | "false" | "no" | "off" => a.no_resume = true,
+                _ => bail!(
+                    "THRONE_RESUME must be 1, true, yes, on, 0, false, no or off, not \"{v}\""
                 ),
             }
         }

@@ -30,6 +30,7 @@ struct View {
 
 pub struct App {
     engine: Engine,
+    db_path: PathBuf,
 }
 
 #[derive(Clone)]
@@ -51,21 +52,36 @@ fn now() -> i64 {
 impl App {
     pub fn new(data_dir: PathBuf, core: CoreLaunch, rt: Handle, ui: &MainWindow) -> Result<Self> {
         let db_path = data_dir.join("throne.db");
+        let boot = Database::open(&db_path)
+            .map(|db| crate::session::gui_boot(&db))
+            .unwrap_or_default();
         let engine = {
             let _guard = rt.enter();
-            Engine::new(core.clone(), Arc::new(crate::run::DbBuilder { db_path: db_path.clone() }), None)
+            let engine = Engine::new(
+                core.clone(),
+                Arc::new(crate::run::DbBuilder {
+                    db_path: db_path.clone(),
+                }),
+                boot.resume,
+            );
+            engine.restore_modes(boot.tun, boot.system_proxy);
+            crate::session::persist_starts(&engine, db_path.clone());
+            engine
         };
         let ctx = Ctx {
             engine: engine.clone(),
             rt: rt.clone(),
-            db_path,
+            db_path: db_path.clone(),
             data_dir,
             view: Rc::new(RefCell::new(View::default())),
             ui: ui.as_weak(),
         };
         ui.set_logs(ModelRc::new(VecModel::<SharedString>::default()));
         if !core.core_path.exists() {
-            ctx.log(format!("ThroneCore not found at {} (use --core PATH)", core.core_path.display()));
+            ctx.log(format!(
+                "ThroneCore not found at {} (use --core PATH)",
+                core.core_path.display()
+            ));
         }
         ctx.reload_groups();
         ctx.refresh_labels();
@@ -126,7 +142,10 @@ impl App {
                     let _ = weak.upgrade_in_event_loop(move |ui| {
                         if !ok {
                             ui.set_system_proxy(false);
-                            ui.set_message("The system proxy needs the mixed inbound, which is disabled.".into());
+                            ui.set_message(
+                                "The system proxy needs the mixed inbound, which is disabled."
+                                    .into(),
+                            );
                         }
                     });
                 });
@@ -134,7 +153,9 @@ impl App {
         }
         {
             let ctx = ctx.clone();
-            ui.on_prompt_accepted(move |kind, a, b| ctx.prompt_accepted(&kind, a.as_str(), b.as_str()));
+            ui.on_prompt_accepted(move |kind, a, b| {
+                ctx.prompt_accepted(&kind, a.as_str(), b.as_str())
+            });
         }
         {
             let ctx = ctx.clone();
@@ -147,11 +168,12 @@ impl App {
             let ctx = ctx.clone();
             ui.on_action(move |name| ctx.action(name.as_str()));
         }
-        Ok(Self { engine })
+        Ok(Self { engine, db_path })
     }
 
-    /// Stops the profile and the core before the runtime goes away.
+    /// `persistSessionState`, then stops the profile and the core before the runtime goes away.
     pub async fn shutdown(&self) {
+        crate::session::persist_modes(&self.db_path, self.engine.tun(), self.engine.system_proxy());
         self.engine.shutdown().await;
     }
 }
@@ -164,7 +186,9 @@ struct SendCtx {
 
 impl Ctx {
     fn clone_sendable(&self) -> SendCtx {
-        SendCtx { ui: self.ui.clone() }
+        SendCtx {
+            ui: self.ui.clone(),
+        }
     }
 
     fn db(&self) -> Option<Database> {
@@ -206,17 +230,28 @@ impl Ctx {
 
     fn current_gid(&self) -> Option<i64> {
         let ui = self.ui.upgrade()?;
-        self.view.borrow().groups.get(ui.get_current_group() as usize).map(|g| g.id)
+        self.view
+            .borrow()
+            .groups
+            .get(ui.get_current_group() as usize)
+            .map(|g| g.id)
     }
 
     fn current_profile(&self) -> Option<Profile> {
         let ui = self.ui.upgrade()?;
-        self.view.borrow().profiles.get(ui.get_current_profile() as usize).cloned()
+        self.view
+            .borrow()
+            .profiles
+            .get(ui.get_current_profile() as usize)
+            .cloned()
     }
 
     fn reload_groups(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let groups = self.db().and_then(|db| db.groups().ok()).unwrap_or_default();
+        let groups = self
+            .db()
+            .and_then(|db| db.groups().ok())
+            .unwrap_or_default();
         let items: Vec<GroupItem> = groups
             .iter()
             .map(|g| GroupItem {
@@ -235,10 +270,15 @@ impl Ctx {
     fn reload_profiles(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(gid) = self.current_gid() else {
-            ui.set_profiles(ModelRc::new(VecModel::<ModelRc<StandardListViewItem>>::default()));
+            ui.set_profiles(ModelRc::new(
+                VecModel::<ModelRc<StandardListViewItem>>::default(),
+            ));
             return;
         };
-        let profiles = self.db().and_then(|db| db.profiles_in_group(gid).ok()).unwrap_or_default();
+        let profiles = self
+            .db()
+            .and_then(|db| db.profiles_in_group(gid).ok())
+            .unwrap_or_default();
         let running = self.rt.block_on(self.engine.running_profile());
         let rows: Vec<ModelRc<StandardListViewItem>> = profiles
             .iter()
@@ -252,13 +292,27 @@ impl Ctx {
                 let traffic = if p.traffic_dl + p.traffic_up == 0 {
                     String::new()
                 } else {
-                    format!("{}↑ {}↓", readable_size(p.traffic_up), readable_size(p.traffic_dl))
+                    format!(
+                        "{}↑ {}↓",
+                        readable_size(p.traffic_up),
+                        readable_size(p.traffic_dl)
+                    )
                 };
-                let name = if running == Some(p.id) { format!("✓ {}", p.name()) } else { p.name().to_owned() };
-                let cells: Vec<StandardListViewItem> = [p.profile_type.clone(), p.outbound.address(), name, latency, traffic]
-                    .into_iter()
-                    .map(|s| StandardListViewItem::from(SharedString::from(s)))
-                    .collect();
+                let name = if running == Some(p.id) {
+                    format!("✓ {}", p.name())
+                } else {
+                    p.name().to_owned()
+                };
+                let cells: Vec<StandardListViewItem> = [
+                    p.profile_type.clone(),
+                    p.outbound.address(),
+                    name,
+                    latency,
+                    traffic,
+                ]
+                .into_iter()
+                .map(|s| StandardListViewItem::from(SharedString::from(s)))
+                .collect();
                 ModelRc::new(VecModel::from(cells))
             })
             .collect();
@@ -273,13 +327,24 @@ impl Ctx {
     fn refresh_labels(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let db = self.db();
-        let settings = db.as_ref().map(crate::assemble::settings).unwrap_or_default();
+        let settings = db
+            .as_ref()
+            .map(crate::assemble::settings)
+            .unwrap_or_default();
         let running = self.rt.block_on(self.engine.running_profile());
         let label = match (running, &db) {
             (Some(id), Some(db)) => match db.profile(id).ok().flatten() {
                 Some(p) => {
-                    let group = db.group(p.gid).ok().flatten().map(|g| g.name).unwrap_or_default();
-                    format!("[{group}] {}", throne_model::subscription::display_name(&p.outbound))
+                    let group = db
+                        .group(p.gid)
+                        .ok()
+                        .flatten()
+                        .map(|g| g.name)
+                        .unwrap_or_default();
+                    format!(
+                        "[{group}] {}",
+                        throne_model::subscription::display_name(&p.outbound)
+                    )
                 }
                 None => "Not Running".into(),
             },
@@ -293,7 +358,15 @@ impl Ctx {
             format!("{host}:{}", settings.inbound_socks_port)
         };
         ui.set_inbound_label(
-            format!("Mixed: {}", if settings.disable_mixed_inbound { "Disabled".to_owned() } else { address }).into(),
+            format!(
+                "Mixed: {}",
+                if settings.disable_mixed_inbound {
+                    "Disabled".to_owned()
+                } else {
+                    address
+                }
+            )
+            .into(),
         );
         ui.set_running(running.is_some());
         ui.set_busy(matches!(
@@ -302,8 +375,15 @@ impl Ctx {
         ));
         ui.set_tun(self.engine.tun());
         ui.set_system_proxy(self.engine.system_proxy());
-        ui.set_allow_lan(matches!(settings.inbound_address.as_str(), "0.0.0.0" | "::"));
-        ui.set_remember_last(db.as_ref().and_then(|d| d.setting("remember_enable").ok().flatten()).is_some_and(|v| v == "true"));
+        ui.set_allow_lan(matches!(
+            settings.inbound_address.as_str(),
+            "0.0.0.0" | "::"
+        ));
+        ui.set_remember_last(
+            db.as_ref()
+                .and_then(|d| d.setting("remember_enable").ok().flatten())
+                .is_some_and(|v| v == "true"),
+        );
         self.reload_profiles();
     }
 
@@ -321,7 +401,9 @@ impl Ctx {
     }
 
     fn start_row(&self, row: i32) {
-        let Some(id) = self.view.borrow().profiles.get(row as usize).map(|p| p.id) else { return };
+        let Some(id) = self.view.borrow().profiles.get(row as usize).map(|p| p.id) else {
+            return;
+        };
         self.start(id);
     }
 
@@ -389,7 +471,11 @@ impl Ctx {
                         "Imported {} profile(s). {} could not be imported.{}",
                         report["imported"],
                         report["failed"],
-                        if unported > 0 { format!(" {unported} are not supported by throne-rs yet.") } else { String::new() }
+                        if unported > 0 {
+                            format!(" {unported} are not supported by throne-rs yet.")
+                        } else {
+                            String::new()
+                        }
                     ));
                 }
             }
@@ -400,11 +486,14 @@ impl Ctx {
 
     /// A subscription refresh on a blocking thread.
     fn refresh_groups(&self, gids: Vec<i64>) {
-        let (db_path, data_dir, weak) = (self.db_path.clone(), self.data_dir.clone(), self.ui.clone());
+        let (db_path, data_dir, weak) =
+            (self.db_path.clone(), self.data_dir.clone(), self.ui.clone());
         let running = self.rt.block_on(self.engine.running_profile());
         self.rt.spawn_blocking(move || {
             for gid in gids {
-                let Ok(mut db) = Database::open(&db_path) else { return };
+                let Ok(mut db) = Database::open(&db_path) else {
+                    return;
+                };
                 let settings = crate::assemble::settings(&db);
                 let ctx = throne_sub::Context {
                     settings: &settings,
@@ -464,7 +553,11 @@ impl Ctx {
             "add_subscription" => {
                 let (name, url) = (a.trim(), b.trim());
                 let Some(db) = self.db() else { return };
-                let name = if name.is_empty() { throne_sub::url_host(url) } else { name.to_owned() };
+                let name = if name.is_empty() {
+                    throne_sub::url_host(url)
+                } else {
+                    name.to_owned()
+                };
                 if !(url.starts_with("http://") || url.starts_with("https://")) {
                     self.message("The subscription URL must be an http or https URL");
                     return;
@@ -681,7 +774,11 @@ fn readable_size(bytes: i64) -> String {
         v /= 1024.0;
         u += 1;
     }
-    if u == 0 { format!("{bytes} B") } else { format!("{v:.2} {}", UNITS[u]) }
+    if u == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{v:.2} {}", UNITS[u])
+    }
 }
 
 fn push_log(ui: &MainWindow, line: String) {

@@ -8,6 +8,7 @@ mod headless;
 mod import;
 mod paths;
 mod run;
+mod session;
 mod smoke;
 mod sub;
 mod testrunner;
@@ -93,7 +94,13 @@ fn main() -> Result<()> {
                 .as_deref()
                 .unwrap_or(headless::DEFAULT_LISTEN),
         )?;
-        return rt.block_on(headless::run(core, data_dir, listen, args.api_admin_lan));
+        return rt.block_on(headless::run(
+            core,
+            data_dir,
+            listen,
+            args.api_admin_lan,
+            !args.no_resume,
+        ));
     }
     if let Some(id) = args.run {
         drop(db);

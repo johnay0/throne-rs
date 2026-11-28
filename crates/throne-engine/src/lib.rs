@@ -162,6 +162,12 @@ impl Engine {
                         privileged,
                     } => {
                         e.privileged.store(privileged, Ordering::SeqCst);
+                        if !privileged && e.tun.swap(false, Ordering::SeqCst) {
+                            let _ = e.notices.send(Notice::CoreLog(
+                                "[Tun] The remembered Tun mode could not be restored: the core runs without the privileges Tun needs."
+                                    .into(),
+                            ));
+                        }
                         e.shared.lock().await.client = Some(client);
                         let _ = core_up_tx.send(true);
                         if let Some(id) = resume {
@@ -272,6 +278,16 @@ impl Engine {
             self.apply_system_proxy(enable);
         }
         true
+    }
+
+    /// The modes remembered from the last session, set before the core connects (`onCoreStarted`):
+    /// Tun drops back off when the core turns out to lack privileges.
+    pub fn restore_modes(&self, tun: bool, system_proxy: bool) {
+        self.tun.store(tun, Ordering::SeqCst);
+        self.system_proxy.store(
+            system_proxy && self.builder.proxy_target().is_some(),
+            Ordering::SeqCst,
+        );
     }
 
     pub fn tun(&self) -> bool {
