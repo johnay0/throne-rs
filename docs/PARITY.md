@@ -159,12 +159,12 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 All ⬜ unless noted: start coordinator (✅ start/stop/switch, resume after a core crash), system proxy (✅ Win/Linux GNOME+KDE/macOS, applied while a profile runs; restore at boot and the reset-on-disable restart not yet),
 Tun mode (✅ engine switch and restart, refused without core privileges; untested live), privilege flows (✅ Linux pkexec setuid, macOS setuid through Terminal; Windows task-scheduler elevation not yet),
 kill switch, ✅ traffic looper (rates, per-profile totals, `throne_stats.db` minute/hour buckets, rollup and retention), tests (✅ latency, exit IP/country, speed, service checks with the daily definitions refresh; ⬜ chain hop-by-hop, testing the running connection),
-connections list/close, auto-selector monitor, OpenVPN/OpenConnect sign-in
+✅ connections list/close, auto-selector monitor, OpenVPN/OpenConnect sign-in
 challenges + OTP auto-answer, WARP register/toggle/find endpoint, resolver scanner, IP lists, rule tester,
 resolve domains, diagnostics capture, rule-set/geo asset updates, dashboard install, autorun, URL scheme
 and file associations, global hotkeys, single instance with URL hand-over, data-dir lock, updater,
 backup/restore (`.thrbackup`) and WebDAV backup, headless mode (`--headless`, systemd/SCM, sd_notify,
-preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP), Throne API server (✅ wire protocol and keys; ✅ status, groups, profiles, connection, modes, routes list/activate, tests (latency) with cancel, results, import, groups add/update/delete, profiles delete, profile config, settings get/put, logs, events, live and traffic stats, connections list/close, restart, shutdown, proven response-for-response by `throne-parity api`; ⬜ backups/restores, routes editing, WARP, rule-sets, geo assets, profile config editing).
+preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP), Throne API server (✅ wire protocol and keys; ✅ status, groups, profiles, connection, modes, routes list/activate, tests (latency, exit IP, speed, services) with cancel, results, import, groups add/update/delete, profiles delete, profile config, settings get/put, logs, events, live and traffic stats, connections list/close, restart, shutdown, proven response-for-response by `throne-parity api`; ⬜ backups/restores, routes editing, WARP, rule-sets, geo assets, profile config editing).
 
 ## 6. UI (`src/ui`, `include/ui`)
 
