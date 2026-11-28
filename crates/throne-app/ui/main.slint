@@ -303,7 +303,12 @@ export component MainWindow inherits Window {
                         placeholder-text: "Search logs";
                         edited(text) => { root.log-filter(text); }
                     }
-                    ListView {
+                    log-list := ListView {
+                        property <bool> at-end: true;
+                        scrolled => { self.at-end = self.viewport-y <= self.visible-height - self.viewport-height + 20px; }
+                        changed viewport-height => {
+                            if (self.at-end) { self.viewport-y = min(0px, self.visible-height - self.viewport-height); }
+                        }
                         for line in root.logs: Text {
                             text: line;
                             font-family: "monospace";
