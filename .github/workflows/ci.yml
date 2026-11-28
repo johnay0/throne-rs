@@ -95,6 +95,7 @@ jobs:
           ctl routes
           ctl route 1
           ctl tun off
+          ctl logs -n 20
           ctl disconnect
           ctl shutdown --yes
       - name: Smoke test against the released ThroneCore

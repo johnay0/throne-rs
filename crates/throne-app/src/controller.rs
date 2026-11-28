@@ -782,6 +782,7 @@ fn readable_size(bytes: i64) -> String {
 }
 
 fn push_log(ui: &MainWindow, line: String) {
+    crate::logbuf::push(&line);
     let model = ui.get_logs();
     if let Some(vec) = model.as_any().downcast_ref::<VecModel<SharedString>>() {
         if vec.row_count() >= MAX_LOG_LINES {

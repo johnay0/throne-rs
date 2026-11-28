@@ -343,6 +343,7 @@ impl Router {
             ("GET", "/v1/tests/{id}") => self.get_test(id).await,
             ("DELETE", "/v1/tests/{id}") => self.delete_test(id).await,
             ("DELETE", "/v1/results") => self.delete_results(r).await,
+            ("GET", "/v1/logs") => self.get_logs(r).await,
             ("PUT", "/v1/modes") => self.put_modes(r).await,
             ("GET", "/v1/routes") => self.get_routes().await,
             ("PUT", "/v1/routes/active") => self.put_active_route(r).await,
@@ -715,6 +716,70 @@ impl Router {
                 None => return Err(Response::not_found(format!("Unknown test {id}"))),
             }
         }
+    }
+
+    /// `getLogs`: the user log after a cursor, held up to `timeout` s for a new line (`RouterFeeds`).
+    async fn get_logs(&self, r: &Request) -> Result<Response, Response> {
+        let int = |key: &str, fallback: i64, min: i64, max: i64| -> Option<i64> {
+            match r.query.get(key) {
+                None => Some(fallback),
+                Some(v) => v
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|n| (min..=max).contains(n)),
+            }
+        };
+        let after = int("after", 0, 0, i64::MAX)
+            .ok_or_else(|| Response::bad_request("\"after\" must be an integer, 0 or more"))?
+            as u64;
+        let timeout = int("timeout", 0, 0, 300).ok_or_else(|| {
+            Response::bad_request("\"timeout\" must be an integer from 0 to 300 seconds")
+        })?;
+        let limit = int("limit", 200, 1, 1000)
+            .ok_or_else(|| Response::bad_request("\"limit\" must be an integer from 1 to 1000"))?
+            as usize;
+        let same =
+            r.query.get("instance").map(String::as_str) == Some(crate::logbuf::instance_id());
+        if same && timeout > 0 && crate::logbuf::newest_seq() <= after {
+            let deadline =
+                tokio::time::Instant::now() + std::time::Duration::from_secs(timeout as u64);
+            while crate::logbuf::newest_seq() <= after && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+        }
+        let slice = if same {
+            crate::logbuf::after(after, limit)
+        } else {
+            crate::logbuf::tail(limit)
+        };
+        let mut cursor = if same { after } else { slice.newest_seq };
+        if let Some(last) = slice.lines.last() {
+            cursor = last.seq;
+        }
+        let mut dropped = 0;
+        if same {
+            let first_held = if slice.oldest_seq > 0 {
+                slice.oldest_seq
+            } else {
+                slice.newest_seq + 1
+            };
+            if first_held > after + 1 {
+                dropped = first_held - after - 1;
+            }
+        }
+        let lines: Vec<Value> = slice
+            .lines
+            .iter()
+            .map(|l| json!({"seq": l.seq, "time": l.time, "text": l.text}))
+            .collect();
+        Ok(Response::ok(json!({
+            "instance": crate::logbuf::instance_id(),
+            "cursor": cursor,
+            "more": slice.more,
+            "dropped": dropped,
+            "lines": lines,
+        })))
     }
 
     /// `deleteResults`: clears every test result of the selected profiles.
@@ -1189,7 +1254,14 @@ pub async fn run(
     tokio::spawn(async move {
         while let Ok(n) = log.recv().await {
             match n {
-                throne_engine::Notice::CoreLog(line) => tracing::info!("core: {line}"),
+                throne_engine::Notice::CoreLog(line) => {
+                    crate::logbuf::push(&line);
+                    tracing::info!("core: {line}");
+                }
+                throne_engine::Notice::CoreGaveUp(reason) => {
+                    crate::logbuf::push(&format!("[ERROR] {reason}"));
+                    tracing::info!("engine: core gave up: {reason}");
+                }
                 other => tracing::info!("engine: {other:?}"),
             }
         }

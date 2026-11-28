@@ -6,6 +6,7 @@ mod controller;
 mod dump;
 mod headless;
 mod import;
+mod logbuf;
 mod paths;
 mod run;
 mod session;
