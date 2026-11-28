@@ -1,0 +1,369 @@
+{
+ "description": "Routing profiles with endpoints (OpenVPN, OpenConnect, chains through them, inner hops), rule outbounds that cannot be routed to, a remote routing profile (stored URL, no download) and one a subscription owns, written into the database before the start.",
+ "sql": [
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (1, 'openvpn', 'vpn1', 1, '{\"type\": \"openvpn\", \"tag\": \"vpn1\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (2, 'openconnect', 'oc1', 1, '{\"type\": \"openconnect\", \"tag\": \"oc1\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (3, 'socks', 's', 1, '{\"type\": \"socks\", \"tag\": \"s\", \"server\": \"127.0.0.1\", \"server_port\": 1080}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (4, 'chain', 'via vpn', 1, '{\"type\": \"chain\", \"tag\": \"via vpn\", \"name\": \"via vpn\", \"list\": [3, 1]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (5, 'chain', 'double vpn', 1, '{\"type\": \"chain\", \"tag\": \"double vpn\", \"name\": \"double vpn\", \"list\": [2, 1]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (6, 'chain', 'empty', 1, '{\"type\": \"chain\", \"tag\": \"empty\", \"name\": \"empty\", \"list\": []}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (7, 'extracore', 'ec', 1, '{\"type\": \"extracore\", \"tag\": \"ec\", \"name\": \"ec\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (8, 'chain', 'nested', 1, '{\"type\": \"chain\", \"tag\": \"nested\", \"name\": \"nested\", \"list\": [4, 3]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (9, 'autoselector', 'auto', 1, '{\"type\": \"autoselector\", \"tag\": \"auto\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (10, 'chain', 'with auto', 1, '{\"type\": \"chain\", \"tag\": \"with auto\", \"name\": \"with auto\", \"list\": [9, 3]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (11, 'socks', '', 1, '{\"type\": \"socks\", \"tag\": \"\", \"server\": \"192.0.2.9\", \"server_port\": 1081}')",
+  "UPDATE entity_ids SET profile_last_id = 11",
+  "UPDATE groups SET profiles_json = '[1,2,3,4,5,6,7,8,9,10,11]' WHERE id = 1",
+  "INSERT INTO route_profiles (id, name, is_remote, remote_url, auto_update, remote_last_update, remote_rules, display_order) VALUES (2, 'Remote', 1, 'https://example.com/r.json', 1, 1700000000, '[0]', 1)",
+  "INSERT INTO route_rules (route_profile_id, rule_order, name, type, outbound_id, action, domain_json) VALUES (2, 0, 'from remote', 0, -1, 'route', '[\"r.com\"]')",
+  "INSERT INTO route_rules (route_profile_id, rule_order, name, type, outbound_id, action, domain_json) VALUES (2, 1, 'local', 0, -2, 'route', '[\"l.com\"]')",
+  "INSERT INTO route_profiles (id, name, source_gid, remote_rules, display_order, endpoint_profile_ids) VALUES (3, 'Sourced', 1, NULL, 2, '[1, 3]')",
+  "INSERT INTO route_rules (route_profile_id, rule_order, name, type, outbound_id, action, ip_cidr_json, disabled) VALUES (3, 0, 'sub rule', 0, -1, 'route', '[\"10.0.0.0/8\"]', 1)",
+  "INSERT INTO route_rules (route_profile_id, rule_order, name, type, outbound_id, action, disabled) VALUES (3, 1, 'Endpoint', 13, 1, 'route', 1)",
+  "UPDATE entity_ids SET route_profile_last_id = 3",
+  "UPDATE groups SET import_sub_route = 1 WHERE id = 1"
+ ],
+ "db": true,
+ "mask": [
+  "core"
+ ],
+ "calls": [
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/2",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/3",
+   null
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "E",
+    "endpoints": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     999,
+     1
+    ],
+    "inner_hop_endpoints": [
+     5,
+     4,
+     3,
+     1000
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "E",
+    "endpoints": [
+     1,
+     2,
+     4,
+     5,
+     999
+    ],
+    "inner_hop_endpoints": [
+     5,
+     4
+    ],
+    "rules": [
+     {
+      "name": "keep",
+      "attributes": {
+       "domain": [
+        "k.com"
+       ],
+       "outbound": 11
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes/4",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {
+    "rules": [
+     {
+      "type": "endpoint_preferred_by",
+      "attributes": {
+       "outbound": 4
+      }
+     },
+     {
+      "type": "endpoint_preferred_by",
+      "attributes": {
+       "outbound": 3
+      }
+     },
+     {
+      "name": "to vpn",
+      "attributes": {
+       "domain": [
+        "v.com"
+       ],
+       "outbound": 1
+      }
+     },
+     {
+      "type": "endpoint_preferred_by",
+      "attributes": {
+       "outbound": 4
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {
+    "rules": [
+     {
+      "name": "empty chain",
+      "attributes": {
+       "domain": [
+        "a.com"
+       ],
+       "outbound": 6
+      }
+     },
+     {
+      "name": "extracore",
+      "attributes": {
+       "domain": [
+        "a.com"
+       ],
+       "outbound": 7
+      }
+     },
+     {
+      "name": "nested",
+      "attributes": {
+       "domain": [
+        "a.com"
+       ],
+       "outbound": 8
+      }
+     },
+     {
+      "name": "auto",
+      "attributes": {
+       "domain": [
+        "a.com"
+       ],
+       "outbound": 10
+      }
+     },
+     {
+      "name": "bypass to chain",
+      "attributes": {
+       "domain": [
+        "a.com"
+       ],
+       "outbound": 6,
+       "action": "bypass"
+      }
+     },
+     {
+      "name": "unnamed socks",
+      "attributes": {
+       "domain": [
+        "a.com"
+       ],
+       "outbound": 11
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {
+    "endpoints": []
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {
+    "inner_hop_endpoints": [
+     5
+    ]
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {
+    "endpoints": [
+     5,
+     2
+    ],
+    "inner_hop_endpoints": [
+     5
+    ]
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/profiles",
+   {
+    "profiles": [
+     2
+    ]
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes/4",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {}
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {
+    "inner_hop_endpoints": []
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/2",
+   {
+    "remote_url": "file:///etc/passwd"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/2",
+   {
+    "remote_url": "ftp://example.com/r.json"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/2",
+   {
+    "remote_url": "https://"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/2",
+   {
+    "raw_route": "{}"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/2",
+   {
+    "prevent_modifications": true
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/2",
+   {
+    "remote_url": "  https://example.org/routes.json  ",
+    "auto_update": false,
+    "raw_route": "",
+    "prevent_modifications": false
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/2",
+   {
+    "rules": [
+     {
+      "name": "from remote",
+      "remote": true,
+      "attributes": {
+       "domain": [
+        "r.com"
+       ],
+       "outbound": -1
+      }
+     },
+     {
+      "name": "mine",
+      "attributes": {
+       "domain": [
+        "m.com"
+       ]
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/2",
+   {
+    "auto_update": true,
+    "simple": {
+     "block": "domain:ads.com"
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes/2",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/3",
+   {
+    "name": "Sourced 2"
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/routes/3",
+   null
+  ],
+  [
+   "GET",
+   "/v1/groups",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ]
+ ]
+}

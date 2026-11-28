@@ -1,0 +1,1481 @@
+{
+ "description": "Routing-profile editing: the schema, reading, creating structured and raw profiles with rules of every kind, simple rule texts, DNS and endpoints, every 400 and 422, updating, deleting with a group override and the active route, and activation afterwards.",
+ "sql": [
+  "UPDATE groups SET route_id = 4 WHERE id = 1"
+ ],
+ "mask": [
+  "core"
+ ],
+ "db": true,
+ "calls": [
+  [
+   "GET",
+   "/v1/routes/schema",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/1",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/99",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/-1",
+   null
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "socks5://127.0.0.1:1080#sock\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   null
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {}
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "kind": "remote",
+    "name": "r",
+    "remote_url": "https://example.com/r.json"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "kind": "x",
+    "name": "r"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "kind": 5,
+    "name": "r"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": 5
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "   "
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": {}
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     5
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "type": "x"
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "type": 1
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "name": 1
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "disabled": "yes"
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "remote": 1
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "attributes": []
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "attributes": {
+       "reject_method": "drop"
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "attributes": {
+       "zzz": 1,
+       "aaa": 2
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "attributes": {
+       "invert": "yes"
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "attributes": {
+       "outbound": "proxy"
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "attributes": {
+       "outbound": 1.5
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "attributes": {
+       "domain": {}
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "attributes": {
+       "domain": [
+        true
+       ]
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "attributes": {
+       "network": true
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "attributes": {
+       "override_port": 1.5
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "type": "endpoint_preferred_by"
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "type": "endpoint_preferred_by",
+      "attributes": {
+       "outbound": -1
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "rules": [
+     {
+      "domain": "x"
+     },
+     7
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "simple": "domain:x"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "simple": {
+     "bypass": "domain:x"
+    }
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "simple": {
+     "proxy": 5
+    }
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "dns": "x"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "dns": {
+     "nope": 1
+    }
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "dns": {
+     "fake_dns": "yes"
+    }
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "dns": {
+     "remote_dns": false
+    }
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "default_outbound": "x"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "default_outbound": 1.5
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "endpoints": "1"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "endpoints": [
+     -1
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "inner_hop_endpoints": [
+     1.5
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "raw_route": "{}"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "prevent_modifications": true
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "remote_url": "https://example.com/x"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "auto_update": true
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "custom_dns": "yes"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "r",
+    "raw_route": "",
+    "prevent_modifications": false,
+    "remote_url": "",
+    "auto_update": false
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "bad",
+    "default_outbound": 7,
+    "rules": [
+     {
+      "name": "bad values",
+      "attributes": {
+       "ip_cidr": [
+        "300.1.1.1/8",
+        "10.0.0.0/33",
+        "10.0.0.0/255.0.0.0",
+        "fe80::1%eth0",
+        "10.0.0.0/08",
+        "nope"
+       ],
+       "source_ip_cidr": [
+        "::1/129"
+       ],
+       "port": [
+        "70000",
+        "1000:2000",
+        "abc"
+       ],
+       "source_port": [
+        "1-2"
+       ],
+       "port_range": [
+        "abc",
+        "70000:1",
+        "5000",
+        ":99999"
+       ],
+       "source_port_range": [
+        "1000-2000"
+       ],
+       "rule_set": [
+        "nope",
+        "geosite-google",
+        "ftp://x/y.srs",
+        "https://example.com/list.txt"
+       ],
+       "override_address": "1.2.3.4:80",
+       "override_port": "99999",
+       "tls_fragment_fallback_delay": "300",
+       "tls_fragment": true,
+       "tls_spoof": "a.com:443",
+       "tls_spoof_method": "bad",
+       "ip_version": "5",
+       "network": "sctp",
+       "protocol": "xyz",
+       "outbound": 999
+      }
+     },
+     {
+      "name": "bad action",
+      "attributes": {
+       "action": "foo",
+       "domain": [
+        "a.com"
+       ]
+      }
+     },
+     {
+      "name": "reject bad",
+      "attributes": {
+       "action": "reject",
+       "method": "Bogus",
+       "domain": [
+        "a.com"
+       ]
+      }
+     },
+     {
+      "name": "resolve bad",
+      "attributes": {
+       "action": "resolve",
+       "strategy": "bad",
+       "domain": [
+        "a.com"
+       ]
+      }
+     },
+     {
+      "name": "fragments",
+      "attributes": {
+       "action": "route-options",
+       "tls_fragment": true,
+       "tls_record_fragment": true,
+       "domain": [
+        "a.com"
+       ]
+      }
+     },
+     {
+      "name": "no option",
+      "attributes": {
+       "action": "route-options",
+       "domain": [
+        "a.com"
+       ],
+       "override_port": "0"
+      }
+     },
+     {
+      "name": "bad outbound",
+      "attributes": {
+       "domain": [
+        "a.com"
+       ],
+       "outbound": -7
+      }
+     },
+     {
+      "name": "override bad",
+      "attributes": {
+       "domain": [
+        "a.com"
+       ],
+       "override_address": "[::1",
+       "tls_spoof": "[::1]"
+      }
+     },
+     {
+      "name": "override v6",
+      "attributes": {
+       "domain": [
+        "a.com"
+       ],
+       "override_address": "[::1]",
+       "tls_fragment_fallback_delay": "abc"
+      }
+     },
+     {
+      "name": "override host",
+      "attributes": {
+       "domain": [
+        "a.com"
+       ],
+       "override_address": "bad_host!",
+       "tls_fragment_fallback_delay": "-1s"
+      }
+     },
+     {
+      "name": "long value xxxxxxxxxx",
+      "attributes": {
+       "ip_cidr": [
+        "1111111111111111111111111111111111111111111111111111111111111111111111"
+       ]
+      }
+     }
+    ],
+    "simple": {
+     "proxy": "foo:bar\ndomain:\nip:notanip\nruleset:unknown\n\n  domain:GOOD.com  \nprocessName:\nprocessPath:/bin/sh",
+     "block": "regex:(\nkeyword:Ok"
+    },
+    "dns": {
+     "remote_dns": "bogus://x",
+     "direct_dns": ""
+    },
+    "endpoints": [
+     1,
+     999
+    ],
+    "inner_hop_endpoints": [
+     5
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "bad dns",
+    "dns": {
+     "dns_final_out": "x"
+    }
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "bad dns 2",
+    "custom_dns": true,
+    "dns": {
+     "direct_dns": "1.1.1.1, bogus://y"
+    }
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "bad dns 3",
+    "dns": {
+     "direct_dns": "tcp://[::1"
+    }
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "kind": "raw",
+    "name": "raw bad",
+    "raw_route": "[1]"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "kind": "raw",
+    "name": "raw bad 2",
+    "raw_route": "{"
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "kind": "raw",
+    "name": "raw",
+    "rules": [
+     {}
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "kind": "raw",
+    "name": "raw",
+    "simple": {
+     "proxy": "domain:x"
+    }
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "kind": "raw",
+    "name": "raw",
+    "simple": {
+     "proxy": "  ",
+     "zzz": null
+    }
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "  Everything  ",
+    "default_outbound": -2,
+    "rules": [
+     {
+      "type": "custom",
+      "name": "everything",
+      "attributes": {
+       "ip_version": "4",
+       "network": "tcp",
+       "protocol": "tls",
+       "inbound": [
+        "mixed-in"
+       ],
+       "domain": [
+        "example.com"
+       ],
+       "domain_suffix": [
+        ".example.org"
+       ],
+       "domain_keyword": [
+        "kw"
+       ],
+       "domain_regex": [
+        "^a.*$"
+       ],
+       "source_ip_cidr": [
+        "10.0.0.0/8"
+       ],
+       "source_ip_is_private": true,
+       "ip_cidr": [
+        "1.1.1.1/32"
+       ],
+       "ip_is_private": false,
+       "source_port": [
+        "1234"
+       ],
+       "source_port_range": [
+        "1000:2000"
+       ],
+       "port": [
+        "443"
+       ],
+       "port_range": [
+        "8000:9000"
+       ],
+       "process_name": [
+        "curl"
+       ],
+       "process_path": [
+        "/usr/bin/curl"
+       ],
+       "process_path_regex": [
+        "^/usr/.*"
+       ],
+       "package_name": [
+        "com.x"
+       ],
+       "wifi_ssid": [
+        "home"
+       ],
+       "wifi_bssid": [
+        "aa:bb:cc:dd:ee:ff"
+       ],
+       "rule_set": [
+        "geosite-google",
+        "https://example.com/x.srs"
+       ],
+       "invert": false,
+       "action": "route",
+       "outbound": -1,
+       "override_address": "1.2.3.4",
+       "override_port": "8443",
+       "tls_fragment": true,
+       "tls_fragment_fallback_delay": "500ms",
+       "tls_record_fragment": true,
+       "tls_spoof": "www.example.com",
+       "tls_spoof_method": "wrong-sequence",
+       "sniffers": [
+        "tls",
+        " ",
+        "http"
+       ]
+      }
+     },
+     {
+      "name": "reject one",
+      "attributes": {
+       "domain": "ads.example",
+       "action": "reject",
+       "method": "DROP",
+       "no_drop": true
+      }
+     },
+     {
+      "name": "reject reply",
+      "attributes": {
+       "domain": [
+        "r.example"
+       ],
+       "action": "reject",
+       "method": "reply",
+       "outbound": 1
+      }
+     },
+     {
+      "name": "sniff",
+      "attributes": {
+       "action": "sniff",
+       "override_destination": true,
+       "network": "udp"
+      }
+     },
+     {
+      "name": "resolve",
+      "attributes": {
+       "action": "resolve",
+       "strategy": "prefer_ipv4",
+       "domain_suffix": [
+        "x.com"
+       ]
+      }
+     },
+     {
+      "name": "hijack",
+      "attributes": {
+       "action": "hijack-dns",
+       "protocol": "dns"
+      }
+     },
+     {
+      "name": "route-options",
+      "attributes": {
+       "action": "route-options",
+       "domain": [
+        "y.com"
+       ],
+       "override_port": "53",
+       "tls_record_fragment": true
+      }
+     },
+     {
+      "name": "block via outbound",
+      "attributes": {
+       "domain": [
+        "z.com"
+       ],
+       "outbound": -3
+      }
+     },
+     {
+      "name": "dns out",
+      "attributes": {
+       "protocol": "dns",
+       "outbound": -4
+      }
+     },
+     {
+      "type": "simple_address_proxy",
+      "attributes": {
+       "domain": [
+        "proxy.com"
+       ],
+       "action": "reject",
+       "outbound": -2,
+       "ip_cidr": "9.9.9.9"
+      }
+     },
+     {
+      "type": "simple_process_name_bypass",
+      "name": "procs",
+      "attributes": {
+       "process_name": [
+        "a.exe"
+       ],
+       "domain": [
+        "ignored.com"
+       ]
+      }
+     },
+     {
+      "name": "",
+      "attributes": {
+       "domain": [
+        "dup.com"
+       ]
+      }
+     },
+     {
+      "name": "everything",
+      "attributes": {
+       "domain": [
+        "dup2.com"
+       ],
+       "outbound": -5
+      }
+     },
+     {
+      "name": "empty one",
+      "attributes": {
+       "action": "route-options"
+      }
+     },
+     {
+      "name": "empty hijack",
+      "attributes": {
+       "action": "hijack-dns"
+      }
+     },
+     {
+      "name": "disabled",
+      "disabled": true,
+      "remote": true,
+      "attributes": {
+       "domain": [
+        "d.com"
+       ],
+       "outbound": -2
+      }
+     },
+     {
+      "name": "bypass",
+      "attributes": {
+       "action": "bypass",
+       "domain": [
+        "bp.com"
+       ]
+      }
+     },
+     {
+      "name": "to profile",
+      "attributes": {
+       "domain": [
+        "p.com"
+       ],
+       "outbound": 1
+      }
+     },
+     {
+      "name": "numbers",
+      "attributes": {
+       "ip_version": 6,
+       "port": [
+        80,
+        "8080"
+       ],
+       "source_port": "22",
+       "override_port": 0
+      }
+     },
+     {
+      "name": "warnings",
+      "attributes": {
+       "domain": [
+        "HTTP://Bad.com",
+        "with space.com",
+        "a/b",
+        "c:1",
+        "UPPER.com"
+       ],
+       "domain_regex": [
+        "(?=x)"
+       ],
+       "process_name": [
+        "/bin/x"
+       ],
+       "process_path": [
+        "relative/x",
+        "C:/x.exe"
+       ],
+       "port_range": [
+        "3000:2000"
+       ],
+       "tls_spoof": "1.2.3.4",
+       "tls_spoof_method": "wrong-ack",
+       "tls_fragment_fallback_delay": "1s",
+       "method": "drop",
+       "strategy": "ipv4_only",
+       "override_destination": true
+      }
+     },
+     {
+      "name": "match all",
+      "attributes": {
+       "action": "route",
+       "outbound": -1
+      }
+     },
+     {
+      "name": "null attrs",
+      "attributes": {
+       "domain": null,
+       "ip_cidr": [
+        "8.8.8.8"
+       ],
+       "outbound": null
+      }
+     },
+     {
+      "type": "endpoint_preferred_by",
+      "name": "ignored",
+      "attributes": {
+       "outbound": 1
+      }
+     }
+    ],
+    "simple": {
+     "proxy": "domain:Foo.com\nsuffix:bar.com\nkeyword:kw\nregex:^r$\nruleset:geoip-cn\nip:10.1.0.0/16\nprocessName:x.exe\nprocessPath:/usr/bin/y\ndomain:foo.com",
+     "block": "ip:8.8.8.8/32",
+     "warp_bypass": "",
+     "direct": null
+    },
+    "dns": {
+     "remote_dns": "tls://1.1.1.1",
+     "fake_dns": true,
+     "direct_dns": null
+    },
+    "custom_dns": true
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes/2",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/3",
+   null
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "kind": "raw",
+    "name": "Raw"
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes/4",
+   null
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "Plain",
+    "custom_dns": true,
+    "endpoints": [
+     999
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "Simple only",
+    "simple": {
+     "direct": "domain:a.com\nprocessPath:/usr/bin/a",
+     "warp_bypass": "suffix:w.com"
+    }
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "Regexes",
+    "rules": [
+     {
+      "name": "re",
+      "attributes": {
+       "domain_regex": [
+        "(",
+        ")",
+        "[a",
+        "a**",
+        "\\",
+        "(?P<1a>x)",
+        "a{2,1}",
+        "\\p{Greek}",
+        "\\pN",
+        "\\Qa.b\\E",
+        "x{1001}",
+        "a++",
+        "(?i)abc",
+        "(?<name>x)(?P<name>y)",
+        "\\x{110000}",
+        "\\8",
+        "[[:alpha:]-z]",
+        "(*UTF)x",
+        "a{,3}",
+        "\\z",
+        "\\Z",
+        "(?#c)x"
+       ],
+       "process_path_regex": [
+        "^/usr/(bin|sbin)/.+$",
+        "(?s).*",
+        "\\bword\\b"
+       ]
+      }
+     }
+    ]
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/99",
+   {
+    "name": "x"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/99",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/3",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/3",
+   {
+    "name": " "
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/3",
+   {
+    "raw_route": "{}"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/3",
+   {
+    "name": "Renamed",
+    "default_outbound": -5,
+    "dns": {
+     "fake_dns": false,
+     "direct_dns": "udp://8.8.8.8"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/3",
+   {
+    "simple": {
+     "proxy": "suffix:only.com",
+     "block": ""
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/3",
+   {
+    "rules": [
+     {
+      "name": "x",
+      "attributes": {
+       "domain": [
+        "a.com"
+       ]
+      }
+     },
+     {
+      "type": "simple_address_bypass",
+      "attributes": {
+       "domain": [
+        "b.com"
+       ]
+      }
+     },
+     {
+      "type": "simple_address_bypass",
+      "name": "second",
+      "attributes": {
+       "domain": [
+        "b2.com"
+       ]
+      }
+     }
+    ],
+    "simple": {
+     "direct": "domain:c.com"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/3",
+   {
+    "custom_dns": false
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/3",
+   {
+    "rules": [],
+    "custom_dns": true
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/3",
+   {
+    "default_outbound": -4
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {
+    "raw_route": "{\"rules\": [{\"ip_cidr\": [\"10.0.0.0/8\"], \"outbound\": -2}], \"final\": -1, \"x\": 1.5, \"y\": [], \"z\": {}, \"s\": \"a\\u0001\\\"/\u00e9\"}",
+    "prevent_modifications": true,
+    "rules": [],
+    "simple": {
+     "proxy": ""
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {
+    "raw_route": "not json"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {
+    "rules": [
+     {}
+    ]
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {
+    "remote_url": "https://example.com"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/4",
+   {
+    "name": "Raw 2",
+    "default_outbound": -3,
+    "custom_dns": true
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes/4",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/5",
+   {
+    "endpoints": [],
+    "inner_hop_endpoints": []
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/5",
+   {
+    "inner_hop_endpoints": [
+     1
+    ]
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/active",
+   {
+    "id": 3
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/routes/99",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/routes/3",
+   [
+    1
+   ]
+  ],
+  [
+   "DELETE",
+   "/v1/routes/4",
+   null
+  ],
+  [
+   "GET",
+   "/v1/groups",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/routes/3",
+   {}
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/routes/2",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/routes/5",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/routes/7",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/routes/1",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/routes/6",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/routes/active",
+   {
+    "id": 1
+   }
+  ],
+  [
+   "POST",
+   "/v1/routes",
+   {
+    "name": "After"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/active",
+   {
+    "id": 8
+   }
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/8",
+   null
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ]
+ ]
+}

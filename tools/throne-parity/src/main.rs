@@ -184,7 +184,7 @@ pub(crate) fn ratchet(reports: &[Report], baseline_path: &Path, update: bool) ->
     Ok(())
 }
 
-fn dump(bin: &Path, appdata: &Path, out: &Path) -> Result<()> {
+pub(crate) fn dump(bin: &Path, appdata: &Path, out: &Path) -> Result<()> {
     let output = Command::new(bin)
         .arg("-dump-configs")
         .arg(out)
