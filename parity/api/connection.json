@@ -1,0 +1,159 @@
+{
+ "description": "A profile started and stopped through the API: connection selection, switching, restart, deleting the running profile's group.",
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "socks5://127.0.0.1:1#dead\nsocks5://127.0.0.1:2#dead2\n"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 1
+   }
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 1
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "last"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 2
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 1,
+    "select": "last"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "bogus"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 2,
+    "restart": true
+   }
+  ],
+  [
+   "PUT",
+   "/v1/routes/active",
+   {
+    "id": 1
+   }
+  ],
+  [
+   "PUT",
+   "/v1/modes",
+   {
+    "tun": false,
+    "system_proxy": false
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/profiles",
+   {
+    "profiles": [
+     2
+    ]
+   }
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "last"
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/connection",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/connection",
+   null
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "last"
+   }
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/groups/1",
+   null
+  ],
+  [
+   "POST",
+   "/v1/groups",
+   {
+    "name": "G2"
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/groups/1",
+   null
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ]
+ ]
+}

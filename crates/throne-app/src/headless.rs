@@ -58,6 +58,23 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
     Ok(key)
 }
 
+/// `QRegularExpression::errorString()` (PCRE2's wording) for the common mistakes fancy-regex reports.
+fn pcre_message(e: &fancy_regex::Error) -> String {
+    let text = e.to_string();
+    let detail = text.split_once(": ").map_or(text.as_str(), |(_, d)| d);
+    match detail {
+        "Opening parenthesis without closing parenthesis" => "missing closing parenthesis",
+        "General parsing error: end of string not reached" => "unmatched closing parenthesis",
+        "Invalid character class" => "missing terminating ] for character class",
+        "Target of repeat operator is invalid" => "quantifier does not follow a repeatable item",
+        "Backslash without following character" => "\\ at end of pattern",
+        "Could not parse group name" => "syntax error in subpattern name (missing terminator?)",
+        "Invalid back reference" => "reference to non-existent subpattern",
+        other => other,
+    }
+    .to_owned()
+}
+
 /// `bitsPerSecond(bitrateToBps(speed))`: Gbps/Mbps/Kbps text, -1 for N/A, 0 otherwise.
 fn bits_per_second(speed: &str) -> i64 {
     let lower = speed.to_ascii_lowercase();
@@ -431,7 +448,10 @@ impl Router {
             .case_insensitive(true)
             .build()
             .map_err(|e| {
-                Response::bad_request(format!("\"name\" is not a valid regular expression: {e}"))
+                Response::bad_request(format!(
+                    "\"name\" is not a valid regular expression: {}",
+                    pcre_message(&e)
+                ))
             })?;
         let mut profiles = match r.query.get("group") {
             Some(g) => {
@@ -612,7 +632,10 @@ impl Router {
             .case_insensitive(true)
             .build()
             .map_err(|e| {
-                Response::bad_request(format!("\"name\" is not a valid regular expression: {e}"))
+                Response::bad_request(format!(
+                    "\"name\" is not a valid regular expression: {}",
+                    pcre_message(&e)
+                ))
             })?;
         Ok(db
             .profiles_in_group(gid)

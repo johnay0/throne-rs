@@ -128,12 +128,58 @@ impl Outbound {
     }
 
     /// `host:port`, bracketing IPv6 literals.
+    /// `DisplayAddress()`: `host:port` (IPv6 in brackets), empty without either; per type where 1.4.5 overrides it.
     pub fn address(&self) -> String {
-        let host = self.server();
-        if host.contains(':') {
-            format!("[{host}]:{}", self.server_port())
-        } else {
-            format!("{host}:{}", self.server_port())
+        fn display(host: &str, port: i64) -> String {
+            if host.is_empty() && port == 0 {
+                return String::new();
+            }
+            let unwrapped = host.trim_start_matches('[').trim_end_matches(']');
+            if unwrapped.parse::<std::net::Ipv6Addr>().is_ok() {
+                format!("[{unwrapped}]:{port}")
+            } else {
+                format!("{host}:{port}")
+            }
+        }
+        let int = |o: &Map<String, Value>, k: &str| o.get(k).and_then(Value::as_i64).unwrap_or(0);
+        match self.kind() {
+            "wireguard" => {
+                let peer = self
+                    .json
+                    .get("peers")
+                    .and_then(Value::as_array)
+                    .and_then(|p| p.first())
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                display(
+                    peer.get("address")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    int(&peer, "port"),
+                )
+            }
+            "tailscale" => match self.json.get("control_url").and_then(Value::as_str) {
+                Some(url) => url.to_owned(),
+                None => "https://controlplane.tailscale.com".to_owned(),
+            },
+            "chain" => String::new(),
+            "custom" => {
+                if self.str("subtype") == "outbound" {
+                    let config: Map<String, Value> =
+                        serde_json::from_str(self.str("config")).unwrap_or_default();
+                    display(
+                        config
+                            .get("server")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        int(&config, "server_port"),
+                    )
+                } else {
+                    String::new()
+                }
+            }
+            _ => display(self.server(), i64::from(self.server_port())),
         }
     }
 }

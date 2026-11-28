@@ -1,0 +1,119 @@
+{
+ "description": "Latency tests through the API: selections, waiting, job listing, clearing results.",
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "socks5://127.0.0.1:1#dead\nsocks5://127.0.0.1:2#dead2\nwireguard://cHJpdmF0ZWtleXByaXZhdGVrZXlwcml2YXRla2V5MTI=@1.2.3.4:51820?publickey=cHVibGlja2V5cHVibGlja2V5cHVibGlja2V5cHVibGk%3D&address=10.0.0.2%2F32#wg\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "profiles": [
+     1,
+     2
+    ],
+    "wait": true
+   }
+  ],
+  [
+   "GET",
+   "/v1/tests",
+   null
+  ],
+  [
+   "GET",
+   "/v1/tests/1",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "group": 1,
+    "wait": true
+   }
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "profiles": []
+   }
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "profiles": [
+     99
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "bogus",
+    "profiles": [
+     1
+    ]
+   }
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "group": 1,
+    "name": "^dead$",
+    "wait": true
+   }
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "group": 1,
+    "name": "(",
+    "wait": true
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/results",
+   {
+    "group": 1
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "GET",
+   "/v1/tests",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/tests/1",
+   null
+  ]
+ ]
+}
