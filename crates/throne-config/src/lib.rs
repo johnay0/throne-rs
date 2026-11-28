@@ -223,9 +223,6 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     if route.is_raw {
         return Err(BuildError::NotPorted("raw routing profiles".into()));
     }
-    if !route.endpoint_profile_ids.is_empty() {
-        return Err(BuildError::NotPorted("routing profile endpoints".into()));
-    }
     // The exit in front of every profile; its refusal comes before anything else is built (`exitError`).
     let warp_wrap = settings.exit_through == "warp";
     if warp_wrap && !beans::warp_configured(settings) {
@@ -271,6 +268,9 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         route_targets.push((id, target.kind() == "chain"));
         route_groups.push(hop_ids);
     }
+    // The routing profile's endpoints: VPN tunnels reached only through preferred_by, under `aux-N`.
+    let (aux_groups, endpoint_rule_tags) =
+        chain::plan_aux_endpoints(&env, route, &route_groups, &mut outbound_map)?;
     // buildOutboundsSection: the started profile's chain under "proxy", then each rule target's.
     let mut main_ids = chain::main_hop_ids(profile_id, outbound, group);
     if warp_wrap {
@@ -361,9 +361,39 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         absorb(out, &mut built);
         suffix += hop_ids.len();
     }
+    // preferred_by resolves an endpoint out of the endpoint manager, so nothing detours into these.
+    let mut aux_tags: Vec<String> = Vec::new();
+    let mut aux_suffix = 0;
+    for aux in &aux_groups {
+        let hops = chain::resolve_hops(&env, &aux.hop_ids, settings)?;
+        let tag = |i: usize| format!("{}-{}", chain::AUX_PREFIX, aux_suffix + i);
+        let inner_tags: Vec<String> = aux.inner_indexes.iter().map(|&i| tag(i)).collect();
+        let out =
+            chain::build_aux_chain(&hops, aux_suffix, &inner_tags, &direct_resolver, settings)?;
+        let mut ids = aux.hop_ids.clone();
+        if !ids.contains(&aux.endpoint_id) {
+            ids.push(aux.endpoint_id);
+        }
+        // `TrafficChainKind::Aux`: credited to the endpoint and its hops.
+        traffic.push(TrafficGroup {
+            watch_tag: tag(0),
+            profile_ids: ids,
+            route_profile: Some(aux.endpoint_id),
+        });
+        built.extend(out);
+        aux_tags.push(tag(0));
+        aux_tags.extend(inner_tags);
+        aux_suffix += aux.hop_ids.len();
+    }
     let mut vpn = chain::VpnNeeds::default();
     for hop in built.iter().filter_map(|h| h.vpn.as_ref()) {
         vpn.add(hop);
+    }
+    // The rules list decides which tunnel wins a route or name two of them claim, so DNS follows it too.
+    for tag in endpoint_rule_tags.iter().chain(&aux_tags) {
+        if aux_tags.contains(tag) && !vpn.aux_tags.contains(tag) {
+            vpn.aux_tags.push(tag.clone());
+        }
     }
     let (endpoint_hops, outbound_hops): (Vec<_>, Vec<_>) =
         built.into_iter().partition(|h| h.endpoint);
@@ -709,7 +739,7 @@ fn build_route(ctx: &Ctx) -> Value {
     if ctx.l3_bridge {
         profile_rules = rules::with_l3_bridge_twins(profile_rules);
     }
-    rules.extend(profile_rules);
+    rules.extend(profile_rules.iter().cloned());
 
     let def_out = ctx.route.default_outbound_id;
     let final_tag = match def_out {
@@ -722,6 +752,22 @@ fn build_route(ctx: &Ctx) -> Value {
         .to_owned(),
         id => outbound_id_to_string(id).to_owned(),
     };
+    // Each routing-profile endpoint gets its gate unless an endpoint rule the user positioned emitted it.
+    let carries_gate = |tag: &str| {
+        profile_rules.iter().any(|r| {
+            r.get("preferred_by")
+                .and_then(Value::as_array)
+                .is_some_and(|p| p.iter().any(|t| t.as_str() == Some(tag)))
+        })
+    };
+    let aux_rules: Vec<Value> = ctx
+        .vpn
+        .aux_tags
+        .iter()
+        .filter(|tag| !carries_gate(tag))
+        .map(|tag| json!({"preferred_by": [tag], "action": "route", "outbound": tag}))
+        .collect();
+    rules.extend(aux_rules);
     if ctx.l3_bridge && final_tag == tags::DIRECT && def_out == DIRECT_ID {
         rules.push(json!({"preferred_by": [tags::L3_DIRECT], "action": "route", "outbound": tags::L3_DIRECT}));
     }

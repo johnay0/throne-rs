@@ -500,7 +500,19 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
     // query that would otherwise go to dns-remote.
     let mut remote_dns_tag = tags::DNS_REMOTE.to_owned();
     if full {
-        for (endpoint_tag, kind) in &ctx.vpn.endpoint_tags {
+        // The routing profile's endpoints in rule order first: a tag-keyed walk would put aux-10 before aux-2.
+        let order = ctx
+            .vpn
+            .aux_tags
+            .iter()
+            .filter_map(|tag| ctx.vpn.endpoint_tags.get_key_value(tag))
+            .chain(
+                ctx.vpn
+                    .endpoint_tags
+                    .iter()
+                    .filter(|(tag, _)| !ctx.vpn.aux_tags.contains(tag)),
+            );
+        for (endpoint_tag, kind) in order {
             let dns_tag = format!("dns-vpn-{endpoint_tag}");
             let mut server = json!({"tag": dns_tag, "type": kind, "endpoint": endpoint_tag});
             if *endpoint_tag == ctx.vpn.strict_tag {

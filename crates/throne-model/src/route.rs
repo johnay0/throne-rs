@@ -345,6 +345,8 @@ pub struct RouteProfile {
     pub raw_route: String,
     pub prevent_modifications: bool,
     pub endpoint_profile_ids: Vec<i64>,
+    /// Chain endpoints whose inner OpenVPN/OpenConnect hops are opened up to routing as well.
+    pub inner_hop_endpoint_ids: Vec<i64>,
     /// `ActiveDns()`: the profile's own DNS when `custom_dns` is set and `dns_json` parses.
     pub dns: Option<RouteDns>,
     pub rules: Vec<RouteRule>,
@@ -361,6 +363,7 @@ impl RouteProfile {
             raw_route: String::new(),
             prevent_modifications: false,
             endpoint_profile_ids: Vec::new(),
+            inner_hop_endpoint_ids: Vec::new(),
             dns: None,
             rules: Vec::new(),
         }

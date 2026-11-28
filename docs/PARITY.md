@@ -53,7 +53,7 @@ release in CI, with ratchet baselines ([parity/README.md](../parity/README.md)).
 | Groups: all columns (sub options/metadata, pinned, custom order, sort, columns) | `GroupsRepo.cpp` | 🟡 (id/name/url/archive/order, route and front/landing ids) |
 | `sub_country_verdicts` | `GroupsRepo.cpp` | ⬜ |
 | `route_profiles`, `route_rules` DDL + ALTER migrations; default "Default" profile on first run | `RoutesRepo.cpp`, `Configs::initDB` | ✅ |
-| Routing profile rows (name, default outbound, raw, endpoints, custom DNS) | `RoutesRepo.cpp` | ✅ |
+| Routing profile rows (name, default outbound, raw, endpoints and their opened-up inner hops, custom DNS) | `RoutesRepo.cpp` | ✅ |
 | Route rules: load and save every column (`ruleFromRow` order, NULL as empty, endpoint rules never disabled) | `RoutesRepo.cpp`, `RouteRule.cpp` | ✅ |
 | `otp_profiles` | `OtpProfilesRepo.cpp` | ⬜ |
 | `markers` + data migrations | `DatabaseManager::applyMigrations` | 🟡 (Tun IPv6 private ranges, 5 MB speed-test URL; IP-scan ones left for tables not ported) |
@@ -85,7 +85,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | wireguard / AmneziaWG (+ `.conf`) | ✅ (links and `.conf` files) | ✅ | ✅ | ✅ (incl. GFW-knocker noise) | ✅ (endpoint) | ⬜ |
 | masque (endpoint; also the WARP exit over MASQUE) | — | ✅ | — | ✅ | ✅ | ⬜ |
 | tailscale (editor-only in 1.4.5; endpoint, Tailscale DNS) | — | — | ✅ | — | ✅ | ⬜ |
-| openvpn (`.ovpn`), openconnect (command lines, option files, AnyConnect XML) | ✅ (files; 1.4.5 has no share link) | — (1.4.5 refuses both sing-box types) | — | — | ✅ (endpoints; tunnel DNS and the advertised-routes gate; OTP-bound profiles ⬜, sign-in challenges are runtime) | ⬜ |
+| openvpn (`.ovpn`), openconnect (command lines, option files, AnyConnect XML) | ✅ (files; 1.4.5 has no share link) | — (1.4.5 refuses both sing-box types) | — | — | ✅ (endpoints, also as routing-profile endpoints; tunnel DNS and the advertised-routes gate; OTP-bound profiles ⬜, sign-in challenges are runtime) | ⬜ |
 | ssh | ✅ | 🟡 (typed host keys) | ✅ | 🟡 (typed host keys) | ✅ | ⬜ |
 | dnstt (`dnst://` readable and JSON forms, VayDNS knobs, SSH keys as PEM, SlipNet `slipnet://` v16+), masterdns (`dnst://`, yptun `v1?`, WhiteDNS/Hidden-Node profiles, lucx-ui TOML) | ✅ | ✅ | ✅ | — | ✅ (resolver IP lists ⬜) | ⬜ |
 | direct, custom (raw sing-box/xray JSON), extracore, chain, autoselector | — | 🟡 (single outbound → custom; Xray outbounds and full configs → custom Xray) | — | — | 🟡 (custom Xray outbounds and full configs) | ⬜ |
@@ -139,7 +139,8 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | Rule-sets: built-in names with the exact `srslist.h` 1.4.5 shipped (`crates/throne-config/data`), jsDelivr mirrors | ✅ |
 | Rule-sets given as `.srs` URLs (tag uses Qt `qHash`) | ⬜ (gap) |
 | Rule effects: DNS selectors (direct, proxy with a direct final DNS), Tun direct IPs and sets, private ranges a rule hijacks | ✅ |
-| Raw JSON routes, endpoints | ⬜ (reported as gaps) |
+| Routing-profile endpoints: OpenVPN/OpenConnect tunnels (or chains ending in one, inner VPN hops opened up) under `aux-N`, endpoint rules where the user put them and a gate for the rest, tunnel DNS in rule order, 1.4.5's refusals (not a VPN, Xray or full-config hops, shared with the started profile or a rule target, listed twice, missing) | ✅ |
+| Raw JSON routes | ⬜ (reported as gaps) |
 | Chain profiles (exit first, `config-N` hops, detours), group front/landing proxies around profiles and chains, SOCKS4 hops' direct resolver, 1.4.5's hop refusals and deleted-hop messages | ✅ |
 | Chains and group proxies behind routing rules (`route-N` numbering across multi-hop targets) | ✅ |
 | Endpoints (WireGuard) as profiles, chain hops (the hop before resolves directly), group proxies and rule targets | ✅ |

@@ -8,7 +8,8 @@
 //!   "groups": [ { "name": "Default", "route_id": 2, "profiles": [ { "type": "trojan", "tag": "name", … } ] } ]
 //! }
 //! ```
-//! Routes get ids from 2 on (1 is the default "Default" profile every database starts with).
+//! Routes get ids from 2 on (1 is the default "Default" profile every database starts with); a route may list
+//! `endpoint_profile_ids` and `inner_hop_endpoint_ids`, and endpoint rules are `"type": 13`.
 //! A group may also set `front_proxy_id` / `landing_proxy_id`.
 //! Profiles are given as stored `outbound_json` (sing-box outbound shape, `tag` = profile name; Xray outbound
 //! shape with `protocol` for xrayvless), not
@@ -59,6 +60,17 @@ pub fn build(fixture: &Path, appdata: &Path) -> Result<()> {
         if let Some(Value::Object(dns)) = route.get("dns") {
             r.dns = Some(RouteDns::from_json(dns));
         }
+        let ids = |key: &str| -> Vec<i64> {
+            route
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_i64)
+                .collect()
+        };
+        r.endpoint_profile_ids = ids("endpoint_profile_ids");
+        r.inner_hop_endpoint_ids = ids("inner_hop_endpoint_ids");
         for rule in route
             .get("rules")
             .and_then(Value::as_array)
