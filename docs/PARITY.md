@@ -249,3 +249,23 @@ its row says otherwise.
 - Corrections: macOS Tun is not ported (`NotPorted`), not merely untested; `--help`'s exit codes 70/71 are provided by
   the watchdog above ✅.
 
+## Gaps found by the second audit (2026-11-29)
+
+A second pass over 1.4.5's `src/ui/` (strings, `.ui` labels and settings keys grepped in throne-rs, then behaviour
+checked) found these. The "other dialogs ⬜" in the Settings row turned out to be the preset rules and tool tips below.
+
+- Stats: Auto Selector Stats' footer (last round, next check, tier, fail-back rule, learning, pinned, last switch,
+  nothing working, paused), its Tier and Real traffic columns, cell tool tips, header sorting, double-click to use, button
+  states and the recovering/failing notes ⬜; Traffic Statistics' sortable tables (by bytes, Total descending first) ⬜;
+  Runtime Stats' privilege labels ("Throne (root)", "Core (capabilities)", …) ⬜.
+- Routing: the completers (programs for `process_name`/`process_path`, rule-set names for `rule_set` in the rule
+  editor's field; the quick list's prefixes, programs and rule sets; Route Lookup's Process field) ⬜; the group editor's
+  Front/Landing Proxy type-to-search ⬜.
+- Settings: Preset Settings' dependent fields (fragment size/sleep only for "custom", spoof fields need an SNI, mux
+  fields against TCP Brutal) ⬜; about 25 tool tips and three placeholders from 1.4.5's `.ui` files ⬜; Tun MTU's 9000/1500
+  presets ⬜.
+- Command palette: the on/off switch, key caps, live refresh, hint line and placeholder ⬜; opening a setting scrolls to
+  it and flashes its outline ⬜.
+- Scanner: WARP finder's double-click to use ⬜; Find resolvers' Concurrency presets ⬜.
+- Update dialog's release notes rendered with links ⬜; the data view's download panel fed by the geo-asset, dashboard
+  and self-update downloads ⬜.
