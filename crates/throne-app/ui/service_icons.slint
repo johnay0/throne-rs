@@ -85,6 +85,55 @@ export component TipArea inherits TouchArea {
     }
 }
 
+// A tool tip for an area whose own TouchArea reports the pointer (`hovering`, `pointer-x`): it fills its parent and
+// shows `tip` under it after the same pause as `TipArea`.
+export component HoverTip {
+    in property <string> tip;
+    in property <bool> hovering;
+    in property <length> pointer-x;
+    property <bool> shown;
+
+    changed hovering => {
+        if (!self.hovering) {
+            popup.close();
+            root.shown = false;
+        }
+    }
+    changed tip => {
+        popup.close();
+        root.shown = false;
+    }
+
+    Timer {
+        interval: 600ms;
+        running: root.hovering && root.tip != "" && !root.shown;
+        triggered => {
+            root.shown = true;
+            popup.show();
+        }
+    }
+
+    popup := PopupWindow {
+        x: root.pointer-x;
+        y: root.height + 2px;
+        close-policy: no-auto-close;
+        Rectangle {
+            background: Palette.alternate-background;
+            border-color: Palette.border;
+            border-width: 1px;
+            border-radius: 4px;
+            HorizontalLayout {
+                padding: 6px;
+                Text {
+                    text: root.tip;
+                    font-size: 12px;
+                    color: Palette.alternate-foreground;
+                }
+            }
+        }
+    }
+}
+
 // `ServiceIcons::Pixmap`: drawn on a 24-unit grid; a badged logo keeps to 20.2 units, the badge sits at (19, 19).
 export component ServiceIcon {
     in property <ServiceIconData> icon;
