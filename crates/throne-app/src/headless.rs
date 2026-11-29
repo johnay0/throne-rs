@@ -3273,8 +3273,16 @@ pub async fn run(
     let hup = hangup.recv();
     #[cfg(not(unix))]
     let hup = std::future::pending::<Option<()>>();
+    // SIGTERM (systemd, Docker, `kill`) stops as Ctrl+C does: exit 0 after the profile, core and kill switch.
+    #[cfg(unix)]
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    #[cfg(unix)]
+    let term = terminate.recv();
+    #[cfg(not(unix))]
+    let term = std::future::pending::<Option<()>>();
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
+        _ = term => {}
         _ = stop.wait_for(|s| *s) => {}
         _ = hup => {
             router.restart.store(true, std::sync::atomic::Ordering::SeqCst);
