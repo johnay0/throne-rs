@@ -277,6 +277,9 @@ fn resolver_list() -> Row {
 /// What a resolver IP list that is gone shows as (`ResolverSourceWidget::setIpList`).
 const MISSING_LIST: &str = "Missing list";
 
+/// The rows picking a resolver IP list.
+const RESOLVER_LISTS: [&str; 2] = ["resolver_list", "streamSettings.xdnsResolverList"];
+
 pub struct Section {
     pub title: &'static str,
     pub rows: Vec<Row>,
@@ -633,20 +636,21 @@ pub fn prepare(
 /// The items of the rows whose combo boxes list database rows.
 fn fill_choices(form: &mut Form, db: &throne_db::Database, original: &Obj) {
     // `ResolverSourceWidget::setIpList`: None, the lists, and a gone list kept selected.
-    if form.index("resolver_list").is_some() {
+    for key in RESOLVER_LISTS {
+        let Some(row) = form.index(key).and_then(|i| form.row(i)) else {
+            continue;
+        };
+        let current = read_raw(row, original);
         let (mut labels, mut stored) = (vec!["None".to_owned()], vec![String::new()]);
         for list in db.ip_lists(false).unwrap_or_default() {
             labels.push(list.name);
             stored.push(list.id.to_string());
         }
-        if let Some(id) = get(original, "resolver_list").and_then(Value::as_i64)
-            && id >= 0
-            && !stored.contains(&id.to_string())
-        {
+        if !current.is_empty() && !stored.contains(&current) {
             labels.insert(1, MISSING_LIST.into());
-            stored.insert(1, id.to_string());
+            stored.insert(1, current);
         }
-        form.set_choices("resolver_list", labels, stored);
+        form.set_choices(key, labels, stored);
     }
     // `otp_profile`: None, then the OTP entries by their display names.
     if form.index("otp_profile_id").is_some() {
@@ -910,20 +914,22 @@ pub fn check(form: &Form, values: &[String], original: &Obj) -> Checked {
             out.place(form, &shown, &Issue::error(row.key, m));
         }
     }
-    if let Some(i) = form.index("resolver_list")
-        && shown[i].visible
-        && values.get(i).is_some_and(|v| v == MISSING_LIST)
-    {
-        out.place(
-            form,
-            &shown,
-            &Issue::new(
-                Severity::Warning,
-                "resolver_list",
-                "This IP list no longer exists, so it adds no resolvers.",
-                "",
-            ),
-        );
+    for key in RESOLVER_LISTS {
+        if let Some(i) = form.index(key)
+            && shown[i].visible
+            && values.get(i).is_some_and(|v| v == MISSING_LIST)
+        {
+            out.place(
+                form,
+                &shown,
+                &Issue::new(
+                    Severity::Warning,
+                    key,
+                    "This IP list no longer exists, so it adds no resolvers.",
+                    "",
+                ),
+            );
+        }
     }
     // `EditCustom::onEnd`.
     if form.profile_type == "custom"
@@ -4351,9 +4357,8 @@ mod tests {
 
     #[test]
     fn uncovered_types() {
-        for t in ["chain"] {
-            assert!(form_for(t).is_none(), "{t}");
-        }
+        // The chain has its own editor (`EditChain`).
+        assert!(form_for("chain").is_none());
     }
 
     #[test]

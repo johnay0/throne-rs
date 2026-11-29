@@ -654,7 +654,24 @@ pub(super) fn form() -> Form {
                 .collect();
         }
     )
-    .tip("One resolver per line; they replace the xdns mask's own. A resolver IP list chosen in 1.4.5 stays as stored.")
+    .tip("One per line. Replaces the resolvers in Finalmask; empty keeps them.")
+    .show(&Cond::All(vec![kcp.clone(), Cond::Test(xdns_shown)]))
+    .groups(XNET);
+    // `ResolverSourceWidget`'s IP list, filled by `fill_choices`.
+    let resolver_list = xr!(
+        "streamSettings.xdnsResolverList",
+        "IP list",
+        Kind::Choice,
+        |v| if v.stream.xdns_list_id >= 0 {
+            v.stream.xdns_list_id.to_string()
+        } else {
+            String::new()
+        },
+        |w, t, _| {
+            w.stream.xdns_list_id = t.parse::<i64>().ok().filter(|n| *n >= 0).unwrap_or(-1);
+        }
+    )
+    .tip("Resolvers from this IP list, used after the lines above. Default port: 53.")
     .show(&Cond::All(vec![kcp.clone(), Cond::Test(xdns_shown)]))
     .groups(XNET);
     let network_settings = Section {
@@ -758,6 +775,7 @@ pub(super) fn form() -> Form {
             .show(&kcp)
             .groups(XNET),
             resolvers,
+            resolver_list,
         ],
     };
 
@@ -1348,6 +1366,21 @@ mod tests {
         assert_eq!(
             out["streamSettings"]["xdnsResolvers"],
             json!(["8.8.8.8", "1.1.1.1"])
+        );
+        // The resolvers' IP list, by id.
+        let mut f = f;
+        f.set_choices(
+            "streamSettings.xdnsResolverList",
+            vec!["None".into(), "Lab".into()],
+            vec![String::new(), "4".into()],
+        );
+        assert!(shown(&f, &v, "streamSettings.xdnsResolverList"));
+        set(&f, &mut v, "streamSettings.xdnsResolverList", "Lab");
+        let out = store(&f, &v, &o);
+        assert_eq!(out["streamSettings"]["xdnsResolverList"], 4);
+        assert_eq!(
+            row(&f, &load(&f, &out), "streamSettings.xdnsResolverList"),
+            "Lab"
         );
     }
 
