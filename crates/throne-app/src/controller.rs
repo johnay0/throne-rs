@@ -4955,6 +4955,15 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            // `HandleLaunchLine`: a `throne://` link, or a file to import.
+            l if l.starts_with("launch_line:") => {
+                let line = &l["launch_line:".len()..];
+                if line.starts_with("throne://") {
+                    self.import_text(line);
+                } else if let Some(path) = url::Url::parse(line).ok().and_then(|u| u.to_file_path().ok()) {
+                    self.prompt_accepted("import_file", &path.to_string_lossy(), "");
+                }
+            }
             "sub_details" => self.show_sub_details(),
             "sub_portal" | "sub_details_website" => self.open_sub_link(false),
             "sub_support" | "sub_details_support" => self.open_sub_link(true),

@@ -80,6 +80,13 @@ pub fn perform(requested: Mode) -> i32 {
     }
     #[cfg(not(unix))]
     {
+        // Until this process exits it holds the data directory lock and answers on the instance socket.
+        let wait = format!("-wait_pid={}", std::process::id());
+        let args: Vec<std::ffi::OsString> = args
+            .into_iter()
+            .filter(|a| !a.to_string_lossy().starts_with("-wait_pid="))
+            .chain(std::iter::once(wait.into()))
+            .collect();
         match std::process::Command::new(&exe).args(&args).spawn() {
             Ok(_) => 0,
             Err(e) => {

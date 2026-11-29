@@ -16,6 +16,7 @@ mod dump;
 mod headless;
 mod i18n;
 mod import;
+mod instance;
 mod logbuf;
 mod palette;
 mod paths;
@@ -161,6 +162,65 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
+    // `ClaimDataDir`: one Throne per data directory; a second window hands its payload to the first.
+    let wd = data_dir
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| data_dir.clone());
+    let server_name = instance::server_name(&wd);
+    let payload = instance::launch_payload(&args.positional);
+    let claim_deadline = std::time::Instant::now()
+        + std::time::Duration::from_secs(if args.wait_pid.is_some() { 60 } else { 0 });
+    let _data_dir_lock = loop {
+        match instance::try_acquire(&data_dir, if args.headless { "headless" } else { "gui" }) {
+            instance::Claim::Acquired(lock) => break Some(lock),
+            instance::Claim::Failed(e) => {
+                tracing::warn!("running without the data dir lock: {e}");
+                break None;
+            }
+            // A restart waits for its exiting parent.
+            instance::Claim::Busy(_) if std::time::Instant::now() < claim_deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            instance::Claim::Busy(owner) => {
+                let pid = owner["pid"].as_i64().unwrap_or(0);
+                if owner["mode"] == "headless" {
+                    let text = if pid > 0 {
+                        format!(
+                            "Throne is running in the background (PID {pid}). Stop the service or use thronectl."
+                        )
+                    } else {
+                        "Throne is running in the background. Stop the service or use thronectl."
+                            .to_owned()
+                    };
+                    eprintln!("{text} Data directory: {}", wd.display());
+                    return Ok(());
+                }
+                if !args.headless {
+                    // The owner may still be starting, or exiting and about to let go.
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                    while std::time::Instant::now() < until {
+                        if instance::hand_off(&server_name, &payload) {
+                            return Ok(());
+                        }
+                        if let instance::Claim::Acquired(lock) =
+                            instance::try_acquire(&data_dir, "gui")
+                        {
+                            drop(lock);
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                }
+                let who = if pid > 0 {
+                    format!("Another Throne instance (PID {pid})")
+                } else {
+                    "Another Throne instance".to_owned()
+                };
+                anyhow::bail!("{who} is using this data directory:\n{}", wd.display());
+            }
+        }
+    };
     if args.headless {
         drop(db);
         let listen = headless::parse_listen(
@@ -223,6 +283,24 @@ fn main() -> Result<()> {
     let ui = MainWindow::new()?;
     select_language(&data_dir);
     let app = controller::App::new(data_dir, core, rt.handle().clone(), &ui)?;
+    // `InstanceServer`: a second launch's link and files arrive here, and the window comes forward.
+    {
+        let weak = ui.as_weak();
+        if let Err(e) = instance::serve(rt.handle(), &server_name, move |lines| {
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.invoke_action("actionShow_window".into());
+                for line in lines {
+                    ui.invoke_action(format!("launch_line:{line}").into());
+                }
+            });
+        }) {
+            tracing::warn!("Failed to start the instance server {server_name}: {e}");
+        }
+    }
+    // The launch's own payload, as a hand-off would deliver it.
+    for line in &payload {
+        ui.invoke_action(format!("launch_line:{line}").into());
+    }
     // `-tray` (`flag_tray`) and `start_minimal` start in the tray, when there is one.
     if !(app.start_hidden() || (args.tray && app.has_tray())) {
         ui.show()?;

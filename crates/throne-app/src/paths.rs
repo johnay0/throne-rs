@@ -7,6 +7,10 @@ use throne_ipc::CoreLaunch;
 
 #[derive(Debug, Default)]
 pub struct Args {
+    /// Arguments that are not options: a `throne://` link and files to import (`launchPayload`).
+    pub positional: Vec<String>,
+    /// `-wait_pid=N`: a restart waits for its parent to release the data directory.
+    pub wait_pid: Option<u32>,
     pub data_dir: Option<PathBuf>,
     pub core: Option<PathBuf>,
     pub debug: bool,
@@ -136,6 +140,10 @@ impl Args {
                 "-tray" | "--tray" => a.tray = true,
                 "-many" | "--many" | "-flag_restart_tun_on" => {}
                 "-debug" | "--debug" => a.debug = true,
+                w if w.starts_with("-wait_pid=") => {
+                    a.wait_pid = w["-wait_pid=".len()..].parse().ok()
+                }
+                p if !p.starts_with('-') => a.positional.push(p.to_owned()),
                 "--version" | "-v" => a.version = true,
                 other => bail!(
                     "unknown argument {other:?}\nusage: Throne [--data-dir DIR | -appdata DIR] [--core PATH] [--debug] [--smoke LINK|profile:ID] [--url-test ID,…] [--import FILE] [--sub-add URL [--name N] [--no-update] [--no-auto-update]] [--sub-update ID,…|all] [-dump-configs OUT -appdata DIR] [--version]"
