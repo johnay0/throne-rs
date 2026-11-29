@@ -439,3 +439,60 @@ pub fn after_refresh(
     }
     restart
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn add(db: &mut Database, gid: i64, bean: serde_json::Value) -> i64 {
+        let mut p = Profile::new(gid, Outbound::from_json(bean.as_object().cloned().unwrap()));
+        db.add_profile(&mut p).unwrap()
+    }
+
+    #[test]
+    fn a_refresh_prunes_pools_and_rebuilds_a_selector_running_on_a_replaced_member() {
+        let dir = std::env::temp_dir().join(format!("throne-autosel-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut db = Database::open(&dir.join("throne.db")).unwrap();
+        let gid = db.add_group("Sub", "https://sub.example/s").unwrap();
+        let a = add(
+            &mut db,
+            gid,
+            json!({"type": "socks", "tag": "a", "server": "192.0.2.1", "server_port": 1}),
+        );
+        let b = add(
+            &mut db,
+            gid,
+            json!({"type": "socks", "tag": "b", "server": "192.0.2.2", "server_port": 1}),
+        );
+        let home = db.groups().unwrap()[0].id;
+        let selector = add(
+            &mut db,
+            home,
+            json!({"type": "autoselector", "name": "s", "gids": [gid], "pool": [a, b], "last_built": [a]}),
+        );
+        let before = snapshot_group(&db, gid);
+        // Nothing changed: nothing to prune, nothing to rebuild.
+        assert_eq!(after_refresh(&db, gid, &before, Some(selector)), None);
+        db.delete_profiles(&[b]).unwrap();
+        assert_eq!(after_refresh(&db, gid, &before, Some(selector)), None);
+        let s = model::settings_of(&db.profile(selector).unwrap().unwrap()).unwrap();
+        assert_eq!(
+            (s.pool.as_slice(), s.last_built.as_slice()),
+            ([a].as_slice(), [a].as_slice())
+        );
+        // The running member replaced in place.
+        let before = snapshot_group(&db, gid);
+        let mut member = db.profile(a).unwrap().unwrap();
+        member.outbound.set("server_port", 2);
+        db.save_profile(&member).unwrap();
+        assert_eq!(
+            after_refresh(&db, gid, &before, Some(selector)),
+            Some(selector)
+        );
+        assert_eq!(after_refresh(&db, gid, &before, None), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
