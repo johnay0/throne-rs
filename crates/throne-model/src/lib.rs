@@ -60,6 +60,11 @@ pub mod validation {
         )
     }
 
+    /// `Validation::HostPort(text, port_required)`, empty allowed.
+    pub fn host_port(text: &str, port_required: bool) -> Option<String> {
+        crate::diag::rules::host_port(text, port_required, crate::diag::rules::Empty::Allowed)
+    }
+
     /// `Validation::OneOf(text, allowed)`.
     pub fn one_of(text: &str, allowed: &[&str]) -> Option<String> {
         crate::diag::rules::one_of(text, allowed)

@@ -49,7 +49,7 @@ impl Dialog {
             Dialog::Basic => TABS,
             Dialog::Tun => &["Tun"],
             Dialog::Preset => &["Multiplex", "TLS", "HTTP/2 & QUIC"],
-            Dialog::Routing => &["Routing", "DNS"],
+            Dialog::Routing => &["Routing", "DNS", "Exit"],
             Dialog::Integration => &["Throne API", "Core APIs"],
         }
     }
@@ -111,6 +111,10 @@ pub enum Rule {
     PortOptional,
     /// `integrationAllowEntryError` for each address or range.
     AllowList,
+    /// `manageRoutesWarpField(HostPort(false))`: required while WARP is on.
+    WarpEndpoint,
+    /// `manageRoutesWarpField(List(Comma, Cidr(Any, bare IP allowed)))`.
+    WarpAddresses,
 }
 
 pub struct Field {
@@ -1499,6 +1503,69 @@ pub fn routing_fields() -> Vec<Field> {
             true,
             "",
         ),
+        f(
+            "Exit",
+            "Exit Through",
+            "Exit Through",
+            "exit_through",
+            Choice(&["Selected profile", "WARP"], Some(&["server", "warp"])),
+            "server",
+            true,
+            "Selected profile: traffic leaves through the profile you started. WARP: send traffic out through WARP, for services that block other VPNs; WARP runs over the selected profile.",
+        ),
+        f(
+            "Exit",
+            "WARP",
+            "Mode",
+            "warp_mode",
+            Choice(
+                &["WireGuard", "MASQUE", "AmneziaWG"],
+                Some(&["wireguard", "masque", "amnezia"]),
+            ),
+            "wireguard",
+            true,
+            "WireGuard, AmneziaWG (adds junk packets) or MASQUE (HTTP/3 or HTTP/2).",
+        ),
+        f(
+            "Exit",
+            "WARP",
+            "Endpoint",
+            "warp_ep",
+            Text(WarpEndpoint),
+            "",
+            true,
+            "WireGuard and AmneziaWG.",
+        ),
+        f(
+            "Exit",
+            "WARP",
+            "Interface Addresses",
+            "warp_ifc_addrs",
+            Text(WarpAddresses),
+            "[]",
+            true,
+            "WireGuard and AmneziaWG.",
+        ),
+        f(
+            "Exit",
+            "WARP",
+            "MASQUE Endpoint",
+            "warp_masque_ep",
+            Text(WarpEndpoint),
+            "",
+            true,
+            "MASQUE.",
+        ),
+        f(
+            "Exit",
+            "WARP",
+            "MASQUE Interface Addresses",
+            "warp_masque_ifc_addrs",
+            Text(WarpAddresses),
+            "[]",
+            true,
+            "MASQUE.",
+        ),
     ]
 }
 
@@ -1636,6 +1703,22 @@ pub fn integration_fields() -> Vec<Field> {
 /// Ports stored negative while off (`portOrOff`): shown blank, and a blank field keeps an off port as stored.
 const PORT_OR_OFF: &[&str] = &["core_box_clash_api", "core_box_api_port"];
 
+/// Lists stored as JSON arrays and edited as comma-separated text (`join(",")`, `SplitAndTrim`).
+const COMMA_LISTS: &[&str] = &["warp_ifc_addrs", "warp_masque_ifc_addrs"];
+
+/// `manageRoutesWithPrefix`: the core takes interface addresses as prefixes only.
+fn with_prefix(address: &str) -> String {
+    if address.contains('/') {
+        address.to_owned()
+    } else if validation::is_ipv4(address) {
+        format!("{address}/32")
+    } else if validation::is_ipv6(address) {
+        format!("{address}/128")
+    } else {
+        address.to_owned()
+    }
+}
+
 /// Intervals stored as minutes, negative while off (`S_LOAD_INT_ENABLE`): (switch, interval, stored default).
 const SIGNED_INTERVALS: &[(&str, &str, &str)] = &[
     ("sub_auto_update_enable", "sub_auto_update", "-30"),
@@ -1709,6 +1792,11 @@ pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
                 .map(|r| with_prefix_length(r))
                 .collect::<Vec<_>>()
                 .join("\n"),
+            key if COMMA_LISTS.contains(&key) => {
+                serde_json::from_str::<Vec<String>>(&stored(key, "[]"))
+                    .unwrap_or_default()
+                    .join(",")
+            }
             key if PORT_OR_OFF.contains(&key) => {
                 let v = stored(key, f.default).trim().parse::<i64>().unwrap_or(0);
                 if v > 0 { v.to_string() } else { String::new() }
@@ -1766,6 +1854,14 @@ pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)
                     let on = value(fields, values, switch) == "true";
                     (if on { n } else { -n }).to_string()
                 }
+                key if COMMA_LISTS.contains(&key) => serde_json::to_string(
+                    &v.split(',')
+                        .map(str::trim)
+                        .filter(|a| !a.is_empty())
+                        .map(with_prefix)
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap_or_default(),
                 // Turning the API on without a key makes one.
                 "remote_api_key"
                     if v.is_empty() && value(fields, values, "remote_api_enable") == "true" =>
@@ -2064,7 +2160,23 @@ fn rule_problem(rule: Rule, text: &str) -> Option<String> {
                 "Use an IP address, for example 223.5.5.5 or tls://1.1.1.1: this server resolves the names of the others.".into(),
             ),
         },
-                Rule::PortOptional => port_problem(t, false),
+                        Rule::PortOptional => port_problem(t, false),
+        Rule::WarpEndpoint if text.is_empty() => {
+            Some("Required while WARP is on: click Generate WARP config, or fill it in.".into())
+        }
+        Rule::WarpEndpoint => validation::host_port(text, false),
+        Rule::WarpAddresses if text.is_empty() => {
+            Some("Required while WARP is on: click Generate WARP config, or fill it in.".into())
+        }
+        Rule::WarpAddresses => text.split(',').map(str::trim).filter(|a| !a.is_empty()).find_map(|a| {
+            if a.contains('/') {
+                cidr_problem(a, 0)
+            } else if validation::is_ipv4(a) || (validation::is_ipv6(a) && !a.contains('%')) {
+                None
+            } else {
+                Some("Not a valid IP address.".into())
+            }
+        }),
         Rule::AllowList => text
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|e| !e.is_empty())
@@ -2116,6 +2228,17 @@ pub fn problems(
                 None
             }
             ("remote_api_port", _) if v("remote_api_enable") != "true" => None,
+            // The build ignores the WARP fields while WARP is off, and the other mode's fields always.
+            ("warp_ep" | "warp_ifc_addrs", _)
+                if v("exit_through") != "warp" || v("warp_mode") == "masque" =>
+            {
+                None
+            }
+            ("warp_masque_ep" | "warp_masque_ifc_addrs", _)
+                if v("exit_through") != "warp" || v("warp_mode") != "masque" =>
+            {
+                None
+            }
             ("vpn_private_ranges", _) if v("private_range_bypass") == "false" => None,
             // Hidden or disabled widgets are not checked (`updateControls`, `syncFragParams`).
             ("mux_concurrency", _) if v("mux_mode") == "max_connections" => None,
@@ -2356,6 +2479,28 @@ mod tests {
         let v = load(&db, fields);
         let _ = std::fs::remove_dir_all(&dir);
         v
+    }
+
+    #[test]
+    fn exit_rules() {
+        let fields = routing_fields();
+        let mut values = load_defaults(&fields);
+        let at = |k: &str| fields.iter().position(|f| f.key == k).unwrap();
+        assert!(problems(&fields, &values, &[]).iter().all(Option::is_none));
+        values[at("exit_through")] = "warp".into();
+        assert_eq!(
+            problems(&fields, &values, &[])[at("warp_ep")].as_deref(),
+            Some("Required while WARP is on: click Generate WARP config, or fill it in.")
+        );
+        assert!(problems(&fields, &values, &[])[at("warp_masque_ep")].is_none());
+        values[at("warp_ep")] = "162.159.192.1:2408".into();
+        values[at("warp_ifc_addrs")] = "172.16.0.2, 2606:4700:110::1".into();
+        assert!(problems(&fields, &values, &[]).iter().all(Option::is_none));
+        let s = stored(&fields, &values);
+        assert!(s.contains(&(
+            "warp_ifc_addrs",
+            "[\"172.16.0.2/32\",\"2606:4700:110::1/128\"]".into()
+        )));
     }
 
     #[test]
