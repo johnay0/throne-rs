@@ -839,6 +839,22 @@ impl XrayXhttp {
         }
     }
 
+    /// `xrayXHTTP::ExportExtra`, for the editor's Extra JSON.
+    pub fn extra(&self) -> Obj {
+        self.export_extra()
+    }
+
+    /// `xrayXHTTP::SetExtra`: the extra settings replaced by `extra`'s; host, path, mode and headers kept.
+    pub fn set_extra(&mut self, extra: &Obj) {
+        let mut parsed = Self::default();
+        parsed.parse_extra(extra);
+        parsed.host = std::mem::take(&mut self.host);
+        parsed.path = std::mem::take(&mut self.path);
+        parsed.mode = std::mem::take(&mut self.mode);
+        parsed.headers = std::mem::take(&mut self.headers);
+        *self = parsed;
+    }
+
     /// `xrayXHTTP::ExportExtra`: the extra object minus headers.
     fn export_extra(&self) -> Obj {
         let mut e = self.raw_extra.clone();
@@ -1006,6 +1022,16 @@ impl XrayXhttp {
             json!({"streamSettings": {"network": "xhttp", "xhttpSettings": self.export()}});
         super::legs::download_leg_issues(&object(Some(&outbound)), "", out);
     }
+}
+
+/// `CanonicalXHTTPExtra`: the known extra and xmux keys under Xray's spelling.
+pub fn canonical_xhttp_extra(extra: &Obj) -> Obj {
+    let mut o = canonical_keys(extra, EXTRA_KEYS);
+    if let Some(Value::Object(xmux)) = o.get("xmux") {
+        let xmux = canonical_keys(xmux, XMUX_KEYS);
+        o.insert("xmux".into(), xmux.into());
+    }
+    o
 }
 
 /// `warnUnparsableExtra`: an empty JSON object is no loss.

@@ -20,7 +20,17 @@ pub use legs::{
     FULL_CONFIG_BRIDGE_TAG, route_listener_rules_via_bridge, set_dialer_proxy, use_system_ca,
 };
 pub(crate) use legs::{LegProtection, download_leg, download_leg_protection};
-pub use stream::{XrayStream, XrayTls};
+pub use stream::{XrayStream, XrayTls, canonical_xhttp_extra};
+
+/// `UpgradeXrayFinalmask`: older mask spellings rewritten as Xray reads them now.
+pub fn upgrade_finalmask(finalmask: &mut serde_json::Map<String, Value>) {
+    finalmask::upgrade(finalmask);
+}
+
+/// `XrayFinalmaskHasXdns`.
+pub fn finalmask_has_xdns(finalmask: &serde_json::Map<String, Value>) -> bool {
+    finalmask::has_xdns(finalmask)
+}
 
 use crate::Outbound;
 use crate::diag::Severity;
