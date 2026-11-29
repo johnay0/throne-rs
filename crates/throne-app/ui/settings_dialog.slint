@@ -2,9 +2,11 @@
 // then each row of the current tab, a section header, a check box, a text field or a combo box, with
 // the problem the dialog's validation found under it.
 import { Button, CheckBox, ComboBox, LineEdit, TextEdit, ScrollView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+import { ServiceCheckLine, ServiceCheckSelector } from "service_icons.slint";
 
 export struct SettingRow {
-    // 0 section header, 1 check box, 2 text, 3 choice, 4 several lines, 5 a key sequence.
+    // 0 section header, 1 check box, 2 text, 3 choice, 4 several lines, 5 the service-check list,
+    // (`services`, with `text` saying why it is empty), 6 a key sequence.
     kind: int,
     label: string,
     text: string,
@@ -15,6 +17,7 @@ export struct SettingRow {
     // A problem that does not stop OK.
     warning: string,
     tip: string,
+    services: [ServiceCheckLine],
 }
 
 export component SettingsDialog inherits Rectangle {
@@ -33,6 +36,8 @@ export component SettingsDialog inherits Rectangle {
     // Buttons of the dialog's own, left of Cancel (Tun Settings' Restore default ranges and Restart core).
     in property <[string]> extra-buttons;
     callback extra(string);
+    // A service in the service-check list turned on or off.
+    callback service-toggled(string, bool);
 
     background: #00000080;
     TouchArea { }
@@ -88,7 +93,7 @@ export component SettingsDialog inherits Rectangle {
                             }
                         }
                         // `QtExtKeySequenceEdit`: click, then press the combination; Clear empties it.
-                        if row.kind == 5: HorizontalLayout {
+                        if row.kind == 6: HorizontalLayout {
                             spacing: 8px;
                             Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; }
                             recorder := FocusScope {
@@ -118,6 +123,11 @@ export component SettingsDialog inherits Rectangle {
                             text: row.text;
                             min-height: 150px;
                             edited(t) => { root.text-edited(i, t); }
+                        }
+                        if row.kind == 5: ServiceCheckSelector {
+                            message: row.text;
+                            lines: row.services;
+                            toggled(id, on) => { root.service-toggled(id, on); }
                         }
                         if row.tip != "" && row.kind != 0: Text {
                             text: row.tip;

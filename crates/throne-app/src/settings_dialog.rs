@@ -20,6 +20,8 @@ pub enum Kind {
     KeySeq {
         global: bool,
     },
+    /// `ServiceCheckSelector`: the services to check, kept as the JSON array of the ones turned off.
+    ServiceChecks,
 }
 
 /// Which dialog a field list belongs to.
@@ -557,6 +559,16 @@ pub fn fields() -> Vec<Field> {
             "exit_lookup_provider",
             Choice(EXIT_PROVIDERS, Some(EXIT_PROVIDER_IDS)),
             "auto",
+            false,
+            "",
+        ),
+        f(
+            "Testing",
+            "Service Check",
+            "Services to check",
+            "service_check_disabled",
+            ServiceChecks,
+            "[]",
             false,
             "",
         ),

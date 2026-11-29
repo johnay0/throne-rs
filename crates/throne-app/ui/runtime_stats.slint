@@ -1,15 +1,83 @@
 // The Runtime Stats tab (`RuntimeStatsWidget`): Process, Running Config, Network and System, as label/value rows.
-import { ScrollView, Palette } from "std-widgets.slint";
+import { Button, ScrollView, Palette } from "std-widgets.slint";
+import { ServiceIconData, ServiceStrip, ServiceTones, TipArea } from "service_icons.slint";
 
 export struct StatRow {
     // A section title when true.
     section: bool,
     label: string,
     value: string,
+    // The Services row, drawn from `RuntimeStats.services`.
+    services: bool,
+}
+
+// `RuntimeStatsWidget::refreshServices`: the running profile's last service check.
+export struct StatServices {
+    icons: [ServiceIconData],
+    // The exit's network kind and the flags it is listed with (in the danger colour); "—" without either.
+    kind: string,
+    listed: string,
+    // The whole check failed: "Failed" in red, with the error as its tool tip.
+    error: string,
+    // "Checked 5m ago", "Checking…", or empty.
+    checked: string,
+    can-check: bool,
+}
+
+component ServicesValue inherits HorizontalLayout {
+    in property <StatServices> services;
+    callback check();
+
+    spacing: 8px;
+    horizontal-stretch: 1;
+    if root.services.icons.length > 0: VerticalLayout {
+        horizontal-stretch: 0;
+        alignment: center;
+        ServiceStrip { items: root.services.icons; }
+    }
+    if root.services.error != "": Text {
+        horizontal-stretch: 0;
+        text: @tr("Failed");
+        color: ServiceTones.danger;
+        font-weight: 600;
+        vertical-alignment: center;
+        TipArea { tip: root.services.error; }
+    }
+    if root.services.error == "": HorizontalLayout {
+        horizontal-stretch: 0;
+        Text {
+            text: root.services.kind == "" && root.services.listed == "" && root.services.icons.length == 0 ? "—" : root.services.kind;
+            vertical-alignment: center;
+        }
+        if root.services.kind != "" && root.services.listed != "": Text {
+            text: ", ";
+            vertical-alignment: center;
+        }
+        if root.services.listed != "": Text {
+            text: root.services.listed;
+            color: ServiceTones.danger;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    Button {
+        text: @tr("Check");
+        enabled: root.services.can-check;
+        clicked => { root.check(); }
+    }
+    if root.services.checked != "": Text {
+        text: root.services.checked;
+        color: Palette.foreground.transparentize(0.35);
+        vertical-alignment: center;
+    }
+    Rectangle { horizontal-stretch: 1; }
 }
 
 export component RuntimeStats inherits ScrollView {
     in property <[StatRow]> rows;
+    in property <StatServices> services;
+    // The Services row's Check (`runCurrentServiceCheck`).
+    callback check-services();
     VerticalLayout {
         padding: 8px;
         spacing: 4px;
@@ -17,8 +85,12 @@ export component RuntimeStats inherits ScrollView {
         for r in root.rows: HorizontalLayout {
             spacing: 12px;
             if r.section: Text { text: r.label; font-weight: 700; }
-            if !r.section: Text { text: r.label; min-width: 230px; color: Palette.foreground.transparentize(0.35); }
-            if !r.section: Text { text: r.value; horizontal-stretch: 1; overflow: elide; }
+            if !r.section: Text { text: r.label; min-width: 230px; color: Palette.foreground.transparentize(0.35); vertical-alignment: center; }
+            if !r.section && !r.services: Text { text: r.value; horizontal-stretch: 1; overflow: elide; }
+            if r.services: ServicesValue {
+                services: root.services;
+                check => { root.check-services(); }
+            }
         }
     }
 }

@@ -1,0 +1,295 @@
+// The profiles table (`ProfilesTableView` with `ProfilesTableModel`): the std-widgets table's look and
+// behaviour (sortable, resizable columns, alternating rows, selection, Up/Down), plus the Exit IP column's
+// service icon strip (`RowBackgroundDelegate::paintWithServices`) with each icon's tool tip and the
+// check's summary line as the cell's (`ServiceItemsRole`, `Qt::ToolTipRole`).
+import { ListView, Palette } from "std-widgets.slint";
+import { ServiceIconData, ServiceStrip, TipArea } from "service_icons.slint";
+
+export struct ProfileRow {
+    // One text per shown column.
+    cells: [string],
+    // The service strip in `ProfilesTable.services-column`; empty when the group hides it.
+    services: [ServiceIconData],
+    // `ServiceCheckHtml::summaryLine`.
+    services-tip: string,
+}
+
+global TableTones {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <brush> subtle-secondary: dark ? #FFFFFF0F : #0000000A;
+    out property <brush> subtle-tertiary: dark ? #FFFFFF0A : #00000005;
+    out property <brush> text-secondary: dark ? #FFFFFFC9 : #00000099;
+    out property <brush> divider: dark ? #FFFFFF14 : #00000014;
+    out property <brush> header-hover: dark ? #FFFFFF0A : #00000005;
+    out property <brush> header-pressed: dark ? #FFFFFF14 : #F9F9F980;
+}
+
+component HeaderCell inherits Rectangle {
+    in property <SortOrder> sort-order: SortOrder.unsorted;
+    in property <string> title;
+    callback clicked <=> touch-area.clicked;
+    callback adjust-size(length);
+
+    background: touch-area.pressed ? TableTones.header-pressed : touch-area.has-hover ? TableTones.header-hover : Palette.background;
+
+    touch-area := TouchArea {
+        width: parent.width - 11px;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 2px;
+        Text {
+            vertical-alignment: center;
+            text: root.title;
+            // Fluent's body text, which follows the window's font size.
+            font-size: 14 * 0.0769rem;
+            color: TableTones.text-secondary;
+            overflow: elide;
+        }
+        if root.sort-order != SortOrder.unsorted: Path {
+            width: 10px;
+            height: 6px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 10;
+            viewbox-height: 6;
+            stroke: TableTones.text-secondary;
+            stroke-width: 1.2px;
+            commands: root.sort-order == SortOrder.ascending ? "M1 1 L5 5 L9 1" : "M1 5 L5 1 L9 5";
+        }
+    }
+
+    Rectangle {
+        y: parent.height - self.height;
+        height: 1px;
+        background: TableTones.divider;
+    }
+
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: resize-area.has-hover ? TableTones.header-pressed : transparent;
+        resize-area := TouchArea {
+            width: 10px;
+            mouse-cursor: ew-resize;
+            moved => {
+                if (self.pressed) {
+                    root.adjust-size(self.mouse-x - self.pressed-x);
+                }
+            }
+        }
+    }
+}
+
+component TableRow inherits Rectangle {
+    in property <bool> selected;
+    in property <bool> even;
+    callback clicked <=> touch-area.clicked;
+    callback pointer-event(PointerEvent, Point);
+    out property <bool> hovered: touch-area.has-hover;
+    out property <bool> pressed: touch-area.pressed;
+
+    min-width: layout.min-width;
+    min-height: max(34px, layout.min-height);
+    border-radius: 4px;
+    background: root.pressed ? (root.selected ? TableTones.subtle-secondary : TableTones.subtle-tertiary)
+        : root.hovered ? (root.selected ? TableTones.subtle-tertiary : TableTones.subtle-secondary)
+        : root.selected ? TableTones.subtle-secondary
+        : root.even ? Palette.control-background : transparent;
+
+    touch-area := TouchArea {
+        pointer-event(pe) => {
+            root.pointer-event(pe, {
+                x: self.absolute-position.x + self.mouse-x,
+                y: self.absolute-position.y + self.mouse-y,
+            });
+        }
+    }
+
+    layout := HorizontalLayout {
+        @children
+    }
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: root.selected ? 16px : 0px;
+        background: Palette.accent-background;
+        border-radius: 2px;
+        animate height { duration: 150ms; easing: ease-out; }
+    }
+}
+
+export component ProfilesTable {
+    in property <[ProfileRow]> rows;
+    in-out property <[TableColumn]> columns;
+    in-out property <int> current-row: -1;
+    // The shown Exit IP column, centred, with the rows' service strips; -1 while hidden.
+    in property <int> services-column: -1;
+    out property <int> current-sort-column: -1;
+
+    callback sort-ascending(column: int);
+    callback sort-descending(column: int);
+    callback row-pointer-event(row: int, event: PointerEvent, position: Point);
+    callback current-row-changed(current-row: int);
+
+    public function set-current-row(index: int) {
+        if (index < 0 || index >= root.rows.length) {
+            return;
+        }
+        root.current-row = index;
+        root.current-row-changed(root.current-row);
+        if (root.current-item-y < 0) {
+            list.viewport-y += 0 - root.current-item-y;
+        }
+        if (root.current-item-y + root.item-height > list.visible-height) {
+            list.viewport-y -= root.current-item-y + root.item-height - list.visible-height;
+        }
+    }
+
+    function sort(index: int) {
+        if (root.current-sort-column != index && root.current-sort-column >= 0) {
+            root.columns[root.current-sort-column].sort-order = SortOrder.unsorted;
+        }
+        if (root.columns[index].sort-order == SortOrder.ascending) {
+            root.columns[index].sort-order = SortOrder.descending;
+            root.sort-descending(index);
+        } else {
+            root.columns[index].sort-order = SortOrder.ascending;
+            root.sort-ascending(index);
+        }
+        root.current-sort-column = index;
+    }
+
+    function row-event(row: int, pe: PointerEvent, pos: Point) {
+        root.row-pointer-event(row, pe, {
+            x: pos.x - root.absolute-position.x,
+            y: pos.y - root.absolute-position.y,
+        });
+    }
+
+    function row-clicked(row: int) {
+        focus-scope.focus();
+        root.set-current-row(row);
+    }
+
+    private property <length> item-height: list.viewport-height / max(1, root.rows.length);
+    private property <length> current-item-y: list.viewport-y + root.current-row * root.item-height;
+
+    min-width: 400px;
+    min-height: 200px;
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    forward-focus: focus-scope;
+    accessible-role: table;
+
+    VerticalLayout {
+        Rectangle {
+            clip: true;
+            vertical-stretch: 0;
+            min-height: header-layout.min-height;
+
+            header-layout := HorizontalLayout {
+                width: max(self.preferred-width, parent.width);
+                x: list.viewport-x;
+                padding-right: 6px;
+                min-height: 42px;
+
+                for column[index] in root.columns: HeaderCell {
+                    title: column.title;
+                    sort-order: column.sort-order;
+                    horizontal-stretch: column.horizontal-stretch;
+                    min-width: max(column.min-width, column.width);
+                    preferred-width: self.min-width;
+                    max-width: column.width >= 1px ? max(column.min-width, column.width) : 100000px;
+                    clicked => { root.sort(index); }
+                    adjust-size(diff) => { column.width = max(1px, self.width + diff); }
+                }
+            }
+        }
+
+        list := ListView {
+            for row[idx] in root.rows: TableRow {
+                selected: idx == root.current-row;
+                even: mod(idx, 2) == 0;
+                pointer-event(pe, pos) => { root.row-event(idx, pe, pos); }
+                clicked => { root.row-clicked(idx); }
+
+                for cell[index] in row.cells: cell-box := Rectangle {
+                    horizontal-stretch: root.columns[index].horizontal-stretch;
+                    min-width: max(root.columns[index].min-width, root.columns[index].width);
+                    preferred-width: self.min-width;
+                    max-width: root.columns[index].width >= 1px ? max(root.columns[index].min-width, root.columns[index].width) : 100000px;
+                    clip: true;
+
+                    property <bool> strip: index == root.services-column && row.services.length > 0;
+                    property <brush> text-color: mod(idx, 2) == 0 ? Palette.control-foreground : TableTones.text-secondary;
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 9px;
+                        padding-bottom: 9px;
+                        spacing: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            // A flag alone sits lost at the edge of a column kept wider (`Qt::AlignCenter`).
+                            horizontal-alignment: index == root.services-column ? center : left;
+                            text: cell;
+                            // Fluent's body text, which follows the window's font size.
+                            font-size: 14 * 0.0769rem;
+                            color: cell-box.text-color;
+                        }
+                        // A trailing decoration, so the text gives way to it.
+                        if cell-box.strip: ServiceStrip {
+                            horizontal-stretch: 0;
+                            items: row.services;
+                            tips: false;
+                            foreground: Palette.control-foreground;
+                        }
+                    }
+
+                    // The cell's tool tips; clicks and the context menu go on to the row.
+                    if index == root.services-column && row.services-tip != "": TipArea {
+                        property <length> strip-x: self.width - 12px - root.strip-width(row.services.length);
+                        property <int> hovered: cell-box.strip ? floor((self.mouse-x - self.strip-x) / 20px) : -1;
+                        property <bool> on-icon: self.hovered >= 0 && self.hovered < row.services.length
+                            && self.mouse-x - self.strip-x - self.hovered * 20px <= 16px;
+                        tip: self.on-icon ? row.services[self.hovered].tip : row.services-tip;
+                        clicked => { root.row-clicked(idx); }
+                        pointer-event(pe) => {
+                            root.row-event(idx, pe, {
+                                x: self.absolute-position.x + self.mouse-x,
+                                y: self.absolute-position.y + self.mouse-y,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // `ServiceIcons::StripWidth` at 16 px with 4 px between.
+    pure function strip-width(count: int) -> length {
+        count > 0 ? count * 16px + (count - 1) * 4px : 0px;
+    }
+
+    focus-scope := FocusScope {
+        x: 0;
+        width: 0;
+        key-pressed(event) => {
+            if (event.text == Key.UpArrow) {
+                root.set-current-row(root.current-row - 1);
+                return accept;
+            } else if (event.text == Key.DownArrow) {
+                root.set-current-row(root.current-row + 1);
+                return accept;
+            }
+            reject
+        }
+    }
+}
