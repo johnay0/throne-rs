@@ -300,23 +300,42 @@ impl Router {
             .map_err(|e| Response::error(500, "internal", e.to_string()))
     }
 
-    /// `DisplayEffectiveAddress`: an auto selector shows the groups it tracks.
-    fn display_address(&self, p: &throne_model::Profile) -> String {
-        // Opened only for an auto selector.
-        let db = std::cell::OnceCell::new();
-        let group_name = |gid: i64| {
-            db.get_or_init(|| self.db().ok())
-                .as_ref()?
-                .group(gid)
-                .ok()
-                .flatten()
-                .map(|g| g.name)
+    /// `DisplayEffectiveAddress` of each profile: the host an endpoint source makes it dial in place of its
+    /// own; an auto selector shows the groups it tracks.
+    fn display_addresses(&self, profiles: &[throne_model::Profile]) -> Vec<String> {
+        let Ok(db) = self.db() else {
+            return profiles
+                .iter()
+                .map(|p| throne_model::group_order::display_effective_address(p, &|_| None))
+                .collect();
         };
-        throne_model::group_order::display_effective_address(p, &group_name)
+        let names = std::cell::OnceCell::new();
+        let group_name = |gid: i64| {
+            names
+                .get_or_init(|| {
+                    db.groups()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|g| (g.id, g.name))
+                        .collect::<std::collections::HashMap<_, _>>()
+                })
+                .get(&gid)
+                .cloned()
+        };
+        db.with_endpoints(|endpoints| {
+            profiles
+                .iter()
+                .map(|p| endpoints.display_effective_address(p, &group_name))
+                .collect()
+        })
     }
 
     async fn profile_json(&self, p: &throne_model::Profile) -> Value {
-        let address = self.display_address(p);
+        let address = self.display_addresses(std::slice::from_ref(p)).remove(0);
+        self.profile_json_at(p, address).await
+    }
+
+    async fn profile_json_at(&self, p: &throne_model::Profile, address: String) -> Value {
         let running = self.engine.running_profile().await;
         let latency = if p.latency < 0 && p.latency != -2 {
             -1
@@ -662,9 +681,10 @@ impl Router {
                 all
             }
         };
+        let addresses = self.display_addresses(&profiles);
         let mut out = Vec::new();
-        for p in &profiles {
-            out.push(self.profile_json(p).await);
+        for (p, address) in profiles.iter().zip(addresses) {
+            out.push(self.profile_json_at(p, address).await);
         }
         Ok(Response::ok(json!({"profiles": out})))
     }
@@ -974,10 +994,14 @@ impl Router {
         if with_results && job.state != "running" {
             let mut results = Vec::new();
             if let Ok(db) = self.db() {
-                for id in &job.profile_ids {
-                    if let Some(p) = db.profile(*id).ok().flatten() {
-                        results.push(self.profile_json(&p).await);
-                    }
+                let profiles: Vec<throne_model::Profile> = job
+                    .profile_ids
+                    .iter()
+                    .filter_map(|id| db.profile(*id).ok().flatten())
+                    .collect();
+                let addresses = self.display_addresses(&profiles);
+                for (p, address) in profiles.iter().zip(addresses) {
+                    results.push(self.profile_json_at(p, address).await);
                 }
             }
             v["results"] = Value::Array(results);

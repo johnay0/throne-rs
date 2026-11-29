@@ -62,24 +62,22 @@ impl DbBuilder {
             "",
             now,
         );
-        for id in ids {
-            if let Ok(Some(p)) = db.profile(*id) {
-                let group = db
-                    .group(p.gid)
-                    .ok()
-                    .flatten()
-                    .map(|g| g.name)
-                    .unwrap_or_default();
-                let _ = stats.upsert_config_meta(
-                    p.id,
-                    &throne_model::subscription::display_name(&p.outbound),
-                    &group,
-                    &p.profile_type,
-                    &p.outbound.address(),
-                    now,
-                );
+        let group_name = |gid: i64| db.group(gid).ok().flatten().map(|g| g.name);
+        db.with_endpoints(|endpoints| {
+            for id in ids {
+                if let Ok(Some(p)) = db.profile(*id) {
+                    let group = group_name(p.gid).unwrap_or_default();
+                    let _ = stats.upsert_config_meta(
+                        p.id,
+                        &throne_model::subscription::display_name(&p.outbound),
+                        &group,
+                        &p.profile_type,
+                        &endpoints.display_effective_address(&p, &group_name),
+                        now,
+                    );
+                }
             }
-        }
+        });
     }
 }
 

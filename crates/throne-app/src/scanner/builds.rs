@@ -264,11 +264,6 @@ impl DbBuilds {
                 group: &no_group,
             })
             .collect();
-        let lookup = |id: i64| {
-            let target = db.profile(id).ok().flatten()?;
-            let group = db.group(target.gid).ok().flatten().unwrap_or_default();
-            Some((target.outbound, group))
-        };
         let beans: Vec<Value> = items
             .iter()
             .map(|p| Value::Object(p.outbound.json().clone()))
@@ -276,14 +271,22 @@ impl DbBuilds {
         let lists = db
             .resolver_lists_for(&beans.iter().collect::<Vec<_>>())
             .map_err(db_err)?;
-        throne_model::dnstunnel::with_resolver_lists(lists, || {
-            throne_config::build_test(&throne_config::TestInput {
-                settings: &settings,
-                profiles: &tests,
-                route_dns,
-                host: throne_config::Host::detect(),
-                lookup: &lookup,
-                groups: &groups,
+        // The scanned copies are built as they are; the hops they reach take their endpoint sources.
+        crate::assemble::with_build_endpoints(&db, &groups, |endpoints| {
+            let lookup = |id: i64| {
+                let target = db.profile(id).ok().flatten()?;
+                let group = db.group(target.gid).ok().flatten().unwrap_or_default();
+                Some((endpoints.apply(&target), group))
+            };
+            throne_model::dnstunnel::with_resolver_lists(lists, || {
+                throne_config::build_test(&throne_config::TestInput {
+                    settings: &settings,
+                    profiles: &tests,
+                    route_dns,
+                    host: throne_config::Host::detect(),
+                    lookup: &lookup,
+                    groups: &groups,
+                })
             })
         })
         .map_err(|e| e.to_string())

@@ -79,14 +79,21 @@ impl ProfileFilter {
         }
     }
 
+    #[cfg(test)]
     fn accepts(&self, p: &Profile) -> bool {
+        self.accepts_with(p, "")
+    }
+
+    /// `effective`: the host an endpoint source makes the profile dial (`EffectiveEndpointHost`), which the
+    /// address filter also matches.
+    fn accepts_with(&self, p: &Profile, effective: &str) -> bool {
         let has = |hay: &str, needle: &str| hay.to_lowercase().contains(&needle.to_lowercase());
         if !self.address.is_empty() {
             if self.address.starts_with("port=") {
                 if !self.port_matches(i64::from(p.outbound.server_port())) {
                     return false;
                 }
-            } else if !has(&p.outbound.address(), &self.address) {
+            } else if !has(&p.outbound.address(), &self.address) && !has(effective, &self.address) {
                 return false;
             }
         }
@@ -150,11 +157,15 @@ struct View {
     /// The WARP finder's run (a negative id), the hits it shows, and whether the user picked a row.
     wf_run: Option<i64>,
     wf_profile: i64,
+    /// `OverrideOrigin`: where the address the profile dials instead of its own comes from; empty if none.
+    wf_origin: String,
     wf_hits: Vec<throne_model::scanner::IpListEntry>,
     wf_error: String,
     wf_started: Option<std::time::Instant>,
     /// Advanced Group Settings' excluded types throne-rs does not list, kept as they are.
     ga_unknown_types: Vec<String>,
+    /// The Server Address combo boxes' modes and lists.
+    ga_endpoint: crate::group_advanced::EndpointChoices,
     /// The release the update offer is about.
     update: Option<crate::update::Release>,
     /// The routing profiles behind Route Lookup's combo box.
@@ -198,6 +209,9 @@ struct FormState {
     form: crate::profile_form::Form,
     original: serde_json::Map<String, serde_json::Value>,
     values: Vec<String>,
+    /// The Server Address section, for a profile an endpoint source can point elsewhere.
+    endpoint: Option<crate::profile_endpoint::ProfileEndpoint>,
+    gid: i64,
     /// One model per section, updated row by row so a focused field is not rebuilt on each keystroke.
     rows: Vec<Rc<VecModel<crate::ProfileFormRow>>>,
     sections: Rc<VecModel<crate::ProfileFormSection>>,
@@ -505,6 +519,9 @@ impl App {
             let ctx = ctx.clone();
             ui.on_form_chosen(move |r, i| {
                 ctx.form_changed(|f| {
+                    if let Some(e) = f.endpoint.as_mut().filter(|e| e.owns(r as usize)) {
+                        return e.choose(r as usize, i.max(0) as usize);
+                    }
                     crate::profile_form::choose(
                         &f.form,
                         &mut f.values,
@@ -1138,14 +1155,26 @@ impl Ctx {
             address: ui.get_filter_address().to_string(),
             name: ui.get_filter_name().to_string(),
         };
-        // `DisplayedProfiles`: pins first, then the kept sort or the arrangement.
-        let profiles: Vec<Profile> = self
-            .db()
-            .and_then(|db| db.displayed_profiles(gid).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|p| filter.accepts(p))
+        // `DisplayedProfiles`: pins first, then the kept sort or the arrangement; the Address column shows
+        // `DisplayEffectiveAddress`.
+        let names: std::collections::HashMap<i64, String> = (self.view.borrow().groups.iter())
+            .map(|g| (g.id, g.name.clone()))
             .collect();
+        let group_name = |gid: i64| names.get(&gid).cloned();
+        let (profiles, addresses): (Vec<Profile>, Vec<String>) = self
+            .db()
+            .map(|db| {
+                db.with_endpoints(|endpoints| {
+                    (db.displayed_profiles(gid).unwrap_or_default().into_iter())
+                        .filter(|p| filter.accepts_with(p, &endpoints.effective_host(p)))
+                        .map(|p| {
+                            let address = endpoints.display_effective_address(&p, &group_name);
+                            (p, address)
+                        })
+                        .unzip()
+                })
+            })
+            .unwrap_or_default();
         let running = self.rt.block_on(self.engine.running_profile());
         let (settings, show_security) = self
             .db()
@@ -1160,7 +1189,8 @@ impl Ctx {
             .unwrap_or_default();
         let rows: Vec<ModelRc<StandardListViewItem>> = profiles
             .iter()
-            .map(|p| {
+            .zip(addresses)
+            .map(|(p, address)| {
                 // `ProfilesTableModel`'s Type column: `DisplayType`, with the security when shown.
                 let mut kind = throne_model::group_order::display_type(p);
                 if show_security {
@@ -1184,11 +1214,10 @@ impl Ctx {
                 } else {
                     p.name().to_owned()
                 };
-                let cells: Vec<StandardListViewItem> =
-                    [kind, p.outbound.address(), name, latency, traffic]
-                        .into_iter()
-                        .map(|s| StandardListViewItem::from(SharedString::from(s)))
-                        .collect();
+                let cells: Vec<StandardListViewItem> = [kind, address, name, latency, traffic]
+                    .into_iter()
+                    .map(|s| StandardListViewItem::from(SharedString::from(s)))
+                    .collect();
                 ModelRc::new(VecModel::from(cells))
             })
             .collect();
@@ -1929,8 +1958,27 @@ impl Ctx {
         let running_gid = running
             .and_then(|id| db.profile(id).ok().flatten())
             .map(|p| p.gid);
-        let restart =
+        let mut restart =
             g.id >= 0 && running_gid == Some(g.id) && resolve(route_id) != resolve(g.route_id);
+        // `editGroupRunningProfileInherits`: a changed Server Address restarts a running member that inherits it
+        // (the started profile, or a hop of the started chain).
+        if g.id >= 0
+            && let Some(run) = running
+            && db
+                .group(g.id)
+                .ok()
+                .flatten()
+                .is_some_and(|s| s.endpoint != g.endpoint)
+        {
+            let hops = (db.profile(run).ok().flatten())
+                .filter(|p| p.profile_type == "chain")
+                .map(|p| throne_config::chain_list(&p.outbound))
+                .unwrap_or_default();
+            restart |= (g.profile_order.iter())
+                .filter(|id| **id == run || hops.contains(id))
+                .filter_map(|id| db.profile(*id).ok().flatten())
+                .any(|p| p.endpoint.mode == throne_model::endpoint::EndpointMode::Inherit);
+        }
         g.route_id = route_id;
         g.import_sub_route = !g.url.is_empty() && d.import_route;
         g.front_proxy_id = state.proxy_ids.get(d.front as usize).copied().unwrap_or(-1);
@@ -2351,6 +2399,13 @@ impl Ctx {
         let Some(ui) = self.ui.upgrade() else { return };
         let original = p.outbound.json().clone();
         let values = crate::profile_form::load(&form, &original);
+        let lists: Vec<(i64, String)> = (self.db())
+            .and_then(|db| db.ip_lists(false).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|l| (l.id, l.name))
+            .collect();
+        let endpoint = crate::profile_endpoint::ProfileEndpoint::load(p, &lists, &form);
         ui.set_form_error(SharedString::new());
         ui.set_form_title(format!("{}: {}", form.title, p.name()).into());
         self.view.borrow_mut().form = Some(FormState {
@@ -2358,6 +2413,8 @@ impl Ctx {
             form,
             original,
             values,
+            endpoint,
+            gid: p.gid,
             rows: Vec::new(),
             sections: Rc::new(VecModel::default()),
         });
@@ -2377,7 +2434,24 @@ impl Ctx {
             Some(m) => pf::place_refusal(&st.form, &st.values, m),
             None => pf::check(&st.form, &st.values, &st.original),
         });
-        let sections = pf::view(&st.form, &st.values, &checked);
+        let mut sections = pf::view(&st.form, &st.values, &checked);
+        if let Some(e) = &st.endpoint {
+            let mut draft = Profile::new(
+                st.gid,
+                throne_model::Outbound::from_json(pf::store(&st.form, &st.values, &st.original)),
+            );
+            draft.profile_type = st.form.profile_type.clone();
+            db.with_endpoints(|r| {
+                e.place(&mut sections, &crate::i18n::tr(&e.hint(r, st.gid)));
+                let target = crate::profile_endpoint::effective(r, &draft, Some(e));
+                crate::profile_endpoint::show_effective_address(
+                    &st.form,
+                    &st.values,
+                    &mut sections,
+                    &target,
+                );
+            });
+        }
         let to_row = |r: &pf::RowView| crate::ProfileFormRow {
             index: r.index as i32,
             kind: r.kind,
@@ -2475,16 +2549,19 @@ impl Ctx {
             return;
         };
         let env = throne_model::diag::validate::Env::from_settings(&crate::assemble::settings(&db));
-        let Some((profile_id, out, has_error)) = self.view.borrow().form.as_ref().map(|st| {
-            let checked = throne_model::diag::validate::with_env(env.clone(), || {
-                crate::profile_form::check(&st.form, &st.values, &st.original)
-            });
-            (
-                st.profile_id,
-                crate::profile_form::store(&st.form, &st.values, &st.original),
-                checked.has_error,
-            )
-        }) else {
+        let Some((profile_id, out, has_error, endpoint)) =
+            self.view.borrow().form.as_ref().map(|st| {
+                let checked = throne_model::diag::validate::with_env(env.clone(), || {
+                    crate::profile_form::check(&st.form, &st.values, &st.original)
+                });
+                (
+                    st.profile_id,
+                    crate::profile_form::store(&st.form, &st.values, &st.original),
+                    checked.has_error,
+                    st.endpoint.as_ref().map(|e| e.source()),
+                )
+            })
+        else {
             return;
         };
         if has_error {
@@ -2512,6 +2589,9 @@ impl Ctx {
             }
         };
         profile.outbound = outbound;
+        if let Some(endpoint) = endpoint {
+            profile.endpoint = endpoint;
+        }
         if let Err(e) = db.save_profile(&profile) {
             return ui.set_form_error(e.to_string().into());
         }
@@ -4152,6 +4232,10 @@ impl Ctx {
         if live.warp_http2 {
             notices.push(tr("HTTP/3 is blocked on this network, but HTTP/2 gets through. Using an endpoint turns on the fallback to HTTP/2."));
         }
+        let origin = self.view.borrow().wf_origin.clone();
+        if !origin.is_empty() {
+            notices.push(tr("This profile dials %1 instead of its own address. Using an endpoint switches it back to its own address.").replace("%1", &origin));
+        }
         ui.set_wf_notices(notices.join("\n").into());
         ui.set_wf_run_text(
             if running {
@@ -4229,11 +4313,13 @@ impl Ctx {
         let Some(mut profile) = db.profile(id).ok().flatten() else {
             return self.message(format!("{title}\n\nThe profile was deleted meanwhile."));
         };
+        let overridden = db.with_endpoints(|e| !e.effective(&profile).address.is_empty());
         if !throne_model::scanner::profiles::apply_warp_endpoint(
             &mut profile,
             &entry,
             live.warp_junk,
             live.warp_http2,
+            overridden,
         ) {
             return self.message(format!(
                 "{title}\n\n\"{}\" is no longer a WARP profile.",
@@ -4486,16 +4572,31 @@ impl Ctx {
     /// `DialogEditGroupAdvanced`'s constructor, on the options the group editor holds.
     fn open_group_advanced(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let Some(options) = self
+        let Some((options, endpoint)) = self
             .view
             .borrow()
             .group_dialog
             .as_ref()
-            .map(|s| s.group.sub_options.clone())
+            .map(|s| (s.group.sub_options.clone(), s.group.endpoint.clone()))
         else {
             return;
         };
-        ui.set_ga_form(crate::group_advanced::load(&options));
+        // `loadEndpoint`.
+        let lists: Vec<(i64, String)> = (self.db())
+            .and_then(|db| db.ip_lists(false).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|l| (l.id, l.name))
+            .collect();
+        let (choices, mode, list) = crate::group_advanced::endpoint_choices(&endpoint, &lists);
+        let mut form = crate::group_advanced::load(&options);
+        form.endpoint_mode = mode;
+        form.endpoint_list = list;
+        if endpoint.mode == throne_model::endpoint::EndpointMode::Address {
+            form.endpoint_address = endpoint.address.into();
+        }
+        self.view.borrow_mut().ga_endpoint = choices;
+        ui.set_ga_form(form);
         let known: Vec<&str> = crate::group_advanced::PROTOCOLS
             .iter()
             .map(|(id, _)| *id)
@@ -4621,21 +4722,47 @@ impl Ctx {
                 .map(|k| error(k))
                 .collect(),
             ),
+            ..Default::default()
         };
-        ui.set_ga_view(view);
+        // `syncEndpoint`: an IP list's hint, and the fixed address's rule.
+        let choices = self.view.borrow().ga_endpoint.clone();
+        let source = crate::group_advanced::endpoint_source(&form, &choices);
+        let hint = if source.mode == throne_model::endpoint::EndpointMode::IpList {
+            crate::group_advanced::endpoint_hint(&db.with_endpoints(|e| e.resolve(&source)))
+        } else {
+            String::new()
+        };
+        let tr_all = |v: Vec<String>| strings(v.iter().map(|s| crate::i18n::tr(s)).collect());
+        ui.set_ga_view(crate::GroupAdvancedView {
+            endpoint_modes: tr_all(
+                (choices.modes.iter())
+                    .map(|m| crate::group_advanced::endpoint_mode_label(*m).to_owned())
+                    .collect(),
+            ),
+            endpoint_lists: tr_all(choices.list_names.clone()),
+            endpoint_hint: hint.into(),
+            endpoint_error: crate::group_advanced::endpoint_address_problem(&form, &choices)
+                .unwrap_or_default()
+                .into(),
+            ..view
+        });
     }
 
     /// `accept`: the options back into the group editor; saved with the group.
     fn group_advanced_accepted(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let form = ui.get_ga_form();
-        if !crate::group_advanced::problems(&form).is_empty() {
+        let choices = self.view.borrow().ga_endpoint.clone();
+        if !crate::group_advanced::problems(&form).is_empty()
+            || crate::group_advanced::endpoint_address_problem(&form, &choices).is_some()
+        {
             return self.render_group_advanced();
         }
         let types: Vec<bool> = ui.get_ga_types().iter().map(|t| t.checked).collect();
         let unknown = self.view.borrow().ga_unknown_types.clone();
         if let Some(state) = self.view.borrow_mut().group_dialog.as_mut() {
             crate::group_advanced::store(&form, &types, &unknown, &mut state.group.sub_options);
+            state.group.endpoint = crate::group_advanced::endpoint_source(&form, &choices);
         }
         ui.set_ga_open(false);
     }
@@ -5277,7 +5404,10 @@ impl Ctx {
             "menu_clone" => {
                 let Some(p) = self.current_profile() else { return };
                 if let Some(mut db) = self.db() {
-                    let _ = db.add_profile(&mut Profile::new(p.gid, p.outbound.clone()));
+                    // `CloneProfiles`: the copy keeps the endpoint source.
+                    let mut copy = Profile::new(p.gid, p.outbound.clone());
+                    copy.endpoint = p.endpoint.clone();
+                    let _ = db.add_profile(&mut copy);
                 }
                 self.reload_profiles();
             }
@@ -5521,7 +5651,15 @@ impl Ctx {
                 if let Err(e) = throne_model::scanner::profiles::clone_warp_scan_base(&p) {
                     return self.message(format!("Find WARP endpoint\n\n{}", crate::i18n::tr(e)));
                 }
+                // `OverrideOrigin`.
+                let origin = (self.db())
+                    .filter(|_| throne_model::endpoint::override_blocker(Some(&p)).is_empty())
+                    .map(|db| db.with_endpoints(|e| e.effective(&p)))
+                    .filter(|r| !r.address.is_empty())
+                    .map(|r| r.origin)
+                    .unwrap_or_default();
                 self.view.borrow_mut().wf_profile = p.id;
+                self.view.borrow_mut().wf_origin = origin;
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_wf_open(true);
                 }

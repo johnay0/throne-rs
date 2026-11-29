@@ -89,12 +89,14 @@ impl Database {
         let names: HashMap<i64, String> =
             self.groups()?.into_iter().map(|g| (g.id, g.name)).collect();
         let group_name = |gid: i64| names.get(&gid).cloned();
-        let address = |p: &Profile| order::display_effective_address(p, &group_name);
-        Ok(f(&SortContext {
-            profiles: &profiles,
-            show_config_security,
-            skip_cert,
-            address_of: &address,
+        Ok(self.with_endpoints(|endpoints| {
+            let address = |p: &Profile| endpoints.display_effective_address(p, &group_name);
+            f(&SortContext {
+                profiles: &profiles,
+                show_config_security,
+                skip_cert,
+                address_of: &address,
+            })
         }))
     }
 
