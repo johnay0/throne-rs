@@ -86,6 +86,11 @@ pub mod validation {
         crate::diag::rules::host_port(text, port_required, crate::diag::rules::Empty::Allowed)
     }
 
+    /// `Validation::Base64Key(text, bytes, url_alphabet, padded)`, empty allowed.
+    pub fn base64_key(text: &str, bytes: usize, url: bool, padded: bool) -> Option<String> {
+        crate::diag::rules::base64_key(text, bytes, url, padded, crate::diag::rules::Empty::Allowed)
+    }
+
     /// `Validation::OneOf(text, allowed)`.
     pub fn one_of(text: &str, allowed: &[&str]) -> Option<String> {
         crate::diag::rules::one_of(text, allowed)

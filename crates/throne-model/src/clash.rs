@@ -620,7 +620,7 @@ pub(crate) fn refused_warning(message: String) -> Entry {
     Entry::Refused(message)
 }
 
-/// `clashUsesXrayVless` with the default VLESS preference (xhttp and REALITY on Xray).
+/// `clashUsesXrayVless` with the current VLESS preference.
 fn uses_xray_vless(h: &Hash) -> bool {
     let flow = string(h, "flow").trim().to_lowercase();
     let network = string(h, "network");

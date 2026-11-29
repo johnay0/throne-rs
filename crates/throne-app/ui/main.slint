@@ -122,6 +122,9 @@ export struct ThemeColors {
 
 export component MainWindow inherits Window {
     title: @tr("Throne");
+    // `GetTaskbarIcon`: the status icon, or Throne's own (`follow_status_in_taskbar`).
+    in property <image> window-icon;
+    icon: root.window-icon;
     preferred-width: 1100px;
     preferred-height: 720px;
     min-width: 680px;
@@ -437,6 +440,7 @@ export component MainWindow inherits Window {
     // Routing Settings' profile list.
     in-out property <bool> routes-open: false;
     in property <[RouteRow]> route-rows;
+    in-out property <int> routes-selected: -1;
     callback routes-clicked(string, int);
     // The Update button's progress text while remote routing profiles update; empty otherwise.
     in-out property <string> routes-update-text: "";
@@ -1118,6 +1122,7 @@ export component MainWindow inherits Window {
 
     if root.routes-open: RoutesManager {
         routes: root.route-rows;
+        selected <=> root.routes-selected;
         update-text: root.routes-update-text;
         clicked(what, id) => { root.routes-clicked(what, id); }
         manage-ip-lists => { root.action("ipl_open"); }

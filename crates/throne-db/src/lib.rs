@@ -43,6 +43,7 @@ pub mod stats;
 
 /// `BUSY_TIMEOUT_MS` in `include/database/Database.h`.
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5000);
+const XRAY_VLESS_PREFERENCE: &str = "xray_vless_preference";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS entity_ids (
@@ -334,6 +335,10 @@ impl Database {
             hop_log: Vec::new(),
             cleared_hops: Vec::new(),
         };
+        // `useXrayVless` reads the preference wherever a link is parsed, as 1.4.5 reads its settings.
+        throne_model::links::set_xray_vless_preference(
+            &db.setting(XRAY_VLESS_PREFERENCE)?.unwrap_or_default(),
+        );
         for (table, column, decl) in ADDED_COLUMNS {
             if !db.column_exists(table, column)? {
                 db.conn
@@ -466,6 +471,9 @@ impl Database {
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         self.conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, value])?;
+        if key == XRAY_VLESS_PREFERENCE {
+            throne_model::links::set_xray_vless_preference(value);
+        }
         Ok(())
     }
 

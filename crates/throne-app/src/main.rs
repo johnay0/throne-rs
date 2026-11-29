@@ -60,6 +60,7 @@ mod services;
 mod session;
 mod settings_api;
 mod settings_dialog;
+mod settings_states;
 mod shortcuts;
 mod smoke;
 mod startup;
@@ -224,6 +225,10 @@ fn main() -> Result<()> {
             }
         }
     };
+    // `EngineHost::init`: with `random_inbound_port`, a new mixed inbound port on every run.
+    if let Some(line) = settings_states::pick_random_inbound_port(&db) {
+        tracing::warn!("{line}");
+    }
     if args.headless {
         // `RemoteApi::EffectiveConfig`: the settings' API when they enable it, else the headless default; the
         // flags and their variables over either.
