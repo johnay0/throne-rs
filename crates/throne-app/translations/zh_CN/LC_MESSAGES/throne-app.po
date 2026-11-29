@@ -951,6 +951,9 @@ msgstr "自动"
 msgid "General"
 msgstr "常规"
 
+msgid "Appearance"
+msgstr "外观"
+
 msgid "Connection"
 msgstr "连接"
 
@@ -1011,14 +1014,17 @@ msgstr "启动时注册 throne:// 链接"
 msgid "Register config files at startup"
 msgstr "启动时注册配置文件"
 
-msgid "Appearance"
-msgstr "外观"
+msgid "Theme"
+msgstr "主题"
 
 msgid "Enable custom icons"
 msgstr "启用自定义图标"
 
 msgid "Follow status icon in taskbar"
 msgstr "任务栏图标跟随状态"
+
+msgid "Profile List"
+msgstr "配置列表"
 
 msgid "Show profile security"
 msgstr "显示配置档安全信息"

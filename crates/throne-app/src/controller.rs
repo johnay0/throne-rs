@@ -361,6 +361,7 @@ impl App {
         }
         ui.set_logs(ModelRc::new(VecModel::<SharedString>::default()));
         ui.set_updater_available(updater_path().is_file());
+        ctx.apply_theme();
         // `AutoRun_IsEnabled` once (it asks Task Scheduler on Windows); the toggle reads it again.
         ui.set_autorun(throne_sys::autorun::is_enabled(&autorun_launch()));
         {
@@ -2147,6 +2148,9 @@ impl Ctx {
         }
         set_max_log_lines(&db);
         // `RemoteApi::Server::applyConfig` on any change of the API's settings.
+        if changed.iter().any(|(k, _)| *k == "theme") {
+            self.apply_theme();
+        }
         if changed.iter().any(|(k, _)| k.starts_with("remote_api_")) {
             self.restart_api();
         }
@@ -4174,6 +4178,16 @@ impl Ctx {
                 }
             });
         });
+    }
+
+    /// `ThemeManager::ApplyTheme` with the saved theme.
+    fn apply_theme(&self) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let theme = db.setting("theme").ok().flatten().unwrap_or_default();
+        ui.set_theme(crate::theme::slint_theme(&theme));
+        ui.invoke_apply_theme();
     }
 
     /// `showCommandPalette`: an empty query, the commands by menu.

@@ -74,6 +74,23 @@ export struct GroupItem {
     subscription: bool,
 }
 
+// `ThemeManager`'s palette for the custom themes; `custom` false restores the system colours.
+export struct ThemeColors {
+    custom: bool,
+    dark: bool,
+    background: color,
+    foreground: color,
+    alternate-background: color,
+    control-background: color,
+    control-foreground: color,
+    accent-background: color,
+    accent-foreground: color,
+    selection-background: color,
+    selection-foreground: color,
+    border: color,
+    base: color,
+}
+
 export component MainWindow inherits Window {
     title: @tr("Throne");
     preferred-width: 1100px;
@@ -156,6 +173,19 @@ export component MainWindow inherits Window {
     in property <[string]> viewer-texts;
     in-out property <int> viewer-current: 0;
     callback viewer-copy(string);
+    // The theme (Appearance › Theme). Slint lets the colour scheme be chosen, not the palette's colours:
+    // a custom theme sets its light or dark scheme and tints the window with its own background.
+    in property <ThemeColors> theme;
+    property <ColorScheme> system-scheme: Palette.color-scheme;
+    property <bool> system-scheme-saved: false;
+    public function apply-theme() {
+        if (!root.system-scheme-saved) {
+            root.system-scheme = Palette.color-scheme;
+            root.system-scheme-saved = true;
+        }
+        Palette.color-scheme = !root.theme.custom ? root.system-scheme : root.theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    background: root.theme.custom ? root.theme.background : Palette.background;
     // The command palette.
     in-out property <bool> palette-open: false;
     in property <[PaletteRow]> palette-rows;

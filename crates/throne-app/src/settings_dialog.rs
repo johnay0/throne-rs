@@ -156,6 +156,7 @@ const EXIT_PROVIDER_IDS: &[&str] = &[
 
 pub const TABS: &[&str] = &[
     "General",
+    "Appearance",
     "Connection",
     "Testing",
     "Subscriptions",
@@ -269,8 +270,18 @@ pub fn fields() -> Vec<Field> {
             NOT_ACTED_ON,
         ),
         f(
-            "General",
             "Appearance",
+            "Theme",
+            "Theme",
+            "theme",
+            Choice(crate::theme::choices(), Some(crate::theme::choices())),
+            "0",
+            false,
+            "throne-rs draws one widget style: the Qt styles keep the system colours, QDarkStyle and the custom themes change them.",
+        ),
+        f(
+            "Appearance",
+            "Theme",
             "Enable custom icons",
             "use_custom_icons",
             Check,
@@ -279,8 +290,8 @@ pub fn fields() -> Vec<Field> {
             "Use the icons in the config folder's icons directory for the tray.",
         ),
         f(
-            "General",
             "Appearance",
+            "Theme",
             "Follow status icon in taskbar",
             "follow_status_in_taskbar",
             Check,
@@ -289,8 +300,8 @@ pub fn fields() -> Vec<Field> {
             NOT_ACTED_ON,
         ),
         f(
-            "General",
             "Appearance",
+            "Profile List",
             "Show profile security",
             "show_config_security",
             Check,

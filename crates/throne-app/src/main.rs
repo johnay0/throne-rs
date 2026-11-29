@@ -35,6 +35,7 @@ mod smoke;
 mod sub;
 mod sub_card;
 mod testrunner;
+mod theme;
 mod traffic_graph;
 mod tray;
 mod update;
