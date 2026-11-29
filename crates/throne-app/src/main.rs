@@ -50,6 +50,7 @@ mod sub_card;
 mod testrunner;
 mod theme;
 mod traffic_graph;
+mod traffic_view;
 mod tray;
 mod update;
 mod validity;

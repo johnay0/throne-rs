@@ -17,7 +17,7 @@ use tokio::runtime::Handle;
 
 use crate::{
     DataLine, DataSpan, GroupDialogData, GroupItem, MainWindow, ManagedGroup, OtpForm, OtpRow,
-    RouteRow, SettingRow, StatRow,
+    RouteRow, SettingRow, StatRow, TrafficBar,
 };
 
 fn to_slint_parts(p: throne_db::backup::Parts) -> crate::BackupParts {
@@ -285,6 +285,9 @@ struct Ctx {
     /// OpenVPN/OpenConnect sign-in prompts and status.
     vpn: Rc<crate::vpn_auth::gui::Gui>,
 }
+
+/// `Configs::warpProfileID`: the WARP exit's id in traffic stats.
+const WARP_STAT_PROFILE_ID: i64 = -2408;
 
 fn now() -> i64 {
     std::time::SystemTime::now()
@@ -3619,100 +3622,130 @@ impl Ctx {
     }
 
     /// `DialogTrafficStats::refresh`: the period's usage, by profile and by app, largest first.
+    /// `DialogTrafficStats::refresh`: both breakdowns and the shown tab's chart and summary.
     fn render_traffic_stats(&self) {
+        use crate::traffic_view as tv;
         let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
             return;
         };
-        let row = |cells: Vec<String>| -> ModelRc<StandardListViewItem> {
+        let table = |rows: Vec<tv::Row>| -> ModelRc<ModelRc<StandardListViewItem>> {
             ModelRc::new(VecModel::from(
-                cells
-                    .into_iter()
-                    .map(|c| StandardListViewItem::from(SharedString::from(c)))
+                rows.iter()
+                    .map(|r| {
+                        ModelRc::new(VecModel::from(
+                            r.texts()
+                                .into_iter()
+                                .map(|c| StandardListViewItem::from(SharedString::from(c)))
+                                .collect::<Vec<_>>(),
+                        ))
+                    })
                     .collect::<Vec<_>>(),
             ))
         };
-        let empty = || ModelRc::new(VecModel::<ModelRc<StandardListViewItem>>::default());
+        let clear = |note: &str| {
+            ui.set_stats_profiles(table(Vec::new()));
+            ui.set_stats_apps(table(Vec::new()));
+            ui.set_stats_bars(ModelRc::new(VecModel::<TrafficBar>::default()));
+            ui.set_stats_summary(SharedString::new());
+            ui.set_stats_note(note.into());
+        };
         if db
             .setting("disable_traffic_aggregation")
             .ok()
             .flatten()
             .is_some_and(|v| v == "true")
         {
-            ui.set_stats_profiles(empty());
-            ui.set_stats_apps(empty());
-            ui.set_stats_note("Traffic statistics are turned off (Basic Settings > Core).".into());
-            return;
+            return clear("Traffic statistics are turned off (Basic Settings > Core).");
         }
         // The current minute stays in memory until flushed.
         self.engine.flush_traffic();
-        let to = now();
-        let from = to - [1, 7, 30, 90][ui.get_stats_period().clamp(0, 3) as usize] * 24 * 3600;
         let Ok(stats) =
             throne_db::stats::StatsDb::open(&self.db_path.with_file_name("throne_stats.db"))
         else {
-            ui.set_stats_profiles(empty());
-            ui.set_stats_apps(empty());
-            ui.set_stats_note("No traffic recorded yet.".into());
-            return;
+            return clear("No traffic recorded yet.");
         };
-        let names = stats.config_names().unwrap_or_default();
-        let groups = db.groups().unwrap_or_default();
-        let mut usage = stats.config_usage(from, to).unwrap_or_default();
-        usage.sort_by_key(|u| std::cmp::Reverse(u.up + u.down));
-        let profiles: Vec<_> = usage
-            .iter()
-            .map(|u| {
-                let profile = db.profile(u.profile_id).ok().flatten();
-                // `trafficProfileName`.
-                let name = if u.profile_id == throne_engine::traffic::DIRECT_STAT_PROFILE_ID {
-                    "Direct".to_owned()
-                } else if let Some(n) = names.get(&u.profile_id).filter(|n| !n.is_empty()) {
-                    n.clone()
-                } else if let Some(p) = &profile {
-                    throne_model::subscription::display_name(&p.outbound)
-                } else {
-                    format!("#{}", u.profile_id)
-                };
-                let group = profile
-                    .and_then(|p| {
-                        groups
-                            .iter()
-                            .find(|g| g.id == p.gid)
-                            .map(|g| g.name.clone())
-                    })
-                    .unwrap_or_default();
-                row(vec![
-                    name,
-                    group,
-                    readable_size(u.down),
-                    readable_size(u.up),
-                    readable_size(u.up + u.down),
-                ])
-            })
-            .collect();
-        let mut apps = stats.app_usage(from, to).unwrap_or_default();
-        apps.sort_by_key(|(_, up, down)| std::cmp::Reverse(up + down));
-        let apps: Vec<_> = apps
+        let period = ui.get_stats_period().clamp(0, 3);
+        let to = now();
+        let from = to - tv::window_secs(period);
+        let bucket = tv::bucket_secs(period);
+        // Buckets are stored on UTC boundaries; this shifts them onto the viewer's local calendar.
+        let tz_offset = i64::from(chrono::Local::now().offset().local_minus_utc());
+
+        let meta = stats.config_meta().unwrap_or_default();
+        let profiles = stats
+            .config_usage(from, to)
+            .unwrap_or_default()
             .into_iter()
-            .map(|(name, up, down)| {
-                row(vec![
-                    name,
-                    readable_size(down),
-                    readable_size(up),
-                    readable_size(up + down),
-                ])
+            .map(|u| {
+                let (mut name, group) = meta.get(&u.profile_id).cloned().unwrap_or_default();
+                if name.is_empty() {
+                    name = if u.profile_id == throne_engine::traffic::DIRECT_STAT_PROFILE_ID {
+                        crate::i18n::tr("Direct")
+                    } else if let Some(p) = db.profile(u.profile_id).ok().flatten() {
+                        p.name().to_owned()
+                    } else if u.profile_id == WARP_STAT_PROFILE_ID {
+                        // `ExitOfProfileID`: the WARP exit's own id.
+                        "WARP exit".to_owned()
+                    } else {
+                        format!("Profile #{} (deleted)", u.profile_id)
+                    };
+                }
+                tv::Row {
+                    cells: vec![name, group],
+                    down: u.down,
+                    up: u.up,
+                }
             })
             .collect();
-        ui.set_stats_note(
-            if profiles.is_empty() && apps.is_empty() {
-                "No traffic in this period."
-            } else {
-                ""
-            }
-            .into(),
-        );
-        ui.set_stats_profiles(ModelRc::new(VecModel::from(profiles)));
-        ui.set_stats_apps(ModelRc::new(VecModel::from(apps)));
+        let apps = stats
+            .app_usage(from, to)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, up, down)| tv::Row {
+                cells: vec![if name.is_empty() {
+                    crate::i18n::tr("Unknown")
+                } else {
+                    name
+                }],
+                down,
+                up,
+            })
+            .collect();
+        ui.set_stats_profiles(table(tv::breakdown(profiles, 2)));
+        ui.set_stats_apps(table(tv::breakdown(apps, 1)));
+        ui.set_stats_note(SharedString::new());
+
+        let series = stats
+            .series(ui.get_stats_tab() == 1, from, to, bucket, tz_offset)
+            .unwrap_or_default();
+        let bars = tv::bars(&series, from, to, bucket, tz_offset);
+        let max = bars.iter().map(|b| b.down + b.up).max().unwrap_or(0);
+        let stride = tv::label_stride(bars.len());
+        let shown: Vec<TrafficBar> = if max <= 0 {
+            Vec::new()
+        } else {
+            bars.iter()
+                .enumerate()
+                .map(|(i, b)| TrafficBar {
+                    down: b.down as f32 / max as f32,
+                    up: b.up as f32 / max as f32,
+                    label: if i % stride == 0 {
+                        tv::bar_label(b.start, bucket).into()
+                    } else {
+                        SharedString::new()
+                    },
+                    tip: tv::bar_tip(b, bucket).into(),
+                })
+                .collect()
+        };
+        ui.set_stats_grid(ModelRc::new(VecModel::from(
+            tv::grid_labels(&bars)
+                .into_iter()
+                .map(SharedString::from)
+                .collect::<Vec<_>>(),
+        )));
+        ui.set_stats_bars(ModelRc::new(VecModel::from(shown)));
+        ui.set_stats_summary(tv::summary(&series).into());
     }
 
     /// `DialogAutoSelector::refresh`, while it shows: the members by rank.

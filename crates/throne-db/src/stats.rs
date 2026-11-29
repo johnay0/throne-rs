@@ -206,6 +206,53 @@ impl StatsDb {
             .collect::<std::result::Result<_, _>>()?)
     }
 
+    /// `GetAllConfigMeta`: profile id → (name, group name), as recorded while the profile ran.
+    pub fn config_meta(&self) -> Result<std::collections::HashMap<i64, (String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT profile_id, COALESCE(name, ''), COALESCE(group_name, '') FROM config_meta",
+        )?;
+        Ok(stmt
+            .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
+            .collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// `QueryConfigSeries` / `QueryAppSeries`: (bucket start, up, down) per `bucket_secs` bucket, aligned to the
+    /// local calendar by `utc_offset_secs` (east of UTC); empty buckets are left out.
+    pub fn series(
+        &self,
+        apps: bool,
+        from: i64,
+        to: i64,
+        bucket_secs: i64,
+        utc_offset_secs: i64,
+    ) -> Result<Vec<(i64, i64, i64)>> {
+        if bucket_secs <= 0 {
+            return Ok(Vec::new());
+        }
+        // `bucketExpr`: internal numbers, safe to inline; the parens keep a negative offset valid.
+        let bkt = format!(
+            "((bucket_start + ({utc_offset_secs})) / {bucket_secs}) * {bucket_secs} - ({utc_offset_secs})"
+        );
+        let table = if apps {
+            "app_traffic"
+        } else {
+            "config_traffic"
+        };
+        let sql = format!(
+            "SELECT {bkt} AS bkt, SUM(u), SUM(d) FROM (\
+               SELECT bucket_start, up AS u, down AS d FROM {table}_minute \
+                 WHERE bucket_start >= ?1 AND bucket_start < ?2 \
+               UNION ALL \
+               SELECT bucket_start, up AS u, down AS d FROM {table}_hour \
+                 WHERE bucket_start >= ?1 AND bucket_start < ?2 \
+             ) GROUP BY bkt ORDER BY bkt"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        Ok(stmt
+            .query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<_, _>>()?)
+    }
+
     /// `TrafficStatsRepo::GetAllAppMeta`: each program's name and the last path it ran from.
     pub fn app_meta(&self) -> Result<Vec<(String, String)>> {
         let mut stmt = self
@@ -247,6 +294,18 @@ mod tests {
         db.upsert_config_meta(1, "b", "g", "socks", "h:1", 9)
             .unwrap();
         assert_eq!(db.config_names().unwrap()[&1], "b");
+        assert_eq!(
+            db.config_meta().unwrap()[&1],
+            ("b".to_owned(), "g".to_owned())
+        );
+        // Hour buckets of 3600 shifted to UTC+1: 7200 and 7260 fall in the bucket starting 7200.
+        db.add_config_minute(7260, &[(2, 3, 4)]).unwrap();
+        db.add_app_minute(7200, "curl", 2, 2).unwrap();
+        assert_eq!(
+            db.series(false, 0, 10_000, 3600, 3600).unwrap(),
+            [(7200, 4, 5)]
+        );
+        assert_eq!(db.series(true, 0, 10_000, 86400, 0).unwrap(), [(0, 2, 2)]);
         assert_eq!(align_minute(125), 120);
         drop(db);
         let _ = std::fs::remove_file(&path);
