@@ -5426,6 +5426,12 @@ impl Ctx {
         {
             return;
         }
+        if name.starts_with("diag_")
+            && let Some(ui) = self.ui.upgrade()
+            && crate::diagnostics::gui_action(&ui, &self.engine, &self.rt, &self.db_path, name)
+        {
+            return;
+        }
         if self.move_group_action(name) {
             return;
         }

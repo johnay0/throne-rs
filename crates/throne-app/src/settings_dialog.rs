@@ -251,6 +251,8 @@ pub const TABS: &[&str] = &[
     "Core",
     "Logs",
     "Security",
+    // `DiagnosticsTab`: no settings, its own controls (`crate::diagnostics`).
+    "Diagnostics",
 ];
 
 pub fn fields() -> Vec<Field> {
