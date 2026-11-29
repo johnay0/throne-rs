@@ -1,0 +1,82 @@
+{
+ "description": "Groups sorted by security (the Type column with show_config_security and type_sort_by security) re-sort as profiles arrive, by EffectiveSecurity's level, then transport+label.",
+ "sql": [
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('show_config_security', 'true')",
+  "INSERT INTO groups (id, name, profiles_json, sort_method, type_sort_by) VALUES (2, 'VPN types', '[1, 2, 3, 4, 5, 6]', 1, 1)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (1, 'openvpn', 'ovpn-static', 2, '{\"type\": \"openvpn\", \"tag\": \"ovpn-static\", \"server\": \"o.example.com\", \"server_port\": 1194, \"mode\": \"static_key\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (2, 'openvpn', 'ovpn-ca', 2, '{\"type\": \"openvpn\", \"tag\": \"ovpn-ca\", \"server\": \"o2.example.com\", \"server_port\": 1194, \"tls\": {\"certificate_path\": \"/ca.pem\"}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (3, 'openconnect', 'oc-insecure', 2, '{\"type\": \"openconnect\", \"tag\": \"oc-insecure\", \"server\": \"vpn.example.com\", \"tls\": {\"insecure\": true}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (4, 'masterdns', 'mdns-xor', 2, '{\"type\": \"masterdns\", \"tag\": \"mdns-xor\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (5, 'wireguard', 'awg', 2, '{\"type\": \"wireguard\", \"tag\": \"awg\", \"peers\": [{\"address\": \"w.example.com\", \"port\": 51820}], \"amnezia_wg\": {\"jc\": 4}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (6, 'masque', 'masque-pinned', 2, '{\"type\": \"masque\", \"tag\": \"masque-pinned\", \"server\": \"m.example.com\", \"server_port\": 443, \"peer_public_key\": \"k\", \"tls\": {\"insecure\": true}}')",
+  "INSERT INTO groups (id, name, profiles_json, sort_method, type_sort_by) VALUES (3, 'Custom and Xray', '[7, 8, 9, 10, 11, 12]', 1, 1)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (7, 'custom', 'cx-vmess', 3, '{\"type\": \"custom\", \"name\": \"cx-vmess\", \"subtype\": \"xrayoutbound\", \"config\": \"{\\\"protocol\\\": \\\"vmess\\\", \\\"settings\\\": {\\\"vnext\\\": [{\\\"address\\\": \\\"v.example.com\\\", \\\"port\\\": 443, \\\"users\\\": [{\\\"id\\\": \\\"b831381d-6324-4d53-ad4f-8cda48b30811\\\"}]}]}}\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (8, 'custom', 'cs-trojan', 3, '{\"type\": \"custom\", \"name\": \"cs-trojan\", \"subtype\": \"outbound\", \"config\": \"{\\\"type\\\": \\\"trojan\\\", \\\"server\\\": \\\"t.example.com\\\", \\\"server_port\\\": 443, \\\"password\\\": \\\"p\\\", \\\"tls\\\": {\\\"enabled\\\": true, \\\"insecure\\\": true}}\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (9, 'custom', 'cf-selector', 3, '{\"type\": \"custom\", \"name\": \"cf-selector\", \"subtype\": \"fullconfig\", \"config\": \"{\\\"outbounds\\\": [{\\\"type\\\": \\\"selector\\\", \\\"tag\\\": \\\"sel\\\", \\\"outbounds\\\": [\\\"b\\\", \\\"a\\\"]}, {\\\"type\\\": \\\"shadowsocks\\\", \\\"tag\\\": \\\"a\\\", \\\"server\\\": \\\"s.example.com\\\", \\\"server_port\\\": 1, \\\"method\\\": \\\"aes-128-gcm\\\", \\\"password\\\": \\\"p\\\"}, {\\\"type\\\": \\\"shadowsocks\\\", \\\"tag\\\": \\\"b\\\", \\\"server\\\": \\\"s2.example.com\\\", \\\"server_port\\\": 1, \\\"method\\\": \\\"rc4-md5\\\", \\\"password\\\": \\\"p\\\"}]}\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (10, 'custom', 'cxf-reality', 3, '{\"type\": \"custom\", \"name\": \"cxf-reality\", \"subtype\": \"xrayfullconfig\", \"config\": \"{\\\"outbounds\\\": [{\\\"protocol\\\": \\\"freedom\\\", \\\"tag\\\": \\\"direct\\\"}, {\\\"protocol\\\": \\\"trojan\\\", \\\"settings\\\": {\\\"servers\\\": [{\\\"address\\\": \\\"t.example.com\\\", \\\"port\\\": 443, \\\"password\\\": \\\"p\\\"}]}, \\\"streamSettings\\\": {\\\"security\\\": \\\"reality\\\", \\\"realitySettings\\\": {\\\"serverName\\\": \\\"a.example.com\\\"}}}]}\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (11, 'xrayvless', 'xray-raw-leg', 3, '{\"protocol\": \"vless\", \"tag\": \"xray-raw-leg\", \"settings\": {\"address\": \"x.example.com\", \"port\": 443, \"id\": \"b831381d-6324-4d53-ad4f-8cda48b30811\", \"encryption\": \"none\"}, \"streamSettings\": {\"network\": \"xhttp\", \"security\": \"tls\", \"tlsSettings\": {\"serverName\": \"x.example.com\"}, \"xhttpSettings\": {\"path\": \"/x\", \"extra\": {\"downloadSettings\": {\"address\": \"dl.example.com\", \"port\": 80, \"network\": \"xhttp\"}}}}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (12, 'naive', 'naive', 3, '{\"type\": \"naive\", \"tag\": \"naive\", \"server\": \"n.example.com\", \"server_port\": 443, \"username\": \"u\", \"password\": \"p\", \"tls\": {\"enabled\": true, \"insecure\": true}}')",
+  "INSERT INTO groups (id, name, profiles_json, sort_method, type_sort_by) VALUES (4, 'Private and own encryption', '[13, 14, 15, 16, 17, 18]', 1, 1)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (13, 'socks', 'socks-lan', 4, '{\"type\": \"socks\", \"tag\": \"socks-lan\", \"server\": \"192.168.1.1\", \"server_port\": 1080}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (14, 'vmess', 'vmess-router', 4, '{\"type\": \"vmess\", \"tag\": \"vmess-router\", \"server\": \"router\", \"server_port\": 443, \"uuid\": \"b831381d-6324-4d53-ad4f-8cda48b30811\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (15, 'xrayvless', 'xray-private', 4, '{\"protocol\": \"vless\", \"tag\": \"xray-private\", \"settings\": {\"address\": \"10.0.0.5\", \"port\": 443, \"id\": \"b831381d-6324-4d53-ad4f-8cda48b30811\", \"encryption\": \"none\"}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (16, 'ssh', 'ssh-key', 4, '{\"type\": \"ssh\", \"tag\": \"ssh-key\", \"server\": \"s.example.com\", \"server_port\": 22, \"user\": \"u\", \"host_key\": [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\"]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (17, 'dnstt', 'dnstt', 4, '{\"type\": \"dnstt\", \"tag\": \"dnstt\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (18, 'direct', 'direct', 4, '{\"type\": \"direct\", \"tag\": \"direct\"}')",
+  "UPDATE entity_ids SET profile_last_id = 18, group_last_id = 4"
+ ],
+ "db_order": true,
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 2,
+    "text": "socks5://8.8.8.8:1080#imp-raw\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=2"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 3,
+    "text": "trojan://pw@t2.example.com:443?sni=t2.example.com#imp-tls\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=3"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 4,
+    "text": "ss://YWVzLTI1Ni1nY206cHc@203.0.114.2:8388#imp-ss\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=4"
+   ]
+  ]
+ ]
+}

@@ -1,0 +1,57 @@
+{
+ "description": "skip_cert turns CA-verified TLS profiles into Compromised (Weak) in the security sort; pins, naive, custom JSON and private servers are not affected.",
+ "sql": [
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('show_config_security', 'true')",
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('skip_cert', 'true')",
+  "INSERT INTO groups (id, name, profiles_json, sort_method, type_sort_by) VALUES (2, 'TLS', '[1, 2, 3, 4, 5, 6]', 1, 1)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (1, 'trojan', 'trojan-ca', 2, '{\"type\": \"trojan\", \"tag\": \"trojan-ca\", \"server\": \"t.example.com\", \"server_port\": 443, \"password\": \"p\", \"tls\": {\"enabled\": true, \"server_name\": \"t.example.com\"}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (2, 'trojan', 'trojan-pinned', 2, '{\"type\": \"trojan\", \"tag\": \"trojan-pinned\", \"server\": \"t.example.com\", \"server_port\": 443, \"password\": \"p\", \"tls\": {\"enabled\": true, \"certificate_public_key_sha256\": [\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"]}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (3, 'trojan', 'trojan-private', 2, '{\"type\": \"trojan\", \"tag\": \"trojan-private\", \"server\": \"10.2.3.4\", \"server_port\": 443, \"password\": \"p\", \"tls\": {\"enabled\": true}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (4, 'naive', 'naive', 2, '{\"type\": \"naive\", \"tag\": \"naive\", \"server\": \"n.example.com\", \"server_port\": 443, \"username\": \"u\", \"password\": \"p\", \"tls\": {\"enabled\": true}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (5, 'hysteria', 'hy2', 2, '{\"type\": \"hysteria2\", \"tag\": \"hy2\", \"server\": \"h.example.com\", \"server_port\": 443, \"password\": \"p\", \"tls\": {\"enabled\": true, \"server_name\": \"h.example.com\"}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (6, 'custom', 'cs-vless-tls', 2, '{\"type\": \"custom\", \"name\": \"cs-vless-tls\", \"subtype\": \"outbound\", \"config\": \"{\\\"type\\\": \\\"vless\\\", \\\"server\\\": \\\"v.example.com\\\", \\\"server_port\\\": 443, \\\"uuid\\\": \\\"b831381d-6324-4d53-ad4f-8cda48b30811\\\", \\\"tls\\\": {\\\"enabled\\\": true}}\"}')",
+  "INSERT INTO groups (id, name, profiles_json, sort_method, type_sort_by) VALUES (3, 'More TLS', '[7, 8, 9, 10]', 1, 1)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (7, 'vless', 'vless-reality', 3, '{\"type\": \"vless\", \"tag\": \"vless-reality\", \"server\": \"r.example.com\", \"server_port\": 443, \"uuid\": \"b831381d-6324-4d53-ad4f-8cda48b30811\", \"tls\": {\"enabled\": true, \"server_name\": \"a.example.com\", \"reality\": {\"enabled\": true, \"public_key\": \"jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0\"}, \"utls\": {\"enabled\": true, \"fingerprint\": \"chrome\"}}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (8, 'vmess', 'vmess-ws-tls', 3, '{\"type\": \"vmess\", \"tag\": \"vmess-ws-tls\", \"server\": \"vm.example.com\", \"server_port\": 443, \"uuid\": \"b831381d-6324-4d53-ad4f-8cda48b30811\", \"security\": \"auto\", \"tls\": {\"enabled\": true}, \"transport\": {\"type\": \"ws\", \"path\": \"/w\"}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (9, 'tuic', 'tuic', 3, '{\"type\": \"tuic\", \"tag\": \"tuic\", \"server\": \"q.example.com\", \"server_port\": 443, \"uuid\": \"b831381d-6324-4d53-ad4f-8cda48b30811\", \"password\": \"p\", \"tls\": {\"enabled\": true, \"server_name\": \"q.example.com\"}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (10, 'anytls', 'anytls-insecure', 3, '{\"type\": \"anytls\", \"tag\": \"anytls-insecure\", \"server\": \"a.example.com\", \"server_port\": 443, \"password\": \"p\", \"tls\": {\"enabled\": true, \"insecure\": true}}')",
+  "UPDATE entity_ids SET profile_last_id = 10, group_last_id = 3"
+ ],
+ "db_order": true,
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 2,
+    "text": "socks5://8.8.8.8:1080#imp-raw\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=2"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 3,
+    "text": "trojan://pw@t2.example.com:443?sni=t2.example.com#imp-tls\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=3"
+   ]
+  ]
+ ]
+}

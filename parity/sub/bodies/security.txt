@@ -1,0 +1,16 @@
+socks5://8.8.8.8:1080#raw-public
+socks5://10.1.2.3:1080#raw-private
+trojan://pw-a@t.example.com:443?sni=t.example.com#trojan-tls
+trojan://pw-b@ti.example.com:443?sni=ti.example.com&allowInsecure=1#trojan-insecure
+ss://YWVzLTI1Ni1nY206cHc@203.0.114.2:8388#ss-gcm
+ss://Y2hhY2hhMjAtaWV0Zjpwdw@203.0.114.3:8388#ss-stream
+ss://bm9uZTpwdw@203.0.114.4:8388#ss-none
+vmess://eyJ2IjogIjIiLCAicHMiOiAidm1lc3MtcGxhaW4iLCAiYWRkIjogInZtLmV4YW1wbGUuY29tIiwgInBvcnQiOiAiNDQzIiwgImlkIjogIjExMTExMTExLTIyMjItMzMzMy00NDQ0LTU1NTU1NTU1NTU1NSIsICJhaWQiOiAiMCIsICJzY3kiOiAiYXV0byIsICJuZXQiOiAidGNwIiwgInRscyI6ICIifQ==
+vmess://eyJ2IjogIjIiLCAicHMiOiAidm1lc3Mtbm9uZSIsICJhZGQiOiAidm4uZXhhbXBsZS5jb20iLCAicG9ydCI6ICI0NDMiLCAiaWQiOiAiMTExMTExMTEtMjIyMi0zMzMzLTQ0NDQtNTU1NTU1NTU1NTU2IiwgImFpZCI6ICIwIiwgInNjeSI6ICJub25lIiwgIm5ldCI6ICJ3cyIsICJwYXRoIjogIi93IiwgInRscyI6ICIifQ==
+vless://b831381d-6324-4d53-ad4f-8cda48b30811@v.example.com:80?type=ws&path=%2Fx#vless-ws-raw
+vless://b831381d-6324-4d53-ad4f-8cda48b30812@vt.example.com:443?security=tls&sni=vt.example.com&type=grpc&serviceName=g#vless-grpc-tls
+hysteria2://hp@h.example.com:443?sni=h.example.com&insecure=1#hy2-insecure
+tuic://b831381d-6324-4d53-ad4f-8cda48b30811:pass@q.example.com:8443?congestion_control=bbr&sni=q.example.com#tuic
+ssh://u:p@ssh.example.com:22#ssh-nokey
+vless://b831381d-6324-4d53-ad4f-8cda48b30813@x.example.com:443?security=tls&sni=x.example.com&type=xhttp&path=%2Fx&extra=%7B%22downloadSettings%22%3A%7B%22address%22%3A%22dl.example.com%22%2C%22port%22%3A80%2C%22network%22%3A%22xhttp%22%7D%7D#xray-raw-leg
+socks5://router:1080#dotless

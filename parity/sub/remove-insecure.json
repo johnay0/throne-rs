@@ -1,0 +1,11 @@
+{
+ "settings": {"skip_cert": "true"},
+ "options": {"remove_insecure": true},
+ "steps": [
+  {"body_file": "bodies/security.txt"},
+  {
+   "sql": ["INSERT OR REPLACE INTO settings (key, value) VALUES ('skip_cert', 'false')"],
+   "body": "socks5://8.8.4.4:1080#raw-public\ntrojan://pw-a@t.example.com:443?sni=t.example.com#trojan-tls\nss://YWVzLTI1Ni1nY206cHc@203.0.114.2:8388#ss-gcm\n"
+  }
+ ]
+}

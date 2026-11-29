@@ -1,0 +1,23 @@
+{
+ "settings": {"show_config_security": "true"},
+ "sort_method": 1,
+ "sql": ["UPDATE groups SET type_sort_by = 1 WHERE id = {gid}"],
+ "steps": [
+  {"body_file": "bodies/security.txt"},
+  {
+   "sql": ["UPDATE groups SET sort_descending = 1 WHERE id = {gid}"],
+   "body_file": "bodies/security.txt"
+  },
+  {
+   "sql": [
+    "UPDATE groups SET sort_descending = 0 WHERE id = {gid}",
+    "INSERT OR REPLACE INTO settings (key, value) VALUES ('skip_cert', 'true')"
+   ],
+   "body_file": "bodies/security.txt"
+  },
+  {
+   "sql": ["INSERT OR REPLACE INTO settings (key, value) VALUES ('show_config_security', 'false')"],
+   "body_file": "bodies/security.txt"
+  }
+ ]
+}
