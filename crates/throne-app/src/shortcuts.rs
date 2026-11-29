@@ -87,6 +87,17 @@ const IDS: &[(&str, &str)] = &[
     ("menu_find_warp_endpoint", "m64"),
 ];
 
+/// The actions with a shortcut id, in `setActionsData` order: (action, id).
+pub fn ids() -> &'static [(&'static str, &'static str)] {
+    IDS
+}
+
+/// The mainwindow.ui shortcut of the action saved under `id`.
+pub fn default_for_id(id: &str) -> Option<&'static str> {
+    let action = IDS.iter().find(|(_, i)| *i == id)?.0;
+    DEFAULTS.iter().find(|(a, _)| *a == action).map(|(_, s)| *s)
+}
+
 /// A key sequence in one spelling: modifiers in a fixed order, the key's Qt name.
 pub fn normalize(seq: &str) -> String {
     let parts: Vec<String> = seq.split('+').map(|p| p.trim().to_owned()).collect();

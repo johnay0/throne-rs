@@ -690,6 +690,15 @@ impl App {
         }
         {
             let ctx = ctx.clone();
+            ui.on_settings_key_recorded(move |row, text, ctrl, alt, shift, meta| {
+                // A lone modifier is not a sequence yet.
+                if let Some(seq) = crate::shortcuts::from_event(&text, ctrl, alt, shift, meta) {
+                    ctx.settings_set(row as usize, seq);
+                }
+            });
+        }
+        {
+            let ctx = ctx.clone();
             ui.on_settings_chosen(move |row, choice| {
                 ctx.settings_choose(row as usize, choice as usize)
             });
@@ -2125,6 +2134,7 @@ impl Ctx {
             Kind::Check => (1, Vec::new(), 0),
             Kind::Text(_) => (2, Vec::new(), 0),
             Kind::Lines(_) => (4, Vec::new(), 0),
+            Kind::KeySeq { .. } => (5, Vec::new(), 0),
             Kind::Choice(shown, stored) => {
                 let index = match stored {
                     Some(stored) => stored.iter().position(|s| *s == value).unwrap_or(0),
@@ -5824,6 +5834,14 @@ impl Ctx {
                 self.render_auto_selector();
             }
             "as_filter" => self.render_auto_selector(),
+            // Debug: a key sequence row records `SEQ` as if pressed (`settings_key:ROW:SEQ`).
+            set if cfg!(debug_assertions) && set.starts_with("settings_key:") => {
+                if let Some((row, seq)) = set["settings_key:".len()..].split_once(':')
+                    && let Ok(row) = row.parse::<usize>()
+                {
+                    self.settings_set(row, crate::shortcuts::normalize(seq));
+                }
+            }
             set if cfg!(debug_assertions) && set.starts_with("form_set:") => {
                 if let Some((row, text)) = set["form_set:".len()..].split_once(':')
                     && let Ok(row) = row.parse::<usize>()
