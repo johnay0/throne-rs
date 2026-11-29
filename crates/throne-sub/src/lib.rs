@@ -68,6 +68,10 @@ pub struct UpdateOutcome {
     pub change: String,
     /// The tests that follow the refresh.
     pub post: PostUpdate,
+    /// The refresh deleted or replaced the running profile (`allow_stopping_active_profile`): it stops.
+    pub stopped_running: bool,
+    /// The profile that then starts from idle (`SubscriptionReplacedRunning`).
+    pub successor: Option<i64>,
 }
 
 /// What follows a successful refresh (`applyRefresh`'s tail): first the exit-country test of the members the
@@ -112,8 +116,11 @@ pub struct Context<'a> {
     pub config_dir: &'a Path,
     /// Whether downloads go through the running profile.
     pub request: RequestState,
-    /// The id of the running profile, which a refresh never deletes.
+    /// The id of the running profile, which a refresh deletes only with `allow_stopping_active_profile`.
     pub running_profile: Option<i64>,
+    /// `allow_stopping_active_profile`: a refresh may delete or change the running profile; it then stops, and
+    /// its only same-name successor (or the changed profile itself) starts (`reconnectSuccessor`).
+    pub allow_stopping_active_profile: bool,
     /// Epoch seconds.
     pub now: i64,
     /// `IsValid` for "remove invalid"; without one, as with an unreachable core, the profiles stay.
@@ -289,7 +296,15 @@ fn apply_refresh(
     result: &mut UpdateOutcome,
 ) -> DbResult<()> {
     let gid = group.id;
-    let running = ctx.running_profile;
+    // The running profile is kept unless the setting lets a refresh stop it (`deleteProfiles`).
+    let running = ctx
+        .running_profile
+        .filter(|_| !ctx.allow_stopping_active_profile);
+    let running_before = match ctx.running_profile {
+        Some(id) if ctx.allow_stopping_active_profile => db.profile(id)?,
+        _ => None,
+    };
+    let mut updated_running = None;
     let options = group.sub_options.clone();
     let filter = ImportFilter::new(&options);
     for warning in &filter.warnings {
@@ -564,6 +579,9 @@ fn apply_refresh(
             }
             db.save_profile(&target)?;
             if u.by_name {
+                if Some(u.old_id) == ctx.running_profile {
+                    updated_running = Some(u.old_id);
+                }
                 db.clear_test_results(u.old_id)?;
                 if !source.test_country.is_empty() {
                     db.set_exit_ip(u.old_id, "", &source.test_country)?;
@@ -708,6 +726,49 @@ fn apply_refresh(
     if result.report.has_problems() {
         result.log.push(report_text(&result.report));
     }
+    // `reconnectSuccessor` (#2051): only an unambiguous successor takes over; with none or several, the
+    // profile stays stopped. Else `reconnectUpdated` for the running profile a name match changed.
+    if let Some(stopped) = running_before.filter(|p| matches!(db.profile(p.id), Ok(None))) {
+        result.stopped_running = true;
+        let display = display_type_and_name(&stopped);
+        let name = stopped.name().to_owned();
+        let mut matches = Vec::new();
+        if !name.is_empty() {
+            for id in members(&group.profile_order) {
+                if let Some(p) = db.profile(id)?
+                    && p.profile_type == stopped.profile_type
+                    && p.name() == name
+                {
+                    matches.push(id);
+                }
+            }
+        }
+        if let [successor] = matches[..] {
+            result.log.push(format!(
+                "{display} was replaced by the update; connecting to the profile with the same name."
+            ));
+            result.successor = Some(successor);
+        } else {
+            result.log.push(format!(
+                "{display} was removed by the update and stays stopped: no single profile with the same name replaces it."
+            ));
+        }
+    } else if let Some(id) = updated_running
+        && let Some(p) = db.profile(id)?
+    {
+        let display = display_type_and_name(&p);
+        if ctx.allow_stopping_active_profile {
+            result.log.push(format!(
+                "{display} was changed by the update; reconnecting with its new settings."
+            ));
+            result.stopped_running = true;
+            result.successor = Some(id);
+        } else {
+            result.log.push(format!(
+                "{display} was changed by the update while running; the change applies on its next start."
+            ));
+        }
+    }
     result.change = change;
 
     // The URL test waits for the country test, so it skips the profiles that one removes.
@@ -784,7 +845,10 @@ fn remove_flagged(
     if f.doomed.is_empty() {
         return Ok(post::Removal::default());
     }
-    let removal = post::delete_profiles(db, ctx.running_profile, &f.doomed)?;
+    let keep = ctx
+        .running_profile
+        .filter(|_| !ctx.allow_stopping_active_profile);
+    let removal = post::delete_profiles(db, keep, &f.doomed)?;
     *report += &f.sections;
     if !removal.kept.is_empty() {
         *report += "\nThe running profile was kept.";

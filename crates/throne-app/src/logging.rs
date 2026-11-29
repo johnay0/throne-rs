@@ -104,6 +104,8 @@ pub fn init(style: Format, default_filter: &str) {
         tracing_subscriber::fmt()
             .with_env_filter(filter())
             .with_writer(std::io::stderr)
+            // A hung-up terminal fails every write; its report would panic on the same stderr.
+            .log_internal_errors(false)
             .with_ansi(false)
             .event_format(Journal(format().without_time().with_ansi(false)))
             .init();
@@ -111,6 +113,7 @@ pub fn init(style: Format, default_filter: &str) {
         tracing_subscriber::fmt()
             .with_env_filter(filter())
             .with_writer(std::io::stderr)
+            .log_internal_errors(false)
             .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
             .init();
     }

@@ -182,6 +182,13 @@ impl Router {
     /// `postRoute`: a structured or raw routing profile; a remote one is added in Throne's window.
     pub(super) async fn post_route(&self, r: &Request) -> Result<Response, Response> {
         let body = body_object(r, true)?;
+        // The routing dialog writes its whole list back on OK.
+        if self
+            .edits
+            .is_being_edited(crate::edit_locks::Target::Routes, -1)
+        {
+            return Err(Self::editing("the routing profile list"));
+        }
         self.connection_busy()?;
         let running = self.engine.running_profile().await;
         let (id, warnings) = {
@@ -217,6 +224,17 @@ impl Router {
         let body = body_object(r, true)?;
         if !self.db()?.has_route_profile(id).map_err(internal)? {
             return Err(unknown(id));
+        }
+        // `RouteService::CheckEdit`: a single profile's editor locks just its id.
+        if self
+            .edits
+            .is_being_edited(crate::edit_locks::Target::Routes, id)
+        {
+            return Err(Response::error(
+                409,
+                "editing",
+                "The routing profile is open in an editor in Throne's window; close it and try again",
+            ));
         }
         self.connection_busy()?;
         let running = self.engine.running_profile().await;
@@ -261,6 +279,17 @@ impl Router {
         body_object(r, false)?;
         if !self.db()?.has_route_profile(id).map_err(internal)? {
             return Err(unknown(id));
+        }
+        // `RouteService::CheckEdit`: a single profile's editor locks just its id.
+        if self
+            .edits
+            .is_being_edited(crate::edit_locks::Target::Routes, id)
+        {
+            return Err(Response::error(
+                409,
+                "editing",
+                "The routing profile is open in an editor in Throne's window; close it and try again",
+            ));
         }
         self.connection_busy()?;
         let running = self.engine.running_profile().await;

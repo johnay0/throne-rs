@@ -46,6 +46,11 @@ mod imp {
         send(&format!("STOPPING=1\nSTATUS={}", one_line(status)));
     }
 
+    /// `NotifyStatus`: the one-line summary, whenever it changes.
+    pub fn status(status: &str) {
+        send(&format!("STATUS={}", one_line(status)));
+    }
+
     pub fn watchdog() {
         send("WATCHDOG=1");
     }
@@ -86,6 +91,7 @@ mod imp {
     }
     pub fn ready(_: &str) {}
     pub fn stopping(_: &str) {}
+    pub fn status(_: &str) {}
     pub fn watchdog() {}
     pub fn extend_timeout(_: u64) {}
     pub fn watchdog_usec() -> u64 {

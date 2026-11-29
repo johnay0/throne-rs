@@ -14,7 +14,9 @@ mod controller;
 mod dashboard;
 mod data_view;
 mod dump;
+mod edit_locks;
 mod endpoint_details;
+mod geo_assets;
 mod group_advanced;
 mod headless;
 mod headless_cli;
@@ -239,6 +241,7 @@ fn main() -> Result<()> {
             if settings_api { port } else { 9095 },
         )));
         let mut source = if settings_api { "settings" } else { "default" };
+        let explicit = args.api_listen.is_some();
         let mut admin_lan = settings_api && on("remote_api_admin_lan");
         let mut allow = if settings_api {
             headless::parse_allow_list(&setting("remote_api_allow"))
@@ -322,19 +325,20 @@ fn main() -> Result<()> {
             key_error,
             allow,
             source,
+            explicit,
         };
-        let restart = rt.block_on(headless::run(
+        let code = rt.block_on(headless::run(
             core,
             data_dir,
             api,
             !args.no_resume,
             args.no_kill_switch,
         ))?;
-        if restart {
-            drop(rt);
+        drop(rt);
+        if code == headless::runtime::exit_code::RESTART {
             std::process::exit(restart::perform(args.restart_mode));
         }
-        return Ok(());
+        std::process::exit(code);
     }
     if let Some(id) = args.run {
         drop(db);

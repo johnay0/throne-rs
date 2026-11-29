@@ -2245,6 +2245,26 @@ fn tun_conflict(cidr: &str, netifs: &[Netif]) -> String {
     String::new()
 }
 
+/// `Sys::HostTun::Conflict(cidr, dns_in_port)`: why starting Tun here would collide with another Tun owner, an
+/// interface holding the Tun address, or (`dns_port` > 0) a program on the core's DNS port; `None` when free.
+pub(crate) fn host_tun_conflict(cidr: &str, dns_port: i64) -> Option<String> {
+    let reason = tun_conflict(cidr, &interfaces());
+    if !reason.is_empty() {
+        return Some(reason);
+    }
+    // Only "in use" counts: another error (a privileged port, no loopback) is not a second Tun owner.
+    if let Ok(port) = u16::try_from(dns_port)
+        && port > 0
+        && std::net::TcpListener::bind(("127.0.0.1", port))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
+    {
+        return Some(format!(
+            "port {port} on 127.0.0.1 (the core's DNS server, dns_in_port) is in use (another Throne?); stop that program or change dns_in_port"
+        ));
+    }
+    None
+}
+
 /// `preflightTunLanOwner`: the LAN-like interface carrying the Tun address, if that is what holds it.
 fn tun_lan_owner(cidr: &str, netifs: &[Netif]) -> String {
     let Some(address) = tun_address(cidr) else {

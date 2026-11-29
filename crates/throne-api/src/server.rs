@@ -27,6 +27,15 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 const REFUSAL: Duration = Duration::from_secs(60);
 /// A peer that proved the key this recently is not refused: its failures come from a stale client sharing it.
 const AUTH_EXEMPT: Duration = Duration::from_secs(600);
+/// `kPeerLogIntervalMs`: one line per peer per minute.
+const PEER_LOG_INTERVAL: Duration = Duration::from_secs(60);
+/// `kMaxTrackedPeers`: the per-peer books are pruned past this many.
+const MAX_TRACKED_PEERS: usize = 1024;
+/// `kDrainMs`: on stop, replies already queued get this long to leave.
+const DRAIN: Duration = Duration::from_secs(1);
+
+/// Where the listener's lines go (`Server::Worker::Log`: `MW_show_log("[API] " + line)`).
+pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Answers requests; called once per request, on any task.
 pub trait Handler: Send + Sync + 'static {
@@ -41,6 +50,18 @@ pub struct ServerConfig {
     pub admin_lan: bool,
     /// Applies to non-loopback peers; empty allows every address.
     pub allow: Vec<(IpAddr, u8)>,
+    /// The listener's own lines; `None` writes them to the log only.
+    pub log: Option<Log>,
+}
+
+impl ServerConfig {
+    fn log(&self, line: &str) {
+        let line = format!("[API] {line}");
+        match &self.log {
+            Some(log) => log(&line),
+            None => tracing::info!("{line}"),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -50,6 +71,66 @@ struct PeerBook {
     failures: HashMap<IpAddr, Vec<Instant>>,
     refused_until: HashMap<IpAddr, Instant>,
     authenticated: HashMap<IpAddr, Instant>,
+    /// When each peer's last line was logged (`peerLogged_`).
+    logged: HashMap<IpAddr, Instant>,
+}
+
+impl PeerBook {
+    /// `logPeer`: at most one line per peer a minute.
+    fn may_log(&mut self, ip: IpAddr, now: Instant) -> bool {
+        if self
+            .logged
+            .get(&ip)
+            .is_some_and(|t| now.duration_since(*t) < PEER_LOG_INTERVAL)
+        {
+            return false;
+        }
+        if self.logged.len() >= MAX_TRACKED_PEERS {
+            self.logged
+                .retain(|_, t| now.duration_since(*t) < PEER_LOG_INTERVAL);
+        }
+        self.logged.insert(ip, now);
+        true
+    }
+
+    /// `noteAuthenticated`.
+    fn note_authenticated(&mut self, ip: IpAddr, now: Instant) {
+        if self.authenticated.len() >= MAX_TRACKED_PEERS {
+            self.authenticated
+                .retain(|_, t| now.duration_since(*t) < AUTH_EXEMPT);
+        }
+        self.authenticated.insert(ip, now);
+    }
+
+    /// `fail`'s book: true when the peer is now refused.
+    fn note_failure(&mut self, ip: IpAddr, now: Instant) -> bool {
+        if self.failures.len() >= MAX_TRACKED_PEERS {
+            let refused = &self.refused_until;
+            self.failures.retain(|ip, recent| {
+                refused.get(ip).is_some_and(|t| *t > now)
+                    || recent
+                        .last()
+                        .is_some_and(|t| now.duration_since(*t) < FAILURE_WINDOW)
+            });
+            self.refused_until.retain(|_, t| *t > now);
+        }
+        let recent = self.failures.entry(ip).or_default();
+        recent.retain(|t| now.duration_since(*t) < FAILURE_WINDOW);
+        recent.push(now);
+        if recent.len() < FAILURE_LIMIT {
+            return false;
+        }
+        recent.clear();
+        let proven = self
+            .authenticated
+            .get(&ip)
+            .is_some_and(|t| now.duration_since(*t) < AUTH_EXEMPT);
+        if proven {
+            return false;
+        }
+        self.refused_until.insert(ip, now + REFUSAL);
+        true
+    }
 }
 
 fn normalized(ip: IpAddr) -> IpAddr {
@@ -81,7 +162,8 @@ fn in_subnet(ip: IpAddr, net: IpAddr, bits: u8) -> bool {
     }
 }
 
-/// Serves until `shutdown` turns true.
+/// Serves until `shutdown` turns true; then the replies already on their way get a second to leave
+/// (`Worker::drain`) and every connection closes.
 pub async fn serve(
     listener: TcpListener,
     config: ServerConfig,
@@ -89,36 +171,48 @@ pub async fn serve(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let book = Arc::new(Mutex::new(PeerBook::default()));
+    let mut connections = tokio::task::JoinSet::new();
     loop {
         let accepted = tokio::select! {
             a = listener.accept() => a,
-            _ = shutdown.wait_for(|s| *s) => return,
+            _ = shutdown.wait_for(|s| *s) => break,
+            Some(_) = connections.join_next(), if !connections.is_empty() => continue,
         };
         let Ok((stream, peer)) = accepted else {
             continue;
         };
         let ip = normalized(peer.ip());
         let local = ip.is_loopback();
-        if !local
-            && !config.allow.is_empty()
-            && !config.allow.iter().any(|(n, b)| in_subnet(ip, *n, *b))
-        {
-            continue;
-        }
-        {
+        let now = Instant::now();
+        let refusal = {
             let mut b = book.lock().expect("peer book");
-            if b.refused_until
-                .get(&ip)
-                .is_some_and(|t| *t > Instant::now())
+            let refusal = if !local && b.refused_until.get(&ip).is_some_and(|t| *t > now) {
+                Some("too many failed attempts")
+            } else if !local
+                && !config.allow.is_empty()
+                && !config
+                    .allow
+                    .iter()
+                    .any(|(n, bits)| in_subnet(ip, *n, *bits))
             {
-                continue;
+                Some("not in the allowed addresses")
+            } else if b.total >= MAX_CONNECTIONS
+                || (!local
+                    && b.connections.get(&ip).copied().unwrap_or(0) >= MAX_CONNECTIONS_PER_PEER)
+            {
+                Some("too many connections")
+            } else {
+                b.total += 1;
+                *b.connections.entry(ip).or_default() += 1;
+                None
+            };
+            refusal.map(|why| (why, b.may_log(ip, now)))
+        };
+        if let Some((why, log)) = refusal {
+            if log {
+                config.log(&format!("Refused {ip}: {why}"));
             }
-            let per = b.connections.get(&ip).copied().unwrap_or(0);
-            if b.total >= MAX_CONNECTIONS || per >= MAX_CONNECTIONS_PER_PEER {
-                continue;
-            }
-            b.total += 1;
-            *b.connections.entry(ip).or_default() += 1;
+            continue;
         }
         let (config, handler, book, shutdown) = (
             config.clone(),
@@ -126,7 +220,7 @@ pub async fn serve(
             book.clone(),
             shutdown.clone(),
         );
-        tokio::spawn(async move {
+        connections.spawn(async move {
             let result = connection(
                 stream,
                 peer,
@@ -146,30 +240,27 @@ pub async fn serve(
                 }
             }
             if let Err(reason) = result {
-                tracing::info!("Closed the connection from {peer}: {reason}");
-                if !local {
-                    let now = Instant::now();
-                    let recent = b.failures.entry(ip).or_default();
-                    recent.retain(|t| now.duration_since(*t) < FAILURE_WINDOW);
-                    recent.push(now);
-                    if recent.len() >= FAILURE_LIMIT {
-                        recent.clear();
-                        let proven = b
-                            .authenticated
-                            .get(&ip)
-                            .is_some_and(|t| now.duration_since(*t) < AUTH_EXEMPT);
-                        if !proven {
-                            b.refused_until.insert(ip, now + REFUSAL);
-                            tracing::warn!(
-                                "Refusing every connection from {ip} for {} s after {FAILURE_LIMIT} failed attempts; a client there probably still uses an old key",
-                                REFUSAL.as_secs()
-                            );
-                        }
-                    }
+                let now = Instant::now();
+                if b.may_log(ip, now) {
+                    config.log(&format!("Closed the connection from {ip}: {reason}"));
+                }
+                if !local && b.note_failure(ip, now) {
+                    config.log(&format!(
+                        "Refusing every connection from {ip} for {} s after {FAILURE_LIMIT} failed attempts; a client there probably still uses an old key",
+                        REFUSAL.as_secs()
+                    ));
                 }
             }
         });
     }
+    drop(listener);
+    config.log("Stopped listening");
+    // `drain`: idle connections end at once; one answering a request writes its reply first.
+    let _ = tokio::time::timeout(DRAIN, async {
+        while connections.join_next().await.is_some() {}
+    })
+    .await;
+    connections.shutdown().await;
 }
 
 /// One connection; `Err` is why it closed on a failure (wrong key, bad frame).
@@ -227,8 +318,7 @@ async fn connection(
         if !local {
             book.lock()
                 .expect("peer book")
-                .authenticated
-                .insert(normalized(peer.ip()), Instant::now());
+                .note_authenticated(normalized(peer.ip()), Instant::now());
         }
         let response = match parse_request(&plaintext) {
             Ok(mut request) => {
