@@ -91,7 +91,7 @@ fn pins_from_pcs(pcs: &str, field: &str) {
 // ---- links ------------------------------------------------------------------------------------------
 
 /// `DialFields::ParseFromLink`.
-pub(super) fn dial_link(q: &LinkQuery) {
+pub(crate) fn dial_link(q: &LinkQuery) {
     for key in [
         "connect_timeout",
         "inet4_bind_address",

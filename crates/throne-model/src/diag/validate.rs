@@ -40,6 +40,8 @@ pub fn ported(profile_type: &str) -> bool {
             | "masterdns"
             | "openvpn"
             | "openconnect"
+            | "xrayvless"
+            | "custom"
     )
 }
 
@@ -73,7 +75,7 @@ pub fn with_env<R>(env: Env, f: impl FnOnce() -> R) -> R {
     result
 }
 
-fn env() -> Env {
+pub(crate) fn env() -> Env {
     ENV.with(|e| e.borrow().clone())
 }
 
@@ -228,7 +230,7 @@ fn endpoint(kind: &str, o: &Obj) -> (String, i64) {
 // ---- Checks shared by the common blocks ----------------------------------------------------------------
 
 /// `Checks::ServerName`.
-pub(super) fn server_name(text: &str) -> Check {
+pub(crate) fn server_name(text: &str) -> Check {
     let message = v::host(text, Empty::Allowed)?;
     if v::host_port(text, true, Empty::Required).is_none() {
         return Some("Enter only the domain name, without a port.".into());
@@ -362,7 +364,7 @@ pub(crate) const TLS_SECURE_SUITES: &[&str] = &[
     "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
 ];
 
-const TLS_INSECURE_SUITES: &[&str] = &[
+pub(crate) const TLS_INSECURE_SUITES: &[&str] = &[
     "TLS_RSA_WITH_RC4_128_SHA",
     "TLS_RSA_WITH_3DES_EDE_CBC_SHA",
     "TLS_RSA_WITH_AES_128_CBC_SHA",
@@ -1150,6 +1152,15 @@ fn type_issues(out: &mut Out, kind: &str, o: &Obj) {
 pub fn issues(profile_type: &str, bean: &Obj) -> Vec<Issue> {
     if !ported(profile_type) {
         return Vec::new();
+    }
+    match profile_type {
+        "xrayvless" => return crate::xray::XrayVless::load(bean).validate(),
+        "custom" => {
+            return crate::custom::Custom::from_json(bean)
+                .map(|c| crate::custom::validate(&c.subtype, &c.config))
+                .unwrap_or_default();
+        }
+        _ => {}
     }
     let kind = if profile_type == "hysteria" {
         s(bean, "type")

@@ -3,8 +3,8 @@
 
 use serde_json::{Value, json};
 
-use super::checks::check;
-use super::checks::{Check, xray_lower};
+use super::Issues;
+use super::checks::xray_lower;
 use super::json::{Obj, array, keys_named, object, remove_named, text};
 
 /// `xrayStreamValue`: the value Go keeps for `name` across spellings, a null resetting only a pointer field.
@@ -398,34 +398,68 @@ pub(crate) fn xdns_replace_resolvers(finalmask: &mut Obj, addresses: &[Value]) {
     }
 }
 
-/// The errors of `xrayXdnsIssues`.
-fn xdns_errors(mask: &Obj) -> Check {
-    let settings = object(stream_value(mask, "settings", true).as_ref());
-    if xdns_names(&settings).is_empty() {
-        return Some("Add the tunnel domain the server answers for.".into());
+/// `xrayStreamLast(xrayStreamRoot(o, at), name, pointer, &path)`: the value and the path of its spelling.
+fn last_at(o: &Obj, name: &str, pointer: bool, at: &str) -> (Option<Value>, String) {
+    let mut result = (None, format!("{at}{name}"));
+    for key in keys_named(o, name) {
+        let value = &o[&key];
+        if value.is_null() && !pointer {
+            continue;
+        }
+        result = (Some(value.clone()), format!("{at}{key}"));
     }
-    for resolver in array(stream_value(&settings, "resolvers", true).as_ref()) {
-        let resolver = object(Some(&resolver));
+    result
+}
+
+/// `xrayXdnsIssues`.
+fn xdns_issues(out: &mut Issues, at: &str, mask: &Obj, resolvers_replaced: bool) {
+    let (settings, settings_at) = last_at(mask, "settings", true, at);
+    let settings = object(settings.as_ref());
+    let base = format!("{settings_at}.");
+    if xdns_names(&settings).is_empty() {
+        out.err(
+            &format!("{base}domains"),
+            Some("Add the tunnel domain the server answers for, for example \"domains\": [{\"names\": [\"t.example.com\"]}].".into()),
+            "",
+        );
+    }
+    let mut resolved = false;
+    for (i, resolver) in array(stream_value(&settings, "resolvers", true).as_ref())
+        .iter()
+        .enumerate()
+    {
+        let resolver = object(Some(resolver));
+        let resolver_at = format!("{base}resolvers[{i}].");
         let mut doh = false;
         for addr in array(stream_value(&resolver, "addrs", true).as_ref()) {
             let t = text(Some(&addr)).trim().to_owned();
             if t.is_empty() {
                 continue;
             }
+            resolved = true;
             let scheme = match t.find("://") {
                 Some(i) => t[..i].to_lowercase(),
                 None => "udp".into(),
             };
             doh |= scheme == "https";
             if !matches!(scheme.as_str(), "udp" | "tcp" | "https") {
-                return Some("Use udp://, tcp:// or https:// resolver addresses.".into());
+                out.err(
+                    &format!("{resolver_at}addrs"),
+                    Some("Use udp://, tcp:// or https:// resolver addresses.".into()),
+                    &t,
+                );
             }
         }
         if !doh {
             continue;
         }
         let Some(Value::Object(tls)) = stream_value(&resolver, "tlsConfig", true) else {
-            return Some("A DoH resolver needs \"tlsConfig\".".into());
+            out.err(
+                &format!("{resolver_at}tlsConfig"),
+                Some("A DoH resolver needs \"tlsConfig\", for example \"tlsConfig\": {\"serverName\": \"dns.google\"}.".into()),
+                "",
+            );
+            continue;
         };
         let alpn = stream_value(&tls, "alpn", true);
         let h3 = match &alpn {
@@ -436,35 +470,81 @@ fn xdns_errors(mask: &Obj) -> Check {
         if h3 {
             let quic = object(stream_value(&resolver, "quicConfig", true).as_ref());
             if xray_lower(&text(stream_value(&quic, "congestion", false).as_ref())) == "brutal" {
-                return Some("Over h3 the brutal congestion control crashes Xray.".into());
+                out.err(
+                    &format!("{resolver_at}quicConfig.congestion"),
+                    Some("Over h3 the brutal congestion control crashes Xray; use bbr, reno or force-brutal.".into()),
+                    "",
+                );
             }
+            continue;
+        }
+        let named = |name: &str| {
+            text(stream_value(&tls, name, false).as_ref())
+                .trim()
+                .is_empty()
+        };
+        let insecure =
+            stream_value(&tls, "allowInsecure", false).and_then(|v| v.as_bool()) == Some(true);
+        if named("serverName")
+            && named("pinnedPeerCertSha256")
+            && named("verifyPeerCertByName")
+            && !insecure
+        {
+            out.warn(
+                &format!("{resolver_at}tlsConfig.serverName"),
+                Some("Set \"serverName\" in tlsConfig: over HTTP/2 Xray does not take it from the URL, so the TLS handshake fails.".into()),
+                "",
+            );
         }
     }
-    None
+    if !resolved && !resolvers_replaced {
+        out.warn(
+            &format!("{base}resolvers"),
+            Some("Add a DNS resolver to send the tunnel's queries through, for example \"resolvers\": [{\"addrs\": [\"udp://8.8.8.8:53\"]}]; without one Xray cannot connect.".into()),
+            "",
+        );
+    }
 }
 
-/// The errors of `Checks::XrayFinalmask`.
-pub(crate) fn errors(finalmask: &Obj) -> Check {
-    let udp = array(stream_value(finalmask, "udp", true).as_ref());
-    let mut xdns = false;
-    for mask in &udp {
+/// `Checks::XrayFinalmask`: the xdns mask's problems, paths starting at `at`.
+pub(crate) fn issues(out: &mut Issues, at: &str, finalmask: &Obj, resolvers_replaced: bool) {
+    let (udp, udp_at) = last_at(finalmask, "udp", true, at);
+    let udp = array(udp.as_ref());
+    let mut xdns: Option<usize> = None;
+    let mut reported = false;
+    for (i, mask) in udp.iter().enumerate() {
         let t = mask_type(mask);
-        if xdns && t != "filter" {
-            return Some(
-                "The xdns mask must be the last udp mask: Xray skips the masks after it.".into(),
+        if let Some(first) = xdns
+            && !reported
+            && t != "filter"
+        {
+            out.err(
+                &format!("{udp_at}[{first}].type"),
+                Some("The xdns mask must be the last udp mask: it sends the DNS queries itself, so Xray skips the masks after it.".into()),
+                "",
             );
+            reported = true;
         }
         if t != "xdns" {
             continue;
         }
-        xdns = true;
-        check!(xdns_errors(&object(Some(mask))));
+        if xdns.is_none() {
+            xdns = Some(i);
+        }
+        xdns_issues(
+            out,
+            &format!("{udp_at}[{i}]."),
+            &object(Some(mask)),
+            resolvers_replaced,
+        );
     }
-    None
 }
 
+/// The message of a removed file path (`writesFileMessage`).
+pub(crate) const WRITES_FILE: &str = "Removed from the imported configuration: it would write a file on this computer at a path the sender chose.";
+
 /// `xrayStripResolverKeyLog`.
-fn strip_resolver_key_log(resolver: &mut Obj) -> bool {
+fn strip_resolver_key_log(resolver: &mut Obj, at: &str, out: &mut Issues) -> bool {
     let mut removed = false;
     for tls_key in keys_named(resolver, "tlsConfig") {
         let Some(Value::Object(tls)) = resolver.get_mut(&tls_key) else {
@@ -475,6 +555,11 @@ fn strip_resolver_key_log(resolver: &mut Obj) -> bool {
             if path.is_empty() || path == "none" {
                 continue;
             }
+            out.warn(
+                &format!("{at}{tls_key}.{key}"),
+                Some(WRITES_FILE.into()),
+                &path,
+            );
             tls.remove(&key);
             removed = true;
         }
@@ -483,17 +568,18 @@ fn strip_resolver_key_log(resolver: &mut Obj) -> bool {
 }
 
 /// `StripXrayFinalmaskKeyLog`: masterKeyLog removed from the xdns resolvers' TLS; true when any went.
-pub(crate) fn strip_key_log(finalmask: &mut Obj) -> bool {
+pub(crate) fn strip_key_log(finalmask: &mut Obj, at: &str, out: &mut Issues) -> bool {
     let mut removed = false;
     for layer_key in keys_named(finalmask, "udp") {
         let Some(Value::Array(masks)) = finalmask.get_mut(&layer_key) else {
             continue;
         };
-        for mask in masks.iter_mut() {
+        for (i, mask) in masks.iter_mut().enumerate() {
             if mask_type(mask) != "xdns" {
                 continue;
             }
             let Value::Object(mask) = mask else { continue };
+            let mask_at = format!("{at}{layer_key}[{i}].");
             for settings_key in keys_named(mask, "settings") {
                 let Some(Value::Object(settings)) = mask.get_mut(&settings_key) else {
                     continue;
@@ -502,11 +588,12 @@ pub(crate) fn strip_key_log(finalmask: &mut Obj) -> bool {
                     let Some(Value::Array(resolvers)) = settings.get_mut(&resolvers_key) else {
                         continue;
                     };
-                    for resolver in resolvers.iter_mut() {
+                    for (j, resolver) in resolvers.iter_mut().enumerate() {
+                        // toObject() of a non-object resolver edits an empty copy.
                         if let Value::Object(r) = resolver {
-                            removed |= strip_resolver_key_log(r);
-                        } else {
-                            // toObject() of a non-object resolver edits an empty copy.
+                            let resolver_at =
+                                format!("{mask_at}{settings_key}.{resolvers_key}[{j}].");
+                            removed |= strip_resolver_key_log(r, &resolver_at, out);
                         }
                     }
                 }

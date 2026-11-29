@@ -6,6 +6,7 @@
 
 pub mod autoselector;
 mod clash;
+pub(crate) mod custom;
 pub mod diag;
 pub mod dnstunnel;
 pub mod export;
@@ -13,6 +14,7 @@ pub mod group_order;
 pub mod import;
 pub mod links;
 mod links2;
+pub mod qtjson;
 mod singbox;
 mod tls;
 pub mod vpn;
@@ -301,8 +303,8 @@ impl Outbound {
             "chain" => String::new(),
             "dnstt" | "masterdns" => crate::dnstunnel::display_address(&self.json),
             "openconnect" => crate::vpn::openconnect_display_address(&self.json),
-            "custom" => {
-                if self.str("subtype") == "outbound" {
+            "custom" => match self.str("subtype") {
+                "outbound" => {
                     let config: Map<String, Value> =
                         serde_json::from_str(self.str("config")).unwrap_or_default();
                     display(
@@ -312,9 +314,16 @@ impl Outbound {
                             .unwrap_or_default(),
                         int(&config, "server_port"),
                     )
-                } else {
-                    String::new()
                 }
+                "xrayoutbound" => match crate::custom::xray_peer_address(self.str("config")) {
+                    Some((host, port)) => display(&host, port),
+                    None => String::new(),
+                },
+                _ => String::new(),
+            },
+            _ if crate::xray::is_xray_bean(&self.json) => {
+                let v = crate::xray::XrayVless::load(&self.json);
+                display(&v.server, v.server_port)
             }
             _ => display(self.server(), i64::from(self.server_port())),
         }

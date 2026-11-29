@@ -1,0 +1,8 @@
+{
+  "type": "tailscale",
+  "tag": "ts",
+  "ssh_server": {"enabled": true},
+  "SSH_Server": false,
+  "taildrop_directory": "/home/x/drop",
+  "auth_key": "tskey"
+}

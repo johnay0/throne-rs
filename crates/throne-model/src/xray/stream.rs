@@ -3,14 +3,13 @@
 
 use serde_json::{Value, json};
 
-use super::Diag;
-use super::checks::check;
 use super::checks::{self as ck, Check};
 use super::finalmask;
 use super::json::{
     Obj, array_strings, flag, int, integer, keys_named, object, object_to_pairs, pairs_to_object,
     parse_object, qt_compact, remove_named, string_array, text, variant_long, variant_text,
 };
+use super::{Diag, Issues};
 use crate::tls::LinkQuery;
 use crate::to_ace_host;
 
@@ -48,13 +47,13 @@ fn split_trim(raw: &str) -> Vec<String> {
 }
 
 /// `JsonStringList`: one string or a list of strings; other items are skipped.
-pub(crate) fn json_string_list(v: Option<&Value>, diag: &mut Diag) -> Vec<String> {
+pub(crate) fn json_string_list(v: Option<&Value>, field: &str, diag: &mut Diag) -> Vec<String> {
     match v {
         Some(Value::String(s)) => vec![s.clone()],
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(a)) => {
             if a.iter().any(|i| !i.is_string()) {
-                diag.warn();
+                diag.warn(field, "List items that are not text were ignored.", "");
             }
             a.iter()
                 .filter_map(Value::as_str)
@@ -62,26 +61,24 @@ pub(crate) fn json_string_list(v: Option<&Value>, diag: &mut Diag) -> Vec<String
                 .collect()
         }
         Some(_) => {
-            diag.warn();
+            diag.warn(
+                field,
+                "Expected text or a list of text, so the value was ignored.",
+                "",
+            );
             Vec::new()
         }
     }
 }
 
-/// `AcceptOptional`: true when acceptable; a dropped value leaves a warning.
-fn accept(check: Check, diag: &mut Diag) -> bool {
-    if check.is_some() {
-        diag.warn();
-        false
-    } else {
-        true
-    }
-}
-
 /// `xrayStreamKnownFingerprint`: an unknown name is dropped with a warning.
-fn known_fingerprint(raw: &str, reality: bool, diag: &mut Diag) -> String {
+pub(crate) fn known_fingerprint(raw: &str, reality: bool, field: &str, diag: &mut Diag) -> String {
     let fingerprint = raw.trim();
-    if accept(ck::xray_fingerprint(fingerprint, reality), diag) {
+    if diag.accept(
+        field,
+        ck::xray_fingerprint(fingerprint, reality),
+        fingerprint,
+    ) {
         fingerprint.to_owned()
     } else {
         String::new()
@@ -145,7 +142,7 @@ pub struct XrayTls {
 }
 
 impl XrayTls {
-    fn read_link(&mut self, q: &LinkQuery) {
+    fn read_link(&mut self, q: &LinkQuery, diag: &mut Diag) {
         for key in ["sni", "peer", "server_name"] {
             if let Some(v) = q.get(key) {
                 self.server_name = v;
@@ -163,7 +160,7 @@ impl XrayTls {
             self.alpn = split_trim(&v);
         }
         if let Some(v) = q.get("fp") {
-            self.fingerprint = ck::known_fingerprint(&v, false);
+            self.fingerprint = known_fingerprint(&v, false, "fp", diag);
         }
         if let Some(v) = q.full("cs") {
             self.cipher_suites = ck::split_cipher_suites(&v).join(":");
@@ -185,7 +182,7 @@ impl XrayTls {
             self.verify_peer_cert_by_name = text(o.get("verifyPeerCertByName"));
         }
         if o.contains_key("alpn") {
-            self.alpn = json_string_list(o.get("alpn"), diag);
+            self.alpn = json_string_list(o.get("alpn"), "tlsSettings.alpn", diag);
             if importing {
                 self.alpn = split_trim(&self.alpn.join(","));
             }
@@ -193,7 +190,7 @@ impl XrayTls {
         if o.contains_key("fingerprint") {
             let v = text(o.get("fingerprint"));
             self.fingerprint = if importing {
-                known_fingerprint(&v, false, diag)
+                known_fingerprint(&v, false, "tlsSettings.fingerprint", diag)
             } else {
                 v
             };
@@ -255,7 +252,7 @@ pub struct XrayReality {
 }
 
 impl XrayReality {
-    fn read_link(&mut self, q: &LinkQuery) {
+    fn read_link(&mut self, q: &LinkQuery, diag: &mut Diag) {
         for key in ["sni", "peer"] {
             if let Some(v) = q.get(key) {
                 self.server_name = v;
@@ -265,13 +262,13 @@ impl XrayReality {
             self.password = ck::import_reality_key(&v);
         }
         if let Some(v) = q.get("fp") {
-            self.fingerprint = ck::known_fingerprint(&v, true);
+            self.fingerprint = known_fingerprint(&v, true, "fp", diag);
         }
         if let Some(v) = q.get("sid") {
             self.short_id = v.trim().to_owned();
         }
         if let Some(v) = q.full("spx")
-            && ck::xray_spider_x(&v).is_none()
+            && diag.accept("spx", ck::xray_spider_x(&v), &v)
         {
             self.spider_x = v;
         }
@@ -288,7 +285,7 @@ impl XrayReality {
         if o.contains_key("fingerprint") {
             let v = text(o.get("fingerprint"));
             self.fingerprint = if importing {
-                known_fingerprint(&v, true, diag)
+                known_fingerprint(&v, true, "realitySettings.fingerprint", diag)
             } else {
                 v
             };
@@ -311,7 +308,7 @@ impl XrayReality {
         }
         if o.contains_key("spiderX") {
             let v = text(o.get("spiderX"));
-            if !importing || accept(ck::xray_spider_x(&v), diag) {
+            if !importing || diag.accept("realitySettings.spiderX", ck::xray_spider_x(&v), &v) {
                 self.spider_x = v;
             }
         }
@@ -705,7 +702,7 @@ impl XrayXhttp {
 
     /// `dropUnusableXHTTPValues`.
     pub(crate) fn drop_unusable(&mut self, diag: &mut Diag) {
-        if !accept(ck::xray_xhttp_mode(&self.mode), diag) {
+        if !diag.accept("mode", ck::xray_xhttp_mode(&self.mode), &self.mode) {
             self.mode = "auto".into();
         }
         let mut i = 0;
@@ -719,37 +716,44 @@ impl XrayXhttp {
             }
             self.headers.drain(i..i + 2);
         }
-        let mut drop = |check: Check, value: &mut String| {
-            if !accept(check, diag) {
+        let mut drop = |field: &str, check: Check, value: &mut String| {
+            if !diag.accept(field, check, value) {
                 value.clear();
             }
         };
         drop(
+            "xPaddingBytes",
             ck::xray_x_padding_bytes(&self.x_padding_bytes),
             &mut self.x_padding_bytes,
         );
         drop(
+            "xPaddingMethod",
             ck::xray_padding_method(&self.x_padding_method),
             &mut self.x_padding_method,
         );
         drop(
+            "xPaddingPlacement",
             ck::xray_padding_placement(&self.x_padding_placement),
             &mut self.x_padding_placement,
         );
         drop(
+            "uplinkDataPlacement",
             ck::one_of(&self.uplink_data_placement, ck::UPLINK_DATA_PLACEMENTS),
             &mut self.uplink_data_placement,
         );
         drop(
+            "sessionIDPlacement",
             ck::xray_meta_placement(&self.session_id_placement),
             &mut self.session_id_placement,
         );
         drop(
+            "seqPlacement",
             ck::xray_meta_placement(&self.seq_placement),
             &mut self.seq_placement,
         );
-        for (_, field) in range_fields!(self) {
-            drop(ck::xray_int32_range(field), field);
+        for (name, field) in range_fields!(self) {
+            let check = ck::xray_int32_range(field);
+            drop(name, check, field);
         }
     }
 
@@ -765,14 +769,16 @@ impl XrayXhttp {
         }
         if let Some(raw) = q.raw("extra") {
             // Header values such as a User-Agent make a space likelier than a literal '+'.
-            for reading in value_decodings(raw, true, 0) {
-                if self.parse_extra_text(&reading) {
-                    break;
-                }
+            let readings = value_decodings(raw, true, 0);
+            if !readings
+                .iter()
+                .any(|reading| self.parse_extra_text(reading))
+            {
+                warn_unparsable_extra(readings.first().map_or("", String::as_str), diag);
             }
         }
         if q.has("headers") {
-            self.headers = link_headers(q);
+            self.headers = link_headers(q, diag);
         }
         if let Some(v) = q.get("x_padding_bytes") {
             self.x_padding_bytes = v;
@@ -798,7 +804,7 @@ impl XrayXhttp {
         }
         if let Some(v) = q.get("keep_alive_period") {
             let v = v.trim();
-            if ck::int(v, i64::MIN, i64::MAX).is_none() {
+            if diag.accept("keep_alive_period", ck::int(v, i64::MIN, i64::MAX), v) {
                 self.h_keep_alive_period = ck::to_int(v).unwrap_or(0);
             }
         }
@@ -825,9 +831,7 @@ impl XrayXhttp {
         }
         match o.get("extra") {
             Some(Value::Object(e)) if !e.is_empty() => self.parse_extra(e),
-            Some(Value::String(s)) if !self.parse_extra_text(s) && !s.trim().is_empty() => {
-                diag.warn();
-            }
+            Some(Value::String(s)) if !self.parse_extra_text(s) => warn_unparsable_extra(s, diag),
             _ => {}
         }
         if diag.importing {
@@ -917,42 +921,111 @@ impl XrayXhttp {
         o
     }
 
-    fn validate(&self) -> Check {
-        check!(ck::xray_xhttp_mode(&self.mode));
-        check!(ck::xray_headers_host(&self.headers));
-        check!(ck::xray_x_padding_bytes(&self.x_padding_bytes));
-        check!(ck::xray_padding_method(&self.x_padding_method));
-        check!(ck::xray_padding_placement(&self.x_padding_placement));
-        check!(ck::xray_uplink_method(&self.uplink_http_method, &self.mode));
-        check!(ck::xray_uplink_data_placement(
+    /// The XHTTP part of `xrayStreamSetting::Validate`.
+    fn issues(&self, out: &mut Issues) {
+        let root = "streamSettings.";
+        let extra = "streamSettings.xhttpSettings.extra.";
+        out.err(
+            &format!("{root}xhttpSettings.mode"),
+            ck::xray_xhttp_mode(&self.mode),
+            &self.mode,
+        );
+        out.err(
+            &format!("{extra}headers"),
+            ck::xray_headers_host(&self.headers),
+            "",
+        );
+        out.err(
+            &format!("{extra}xPaddingBytes"),
+            ck::xray_x_padding_bytes(&self.x_padding_bytes),
+            &self.x_padding_bytes,
+        );
+        out.err(
+            &format!("{extra}xPaddingMethod"),
+            ck::xray_padding_method(&self.x_padding_method),
+            &self.x_padding_method,
+        );
+        out.err(
+            &format!("{extra}xPaddingPlacement"),
+            ck::xray_padding_placement(&self.x_padding_placement),
+            &self.x_padding_placement,
+        );
+        out.err(
+            &format!("{extra}uplinkHTTPMethod"),
+            ck::xray_uplink_method(&self.uplink_http_method, &self.mode),
+            &self.uplink_http_method,
+        );
+        out.warn(
+            &format!("{extra}uplinkHTTPMethod"),
+            ck::http_token(&self.uplink_http_method),
+            &self.uplink_http_method,
+        );
+        out.err(
+            &format!("{extra}uplinkDataPlacement"),
+            ck::xray_uplink_data_placement(&self.uplink_data_placement, &self.mode),
             &self.uplink_data_placement,
-            &self.mode
-        ));
-        check!(ck::xray_meta_placement(&self.session_id_placement));
-        check!(ck::xray_meta_placement(&self.seq_placement));
-        check!(ck::xray_session_id(
-            &self.session_id_table,
-            &self.session_id_length
-        ));
-        if self.server_max_header_bytes < 0 {
-            return Some("Must be from 0 to 2147483647.".into());
+        );
+        out.err(
+            &format!("{extra}sessionIDPlacement"),
+            ck::xray_meta_placement(&self.session_id_placement),
+            &self.session_id_placement,
+        );
+        out.err(
+            &format!("{extra}seqPlacement"),
+            ck::xray_meta_placement(&self.seq_placement),
+            &self.seq_placement,
+        );
+        out.err(
+            &format!("{extra}sessionIDTable"),
+            ck::xray_session_id(&self.session_id_table, &self.session_id_length),
+            "",
+        );
+        let server_max_header_bytes = self.server_max_header_bytes as i32;
+        if server_max_header_bytes < 0 {
+            let shown = server_max_header_bytes.to_string();
+            out.err(
+                &format!("{extra}serverMaxHeaderBytes"),
+                ck::int(&shown, 0, i64::from(i32::MAX)),
+                "",
+            );
         }
         let mut copy = self.clone();
-        for (_, field) in range_fields!(copy) {
-            check!(ck::xray_int32_range(field));
+        for (name, field) in range_fields!(copy) {
+            out.err(
+                &format!("{extra}{name}"),
+                ck::xray_int32_range(field),
+                field,
+            );
         }
-        check!(ck::xray_xmux_exclusive(
-            &self.max_connections,
-            &self.max_concurrency
-        ));
+        out.err(
+            &format!("{extra}xmux.maxConnections"),
+            ck::xray_xmux_exclusive(&self.max_connections, &self.max_concurrency),
+            "",
+        );
         let outbound =
             json!({"streamSettings": {"network": "xhttp", "xhttpSettings": self.export()}});
-        super::legs::download_leg_errors(&object(Some(&outbound)))
+        super::legs::download_leg_issues(&object(Some(&outbound)), "", out);
     }
 }
 
+/// `warnUnparsableExtra`: an empty JSON object is no loss.
+fn warn_unparsable_extra(value: &str, diag: &mut Diag) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if matches!(serde_json::from_str::<Value>(trimmed), Ok(Value::Object(o)) if o.is_empty()) {
+        return;
+    }
+    diag.warn(
+        "extra",
+        "The extra value is not a valid JSON object, so it was ignored.",
+        "",
+    );
+}
+
 /// `linkHeaders`: name|value|name|value; an odd count is ignored.
-fn link_headers(q: &LinkQuery) -> Vec<String> {
+fn link_headers(q: &LinkQuery, diag: &mut Diag) -> Vec<String> {
     let raw = q.full("headers").unwrap_or_default();
     if raw.is_empty() {
         return Vec::new();
@@ -961,15 +1034,20 @@ fn link_headers(q: &LinkQuery) -> Vec<String> {
     if headers.len().is_multiple_of(2) {
         headers
     } else {
+        diag.warn(
+            "headers",
+            "The headers must alternate names and values separated by |, for example User-Agent|curl, so they were ignored.",
+            "",
+        );
         Vec::new()
     }
 }
 
 /// `ReadQueryInt(query, key, target)` with the default 0..INT_MAX.
-fn read_query_int(q: &LinkQuery, key: &str, target: &mut i64) {
+fn read_query_int(q: &LinkQuery, key: &str, target: &mut i64, diag: &mut Diag) {
     if let Some(v) = q.get(key) {
         let t = v.trim();
-        if ck::int(t, 0, i64::from(i32::MAX)).is_none()
+        if diag.accept(key, ck::int(t, 0, i64::from(i32::MAX)), t)
             && let Some(n) = ck::to_int(t)
         {
             *target = n;
@@ -1002,19 +1080,19 @@ pub struct XrayWs {
 }
 
 impl XrayWs {
-    fn read_link(&mut self, q: &LinkQuery) {
+    fn read_link(&mut self, q: &LinkQuery, diag: &mut Diag) {
         if let Some(v) = q.get("host") {
             self.host = v;
         }
         if let Some(v) = q.full("path") {
             self.path = v;
         }
-        read_query_int(q, "ed", &mut self.ed);
+        read_query_int(q, "ed", &mut self.ed, diag);
         if q.has("headers") {
-            self.headers = link_headers(q);
+            self.headers = link_headers(q, diag);
         }
         if !self.upgrade {
-            read_query_int(q, "heartbeat_period", &mut self.heartbeat_period);
+            read_query_int(q, "heartbeat_period", &mut self.heartbeat_period, diag);
         }
     }
 
@@ -1134,7 +1212,7 @@ impl XrayXdrive {
             self.remote_folder = text(o.get("remoteFolder"));
         }
         if o.contains_key("secrets") {
-            self.secrets = json_string_list(o.get("secrets"), diag);
+            self.secrets = json_string_list(o.get("secrets"), "xdriveSettings.secrets", diag);
         }
         if let Some(Value::Object(t)) = o.get("template") {
             self.template = t.clone();
@@ -1186,34 +1264,73 @@ impl XrayXdrive {
         o
     }
 
-    fn validate(&self) -> Check {
-        check!(ck::xray_xdrive_service(&self.service));
-        check!(ck::xray_xdrive_folder(&self.service, &self.remote_folder));
-        check!(ck::xray_xdrive_secrets(&self.service, &self.secrets));
-        check!(ck::xray_xdrive_template(
-            &self.service,
-            self.template.is_empty()
-        ));
-        check!(ck::xray_xdrive_s3_endpoint(
-            &self.service,
-            &self.s3_endpoint
-        ));
-        check!(ck::xray_xdrive_s3_region(&self.service, &self.s3_region));
-        check!(ck::xray_xdrive_s3_bucket(
-            &self.service,
-            &self.s3_bucket,
+    /// The XDRIVE part of `xrayStreamSetting::Validate`.
+    fn issues(&self, out: &mut Issues) {
+        let key = "streamSettings.xdriveSettings.";
+        let service = &self.service;
+        out.err(
+            &format!("{key}service"),
+            ck::xray_xdrive_service(service),
+            service,
+        );
+        out.err(
+            &format!("{key}remoteFolder"),
+            ck::xray_xdrive_folder(service, &self.remote_folder),
+            "",
+        );
+        out.err(
+            &format!("{key}secrets"),
+            ck::xray_xdrive_secrets(service, &self.secrets),
+            "",
+        );
+        out.err(
+            &format!("{key}template"),
+            ck::xray_xdrive_template(service, self.template.is_empty()),
+            "",
+        );
+        out.err(
+            &format!("{key}s3.endpoint"),
+            ck::xray_xdrive_s3_endpoint(service, &self.s3_endpoint),
             &self.s3_endpoint,
-            self.s3_path_style
-        ));
-        for value in self.tuning {
-            check!(ck::xray_xdrive_tuning(&value.to_string()));
+        );
+        out.err(
+            &format!("{key}s3.region"),
+            ck::xray_xdrive_s3_region(service, &self.s3_region),
+            &self.s3_region,
+        );
+        out.err(
+            &format!("{key}s3.bucket"),
+            ck::xray_xdrive_s3_bucket(
+                service,
+                &self.s3_bucket,
+                &self.s3_endpoint,
+                self.s3_path_style,
+            ),
+            &self.s3_bucket,
+        );
+        for (i, name) in XDRIVE_TUNING.iter().enumerate() {
+            let value = self.tuning[i].to_string();
+            out.err(
+                &format!("{key}{name}"),
+                ck::xray_xdrive_tuning(&value),
+                &value,
+            );
         }
         let front_port = if self.front_port == 0 {
             String::new()
         } else {
             self.front_port.to_string()
         };
-        ck::port(&front_port, false)
+        out.err(
+            "streamSettings.port",
+            ck::xray_xdrive_front_port(&front_port),
+            &front_port,
+        );
+        out.warn(
+            "streamSettings.port",
+            ck::xray_xdrive_front_port_alone(&self.front_address, &front_port),
+            &front_port,
+        );
     }
 }
 
@@ -1253,11 +1370,11 @@ fn kcp_json_text(v: Option<&Value>) -> String {
 }
 
 impl XrayKcp {
-    fn read_link(&mut self, q: &LinkQuery) {
+    fn read_link(&mut self, q: &LinkQuery, diag: &mut Diag) {
         for (i, key) in [(0usize, "mtu"), (1, "tti")] {
             let Some(v) = q.get(key) else { continue };
             let t = v.trim();
-            if ck::xray_kcp(key, t, self.values[0]).is_some() {
+            if !diag.accept(key, ck::xray_kcp(key, t, self.values[0]), t) {
                 continue;
             }
             if let Some(n) = ck::to_int(t) {
@@ -1272,7 +1389,13 @@ impl XrayKcp {
                 continue;
             }
             let t = kcp_json_text(o.get(*key));
-            if diag.importing && !accept(ck::xray_kcp(key, &t, self.values[0]), diag) {
+            if diag.importing
+                && !diag.accept(
+                    &format!("kcpSettings.{key}"),
+                    ck::xray_kcp(key, &t, self.values[0]),
+                    &t,
+                )
+            {
                 continue;
             }
             if let Some(n) = ck::to_int(&t) {
@@ -1289,15 +1412,16 @@ impl XrayKcp {
             .collect()
     }
 
-    fn validate(&self) -> Check {
+    /// The mKCP part of `xrayStreamSetting::Validate`.
+    fn issues(&self, out: &mut Issues) {
         for (i, key) in KCP_KEYS.iter().enumerate() {
-            check!(ck::xray_kcp(
-                key,
-                &self.values[i].to_string(),
-                self.values[0]
-            ));
+            let text = self.values[i].to_string();
+            out.err(
+                &format!("streamSettings.kcpSettings.{key}"),
+                ck::xray_kcp(key, &text, self.values[0]),
+                &text,
+            );
         }
-        None
     }
 }
 
@@ -1348,6 +1472,20 @@ impl Default for XrayStream {
     }
 }
 
+/// The note of `xrayKCPImportLegacy` about a header type Xray never had.
+fn kcp_header_warning(field: &str, kind: &str, diag: &mut Diag) {
+    if !finalmask::kcp_header_known(kind) {
+        diag.warn(
+            field,
+            format!(
+                "Xray does not know the mKCP header type \"{}\", so it was ignored.",
+                kind.trim()
+            ),
+            kind,
+        );
+    }
+}
+
 /// `splitList`: comma list, trimmed, blanks dropped.
 fn split_list(value: &str) -> Vec<String> {
     split_trim(value)
@@ -1366,15 +1504,25 @@ impl XrayStream {
         if let Some(key) = fm_key {
             // Mask values are mostly base64 and hex, where a bare '+' is more likely literal than a space.
             let raw = q.raw(key).unwrap_or_default();
-            let mut parsed: Option<Value> = None;
+            let mut parsed: Result<Value, String> = Err(String::new());
             for reading in value_decodings(raw, false, 0) {
-                if let Ok(v) = serde_json::from_str::<Value>(&reading) {
-                    parsed = Some(v);
+                parsed = crate::qtjson::parse(&reading).map_err(|e| e.message.clone());
+                if parsed.is_ok() {
                     break;
                 }
             }
-            if let Some(Value::Object(o)) = parsed {
-                self.finalmask = o;
+            match parsed {
+                Ok(Value::Object(o)) => self.finalmask = o,
+                Err(e) => diag.warn(
+                    key,
+                    format!("The finalmask value is not valid JSON ({e}), so it was ignored."),
+                    "",
+                ),
+                Ok(_) => diag.warn(
+                    key,
+                    "The finalmask value must be a JSON object, so it was ignored.",
+                    "",
+                ),
             }
         }
         finalmask::upgrade(&mut self.finalmask);
@@ -1384,13 +1532,19 @@ impl XrayStream {
             self.network = ck::normalize_network(&kind);
         }
         if !ck::XRAY_NETWORKS.contains(&self.network.as_str()) {
-            diag.error(ck::xray_network(&self.network).unwrap_or_default());
+            let network = self.network.clone();
+            diag.error(
+                "type",
+                ck::xray_network(&network).unwrap_or_default(),
+                &network,
+            );
             return false;
         }
         if self.network == "xdrive" {
             diag.error(
-                "XDRIVE has no share-link format. Import the server's JSON configuration instead."
-                    .into(),
+                "type",
+                "XDRIVE has no share-link format. Import the server's JSON configuration instead.",
+                "xdrive",
             );
             return false;
         }
@@ -1417,14 +1571,14 @@ impl XrayStream {
             self.security = v.trim().to_lowercase();
         }
         if self.security == "tls" {
-            self.tls.read_link(q);
+            self.tls.read_link(q, diag);
         } else if self.security == "reality" {
-            self.reality.read_link(q);
+            self.reality.read_link(q, diag);
         }
         match self.network.as_str() {
             "xhttp" => self.xhttp.read_link(q, diag),
-            "ws" => self.ws.read_link(q),
-            "httpupgrade" => self.httpupgrade.read_link(q),
+            "ws" => self.ws.read_link(q, diag),
+            "httpupgrade" => self.httpupgrade.read_link(q, diag),
             "grpc" => {
                 if let Some(v) = q.full("authority") {
                     self.grpc.authority = v;
@@ -1437,10 +1591,12 @@ impl XrayStream {
                 }
             }
             "kcp" => {
-                self.kcp.read_link(q);
+                self.kcp.read_link(q, diag);
+                let header = q.full("headerType").unwrap_or_default();
+                kcp_header_warning("headerType", &header, diag);
                 finalmask::kcp_import_legacy(
                     &mut self.finalmask,
-                    &q.full("headerType").unwrap_or_default(),
+                    &header,
                     "",
                     &q.full("seed").unwrap_or_default(),
                 );
@@ -1540,9 +1696,7 @@ impl XrayStream {
                 self.kcp.read_json(&settings, diag);
                 if importing {
                     let header = object(settings.get("header"));
-                    if !finalmask::kcp_header_known(&text(header.get("type"))) {
-                        diag.warn();
-                    }
+                    kcp_header_warning("kcpSettings.header.type", &text(header.get("type")), diag);
                     finalmask::kcp_import_legacy(
                         &mut self.finalmask,
                         &text(header.get("type")),
@@ -1576,29 +1730,41 @@ impl XrayStream {
             for item in items {
                 match item {
                     Value::String(s) => lines.push(s),
-                    // "List items that are not text were ignored."
                     Value::Null => {}
-                    _ if importing => diag.warn(),
-                    _ => {}
+                    _ => diag.warn(
+                        "xdnsResolvers",
+                        "List items that are not text were ignored.",
+                        "",
+                    ),
                 }
             }
             self.xdns_lines = if importing {
                 // ImportResolverLines: blank lines dropped, bad ones ignored with a warning, at most 4096 kept.
                 let mut kept = Vec::new();
+                let mut truncated = false;
                 for raw in &lines {
                     let line = raw.trim();
                     if line.is_empty() {
                         continue;
                     }
                     if kept.len() >= 4096 {
-                        diag.warn();
+                        truncated = true;
                         break;
                     }
-                    if crate::dnstunnel::xdns_line_problem(line).is_some() {
-                        diag.warn();
-                    } else {
+                    if diag.accept(
+                        "xdnsResolvers",
+                        crate::dnstunnel::xdns_line_problem(line),
+                        line,
+                    ) {
                         kept.push(line.to_owned());
                     }
+                }
+                if truncated {
+                    diag.warn(
+                        "xdnsResolvers",
+                        "Only the first 4096 resolvers were kept.",
+                        "",
+                    );
                 }
                 kept
             } else {
@@ -1606,7 +1772,11 @@ impl XrayStream {
             };
         }
         if o.contains_key("xdnsResolverList") && importing {
-            diag.warn();
+            diag.warn(
+                "xdnsResolverList",
+                "The resolver IP list belongs to another installation, so it was not imported.",
+                "",
+            );
         }
         if o.contains_key("xdnsResolverList") && !importing {
             self.xdns_list_id = super::json::int(o.get("xdnsResolverList"));
@@ -1631,10 +1801,10 @@ impl XrayStream {
         if p.tls {
             if p.reality_public_key.is_empty() {
                 self.security = "tls".into();
-                self.tls = p.xray_tls();
+                self.tls = p.xray_tls(diag);
             } else {
                 self.security = "reality".into();
-                self.reality = p.xray_reality();
+                self.reality = p.xray_reality(diag);
             }
         }
         match self.network.as_str() {
@@ -1816,59 +1986,152 @@ impl XrayStream {
         Ok(o)
     }
 
-    /// The errors of `xrayStreamSetting::Validate`.
-    pub(crate) fn validate(&self) -> Check {
-        check!(ck::xray_network(&self.network));
-        check!(ck::xray_security(&self.security));
-        check!(ck::xray_reality_network(&self.security, &self.network));
+    /// `xrayStreamSetting::Validate`; `utls` is the global uTLS fingerprint.
+    pub(crate) fn issues(&self, out: &mut Issues, server_address: &str, utls: &str) {
+        let root = "streamSettings.";
+        out.err(
+            &format!("{root}network"),
+            ck::xray_network(&self.network),
+            &self.network,
+        );
+        out.err(
+            &format!("{root}security"),
+            ck::xray_security(&self.security),
+            &self.security,
+        );
+        out.err(
+            &format!("{root}security"),
+            ck::xray_reality_network(&self.security, &self.network),
+            "",
+        );
         match self.security.trim().to_lowercase().as_str() {
             "tls" => {
-                check!(ck::xray_fingerprint(&self.tls.fingerprint, false));
-                check!(ck::xray_pinned_sha256(&self.tls.pinned_peer_cert_sha256));
+                let key = "streamSettings.tlsSettings.";
+                let t = &self.tls;
+                let fingerprint = if t.fingerprint.is_empty() {
+                    utls
+                } else {
+                    &t.fingerprint
+                };
+                out.warn(
+                    &format!("{key}serverName"),
+                    ck::server_name(&t.server_name),
+                    &t.server_name,
+                );
+                out.err(
+                    &format!("{key}fingerprint"),
+                    ck::xray_fingerprint(&t.fingerprint, false),
+                    &t.fingerprint,
+                );
+                out.err(
+                    &format!("{key}pinnedPeerCertSha256"),
+                    ck::xray_pinned_sha256(&t.pinned_peer_cert_sha256),
+                    "",
+                );
+                out.warn(
+                    &format!("{key}cipherSuites"),
+                    ck::xray_cipher_suites(&t.cipher_suites),
+                    "",
+                );
+                out.warn(
+                    &format!("{key}cipherSuites"),
+                    ck::xray_cipher_suites_need_unsafe(&t.cipher_suites, fingerprint),
+                    "",
+                );
+                let sni = if t.server_name.is_empty() {
+                    server_address
+                } else {
+                    &t.server_name
+                };
+                out.warn(
+                    &format!("{key}echConfigList"),
+                    ck::xray_ech_config_list(&t.ech_config_list, sni),
+                    "",
+                );
             }
             "reality" => {
+                let key = "streamSettings.realitySettings.";
                 let r = &self.reality;
-                check!(ck::xray_fingerprint(&r.fingerprint, true));
-                check!(ck::reality_public_key(&r.password, true));
-                check!(ck::reality_short_id(&r.short_id));
-                check!(ck::xray_spider_x(&r.spider_x));
-                check!(ck::xray_mldsa65_verify(&r.mldsa65_verify));
+                out.warn(
+                    &format!("{key}serverName"),
+                    ck::server_name(&r.server_name),
+                    &r.server_name,
+                );
+                out.err(
+                    &format!("{key}fingerprint"),
+                    ck::xray_fingerprint(&r.fingerprint, true),
+                    &r.fingerprint,
+                );
+                out.err(
+                    &format!("{key}password"),
+                    ck::reality_public_key(&r.password, true),
+                    "",
+                );
+                out.err(
+                    &format!("{key}shortId"),
+                    ck::reality_short_id(&r.short_id),
+                    "",
+                );
+                out.err(
+                    &format!("{key}spiderX"),
+                    ck::xray_spider_x(&r.spider_x),
+                    &r.spider_x,
+                );
+                out.err(
+                    &format!("{key}mldsa65Verify"),
+                    ck::xray_mldsa65_verify(&r.mldsa65_verify),
+                    "",
+                );
             }
             _ => {}
         }
-        check!(finalmask::errors(&self.finalmask));
-        if self.is_xdns() {
+        let xdns = self.is_xdns();
+        finalmask::issues(
+            out,
+            "streamSettings.finalmask.",
+            &self.finalmask,
+            xdns && !self.xdns_source_empty(),
+        );
+        if xdns {
             for line in &self.xdns_lines {
-                check!(crate::dnstunnel::xdns_line_problem(line));
+                if let Some(message) = crate::dnstunnel::xdns_line_problem(line) {
+                    out.err(&format!("{root}xdnsResolvers"), Some(message), line.trim());
+                    break;
+                }
             }
         }
-        let net = ck::normalize_network(&self.network);
-        match net.as_str() {
-            "httpupgrade" => ck::xray_headers_host(&self.httpupgrade.headers),
-            "kcp" => self.kcp.validate(),
-            "xdrive" => self.xdrive.validate(),
-            "xhttp" => self.xhttp.validate(),
-            _ => None,
+        match ck::normalize_network(&self.network).as_str() {
+            "httpupgrade" => out.err(
+                &format!("{root}httpupgradeSettings.headers"),
+                ck::xray_headers_host(&self.httpupgrade.headers),
+                "",
+            ),
+            "kcp" => self.kcp.issues(out),
+            "xdrive" => self.xdrive.issues(out),
+            "xhttp" => self.xhttp.issues(out),
+            _ => {}
         }
     }
 
-    /// The download leg's TLS key logs and dialer state, and the xdns resolvers' key logs, removed.
-    pub(crate) fn strip_foreign_state(&mut self) {
+    /// `xrayVless::StripForeignState`: the download leg's TLS key logs and dialer state, and the xdns
+    /// resolvers' key logs, removed; the key logs reported.
+    pub(crate) fn strip_foreign_state(&mut self, out: &mut Issues) {
         let x = &mut self.xhttp;
-        let strip = |download: &mut Obj| {
-            let key_log = super::document::strip_stream_key_log(download);
+        let at = "streamSettings.xhttpSettings.extra.";
+        let mut strip = |download: &mut Obj, download_at: &str| {
+            let key_log = super::document::strip_stream_key_log(download, download_at, out);
             super::legs::strip_dialer_state(download) || key_log
         };
         let mut download = parse_object(&x.download_settings);
-        if !download.is_empty() && strip(&mut download) {
+        if !download.is_empty() && strip(&mut download, &format!("{at}downloadSettings.")) {
             x.download_settings = qt_compact(&download);
         }
         for key in keys_named(&x.raw_extra, "downloadSettings") {
             let mut download = object(x.raw_extra.get(&key));
-            if strip(&mut download) {
+            if strip(&mut download, &format!("{at}{key}.")) {
                 x.raw_extra.insert(key, download.into());
             }
         }
-        finalmask::strip_key_log(&mut self.finalmask);
+        finalmask::strip_key_log(&mut self.finalmask, "streamSettings.finalmask.", out);
     }
 }

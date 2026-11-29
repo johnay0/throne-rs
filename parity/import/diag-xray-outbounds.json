@@ -1,0 +1,700 @@
+{
+ "outbounds": [
+  {
+   "tag": "alpn number",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "alpn-number.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "tcp",
+    "security": "tls",
+    "tlsSettings": {
+     "serverName": "a.example.com",
+     "alpn": 5,
+     "fingerprint": "bogus"
+    }
+   }
+  },
+  {
+   "tag": "alpn mixed",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "alpn-mixed.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "raw",
+    "security": "tls",
+    "tlsSettings": {
+     "serverName": "a.example.com",
+     "alpn": [
+      "h2",
+      3,
+      "http/1.1"
+     ],
+     "cipherSuites": "TLS_AES_128_GCM_SHA256",
+     "echConfigList": "AAAA"
+    }
+   }
+  },
+  {
+   "tag": "reality json",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "reality-json.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "tcp",
+    "security": "reality",
+    "realitySettings": {
+     "serverName": "r.example.com",
+     "fingerprint": "hellogolang",
+     "publicKey": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc=",
+     "shortId": "0123456789abcdef01",
+     "spiderX": "nope",
+     "mldsa65Verify": "abc"
+    }
+   }
+  },
+  {
+   "tag": "kcp json",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "kcp-json.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "mkcp",
+    "kcpSettings": {
+     "mtu": 20,
+     "tti": "x",
+     "uplinkCapacity": -1,
+     "downlinkCapacity": 1.5,
+     "cwndMultiplier": 0,
+     "maxSendingWindow": 100,
+     "header": {
+      "type": "bogus",
+      "domain": "d.example"
+     },
+     "seed": "s"
+    }
+   }
+  },
+  {
+   "tag": "kcp ok legacy",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "kcp-ok-legacy.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "kcp",
+    "kcpSettings": {
+     "header": {
+      "type": "dns",
+      "domain": "d.example"
+     },
+     "seed": "pw"
+    }
+   }
+  },
+  {
+   "tag": "xdrive s3 bad",
+   "protocol": "vless",
+   "settings": {
+    "address": "x.example.com",
+    "port": 443,
+    "id": "11111111-2222-3333-4444-555555555555",
+    "encryption": "mlkem768x25519plus.native.1rtt.SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc"
+   },
+   "streamSettings": {
+    "network": "xdrive",
+    "address": "",
+    "port": 8443,
+    "xdriveSettings": {
+     "service": "s3",
+     "remoteFolder": "../x",
+     "secrets": [
+      "a b",
+      "k",
+      7
+     ],
+     "s3": {
+      "endpoint": "ftp://s3.example.com",
+      "region": "us/east",
+      "bucket": "Bad_Bucket",
+      "pathStyle": false
+     },
+     "segmentBytes": -1
+    }
+   },
+   "mux": {
+    "enabled": false
+   }
+  },
+  {
+   "tag": "xdrive local",
+   "protocol": "vless",
+   "settings": {
+    "address": "x.example.com",
+    "port": 443,
+    "id": "11111111-2222-3333-4444-555555555555",
+    "encryption": "mlkem768x25519plus.native.1rtt.SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc",
+    "flow": "xtls-rprx-vision"
+   },
+   "streamSettings": {
+    "network": "xdrive",
+    "xdriveSettings": {
+     "service": "local",
+     "secrets": "one"
+    }
+   }
+  },
+  {
+   "tag": "xdrive template",
+   "protocol": "vless",
+   "settings": {
+    "address": "x.example.com",
+    "port": 443,
+    "id": "11111111-2222-3333-4444-555555555555",
+    "encryption": "mlkem768x25519plus.native.1rtt.SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc"
+   },
+   "streamSettings": {
+    "network": "xdrive",
+    "xdriveSettings": {
+     "service": "Google Drive",
+     "remoteFolder": "",
+     "secrets": [
+      "a",
+      "b"
+     ],
+     "template": {}
+    }
+   }
+  },
+  {
+   "tag": "xdns resolvers",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "xdns-resolvers.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "kcp",
+    "finalmask": {
+     "udp": [
+      {
+       "type": "xdns",
+       "settings": {
+        "domains": [
+         {
+          "names": [
+           "t.example.com"
+          ]
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "xdnsResolvers": [
+     "8.8.8.8",
+     5,
+     null,
+     "bogus line!!",
+     "  "
+    ],
+    "xdnsResolverList": 3
+   }
+  },
+  {
+   "tag": "extra string bad",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "extra-string-bad.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "xhttp",
+    "security": "tls",
+    "tlsSettings": {
+     "serverName": "x.example.com"
+    },
+    "xhttpSettings": {
+     "extra": "not json",
+     "mode": "stream-one"
+    }
+   }
+  },
+  {
+   "tag": "extra string empty",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "extra-string-empty.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "xhttp",
+    "security": "tls",
+    "tlsSettings": {
+     "serverName": "x.example.com"
+    },
+    "xhttpSettings": {
+     "extra": "{}",
+     "path": "/p"
+    }
+   }
+  },
+  {
+   "tag": "mux json",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "mux-json.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "tcp",
+    "security": "tls",
+    "tlsSettings": {
+     "serverName": "m.example.com"
+    }
+   },
+   "mux": {
+    "enabled": true,
+    "concurrency": 40000,
+    "maxConnections": -2,
+    "xudpConcurrency": 16,
+    "xudpProxyUDP443": "maybe"
+   }
+  },
+  {
+   "tag": "two users",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "two-users.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       },
+       {
+        "id": "11111111-2222-3333-4444-555555555555"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "tcp",
+    "security": "tls",
+    "tlsSettings": {
+     "serverName": "u.example.com"
+    }
+   }
+  },
+  {
+   "tag": "renamed server name",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "renamed-server-name.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "tcp",
+    "security": "tls",
+    "tlsSettings": {
+     "ServerName": "s.example.com",
+     "serverName": "s.example.com"
+    }
+   }
+  },
+  {
+   "tag": "renamed pin",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "renamed-pin.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "tcp",
+    "security": "tls",
+    "tlsSettings": {
+     "serverName": "p.example.com",
+     "PinnedPeerCertSha256": "abababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "tag": "renamed public key",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "renamed-public-key.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "tcp",
+    "security": "reality",
+    "realitySettings": {
+     "serverName": "r.example.com",
+     "password": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc",
+     "PublicKey": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc"
+    }
+   }
+  },
+  {
+   "tag": "download leg strip",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "download-leg-strip.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "xhttp",
+    "security": "tls",
+    "tlsSettings": {
+     "serverName": "x.example.com"
+    },
+    "xhttpSettings": {
+     "extra": {
+      "downloadSettings": {
+       "address": "dl.example.com",
+       "port": 443,
+       "network": "xhttp",
+       "security": "tls",
+       "tlsSettings": {
+        "masterKeyLog": "/tmp/dl.log"
+       },
+       "sockopt": {
+        "dialerProxy": "other",
+        "DomainStrategy": "UseIP"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "tag": "finalmask key log",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "finalmask-key-log.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "kcp",
+    "finalmask": {
+     "udp": [
+      {
+       "type": "xdns",
+       "settings": {
+        "domains": [
+         {
+          "names": [
+           "t.example.com"
+          ]
+         }
+        ],
+        "Resolvers": [
+         {
+          "addrs": [
+           "https://dns.example/q"
+          ],
+          "TlsConfig": {
+           "serverName": "dns.example",
+           "MasterKeyLog": "/tmp/k.log"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "tag": "bad network",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "bad-network.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "quic"
+   }
+  },
+  {
+   "tag": "sockopt interface",
+   "protocol": "vless",
+   "settings": {
+    "vnext": [
+     {
+      "address": "sockopt-interface.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "encryption": "none"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "tcp",
+    "security": "tls",
+    "tlsSettings": {
+     "serverName": "i.example.com"
+    },
+    "sockopt": {
+     "interface": "eth1",
+     "dialerProxy": "x"
+    }
+   }
+  },
+  {
+   "tag": "trojan leg",
+   "protocol": "trojan",
+   "settings": {
+    "servers": [
+     {
+      "address": "t.example.com",
+      "port": 443,
+      "password": "p"
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "xhttp",
+    "xhttpSettings": {
+     "downloadSettings": {
+      "address": "dl.example.com",
+      "port": "443",
+      "network": "xhttp"
+     }
+    },
+    "finalmask": {
+     "udp": [
+      {
+       "type": "xdns",
+       "settings": {
+        "resolvers": [
+         {
+          "addrs": [
+           "udp://1.1.1.1"
+          ],
+          "tlsConfig": {
+           "masterKeyLog": "/tmp/t.log"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "tag": "vmess splithttp",
+   "protocol": "vmess",
+   "settings": {
+    "vnext": [
+     {
+      "address": "v.example.com",
+      "port": 443,
+      "users": [
+       {
+        "id": "11111111-2222-3333-4444-555555555555"
+       }
+      ]
+     }
+    ]
+   },
+   "streamSettings": {
+    "network": "splithttp",
+    "splithttpSettings": {
+     "extra": {
+      "downloadSettings": {
+       "network": "tcp"
+      }
+     }
+    },
+    "realitySettings": {
+     "masterKeyLog": "/tmp/r.log"
+    }
+   }
+  },
+  {
+   "tag": "",
+   "protocol": "shadowsocks",
+   "settings": {
+    "servers": [
+     {
+      "address": "s.example.com",
+      "port": 8388,
+      "method": "aes-128-gcm",
+      "password": "p"
+     }
+    ],
+    "reverse": {
+     "tag": "r"
+    }
+   }
+  }
+ ]
+}

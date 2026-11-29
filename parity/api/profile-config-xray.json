@@ -1,0 +1,539 @@
+{
+ "description": "Profile diagnostics and config editing (PUT /v1/profiles/{id}/config, GET editable/reason) for Xray VLESS and custom profiles: links and outbounds with parse reports, StripForeignState refusals and Validate issues, and every custom subtype.",
+ "sql": [
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (101, 'xrayvless', 'xk', 1, '{\"tag\": \"xk\", \"protocol\": \"vless\", \"settings\": {\"address\": \"xk.example.com\", \"port\": 443, \"id\": \"11111111-2222-3333-4444-555555555555\", \"encryption\": \"none\"}, \"streamSettings\": {\"network\": \"xhttp\", \"security\": \"tls\", \"tlsSettings\": {\"serverName\": \"xk.example.com\"}, \"xhttpSettings\": {\"mode\": \"auto\", \"extra\": {\"downloadSettings\": {\"address\": \"dl.example.com\", \"port\": 443, \"network\": \"xhttp\", \"security\": \"tls\", \"tlsSettings\": {\"masterKeyLog\": \"/tmp/k.log\"}}}}}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (102, 'xrayvless', 'xd', 1, '{\"tag\": \"xd\", \"protocol\": \"vless\", \"settings\": {\"address\": \"xd.example.com\", \"port\": 443, \"id\": \"11111111-2222-3333-4444-555555555555\", \"encryption\": \"mlkem768x25519plus.native.1rtt.SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc\"}, \"streamSettings\": {\"network\": \"xdrive\", \"security\": \"none\", \"xdriveSettings\": {\"service\": \"local\", \"remoteFolder\": \"/srv/x\"}}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (103, 'xrayvless', 'xp', 1, '{\"tag\": \"xp\", \"protocol\": \"vless\", \"settings\": {\"address\": \"xp.example.com\", \"port\": 443, \"id\": \"11111111-2222-3333-4444-555555555555\", \"encryption\": \"none\"}, \"streamSettings\": {\"network\": \"raw\", \"security\": \"tls\", \"tlsSettings\": {\"serverName\": \"xp.example.com\"}}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (104, 'xrayvless', 'xf', 1, '{\"tag\": \"xf\", \"protocol\": \"vless\", \"settings\": {\"address\": \"xf.example.com\", \"port\": 443, \"id\": \"11111111-2222-3333-4444-555555555555\", \"encryption\": \"none\"}, \"streamSettings\": {\"network\": \"kcp\", \"security\": \"none\", \"finalmask\": {\"udp\": [{\"type\": \"xdns\", \"settings\": {\"domains\": [{\"names\": [\"t.example.com\"]}], \"resolvers\": [{\"addrs\": [\"https://dns.example/q\"], \"tlsConfig\": {\"serverName\": \"dns.example\", \"masterKeyLog\": \"/tmp/x.log\"}}]}}]}}}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (111, 'custom', 'cx', 1, '{\"type\": \"custom\", \"name\": \"cx\", \"subtype\": \"xrayoutbound\", \"config\": \"{\\n    \\\"protocol\\\": \\\"trojan\\\",\\n    \\\"settings\\\": {\\n        \\\"servers\\\": [\\n            {\\n                \\\"address\\\": \\\"t.example.com\\\",\\n                \\\"port\\\": 443,\\n                \\\"password\\\": \\\"p\\\"\\n            }\\n        ],\\n        \\\"reverse\\\": {\\n            \\\"tag\\\": \\\"r\\\"\\n        }\\n    }\\n}\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (112, 'custom', 'cf', 1, '{\"type\": \"custom\", \"name\": \"cf\", \"subtype\": \"xrayfullconfig\", \"config\": \"{\\n    \\\"api\\\": {\\n        \\\"tag\\\": \\\"api\\\"\\n    },\\n    \\\"outbounds\\\": [\\n        {\\n            \\\"protocol\\\": \\\"freedom\\\"\\n        }\\n    ]\\n}\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (113, 'custom', 'cs', 1, '{\"type\": \"custom\", \"name\": \"cs\", \"subtype\": \"fullconfig\", \"config\": \"{\\n    \\\"inbounds\\\": [\\n        {\\n            \\\"type\\\": \\\"mixed\\\",\\n            \\\"listen\\\": \\\"0.0.0.0\\\",\\n            \\\"listen_port\\\": 2080\\n        }\\n    ],\\n    \\\"outbounds\\\": [\\n        {\\n            \\\"type\\\": \\\"direct\\\"\\n        }\\n    ]\\n}\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (114, 'custom', 'ct', 1, '{\"type\": \"custom\", \"name\": \"ct\", \"subtype\": \"outbound\", \"config\": \"{\\n    \\\"type\\\": \\\"tor\\\",\\n    \\\"executable_path\\\": \\\"/usr/bin/tor\\\"\\n}\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (115, 'custom', 'co', 1, '{\"type\": \"custom\", \"name\": \"co\", \"subtype\": \"outbound\", \"config\": \"{\\n    \\\"type\\\": \\\"socks\\\",\\n    \\\"server\\\": \\\"127.0.0.1\\\",\\n    \\\"server_port\\\": 1080\\n}\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (116, 'custom', 'cl', 1, '{\"type\": \"custom\", \"name\": \"cl\", \"subtype\": \"fullconfig\", \"config\": \"{\\n    \\\"inbounds\\\": [\\n        {\\n            \\\"type\\\": \\\"tun\\\"\\n        },\\n        {\\n            \\\"type\\\": \\\"mixed\\\",\\n            \\\"listen\\\": \\\"::1\\\"\\n        }\\n    ],\\n    \\\"log\\\": {\\n        \\\"output\\\": \\\"\\\"\\n    },\\n    \\\"outbounds\\\": [\\n        {\\n            \\\"type\\\": \\\"direct\\\"\\n        }\\n    ]\\n}\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (117, 'custom', 'cv', 1, '{\"type\": \"custom\", \"name\": \"cv\", \"subtype\": \"fullconfig\", \"config\": \"{\\n    \\\"experimental\\\": {\\n        \\\"v2ray_api\\\": {\\n            \\\"listen\\\": \\\"127.0.0.1:8080\\\"\\n        },\\n        \\\"cache_file\\\": {\\n            \\\"path\\\": \\\"cache.db\\\"\\n        }\\n    },\\n    \\\"outbounds\\\": [\\n        {\\n            \\\"type\\\": \\\"tailscale\\\",\\n            \\\"ssh_server\\\": true\\n        }\\n    ]\\n}\"}')"
+ ],
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "vless://11111111-2222-3333-4444-555555555555@a.example.com:443?type=xhttp&security=tls&sni=a.example.com#xa\nvless://11111111-2222-3333-4444-555555555555@b.example.com:443?type=kcp&mtu=5#xb"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/101/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/102/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/103/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/104/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/111/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/112/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/113/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/114/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/115/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/116/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/117/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/2/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "vless://11111111-2222-3333-4444-555555555555@n.example.com:443?type=quic#q"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "vless://11111111-2222-3333-4444-555555555555@n.example.com:443?type=xdrive#d"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "vless://@n.example.com:443?type=xhttp&security=tls#nouser"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "not a link"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "vless://11111111-2222-3333-4444-555555555555@n.example.com:443?type=xhttp&security=tls&sni=n.example.com&mode=packet-up&extra=%7B%22uplinkHTTPMethod%22%3A%22GET%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A%222%22%2C%22maxConcurrency%22%3A%223%22%7D%7D#bad"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "vless://11111111-2222-3333-4444-555555555555@n.example.com:443?type=xhttp&security=tls&sni=n.example.com&extra=%7B%22downloadSettings%22%3A%7B%22address%22%3A%22dl.example.com%22%2C%22port%22%3A443%2C%22network%22%3A%22xhttp%22%2C%22security%22%3A%22tls%22%2C%22tlsSettings%22%3A%7B%22masterKeyLog%22%3A%22%2Ftmp%2Fz.log%22%7D%7D%7D#keylog"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "vless://11111111-2222-3333-4444-555555555555@n.example.com:443?type=xhttp&security=tls&sni=n.example.com:8443&fp=nope&mux_concurrency=99999"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "protocol": "trojan"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {}
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "tag": "o1",
+     "protocol": "vless",
+     "settings": {
+      "address": "o1.example.com",
+      "port": 443,
+      "id": "11111111-2222-3333-4444-555555555555",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "quic"
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "tag": "o2",
+     "protocol": "vless",
+     "settings": {
+      "address": "",
+      "port": 0,
+      "id": "",
+      "encryption": ""
+     },
+     "streamSettings": {
+      "network": "tcp",
+      "security": "reality",
+      "realitySettings": {
+       "serverName": "o2.example.com",
+       "fingerprint": "bogus",
+       "shortId": "zz"
+      }
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "tag": "o3",
+     "protocol": "vless",
+     "settings": {
+      "address": "o3.example.com",
+      "port": 443,
+      "id": "11111111-2222-3333-4444-555555555555",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "tcp",
+      "security": "tls",
+      "tlsSettings": {
+       "serverName": "o3.example.com",
+       "alpn": 7,
+       "cipherSuites": "TLS_X"
+      }
+     },
+     "mux": {
+      "enabled": true,
+      "xudpProxyUDP443": "nope"
+     }
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "tag": "o4",
+     "protocol": "vless",
+     "settings": {
+      "address": "o4.example.com",
+      "port": 443,
+      "id": "11111111-2222-3333-4444-555555555555",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "kcp",
+      "finalmask": {
+       "udp": [
+        {
+         "type": "xdns",
+         "settings": {
+          "domains": [
+           {
+            "names": [
+             "t.example.com"
+            ]
+           }
+          ],
+          "resolvers": [
+           {
+            "addrs": [
+             "udp://8.8.8.8"
+            ],
+            "tlsConfig": {
+             "masterKeyLog": "/tmp/q.log"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/102/config",
+   {
+    "link": "vless://11111111-2222-3333-4444-555555555555@n.example.com:443?type=xhttp#x"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/102/config",
+   {
+    "outbound": {
+     "tag": "xd2",
+     "protocol": "vless",
+     "settings": {
+      "address": "xd.example.com",
+      "port": 443,
+      "id": "11111111-2222-3333-4444-555555555555",
+      "encryption": "mlkem768x25519plus.native.1rtt.SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc",
+      "flow": "xtls-rprx-vision"
+     },
+     "streamSettings": {
+      "network": "xdrive",
+      "xdriveSettings": {
+       "service": "local",
+       "remoteFolder": "/srv"
+      }
+     },
+     "mux": {
+      "enabled": false
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/101/config",
+   {
+    "link": "vless://11111111-2222-3333-4444-555555555555@n.example.com:443?type=xhttp&security=tls#x"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/103/config",
+   {
+    "outbound": {
+     "tag": "xp2",
+     "protocol": "vless",
+     "settings": {
+      "address": "xp2.example.com",
+      "port": 443,
+      "id": "11111111-2222-3333-4444-555555555555",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "raw",
+      "security": "tls",
+      "tlsSettings": {
+       "serverName": "xp2.example.com"
+      }
+     }
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/103/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "link": "socks5://1.1.1.1:1"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {}
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "subtype": "bogus",
+     "config": "{}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "name": "co",
+     "subtype": "outbound",
+     "config": "{\n  \"type\": \"socks\",\n  \"server\": x\n}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "name": "co",
+     "subtype": "outbound",
+     "config": "{\"type\": \"socks\", // proxy\n\"server\": \"a\"}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "name": "co",
+     "subtype": "outbound",
+     "config": "[1]"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "name": "co",
+     "subtype": "outbound",
+     "config": "  "
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "name": "co",
+     "subtype": "outbound",
+     "config": "{\"server\": \"a\"}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "name": "co",
+     "subtype": "fullconfig",
+     "config": "{\"outbounds\": {}}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "name": "co",
+     "subtype": "xrayoutbound",
+     "config": "{\"protocol\": \"vmess\", \"settings\": {\"reverse\": {\"tag\": \"x\"}}}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "name": "co",
+     "subtype": "xrayoutbound",
+     "config": "{\"protocol\": \"vless\", \"streamSettings\": {\"network\": \"xhttp\", \"xhttpSettings\": {\"downloadSettings\": {\"network\": \"tcp\"}}}}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "name": "co",
+     "subtype": "fullconfig",
+     "config": "{\"services\": [{\"type\": \"derp\"}], \"outbounds\": []}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "name": "co",
+     "subtype": "outbound",
+     "config": "{\"type\": \"tailscale\", \"taildrop_directory\": \"/x\"}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "name": "co2",
+     "subtype": " xrayfullconfig ",
+     "config": "{\"outbounds\": [{\"protocol\": \"freedom\"}]}"
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/115/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/115/config",
+   {
+    "outbound": {
+     "subtype": "outbound",
+     "config": "{\"type\": \"direct\"}"
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/115/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/111/config",
+   {
+    "outbound": {
+     "subtype": "outbound",
+     "config": "{\"type\": \"direct\"}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/116/config",
+   {
+    "outbound": {
+     "name": "cl",
+     "subtype": "fullconfig",
+     "config": "{\"inbounds\": [{\"type\": \"socks\", \"listen\": \"127.0.0.1\", \"tls\": {\"enabled\": true}}], \"outbounds\": []}"
+    }
+   }
+  ]
+ ]
+}

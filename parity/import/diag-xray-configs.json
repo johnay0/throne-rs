@@ -1,0 +1,113 @@
+[
+ {
+  "remarks": "exposed",
+  "inbounds": [
+   {
+    "tag": "socks-in",
+    "protocol": "socks",
+    "port": 1080
+   }
+  ],
+  "api": {
+   "tag": "api"
+  },
+  "metrics": {
+   "tag": "m"
+  },
+  "reverse": {
+   "bridges": []
+  },
+  "env": {
+   "X": "1"
+  },
+  "geodata": {
+   "url": "https://x"
+  },
+  "log": {
+   "access": "/tmp/a.log",
+   "error": "none",
+   "Access": "/tmp/b.log"
+  },
+  "routing": {
+   "rules": [
+    {
+     "inboundTag": [
+      "socks-in"
+     ],
+     "outboundTag": "p",
+     "webhook": {
+      "url": "https://hook"
+     }
+    },
+    {
+     "outboundTag": "p"
+    }
+   ]
+  },
+  "outbounds": [
+   {
+    "tag": "p",
+    "protocol": "vless",
+    "settings": {
+     "vnext": [
+      {
+       "address": "p.example.com",
+       "port": 443,
+       "users": [
+        {
+         "id": "u"
+        }
+       ]
+      }
+     ],
+     "reverse": {
+      "tag": "x"
+     }
+    },
+    "streamSettings": {
+     "network": "xhttp",
+     "security": "tls",
+     "tlsSettings": {
+      "masterKeyLog": "/tmp/p.log"
+     },
+     "xhttpSettings": {
+      "extra": {
+       "downloadSettings": {
+        "network": "ws",
+        "address": "",
+        "port": 70000
+       }
+      }
+     }
+    }
+   },
+   {
+    "protocol": "freedom"
+   }
+  ]
+ },
+ {
+  "remarks": "",
+  "outbounds": [
+   {
+    "protocol": "vless",
+    "settings": {
+     "address": "q.example.com"
+    }
+   }
+  ],
+  "API": {
+   "tag": "x"
+  },
+  "Env": {}
+ },
+ {
+  "remarks": "clean",
+  "outbounds": [
+   {
+    "tag": "d",
+    "protocol": "freedom"
+   }
+  ]
+ }
+]

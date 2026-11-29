@@ -89,23 +89,6 @@ pub(crate) fn entry(value: &Value) -> Entry {
     }
 }
 
-/// A single sing-box outbound object imports as a Custom profile holding the text as written.
-pub(crate) fn custom_outbound(text: &str, o: &Obj) -> Entry {
-    if s(o, "type").trim().is_empty() {
-        return Entry::Refused("Add the outbound type, for example \"type\": \"socks\".".into());
-    }
-    if s(o, "type") == "tor" {
-        // Custom::StripForeignState rewrites Tor launch options; not ported.
-        return Entry::Unported("custom".into(), "Tor custom outbounds".into());
-    }
-    let mut out = Obj::new();
-    out.insert("name".into(), "".into());
-    out.insert("type".into(), "custom".into());
-    out.insert("subtype".into(), "outbound".into());
-    out.insert("config".into(), text.into());
-    Entry::Profile(Outbound::from_json(out))
-}
-
 pub(crate) enum Problem {
     Refused(String),
     Unported(String),

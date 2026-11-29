@@ -24,121 +24,38 @@ fn bad(message: &str) -> Check {
 
 // ---- Validation:: -----------------------------------------------------------------------------------
 
-fn all_digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
-}
-
-fn signed_digits(s: &str) -> bool {
-    all_digits(s.strip_prefix('-').unwrap_or(s))
-}
-
-/// `validationParseInt`: an optional '-' and decimal digits, within qint64.
-fn parse_int(s: &str) -> Option<i64> {
-    let (neg, digits) = match s.strip_prefix('-') {
-        Some(d) => (true, d),
-        None => (false, s),
-    };
-    if !all_digits(digits) {
-        return None;
-    }
-    let limit: u64 = i64::MAX as u64 + u64::from(neg);
-    let mut v: u64 = 0;
-    for c in digits.bytes() {
-        let d = u64::from(c - b'0');
-        if v > (limit - d) / 10 {
-            return None;
-        }
-        v = v * 10 + d;
-    }
-    Some(if !neg {
-        v as i64
-    } else if v == limit {
-        i64::MIN
-    } else {
-        -(v as i64)
-    })
-}
+use crate::diag::rules::{self as v, Empty, Split};
 
 /// `Validation::ToInt`.
 pub(crate) fn to_int(text: &str) -> Option<i64> {
-    parse_int(text.trim())
+    v::to_int(text)
 }
 
 /// `Validation::Int` (empty allowed).
 pub(crate) fn int(text: &str, min: i64, max: i64) -> Check {
-    let t = text.trim();
-    if t.is_empty() {
-        return None;
-    }
-    match parse_int(t) {
-        Some(v) if v >= min && v <= max => None,
-        Some(_) => Some(format!("Must be from {min} to {max}.")),
-        None if signed_digits(t) => Some(format!("Must be from {min} to {max}.")),
-        None => bad("Must be a whole number."),
-    }
+    v::int(text, min, max, Empty::Allowed)
 }
 
 /// `Validation::Port`.
 pub(crate) fn port(text: &str, required: bool) -> Check {
-    let t = text.trim();
-    if t.is_empty() {
-        return if required {
-            bad("This field is required.")
+    v::port(
+        text,
+        if required {
+            Empty::Required
         } else {
-            None
-        };
-    }
-    match parse_int(t) {
-        Some(v) if (1..=65535).contains(&v) => None,
-        _ => bad("Must be a port from 1 to 65535."),
-    }
+            Empty::Allowed
+        },
+    )
 }
 
 /// `Validation::IntOrRange` (empty allowed).
 pub(crate) fn int_or_range(text: &str, min: i64, max: i64, allow_reversed: bool) -> Check {
-    let t = text.trim();
-    if t.is_empty() {
-        return None;
-    }
-    let negative = min < 0;
-    let skip = usize::from(negative && t.starts_with('-'));
-    let dash = t[skip..].find('-').map(|i| i + skip);
-    let (a, b) = match dash {
-        Some(d) => (&t[..d], &t[d + 1..]),
-        None => (t, t),
-    };
-    let mut values = [0i64; 2];
-    for (k, part) in [a, b].into_iter().enumerate() {
-        if !signed_digits(part) || (!negative && part.starts_with('-')) {
-            return bad("Must be a whole number or a range like 10-20.");
-        }
-        match parse_int(part) {
-            Some(v) if v >= min && v <= max => values[k] = v,
-            _ => return Some(format!("Must be from {min} to {max}.")),
-        }
-    }
-    if !allow_reversed && values[0] > values[1] {
-        return bad("The range starts after it ends; put the smaller number first.");
-    }
-    None
+    v::int_or_range(text, min, max, Empty::Allowed, allow_reversed)
 }
 
 /// `Validation::OneOf` (trimmed, case-sensitive, empty allowed).
 pub(crate) fn one_of(text: &str, allowed: &[&str]) -> Check {
-    let t = text.trim();
-    if t.is_empty() || allowed.contains(&t) {
-        return None;
-    }
-    Some(format!("Unknown value \"{t}\"."))
-}
-
-fn base64_char(c: u8, url: bool) -> bool {
-    c.is_ascii_alphanumeric()
-        || if url {
-            c == b'-' || c == b'_'
-        } else {
-            c == b'+' || c == b'/'
-        }
+    v::one_of(text, allowed)
 }
 
 /// `Validation::Base64Key`.
@@ -149,33 +66,17 @@ pub(crate) fn base64_key(
     padded: bool,
     required: bool,
 ) -> Check {
-    let t = text.trim();
-    if t.is_empty() {
-        return if required {
-            bad("This field is required.")
+    v::base64_key(
+        text,
+        bytes,
+        url,
+        padded,
+        if required {
+            Empty::Required
         } else {
-            None
-        };
-    }
-    let rem = bytes % 3;
-    let data = bytes / 3 * 4 + if rem > 0 { rem + 1 } else { 0 };
-    let total = data + if padded && rem > 0 { 3 - rem } else { 0 };
-    let b = t.as_bytes();
-    let ok = b.len() == total
-        && b.iter().enumerate().all(|(i, &c)| {
-            if i < data {
-                base64_char(c, url)
-            } else {
-                c == b'='
-            }
-        });
-    if ok {
-        None
-    } else {
-        Some(format!(
-            "Must be a {bytes}-byte key in base64 ({total} characters)."
-        ))
-    }
+            Empty::Allowed
+        },
+    )
 }
 
 /// Qt's lenient `fromBase64` decoding: trailing bits and missing padding are accepted.
@@ -196,23 +97,7 @@ pub(crate) fn decode_lenient(text: &str, url: bool) -> Option<Vec<u8>> {
 
 /// `Validation::Hex` (empty allowed).
 pub(crate) fn hex(text: &str, min: usize, max: usize, even: bool) -> Check {
-    let t = text.trim();
-    if t.is_empty() {
-        return None;
-    }
-    if !t.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return bad("Must be hexadecimal (0-9, a-f).");
-    }
-    if even && !t.len().is_multiple_of(2) {
-        return bad("Must have an even number of characters.");
-    }
-    if max > 0 && t.len() > max {
-        return Some(format!("Must be at most {max} characters long."));
-    }
-    if min > 0 && t.len() < min {
-        return Some(format!("Must be at least {min} characters long."));
-    }
-    None
+    v::hex(text, min, max, even, Empty::Allowed)
 }
 
 /// `Validation::XrayId`: Xray's `uuid.ParseString`, or a custom ID of at most 30 bytes.
@@ -255,34 +140,19 @@ pub(crate) fn is_ip(text: &str) -> bool {
 
 /// `Validation::Host` (required).
 pub(crate) fn host(text: &str) -> Check {
-    let t = text.trim();
-    if t.is_empty() {
-        return bad("This field is required.");
-    }
-    crate::singbox::host_problem(t).map(str::to_owned)
+    v::host(text, Empty::Required)
 }
 
-/// `Validation::EachItem` over comma-separated items.
+/// `Validation::EachItem` over comma-separated items, each echoed.
 fn each_comma(text: &str, rule: impl Fn(&str) -> Check) -> Check {
-    text.split(',')
-        .map(str::trim)
-        .filter(|i| !i.is_empty())
-        .find_map(rule)
+    v::each_item(text, Split::Comma, rule, Empty::Allowed, true)
 }
 
 // ---- TLS / REALITY ----------------------------------------------------------------------------------
 
 /// `Checks::RealityPublicKey`.
 pub(crate) fn reality_public_key(key: &str, required: bool) -> Check {
-    let t = key.trim();
-    if t.is_empty() {
-        return if required {
-            bad("REALITY needs the server's public key (43 characters, as printed by xray x25519).")
-        } else {
-            None
-        };
-    }
-    base64_key(t, 32, true, false, true)
+    crate::diag::validate::reality_public_key(key, required)
 }
 
 /// `Checks::RealityShortId`.
@@ -395,19 +265,90 @@ pub(crate) fn xray_fingerprint(fingerprint: &str, reality: bool) -> Check {
         return None;
     }
     Some(format!(
-        "Xray does not know the fingerprint \"{}\".",
+        "Xray does not know the fingerprint \"{}\". Use chrome, firefox, safari, ios, android, edge, 360, qq, random, randomized or unsafe.",
         fingerprint.trim()
     ))
 }
 
-/// `xrayStreamKnownFingerprint`: an unknown name is dropped.
-pub(crate) fn known_fingerprint(raw: &str, reality: bool) -> String {
-    let fingerprint = raw.trim();
-    if xray_fingerprint(fingerprint, reality).is_none() {
-        fingerprint.to_owned()
-    } else {
-        String::new()
+/// `Checks::XrayCipherSuites`: the first name Xray does not know.
+pub(crate) fn xray_cipher_suites(text: &str) -> Check {
+    use crate::diag::validate::{TLS_INSECURE_SUITES, TLS_SECURE_SUITES};
+    split_cipher_suites(text)
+        .into_iter()
+        .find(|name| {
+            !TLS_SECURE_SUITES.contains(&name.as_str())
+                && !TLS_INSECURE_SUITES.contains(&name.as_str())
+        })
+        .map(|name| format!("Xray ignores the unknown cipher suite \"{name}\"."))
+}
+
+/// `Checks::XrayCipherSuitesNeedUnsafe`.
+pub(crate) fn xray_cipher_suites_need_unsafe(cipher_suites: &str, fingerprint: &str) -> Check {
+    if split_cipher_suites(cipher_suites).is_empty()
+        || fingerprint.trim().to_lowercase() == "unsafe"
+    {
+        return None;
     }
+    bad("Cipher suites only take effect with the unsafe fingerprint.")
+}
+
+/// `Checks::XrayEchConfigList`.
+pub(crate) fn xray_ech_config_list(text: &str, server_name: &str) -> Check {
+    let t = text.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if !t.contains("://") {
+        v::base64(t, Empty::Allowed)?;
+        return bad(
+            "Must be a base64 ECHConfigList, or domain+https://dns/dns-query to fetch it over DNS.",
+        );
+    }
+    let name = if let Some(plus) = t.find('+') {
+        t[..plus].trim().to_owned()
+    } else {
+        let sni = server_name.trim();
+        let bare: String = sni.chars().filter(|c| *c != '[' && *c != ']').collect();
+        if !sni.is_empty() && !is_ip(&bare) {
+            sni.to_owned()
+        } else {
+            String::new()
+        }
+    };
+    if !name.is_empty() {
+        return None;
+    }
+    bad(
+        "Fetching ECH over DNS needs a domain SNI; otherwise write it as domain+https://dns/dns-query.",
+    )
+}
+
+/// `Checks::ServerName`.
+pub(crate) fn server_name(text: &str) -> Check {
+    crate::diag::validate::server_name(text)
+}
+
+/// `Validation::HttpToken` (empty allowed).
+pub(crate) fn http_token(text: &str) -> Check {
+    v::http_token(text, Empty::Allowed)
+}
+
+/// `Checks::XrayXudpProxyUDP443`.
+pub(crate) fn xray_xudp_proxy_udp443(mode: &str) -> Check {
+    one_of(mode, XUDP_PROXY_UDP443_MODES)
+}
+
+/// `Checks::XrayXDriveFrontPort`.
+pub(crate) fn xray_xdrive_front_port(port_text: &str) -> Check {
+    port(port_text, false)
+}
+
+/// `Checks::XrayXDriveFrontPortAlone`.
+pub(crate) fn xray_xdrive_front_port_alone(address: &str, port_text: &str) -> Check {
+    if !address.trim().is_empty() || to_int(port_text.trim()).unwrap_or(0) == 0 {
+        return None;
+    }
+    bad("The front port is used only together with a front address.")
 }
 
 /// `Checks::XrayPinnedSha256`.
@@ -618,7 +559,9 @@ pub(crate) fn xray_session_id(table: &str, length: &str) -> Check {
         }
     }
     if room < ROOM {
-        return bad("The table and length allow too few session IDs.");
+        return bad(
+            "The table and length allow too few session IDs; use a longer length (for example 8-16) or a larger table.",
+        );
     }
     if bytes.iter().any(|&c| c >= 0x80) {
         return bad("The table must contain only ASCII characters.");
@@ -682,13 +625,18 @@ pub(crate) fn xray_xdrive_folder(service: &str, folder: &str) -> Check {
         return if s3_name(prefix) {
             None
         } else {
-            bad("The key prefix must be relative, without empty, \".\" or \"..\" parts.")
+            bad(
+                "The key prefix must be relative, without empty, \".\" or \"..\" parts, backslashes or control characters.",
+            )
         };
     }
     if !folder.trim().is_empty() || (s != "google-drive" && s != "local") {
         return None;
     }
-    bad("Enter the folder both ends share.")
+    if s == "local" {
+        return bad("Enter the directory both ends share.");
+    }
+    bad("Enter the ID of the Google Drive folder both ends share.")
 }
 
 pub(crate) fn xray_xdrive_secrets(service: &str, secrets: &[String]) -> Check {
@@ -699,7 +647,9 @@ pub(crate) fn xray_xdrive_secrets(service: &str, secrets: &[String]) -> Check {
                 || secrets[0].trim().is_empty()
                 || secrets[1].trim().is_empty()
             {
-                return bad("S3 needs the access key ID and the secret access key.");
+                return bad(
+                    "S3 needs the access key ID and the secret access key; the session token is optional.",
+                );
             }
             if !secrets.iter().all(|s| header_value(s)) {
                 return bad("The S3 keys cannot contain control characters.");
@@ -773,7 +723,7 @@ pub(crate) fn xray_xdrive_s3_bucket(
     }
     if bucket.contains('/') || !s3_name(bucket) {
         return bad(
-            "The bucket name cannot be \".\" or \"..\", nor contain slashes or control characters.",
+            "The bucket name cannot be \".\" or \"..\", nor contain slashes, backslashes or control characters.",
         );
     }
     if path_style {
@@ -783,14 +733,18 @@ pub(crate) fn xray_xdrive_s3_bucket(
         .bytes()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'.' || c == b'-');
     if !dns || bucket.contains("..") || bucket.starts_with('.') || bucket.ends_with('.') {
-        return bad("Virtual-hosted addressing needs a DNS-compatible bucket name.");
+        return bad(
+            "Virtual-hosted addressing needs a DNS-compatible bucket name: lowercase letters, digits, dots and hyphens.",
+        );
     }
     let host = url::Url::parse(endpoint.trim())
         .ok()
         .and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_owned()))
         .unwrap_or_default();
     if is_ip(&host) {
-        return bad("Virtual-hosted addressing needs a DNS endpoint, not an IP address.");
+        return bad(
+            "Virtual-hosted addressing needs a DNS endpoint, not an IP address. Turn on path-style addressing instead.",
+        );
     }
     None
 }
@@ -857,7 +811,7 @@ fn mlkem768_key_valid(key: &[u8]) -> bool {
 /// `xrayPaddingNumber`: strconv.Atoi with an optional '+'.
 fn padding_number(text: &str) -> Option<i64> {
     let digits = text.strip_prefix('+').unwrap_or(text);
-    if !all_digits(digits) {
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
     digits.parse::<i64>().ok()
@@ -873,12 +827,16 @@ fn vless_padding_problem(padding: &[&str]) -> Check {
         for (j, slot) in y.iter_mut().enumerate() {
             match fields.get(j).and_then(|f| padding_number(f)) {
                 Some(v) => *slot = v,
-                None => return bad("Each padding part must be three numbers joined by dashes."),
+                None => {
+                    return bad(
+                        "Each padding part must be three numbers joined by dashes, like 100-111-1111.",
+                    );
+                }
             }
         }
         if i == 0 && (y[0] < 100 || y[1] < 35 || y[2] < 35) {
             return bad(
-                "The first padding part needs a chance of at least 100 and lengths of at least 35.",
+                "The first padding part needs a chance of at least 100 and lengths of at least 35, like 100-111-1111.",
             );
         }
         if i % 2 == 0 {
@@ -929,7 +887,9 @@ pub(crate) fn xray_vless_encryption(encryption: &str) -> Check {
             );
         }
         if !decode_lenient(part, true).is_some_and(|k| mlkem768_key_valid(&k)) {
-            return bad("A 1184-byte key in the string is not a valid ML-KEM-768 key.");
+            return bad(
+                "A 1184-byte key in the string is not a valid ML-KEM-768 key: copy the string from the server again.",
+            );
         }
     }
     if keys == 0 {
@@ -954,7 +914,9 @@ pub(crate) fn xray_vless_vision(
     {
         return None;
     }
-    bad("XTLS Vision needs the raw network with TLS or REALITY, or VLESS encryption.")
+    bad(
+        "XTLS Vision needs the raw network with TLS or REALITY, or VLESS encryption: change the network or security, or clear the flow.",
+    )
 }
 
 pub(crate) fn xray_xdrive_encryption(encryption: &str, network: &str) -> Check {
