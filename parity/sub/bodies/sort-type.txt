@@ -1,0 +1,11 @@
+trojan://pw-a@a.example.com:443?sni=a.example.com#t1
+ss://YWVzLTI1Ni1nY206cHctYg@198.51.100.2:8388#t2
+vless://b831381d-6324-4d53-ad4f-8cda48b30811@c.example.com:443?security=tls&sni=c.example.com&type=ws&path=%2Fws#t3
+socks5://192.0.2.4:1080#t4
+hysteria2://hp@e.example.com:443?sni=e.example.com#t5
+tuic://b831381d-6324-4d53-ad4f-8cda48b30811:pass@q.example.com:8443?congestion_control=bbr&sni=q.example.com#t6
+ss://YWVzLTI1Ni1nY206cHctYw@198.51.100.3:8388#t7
+socks5://192.0.2.8:1080#t8
+vmess://eyJ2IjogIjIiLCAicHMiOiAidm0gZ3JwYyIsICJhZGQiOiAiZy5leGFtcGxlIiwgInBvcnQiOiA0NDMsICJpZCI6ICIxMTExMTExMS0yMjIyLTMzMzMtNDQ0NC01NTU1NTU1NTU1NTUiLCAiYWlkIjogMiwgInNjeSI6ICJhZXMtMTI4LWdjbSIsICJuZXQiOiAiZ3JwYyIsICJwYXRoIjogInN2YyIsICJ0bHMiOiAidGxzIn0=
+ssh://u@ssh3.example.com#t10
+trojan://pw-b@b.example.com:443?sni=b.example.com#t11

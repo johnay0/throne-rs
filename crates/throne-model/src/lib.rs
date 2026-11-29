@@ -9,6 +9,7 @@ mod clash;
 pub mod diag;
 pub mod dnstunnel;
 pub mod export;
+pub mod group_order;
 pub mod import;
 pub mod links;
 mod links2;
@@ -408,10 +409,27 @@ pub struct Group {
     pub import_sub_route: bool,
     /// Remove the profiles a URL test finds unavailable (`auto_clear_unavailable`).
     pub auto_clear_unavailable: bool,
+    /// Shown first, in this order, whatever the sort (`pinned_json`); see [`group_order`].
     pub pinned: Vec<i64>,
+    /// The manual arrangement of the members (`custom_order_json`), saved when a kept sort starts.
     pub custom_order: Vec<i64>,
-    /// `GroupSortMethod`: 0 raw (subscription order) keeps no sort.
+    /// `GroupSortMethod` (`sort_method`): 0 raw keeps no sort; read it through [`Group::sort_method`].
     pub sort_method: i64,
+    /// `sort_descending`; false whenever the method is Raw.
+    pub sort_descending: bool,
+    /// `testBy` (`test_sort_by`): what a test-result sort reads.
+    pub test_sort_by: i64,
+    /// `trafficBy` (`traffic_sort_by`).
+    pub traffic_sort_by: i64,
+    /// `typeBy` (`type_sort_by`).
+    pub type_sort_by: i64,
+}
+
+impl Group {
+    /// The kept sort (`GroupSortAction::method`).
+    pub fn sort_method(&self) -> group_order::SortMethod {
+        group_order::SortMethod::from_i64(self.sort_method)
+    }
 }
 
 impl Default for Group {
@@ -435,6 +453,10 @@ impl Default for Group {
             pinned: Vec::new(),
             custom_order: Vec::new(),
             sort_method: 0,
+            sort_descending: false,
+            test_sort_by: 0,
+            traffic_sort_by: 0,
+            type_sort_by: 0,
         }
     }
 }

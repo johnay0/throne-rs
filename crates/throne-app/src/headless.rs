@@ -305,25 +305,17 @@ impl Router {
 
     /// `DisplayEffectiveAddress`: an auto selector shows the groups it tracks.
     fn display_address(&self, p: &throne_model::Profile) -> String {
-        let Some(selector) = throne_model::autoselector::settings_of(p) else {
-            return p.outbound.address();
+        // Opened only for an auto selector.
+        let db = std::cell::OnceCell::new();
+        let group_name = |gid: i64| {
+            db.get_or_init(|| self.db().ok())
+                .as_ref()?
+                .group(gid)
+                .ok()
+                .flatten()
+                .map(|g| g.name)
         };
-        if selector.gids.is_empty() {
-            return "no group".into();
-        }
-        let Ok(db) = self.db() else {
-            return String::new();
-        };
-        let names: Vec<String> = selector
-            .gids
-            .iter()
-            .filter_map(|gid| db.group(*gid).ok().flatten().map(|g| g.name))
-            .collect();
-        if names.is_empty() {
-            "missing group".into()
-        } else {
-            names.join(", ")
-        }
+        throne_model::group_order::display_effective_address(p, &group_name)
     }
 
     async fn profile_json(&self, p: &throne_model::Profile) -> Value {
@@ -614,7 +606,7 @@ impl Router {
                     pcre_message(&e)
                 ))
             })?;
-        let mut profiles = match r.query.get("group") {
+        let gid = match r.query.get("group") {
             Some(g) => {
                 let gid: i64 = g
                     .parse()
@@ -622,28 +614,57 @@ impl Router {
                 if db.group(gid).ok().flatten().is_none() {
                     return Err(Response::not_found(format!("Unknown group {gid}")));
                 }
-                db.profiles_in_group(gid).unwrap_or_default()
+                Some(gid)
             }
-            None => {
+            None => None,
+        };
+        // Comma-separated, each id once, in the order asked.
+        let wanted = match r.query.get("ids") {
+            Some(ids) => {
+                let mut wanted: Vec<i64> = Vec::new();
+                for part in ids.split(',').filter(|s| !s.trim().is_empty()) {
+                    let id = part.trim().parse().map_err(|_| {
+                        Response::bad_request("\"ids\" must be comma-separated profile ids")
+                    })?;
+                    if !wanted.contains(&id) {
+                        wanted.push(id);
+                    }
+                }
+                Some(wanted)
+            }
+            None => None,
+        };
+        let named = |p: &throne_model::Profile| filter.is_match(p.name()).unwrap_or(false);
+        // `getProfiles`: a group's profiles as displayed; ids alone in their order; else every group's
+        // displayed profiles in tab order, each once. Unlisted rows are not profiles of any group.
+        let profiles: Vec<throne_model::Profile> = match (gid, &wanted) {
+            (Some(gid), _) => db
+                .displayed_profiles(gid)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|p| named(p) && wanted.as_ref().is_none_or(|w| w.contains(&p.id)))
+                .collect(),
+            (None, Some(wanted)) => {
+                let mut by_id = db.profiles_by_ids(wanted).unwrap_or_default();
+                wanted
+                    .iter()
+                    .filter_map(|id| by_id.remove(id))
+                    .filter(|p| named(p))
+                    .collect()
+            }
+            (None, None) => {
+                let mut seen = std::collections::HashSet::new();
                 let mut all = Vec::new();
                 for g in db.groups().unwrap_or_default() {
-                    all.extend(db.profiles_in_group(g.id).unwrap_or_default());
+                    for p in db.displayed_profiles(g.id).unwrap_or_default() {
+                        if named(&p) && seen.insert(p.id) {
+                            all.push(p);
+                        }
+                    }
                 }
                 all
             }
         };
-        if let Some(ids) = r.query.get("ids") {
-            let wanted: Result<Vec<i64>, _> = ids
-                .split(',')
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().parse())
-                .collect();
-            let wanted = wanted.map_err(|_| {
-                Response::bad_request("\"ids\" must be comma-separated profile ids")
-            })?;
-            profiles.retain(|p| wanted.contains(&p.id));
-        }
-        profiles.retain(|p| filter.is_match(p.name()).unwrap_or(false));
         let mut out = Vec::new();
         for p in &profiles {
             out.push(self.profile_json(p).await);
@@ -786,10 +807,8 @@ impl Router {
             }
             let mut candidates = Vec::new();
             let mut untested = Vec::new();
-            for id in throne_model::autoselector::displayed_profiles(&group) {
-                let Some(p) = db.profile(id).ok().flatten() else {
-                    continue;
-                };
+            for p in db.displayed_profiles(group.id).unwrap_or_default() {
+                let id = p.id;
                 if p.profile_type == "autoselector"
                     || candidates.contains(&id)
                     || !filter.is_match(p.name()).unwrap_or(false)
@@ -936,8 +955,9 @@ impl Router {
                     pcre_message(&e)
                 ))
             })?;
+        // `groupProfiles`: in displayed order.
         Ok(db
-            .profiles_in_group(gid)
+            .displayed_profiles(gid)
             .unwrap_or_default()
             .iter()
             .filter(|p| filter.is_match(p.name()).unwrap_or(false))
@@ -2663,6 +2683,12 @@ impl Router {
             profile.outbound = outbound;
             db.save_profile(&profile)
                 .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+            // `ProfileService::Save`: a group sorted by what the profile's settings show places it again.
+            if let Err(e) =
+                db.reposition_profiles(&[id], throne_model::group_order::SortInput::Config)
+            {
+                crate::logbuf::push(&e.to_string());
+            }
             // `RunningUsesProfile`: the started profile itself or a hop of the started chain.
             let used = running.is_some_and(|run| {
                 run == id

@@ -365,16 +365,24 @@ pub fn persist_health(db_path: &Path, latencies: &[(i64, i64)]) {
         return;
     };
     let t = now();
+    let mut dirty = Vec::new();
     for (id, latency) in latencies {
-        if db
+        if !db
             .profile(*id)
             .ok()
             .flatten()
             .is_some_and(|p| p.latency != *latency)
-            && let Err(e) = db.set_latency(*id, *latency, t)
         {
-            tracing::warn!("saving the latency of {id}: {e}");
+            continue;
         }
+        match db.set_latency(*id, *latency, t) {
+            Ok(()) => dirty.push(*id),
+            Err(e) => tracing::warn!("saving the latency of {id}: {e}"),
+        }
+    }
+    if let Err(e) = db.reposition_profiles(&dirty, throne_model::group_order::SortInput::TestResult)
+    {
+        tracing::warn!("sorting by latency: {e}");
     }
 }
 

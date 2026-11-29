@@ -5,12 +5,15 @@
 //!
 //! A scenario (`parity/api/*.json`):
 //! `{"description": "...", "calls": [[METHOD, PATH, BODY-or-null, ["key=value", ...]?], ...], "mask": [KEY, ...]?}`
+//! A `["SLEEP", MS]` call waits instead, for work 1.4.5 queues on a worker thread (re-sorts after a save).
 //!
 //! Optional keys show what the calls left behind, once both apps have stopped:
 //! - `"sql": ["statement", ...]`: run on a database throne-rs creates before either app starts, for state the
 //!   API cannot make (an OpenVPN profile, a remote routing profile).
 //! - `"db": true`: compares the stored routing profiles and rules and the groups' routing, row for row
 //!   (`db:*` items); the global choice shows in `GET /v1/routes`.
+//! - `"db_order": true`: compares every group's display order row for row (`db:group_order`: members,
+//!   pins, custom arrangement and the kept sort with its keys).
 //! - `"dump": true`: both apps dump every config they would build (`-dump-configs`) and the dumps are
 //!   compared file by file (`dump:*` items), as `throne-parity run` does for fixtures.
 
@@ -184,6 +187,13 @@ fn run_side(
         let call = c
             .as_array()
             .context("a call is [method, path, body, query]")?;
+        // `["SLEEP", ms]` waits, for work 1.4.5 queues on a worker thread (a re-sort after a save).
+        if call.first().and_then(Value::as_str) == Some("SLEEP") {
+            let ms = call.get(1).and_then(Value::as_u64).unwrap_or(500);
+            std::thread::sleep(Duration::from_millis(ms));
+            out.push(Value::Null);
+            continue;
+        }
         match server.call(ctl, call) {
             Ok(v) => out.push(v),
             Err(e) => {
@@ -283,6 +293,9 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
         )?;
         let mut items = Vec::new();
         for (i, ((call, r), c)) in calls.iter().zip(&reference).zip(&candidate_out).enumerate() {
+            if call[0].as_str() == Some("SLEEP") {
+                continue;
+            }
             let (mut r, mut c) = (r.clone(), c.clone());
             mask(&mut r, &masked);
             mask(&mut c, &masked);
@@ -330,6 +343,12 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
         }
         if scenario["db"].as_bool() == Some(true) {
             items.extend(compare_db(
+                &dir.join("reference/data/config/throne.db"),
+                &dir.join("candidate/data/config/throne.db"),
+            )?);
+        }
+        if scenario["db_order"].as_bool() == Some(true) {
+            items.push(compare_group_order(
                 &dir.join("reference/data/config/throne.db"),
                 &dir.join("candidate/data/config/throne.db"),
             )?);
@@ -431,4 +450,35 @@ fn compare_db(reference: &Path, candidate: &Path) -> Result<Vec<Item>> {
         });
     }
     Ok(items)
+}
+
+/// Every group's stored display order (`"db_order": true`), id lists compared as JSON.
+fn compare_group_order(reference: &Path, candidate: &Path) -> Result<Item> {
+    const SQL: &str =
+        "SELECT id, profiles_json, pinned_json, custom_order_json, sort_method, sort_descending,
+                              test_sort_by, traffic_sort_by, type_sort_by FROM groups ORDER BY id";
+    let read = |p: &Path| -> Result<Value> {
+        let conn =
+            rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .with_context(|| format!("open {}", p.display()))?;
+        let mut v = rows(&conn, SQL)?;
+        for row in v.as_array_mut().into_iter().flatten() {
+            for key in ["profiles_json", "pinned_json", "custom_order_json"] {
+                if let Some(text) = row[key].as_str() {
+                    row[key] = serde_json::from_str(text).unwrap_or(Value::String(text.to_owned()));
+                }
+            }
+        }
+        Ok(v)
+    };
+    let mut d = Vec::new();
+    diff("", &read(reference)?, &read(candidate)?, &mut d);
+    Ok(Item {
+        key: "db:group_order".to_owned(),
+        outcome: if d.is_empty() {
+            Outcome::Match
+        } else {
+            Outcome::Mismatch(d)
+        },
+    })
 }

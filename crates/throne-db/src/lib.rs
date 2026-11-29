@@ -23,12 +23,16 @@ pub enum DbError {
     BadOutbound(i64, String),
     #[error("group {0} does not exist")]
     NoSuchGroup(i64),
+    /// Something 1.4.5 does that throne-rs does not yet (e.g. sorting by security).
+    #[error("{0}")]
+    Unported(String),
 }
 
 pub type Result<T> = std::result::Result<T, DbError>;
 
 pub mod backup;
 mod ip_lists;
+mod order;
 mod routes;
 
 pub use ip_lists::IpListEntry;
@@ -467,13 +471,16 @@ impl Database {
         let mut stmt = self.conn.prepare(
             "SELECT g.id, g.name, COALESCE(g.url, ''), g.archive, g.profiles_json, g.route_id, g.front_proxy_id, g.landing_proxy_id,
                     COALESCE(g.info, ''), g.sub_metadata_json, g.sub_options_json, g.sub_last_update, g.skip_auto_update,
-                    g.import_sub_route, g.pinned_json, g.custom_order_json, g.sort_method, g.auto_clear_unavailable
+                    g.import_sub_route, g.pinned_json, g.custom_order_json, g.sort_method, g.auto_clear_unavailable,
+                    g.sort_descending, g.test_sort_by, g.traffic_sort_by, g.type_sort_by
              FROM groups g
              LEFT JOIN groups_order o ON o.group_id = g.id
              ORDER BY o.display_order IS NULL, o.display_order, g.id",
         )?;
         let json = |s: String| serde_json::from_str::<Value>(&s).unwrap_or(Value::Null);
         let rows = stmt.query_map([], |r| {
+            // `groupFromJson`: an unknown method reads as Raw, whose direction is ascending.
+            let sort_method = throne_model::group_order::SortMethod::from_i64(r.get(16)?).as_i64();
             Ok(Group {
                 id: r.get(0)?,
                 name: r.get(1)?,
@@ -491,11 +498,23 @@ impl Database {
                 import_sub_route: r.get::<_, i64>(13)? != 0,
                 pinned: parse_id_list(&r.get::<_, String>(14)?),
                 custom_order: parse_id_list(&r.get::<_, String>(15)?),
-                sort_method: r.get(16)?,
+                sort_method,
                 auto_clear_unavailable: r.get::<_, i64>(17)? != 0,
+                sort_descending: sort_method != 0 && r.get::<_, i64>(18)? != 0,
+                test_sort_by: r.get(19)?,
+                traffic_sort_by: r.get(20)?,
+                type_sort_by: r.get(21)?,
             })
         })?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        let mut groups: Vec<Group> = rows.collect::<std::result::Result<_, _>>()?;
+        // `loadFromDatabase`: members listed once (#1775), pins and arrangement only of members; repaired rows
+        // are written back.
+        for g in &mut groups {
+            if throne_model::group_order::repair(g) {
+                self.save_group_order(g)?;
+            }
+        }
+        Ok(groups)
     }
 
     /// Adds a subscription group (`GroupService::Add`) and returns its id.

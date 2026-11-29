@@ -19,6 +19,28 @@ const TUNNEL_HANDSHAKE_MS: i64 = 10000;
 const CORE_MAX_CONCURRENCY: i64 = 100;
 const RPC_SLACK_MS: i64 = 30000;
 
+/// `RepositionLater` once a run is over (so rows do not jump while results stream in): groups sorted by a
+/// test result, or by traffic after a speed test, place the tested profiles.
+fn reposition_tested(
+    db: &throne_db::Database,
+    tested: &[(i64, Vec<i64>)],
+    inputs: &[throne_model::group_order::SortInput],
+) {
+    for input in inputs {
+        if let Err(e) = db.reposition(tested, *input) {
+            crate::logbuf::push(&e.to_string());
+        }
+    }
+}
+
+/// Notes a profile in its group's list of tested ones.
+fn note_tested(tested: &mut Vec<(i64, Vec<i64>)>, p: &throne_model::Profile) {
+    match tested.iter_mut().find(|(gid, _)| *gid == p.gid) {
+        Some((_, ids)) => ids.push(p.id),
+        None => tested.push((p.gid, vec![p.id])),
+    }
+}
+
 /// A profile's URL test result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UrlResult {
@@ -88,10 +110,12 @@ pub async fn url_test_cancellable(
         }
     }
     let mut out = Vec::new();
+    let mut tested = Vec::new();
     for batch in profiles.chunks(BATCH_SIZE) {
         if stop.load(std::sync::atomic::Ordering::SeqCst) {
             break;
         }
+        batch.iter().for_each(|p| note_tested(&mut tested, p));
         let built = match crate::assemble::build_test(&db, &settings, batch) {
             Ok(b) => b,
             Err(e) => {
@@ -148,6 +172,11 @@ pub async fn url_test_cancellable(
             run_url_target(&client, db_path, &settings, req, tags, fallback, &mut out).await?;
         }
     }
+    reposition_tested(
+        &db,
+        &tested,
+        &[throne_model::group_order::SortInput::TestResult],
+    );
     Ok(out)
 }
 
@@ -275,10 +304,12 @@ pub async fn ip_test_cancellable(
         }
     }
     let mut tested = 0;
+    let mut tested_ids = Vec::new();
     for batch in profiles.chunks(BATCH_SIZE) {
         if stop.load(std::sync::atomic::Ordering::SeqCst) {
             break;
         }
+        batch.iter().for_each(|p| note_tested(&mut tested_ids, p));
         let built = match crate::assemble::build_test(&db, &settings, batch) {
             Ok(b) => b,
             Err(e) => {
@@ -414,6 +445,11 @@ pub async fn ip_test_cancellable(
             }
         }
     }
+    reposition_tested(
+        &db,
+        &tested_ids,
+        &[throne_model::group_order::SortInput::TestResult],
+    );
     Ok(tested)
 }
 
@@ -481,6 +517,7 @@ pub async fn speed_test_cancellable(
         .context("the core is not running")?;
     let stats_path = db_path.with_file_name("throne_stats.db");
     let mut tested = 0;
+    let mut tested_ids = Vec::new();
     for &id in ids {
         if stop.load(std::sync::atomic::Ordering::SeqCst) {
             break;
@@ -491,6 +528,7 @@ pub async fn speed_test_cancellable(
         if profile.profile_type == "autoselector" {
             continue;
         }
+        note_tested(&mut tested_ids, &profile);
         let built =
             match crate::assemble::build_test(&db, &settings, std::slice::from_ref(&profile)) {
                 Ok(b) => b,
@@ -568,5 +606,14 @@ pub async fn speed_test_cancellable(
             tested += 1;
         }
     }
+    // A speed test also credits the traffic it moved.
+    reposition_tested(
+        &db,
+        &tested_ids,
+        &[
+            throne_model::group_order::SortInput::TestResult,
+            throne_model::group_order::SortInput::Traffic,
+        ],
+    );
     Ok(tested)
 }
