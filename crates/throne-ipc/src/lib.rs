@@ -3,6 +3,7 @@
 //! Wire-compatible with Throne 1.4.5: the app listens, spawns the core, and the core dials
 //! back over a Unix socket (named pipe on Windows) using the framing in [`frame`].
 
+pub mod child_env;
 pub mod client;
 pub mod frame;
 pub mod listener;

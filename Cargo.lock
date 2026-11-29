@@ -5858,6 +5858,7 @@ dependencies = [
 name = "throne-sys"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "md-5",
  "tracing",
  "windows-sys 0.61.2",
