@@ -18,6 +18,7 @@ fn form(profile_type: &str, title: &str, sections: Vec<Section>) -> Form {
         finish: None,
         always: &[],
         choices: Vec::new(),
+        rules: None,
     }
 }
 

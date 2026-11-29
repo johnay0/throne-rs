@@ -2596,20 +2596,18 @@ impl Ctx {
         }) else {
             return;
         };
-        let Some(p) = self.db().and_then(|db| db.profile(id).ok().flatten()) else {
+        let Some(mut p) = self.db().and_then(|db| db.profile(id).ok().flatten()) else {
             return;
         };
         ui.set_form_title(SharedString::new());
         self.view.borrow_mut().form = None;
+        // The editor opens on what the form holds, so an OpenVPN/OpenConnect OTP binding goes to its OTP row.
+        p.outbound = throne_model::Outbound::from_json(out);
         self.open_editor(&p);
-        let json =
-            serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap_or_default();
         let modes = ui.get_editor_modes().row_count();
         ui.set_editor_mode(modes as i32 - 1);
-        ui.set_editor_text(json.clone().into());
-        if let Some(e) = self.view.borrow_mut().editor.as_mut() {
-            e.json = json;
-        }
+        let json = (self.view.borrow().editor.as_ref()).map(|e| e.json.clone());
+        ui.set_editor_text(json.unwrap_or_default().into());
     }
 
     /// The started profile, or a hop of the started chain, runs the old config until restarted.

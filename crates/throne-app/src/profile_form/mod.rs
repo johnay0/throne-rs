@@ -284,9 +284,15 @@ pub struct Form {
     pub finish: Option<fn(&mut Obj, &Ctx)>,
     /// Groups whose shown rows are written on every save, as 1.4.5 writes a whole sub-dialog's cache back.
     pub always: &'static [&'static str],
+    /// The editor's own rules beyond `Validate` (1.4.5's `bindValidation` rules), on the values and the bean
+    /// they store; their issues are placed like `Validate`'s.
+    pub rules: Option<Rules>,
     /// Combo boxes whose items come from the database (OTP entries, IP lists, …), by row key.
     pub choices: Vec<(&'static str, Choices)>,
 }
+
+/// An editor's own rules: the form, its values and the bean they store, to the issues found.
+pub type Rules = fn(&Form, &[String], &Obj) -> Vec<Issue>;
 
 /// A combo box's items read at run time: the labels shown and the values stored (`currentData()`).
 #[derive(Debug, Clone, Default)]
@@ -828,7 +834,7 @@ impl Checked {
     }
 
     fn place(&mut self, form: &Form, shown: &[RowState], issue: &Issue) {
-        let owner = |r: &Row| r.key == issue.field || r.fields.contains(&issue.field.as_str());
+        let owner = |r: &Row| owns(r, &issue.field);
         let row = form
             .rows()
             .enumerate()
@@ -838,6 +844,8 @@ impl Checked {
         self.has_error |= error;
         match row {
             Some(i) if error => join(&mut self.errors[i], &issue.message),
+            // A rule raising a `Validate` warning as an error shows it once.
+            Some(i) if self.errors[i].split('\n').any(|l| l == issue.message) => {}
             Some(i) => join(&mut self.warnings[i], &issue.message),
             None => {
                 let line = issue.line();
@@ -915,6 +923,11 @@ pub fn check(form: &Form, values: &[String], original: &Obj) -> Checked {
         return out;
     }
     let bean = store(form, values, original);
+    if let Some(rules) = form.rules {
+        for issue in rules(form, values, &bean) {
+            out.place(form, &shown, &issue);
+        }
+    }
     for issue in validate::window_issues(&form.profile_type, &bean) {
         out.place(form, &shown, &issue);
     }
@@ -937,8 +950,12 @@ pub fn place_refusal(form: &Form, values: &[String], message: &str) -> Checked {
     out
 }
 
+/// Whether the row shows `field`'s issues; a list entry (`servers[1].server`) goes where its list does.
 fn owns(r: &Row, field: &str) -> bool {
-    r.key == field || r.fields.contains(&field)
+    let list = field.split('[').next().unwrap_or(field);
+    r.key == field
+        || r.fields.contains(&field)
+        || (list != field && (r.key == list || r.fields.contains(&list)))
 }
 
 // ---- The view --------------------------------------------------------------------------------------------
@@ -1968,6 +1985,7 @@ fn assemble_with(
         finish: None,
         always: if t.mux { &["mux"] } else { &[] },
         choices: Vec::new(),
+        rules: None,
     }
 }
 
@@ -1999,6 +2017,7 @@ pub fn form_for(profile_type: &str) -> Option<Form> {
         "extracore" => simple::extracore(),
         "custom" => simple::custom_config(),
         "tailscale" => simple::tailscale(),
+        t @ ("openvpn" | "openconnect") => return vpn::form(t),
         _ => return None,
     })
 }
@@ -3522,6 +3541,8 @@ fn masterdns() -> Form {
     )
 }
 
+mod vpn;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4297,13 +4318,7 @@ mod tests {
 
     #[test]
     fn uncovered_types() {
-        for t in [
-            "chain",
-            "xrayvless",
-            "autoselector",
-            "openvpn",
-            "openconnect",
-        ] {
+        for t in ["chain", "xrayvless", "autoselector"] {
             assert!(form_for(t).is_none(), "{t}");
         }
     }
@@ -4334,6 +4349,8 @@ mod tests {
             "extracore",
             "custom",
             "tailscale",
+            "openvpn",
+            "openconnect",
         ] {
             let f = form_for(t).unwrap();
             let mut keys: Vec<&str> = f.rows().map(|r| r.key).collect();
