@@ -23,9 +23,6 @@ pub enum DbError {
     BadOutbound(i64, String),
     #[error("group {0} does not exist")]
     NoSuchGroup(i64),
-    /// Something 1.4.5 does that throne-rs does not yet (e.g. sorting by security).
-    #[error("{0}")]
-    Unported(String),
 }
 
 pub type Result<T> = std::result::Result<T, DbError>;

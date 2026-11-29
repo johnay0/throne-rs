@@ -544,13 +544,7 @@ fn apply_refresh(
     result.kept = kept_ids.len();
 
     // The subscription's own order replaced the group's above.
-    match db.resort_group(gid) {
-        Ok(_) => {}
-        Err(throne_db::DbError::Unported(what)) => {
-            change.push(format!("{what}; the group keeps the subscription's order."));
-        }
-        Err(e) => return Err(e),
-    }
+    db.resort_group(gid)?;
     let mut group = db.group(gid)?.unwrap_or(group);
     // `GroupsRepo::Save` writes the whole row: the kept sort as loaded (an unknown method reads as Raw).
     db.save_group_sort(&group)?;
