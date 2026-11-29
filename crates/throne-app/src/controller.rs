@@ -4059,6 +4059,22 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            // `runSpeedTests` with `testCurrent`: the running connection.
+            "actionSpeedtest_Current" => {
+                let ctl = self.begin_test(crate::data_view::TestKind::Speed, 1);
+                let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
+                self.rt.spawn(async move {
+                    let result = crate::testrunner::speed_test_current(&engine, &db_path, &ctl).await;
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        match result {
+                            Ok(_) => push_log(&ui, "Speed test finished!".into()),
+                            Err(e) => push_log(&ui, format!("[ERROR] Speed test failed: {e}")),
+                        }
+                        ui.invoke_action("tests_done".into());
+                        ui.invoke_action("reload_profiles".into());
+                    });
+                });
+            }
             // `actionUpdate_Rule_Sets`.
             "actionUpdate_Rule_Sets" => {
                 let (engine, weak) = (self.engine.clone(), self.ui.clone());
@@ -4579,7 +4595,6 @@ pub(crate) fn unported(action: &str) -> Option<&'static str> {
         "actionCheck_For_Update" => "The updater",
         "menu_find_warp_endpoint" => "The WARP endpoint finder",
         "menu_download_route" => "Downloading routing profiles",
-        "actionSpeedtest_Current" => "Testing the running connection's speed",
         "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
         "menu_open_dashboard" => "The web dashboard",
         _ => return None,

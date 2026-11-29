@@ -537,24 +537,7 @@ pub async fn speed_test_cancellable(
 ) -> Result<usize> {
     let mut db = throne_db::Database::open(db_path)?;
     let settings = crate::assemble::settings(&db);
-    let (mode, timeout_ms, simple_url) = {
-        let raw_int = |k: &str, d: i64| -> i64 {
-            db.setting(k)
-                .ok()
-                .flatten()
-                .and_then(|v| v.trim().parse::<i64>().ok())
-                .unwrap_or(d)
-        };
-        // FULL, DL, UL, SIMPLEDL; anything else (the removed "only country") is FULL.
-        let mode = match raw_int("speed_test_mode", 0) {
-            m @ 0..=3 => m,
-            _ => 0,
-        };
-        let simple_url = db
-            .setting("simple_dl_url")?
-            .unwrap_or_else(|| "http://cachefly.cachefly.net/5mb.test".into());
-        (mode, raw_int("speed_test_timeout_ms", 5000), simple_url)
-    };
+    let (mode, timeout_ms, simple_url) = speed_settings(&db)?;
     let client = engine
         .client(throne_engine::supervisor::CONNECT_TIMEOUT)
         .await
@@ -592,12 +575,7 @@ pub async fn speed_test_cancellable(
             config: Some(config),
             outbound_tags,
             use_default_outbound: Some(use_default),
-            test_download: Some(mode == 0 || mode == 1),
-            test_upload: Some(mode == 0 || mode == 2),
-            simple_download: Some(mode == 3),
-            simple_download_addr: Some(simple_url.clone()),
-            timeout_ms: Some(timeout_ms as i32),
-            ..Default::default()
+            ..speed_request(mode, timeout_ms, &simple_url)
         };
         if let Some(xray) = &built.xray {
             req.need_xray = Some(true);
@@ -611,62 +589,7 @@ pub async fn speed_test_cancellable(
         if !built.xray_dns_strategy.is_empty() {
             req.xray_outbound_dns_strategy = Some(built.xray_dns_strategy.clone());
         }
-        let timeout = speed_timeout(&req);
-        // `pollSpeedTest`: the reading so far, for the data view.
-        let poller = {
-            let (client, ctl) = (client.clone(), ctl.clone());
-            tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(POLL_INTERVAL).await;
-                    if let Ok(r) = client.query_speed_test(&pb::EmptyReq {}).await
-                        && r.is_running()
-                        && let Some(result) = r.result
-                        && let Ok(mut s) = ctl.speed.lock()
-                    {
-                        *s = Some((id, result));
-                    }
-                }
-            })
-        };
-        let result = client
-            .call::<_, pb::SpeedTestResponse>("SpeedTest", &req, timeout)
-            .await;
-        poller.abort();
-        let resp = match result {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = client.stop_test(&pb::EmptyReq {}).await;
-                tracing::warn!("Speed test failed: {e}");
-                continue;
-            }
-        };
-        for r in &resp.results {
-            // `creditTraffic`.
-            let (up, down) = (r.ul_bytes(), r.dl_bytes());
-            if up > 0 || down > 0 {
-                let _ = db.add_profile_traffic(&[(id, up, down)]);
-                if let Ok(mut stats) = throne_db::stats::StatsDb::open(&stats_path) {
-                    let bucket = throne_db::stats::align_minute(now());
-                    let _ = stats.add_config_minute(bucket, &[(id, up, down)]);
-                    let _ = stats.add_app_minute(bucket, "Speedtest", up, down);
-                }
-            }
-            let error = r.error();
-            // A stop during the server lookup comes back with neither an error nor a speed.
-            let measured =
-                !error.is_empty() || !r.dl_speed().is_empty() || !r.ul_speed().is_empty();
-            if r.cancelled() || is_aborted(error) || !measured {
-                continue;
-            }
-            let (dl, ul) = if error.is_empty() {
-                (r.dl_speed(), r.ul_speed())
-            } else {
-                tracing::info!("speed test error: {error}");
-                ("N/A", "N/A")
-            };
-            db.set_speed(id, dl, ul)?;
-            tested += 1;
-        }
+        tested += run_speed_probe(&client, &mut db, &stats_path, &req, id, ctl).await?;
     }
     // A speed test also credits the traffic it moved.
     reposition_tested(
@@ -677,5 +600,139 @@ pub async fn speed_test_cancellable(
             throne_model::group_order::SortInput::Traffic,
         ],
     );
+    Ok(tested)
+}
+
+/// `speed_test_mode` (FULL, DL, UL, SIMPLEDL; anything else, the removed "only country", is FULL),
+/// `speed_test_timeout_ms` and `simple_dl_url`.
+fn speed_settings(db: &throne_db::Database) -> Result<(i64, i64, String)> {
+    let raw_int = |k: &str, d: i64| -> i64 {
+        db.setting(k)
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(d)
+    };
+    let mode = match raw_int("speed_test_mode", 0) {
+        m @ 0..=3 => m,
+        _ => 0,
+    };
+    let simple_url = db
+        .setting("simple_dl_url")?
+        .unwrap_or_else(|| "http://cachefly.cachefly.net/5mb.test".into());
+    Ok((mode, raw_int("speed_test_timeout_ms", 5000), simple_url))
+}
+
+/// `runSpeedProbe` and `pollSpeedTest` for one request: the reading polled for the data view, the traffic
+/// credited to `id` (and the "Speedtest" app), the speeds stored; the number of profiles measured.
+async fn run_speed_probe(
+    client: &throne_ipc::CoreClient,
+    db: &mut throne_db::Database,
+    stats_path: &Path,
+    req: &pb::SpeedTestRequest,
+    id: i64,
+    ctl: &Control,
+) -> Result<usize> {
+    let mut tested = 0;
+    let timeout = speed_timeout(req);
+    // `pollSpeedTest`: the reading so far, for the data view.
+    let poller = {
+        let (client, ctl) = (client.clone(), ctl.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(POLL_INTERVAL).await;
+                if let Ok(r) = client.query_speed_test(&pb::EmptyReq {}).await
+                    && r.is_running()
+                    && let Some(result) = r.result
+                    && let Ok(mut s) = ctl.speed.lock()
+                {
+                    *s = Some((id, result));
+                }
+            }
+        })
+    };
+    let result = client
+        .call::<_, pb::SpeedTestResponse>("SpeedTest", req, timeout)
+        .await;
+    poller.abort();
+    let resp = match result {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = client.stop_test(&pb::EmptyReq {}).await;
+            tracing::warn!("Speed test failed: {e}");
+            return Ok(0);
+        }
+    };
+    for r in &resp.results {
+        // `creditTraffic`.
+        let (up, down) = (r.ul_bytes(), r.dl_bytes());
+        if up > 0 || down > 0 {
+            let _ = db.add_profile_traffic(&[(id, up, down)]);
+            if let Ok(mut stats) = throne_db::stats::StatsDb::open(stats_path) {
+                let bucket = throne_db::stats::align_minute(now());
+                let _ = stats.add_config_minute(bucket, &[(id, up, down)]);
+                let _ = stats.add_app_minute(bucket, "Speedtest", up, down);
+            }
+        }
+        let error = r.error();
+        // A stop during the server lookup comes back with neither an error nor a speed.
+        let measured = !error.is_empty() || !r.dl_speed().is_empty() || !r.ul_speed().is_empty();
+        if r.cancelled() || is_aborted(error) || !measured {
+            continue;
+        }
+        let (dl, ul) = if error.is_empty() {
+            (r.dl_speed(), r.ul_speed())
+        } else {
+            tracing::info!("speed test error: {error}");
+            ("N/A", "N/A")
+        };
+        db.set_speed(id, dl, ul)?;
+        tested += 1;
+    }
+    Ok(tested)
+}
+
+/// The speed test request fields every probe shares.
+fn speed_request(mode: i64, timeout_ms: i64, simple_url: &str) -> pb::SpeedTestRequest {
+    pb::SpeedTestRequest {
+        test_download: Some(mode == 0 || mode == 1),
+        test_upload: Some(mode == 0 || mode == 2),
+        simple_download: Some(mode == 3),
+        simple_download_addr: Some(simple_url.to_owned()),
+        timeout_ms: Some(timeout_ms as i32),
+        ..Default::default()
+    }
+}
+
+/// `runSpeedTests` on the running connection (`testCurrent`): no config, the running profile credited.
+pub async fn speed_test_current(engine: &Engine, db_path: &Path, ctl: &Control) -> Result<usize> {
+    let mut db = throne_db::Database::open(db_path)?;
+    let (mode, timeout_ms, simple_url) = speed_settings(&db)?;
+    let Some(id) = engine.running_profile().await else {
+        anyhow::bail!("no profile is running");
+    };
+    let client = engine
+        .client(throne_engine::supervisor::CONNECT_TIMEOUT)
+        .await
+        .context("the core is not running")?;
+    let req = pb::SpeedTestRequest {
+        test_current: Some(true),
+        ..speed_request(mode, timeout_ms, &simple_url)
+    };
+    ctl.progressed();
+    let stats_path = db_path.with_file_name("throne_stats.db");
+    let tested = run_speed_probe(&client, &mut db, &stats_path, &req, id, ctl).await?;
+    if let Ok(Some(p)) = db.profile(id) {
+        let mut ids = Vec::new();
+        note_tested(&mut ids, &p);
+        reposition_tested(
+            &db,
+            &ids,
+            &[
+                throne_model::group_order::SortInput::TestResult,
+                throne_model::group_order::SortInput::Traffic,
+            ],
+        );
+    }
     Ok(tested)
 }
