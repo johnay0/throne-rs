@@ -39,6 +39,8 @@ pub struct ScanTestBuild {
     pub xray: Option<Value>,
     pub xray_full_configs: Vec<Value>,
     pub xray_dns_strategy: String,
+    /// The tags whose exit is an OpenVPN/OpenConnect endpoint (a VPN base): the core reports their status.
+    pub vpn_endpoint_tags: Vec<String>,
 }
 
 pub trait ScanBuilds: Send + Sync {
@@ -162,7 +164,7 @@ impl ScanBuilds for DbBuilds {
         let mut clone = profile.clone();
         clone.id = SYNTHETIC_ID_BASE;
         // TODO(core check): 1.4.5's IsValid also runs the core's CheckConfig on the built profile.
-        match self.build(&[clone]) {
+        match self.build(&[clone], false) {
             Ok(out) if out.skipped.is_empty() => String::new(),
             Ok(out) => {
                 for (_, why) in &out.skipped {
@@ -181,9 +183,12 @@ impl ScanBuilds for DbBuilds {
         let mut items = Vec::new();
         let mut synth2target = HashMap::new();
         for (i, target) in targets.iter().enumerate() {
-            let Some(mut item) =
-                profiles::clone_warp_with_server(base, &target.address, target.port)
-            else {
+            // `CloneProfileWithServer`: the original domain stays the SNI / Host.
+            let Some(mut item) = throne_model::endpoint::clone_with_server(
+                base,
+                &target.address,
+                i64::from(target.port),
+            ) else {
                 continue;
             };
             item.id = SYNTHETIC_ID_BASE - i as i64;
@@ -199,7 +204,7 @@ impl ScanBuilds for DbBuilds {
                 &[],
             ));
         }
-        let out = self.build(&items)?;
+        let out = self.build(&items, true)?;
         if let Some((_, why)) = out.skipped.first() {
             return Err(why.clone());
         }
@@ -208,9 +213,15 @@ impl ScanBuilds for DbBuilds {
             .iter()
             .filter_map(|(tag, id)| synth2target.get(id).map(|&i| (tag.clone(), i)))
             .collect();
+        let vpn_endpoint_tags = if matches!(base.kind(), "openvpn" | "openconnect") {
+            out.outbound_tags.clone()
+        } else {
+            Vec::new()
+        };
         Ok(ScanTestBuild {
             config: out.config,
             outbound_tags: out.outbound_tags,
+            vpn_endpoint_tags,
             tag2target,
             xray: out.xray,
             xray_full_configs: out.xray_full_configs,
@@ -243,8 +254,9 @@ impl ScanBuilds for DbBuilds {
 }
 
 impl DbBuilds {
-    /// `buildTestConfigImpl` with `groupHops = false`: group landing/front hops are not applied.
-    fn build(&self, items: &[Profile]) -> Result<throne_config::TestOutput, String> {
+    /// `buildTestConfigImpl` with `groupHops = false`: group landing/front hops are not applied; a scan's
+    /// copies go under `scan-<n>` tags.
+    fn build(&self, items: &[Profile], scan: bool) -> Result<throne_config::TestOutput, String> {
         let db = self.open()?;
         let settings = crate::assemble::settings(&db);
         let db_err = |e: throne_db::DbError| e.to_string();
@@ -279,14 +291,19 @@ impl DbBuilds {
                 Some((endpoints.apply(&target), group))
             };
             throne_model::dnstunnel::with_resolver_lists(lists, || {
-                throne_config::build_test(&throne_config::TestInput {
+                let input = throne_config::TestInput {
                     settings: &settings,
                     profiles: &tests,
                     route_dns,
                     host: throne_config::Host::detect(),
                     lookup: &lookup,
                     groups: &groups,
-                })
+                };
+                if scan {
+                    throne_config::build_scan_test(&input)
+                } else {
+                    throne_config::build_test(&input)
+                }
             })
         })
         .map_err(|e| e.to_string())
@@ -335,7 +352,8 @@ mod tests {
                 ],
             )
             .unwrap();
-        assert_eq!(test.outbound_tags.len(), 2);
+        assert_eq!(test.outbound_tags, ["scan-1-0", "scan-2-0"]);
+        assert!(test.vpn_endpoint_tags.is_empty());
         let mut indexes: Vec<usize> = test.tag2target.values().copied().collect();
         indexes.sort_unstable();
         assert_eq!(indexes, vec![0, 1]);

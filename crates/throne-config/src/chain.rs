@@ -6,7 +6,7 @@ use throne_model::{Group, Outbound};
 
 use throne_model::Settings;
 
-use crate::{BuildError, SUPPORTED_TYPES, beans, unported_bean_features};
+use crate::{BuildError, SUPPORTED_TYPES, beans};
 
 /// What the chain builder needs to know about the profile being built.
 pub(crate) struct ChainEnv<'a> {
@@ -152,7 +152,6 @@ pub(crate) fn resolve_hops(
             }
             _ => {}
         }
-        unported_bean_features(&hop)?;
         hops.push(Hop::Profile(hop));
     }
     Ok(hops)
@@ -186,6 +185,8 @@ pub(crate) struct BuiltHop {
     pub endpoint: bool,
     /// An OpenVPN/OpenConnect hop rules can name (`vpnEndpointTags`, `vpnStrictTag`, `vpnGateTags`).
     pub vpn: Option<VpnHop>,
+    /// The ECH list the core fetches over DNS for this hop (`HopNeeds::echQueryNames`, `echResolvers`).
+    pub ech: Option<beans::EchNeed>,
 }
 
 /// What `buildSingboxChain` records about an addressable VPN endpoint hop.
@@ -357,10 +358,15 @@ pub(crate) fn build_sing_chain_tail(
         if detour_resolves_via_dns && !endpoint && !object.contains_key("domain_resolver") {
             object.insert("domain_resolver".into(), direct_resolver.clone());
         }
+        let ech = match hop {
+            Hop::Profile(o) => beans::ech_need(o),
+            _ => None,
+        };
         out.push(BuiltHop {
             object,
             endpoint,
             vpn,
+            ech,
         });
     }
     Ok(out)

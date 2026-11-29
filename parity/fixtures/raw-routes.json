@@ -1,0 +1,25 @@
+{
+  "description": "Raw JSON routing profiles. Routes: 2 raw with numeric outbounds (direct, a profile, an unknown negative id, the final as a profile), its own rule_set, find_process and final; 3 raw kept verbatim (prevent_modifications) with a profile outbound; 4 raw that is not JSON; 5 raw {} (empty); 6 raw naming a deleted profile; 7 raw without final, direct-only rules (L3 bridge final twin in Tun). Profiles: 1 trojan, 2 socks, 3 shadowsocks, 4..9 one per group (route 2..7).",
+  "settings": {"current_route_id": "2", "vpn_l3_bridge": "true", "enable_stats": "true", "adblock_enable": "true"},
+  "routes": [
+    {"name": "Raw", "raw_route": {"rules": [{"domain_suffix": ["direct.example"], "outbound": -2}, {"ip_cidr": ["198.51.100.0/24"], "outbound": 2, "action": "route"}, {"domain": ["odd.example"], "outbound": -7}, {"action": "reject", "rule_set": ["my-set"]}], "rule_set": [{"type": "inline", "tag": "my-set", "rules": [{"domain_suffix": ["ads.example"]}]}], "final": 3, "find_process": false, "auto_detect_interface": false}},
+    {"name": "Raw verbatim", "prevent_modifications": true, "raw_route": {"rules": [{"domain_suffix": ["s.example"], "outbound": 2}], "final": -2}},
+    {"name": "Raw broken", "raw_route": "{not json"},
+    {"name": "Raw empty", "raw_route": {}},
+    {"name": "Raw deleted", "raw_route": {"rules": [{"domain": ["x.example"], "outbound": 99}]}},
+    {"name": "Raw direct", "raw_route": {"rules": [{"domain_suffix": ["home.example"], "outbound": -2}], "final": -2, "default_domain_resolver": "dns-remote"}}
+  ],
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "trojan", "tag": "t", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}},
+      {"type": "socks", "tag": "s", "server": "192.0.2.2", "server_port": 1080},
+      {"type": "shadowsocks", "tag": "ss", "server": "192.0.2.3", "server_port": 8388, "method": "aes-128-gcm", "password": "pw"}
+    ]},
+    {"name": "G2", "route_id": 2, "profiles": [{"type": "socks", "tag": "g2", "server": "192.0.2.12", "server_port": 1080}]},
+    {"name": "G3", "route_id": 3, "profiles": [{"type": "socks", "tag": "g3", "server": "192.0.2.13", "server_port": 1080}]},
+    {"name": "G4", "route_id": 4, "profiles": [{"type": "socks", "tag": "g4", "server": "192.0.2.14", "server_port": 1080}]},
+    {"name": "G5", "route_id": 5, "profiles": [{"type": "socks", "tag": "g5", "server": "192.0.2.15", "server_port": 1080}]},
+    {"name": "G6", "route_id": 6, "profiles": [{"type": "socks", "tag": "g6", "server": "192.0.2.16", "server_port": 1080}]},
+    {"name": "G7", "route_id": 7, "profiles": [{"type": "socks", "tag": "g7", "server": "192.0.2.17", "server_port": 1080}]}
+  ]
+}

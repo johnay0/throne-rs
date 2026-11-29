@@ -120,6 +120,18 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
     )
 }
 
+/// The test box of `BuildScanTestConfig`: throwaway copies of a scanned profile under `scan-<n>` tags, without
+/// their group's front and landing proxies.
+pub fn build_scan_test(input: &TestInput) -> Result<TestOutput, BuildError> {
+    build_test_with(
+        input,
+        &TestOptions {
+            chain_prefix: "scan",
+            group_hops: false,
+        },
+    )
+}
+
 /// `buildTestConfigImpl`. Without `validate` 1.4.5 stops at the first profile that fails to build; the caller
 /// reads that from `skipped`.
 pub(crate) fn build_test_with(
@@ -140,6 +152,23 @@ pub(crate) fn build_test_with(
     };
     let direct_resolver = direct_domain_resolver_for(settings, &dns, route_owns_dns);
     let route = RouteProfile::default_chain();
+    // Every tested profile's hops, skipped ones too, before anything is built; a test box has no
+    // dns-remote to avoid, so only the hops' own ECH resolvers take part.
+    let (mut ech_query_names, mut ech_resolvers) = (Vec::new(), BTreeMap::new());
+    for p in profiles.iter() {
+        let hops: Vec<Outbound> = if p.outbound.kind() == "chain" {
+            chain_list(p.outbound)
+                .into_iter()
+                .rev()
+                .filter_map(|id| lookup(id).map(|(o, _)| o))
+                .collect()
+        } else {
+            vec![p.outbound.clone()]
+        };
+        for need in hops.iter().filter_map(crate::beans::ech_need) {
+            crate::merge_ech(&mut ech_query_names, &mut ech_resolvers, &need);
+        }
+    }
     let ctx = Ctx {
         settings,
         host: *host,
@@ -162,6 +191,10 @@ pub(crate) fn build_test_with(
         proxy_uses_xray: false,
         tailscale: None,
         vpn: crate::chain::VpnNeeds::default(),
+        ech_query_names,
+        ech_resolvers,
+        extra_core_path: String::new(),
+        raw_route: None,
     };
 
     // Ports for the bridges, assuming every chain switches cores twice.
@@ -404,5 +437,56 @@ mod tests {
                 .iter()
                 .all(|s| s["tag"] != "dns-remote")
         );
+    }
+
+    #[test]
+    fn scan_tags_and_ech_resolvers() {
+        let settings = Settings::default();
+        let group = Group::default();
+        let ech = bean(
+            json!({"type": "trojan", "server": "t.example.com", "server_port": 443,
+            "password": "p", "tls": {"enabled": true, "server_name": "sni.example.com",
+            "ech": {"enabled": true, "resolver": "https://1.1.1.1/dns-query"}}}),
+        );
+        let by_dns = bean(
+            json!({"type": "trojan", "server": "u.example.com", "server_port": 443,
+            "password": "p", "tls": {"enabled": true, "ech": {"enabled": true}}}),
+        );
+        let profiles = [
+            TestProfile {
+                id: -1_000_000,
+                name: "a",
+                outbound: &ech,
+                group: &group,
+            },
+            TestProfile {
+                id: -1_000_001,
+                name: "b",
+                outbound: &by_dns,
+                group: &group,
+            },
+        ];
+        let out = build_scan_test(&TestInput {
+            settings: &settings,
+            profiles: &profiles,
+            route_dns: None,
+            host: Host {
+                os: Os::Linux,
+                systemd_resolved: false,
+            },
+            lookup: &|_| None,
+            groups: std::slice::from_ref(&group),
+        })
+        .unwrap();
+        assert_eq!(out.outbound_tags, ["scan-1-0", "scan-2-0"]);
+        let dns = &out.config["dns"];
+        // The hop's own resolver answers its HTTPS query; a test box has no dns-remote to steer clear of.
+        assert_eq!(
+            dns["rules"][0],
+            json!({"domain": ["sni.example.com"], "query_type": ["HTTPS"], "action": "route", "server": "dns-ech-0"})
+        );
+        let servers = dns["servers"].as_array().unwrap();
+        assert_eq!(servers.last().unwrap()["tag"], "dns-ech-0");
+        assert!(!dns.to_string().contains("u.example.com"));
     }
 }

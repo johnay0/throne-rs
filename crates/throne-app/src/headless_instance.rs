@@ -3,7 +3,9 @@
 //! `file://` lines (headless takes links and files through thronectl). `--health` and `--print-connection` ask it.
 
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -322,6 +324,9 @@ fn ask_name(name: &str, request: &str, timeout: Duration) -> Option<String> {
         s.set_write_timeout(Some(timeout)).ok()?;
         s
     };
+    // A pipe's open has no timeout of its own; the server answers at once or not at all.
+    #[cfg(windows)]
+    let _ = timeout;
     #[cfg(windows)]
     let mut stream = std::fs::OpenOptions::new()
         .read(true)
@@ -548,15 +553,15 @@ pub fn run_print_connection(wd: &Path, config_dir: &Path, api_listen: Option<&st
 }
 
 /// `HeadlessApi::StatusBlock` for an API that listens on `listen` (`None`: off) with its key in `key_file`.
-pub fn api_block(listen: Option<std::net::SocketAddr>, key_file: &Path) -> Value {
+pub fn api_block(listen: Option<std::net::SocketAddr>, key_file: &Path, source: &str) -> Value {
     match listen {
         Some(l) => json!({
-            "source": "flags",
+            "source": source,
             "state": "listening",
             "listen": l.to_string(),
             "key_file": key_file.to_string_lossy(),
         }),
-        None => json!({"source": "flags", "state": "off"}),
+        None => json!({"source": source, "state": "off"}),
     }
 }
 

@@ -8,7 +8,7 @@ use throne_model::{Group, Outbound, Profile, Settings};
 
 use crate::chain::{BuiltHop, ChainEnv, WARP_PROFILE_ID, resolve_hops};
 use crate::xray::{self, Bridge, ChainRequest};
-use crate::{BuildError, SUPPORTED_TYPES, TrafficGroup, tags, unported_bean_features};
+use crate::{BuildError, SUPPORTED_TYPES, TrafficGroup, tags};
 
 type Obj = Map<String, Value>;
 
@@ -217,7 +217,6 @@ fn member_valid(member: &Profile, settings: &Settings) -> Result<bool, BuildErro
     if !SUPPORTED_TYPES.contains(&o.kind()) {
         return Err(crate::unported_type(o.kind()));
     }
-    unported_bean_features(o)?;
     match crate::beans::build(o, settings) {
         Ok(_) => Ok(true),
         Err(BuildError::Refused(_)) => Ok(false),
@@ -457,6 +456,7 @@ pub(crate) fn build_group(
         object: group.as_object().cloned().unwrap_or_default(),
         endpoint: false,
         vpn: None,
+        ech: None,
     });
     out.info = Some(info);
     Ok(heads_resolve_via_dns)

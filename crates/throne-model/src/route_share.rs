@@ -608,6 +608,30 @@ pub fn collect_raw_outbound_ids(route: &Value) -> Vec<i64> {
     out
 }
 
+/// `RouteProfile::TranslateRawOutbounds`: every numeric `outbound`/`final` becomes the tag the build gave that
+/// id, "proxy" for an id it has no tag for.
+pub fn translate_raw_outbounds(node: &Value, tags: &BTreeMap<i64, String>) -> Value {
+    match node {
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, v)| {
+                    let v = if (k == "outbound" || k == "final") && v.is_number() {
+                        let id = json_int(Some(v), 0);
+                        tags.get(&id).map_or("proxy", String::as_str).into()
+                    } else {
+                        translate_raw_outbounds(v, tags)
+                    };
+                    (k.clone(), v)
+                })
+                .collect(),
+        ),
+        Value::Array(a) => {
+            Value::Array(a.iter().map(|e| translate_raw_outbounds(e, tags)).collect())
+        }
+        other => other.clone(),
+    }
+}
+
 /// `remapRawOutboundsByName`: the sharer's profile ids onto the profiles of the same name here.
 fn remap_raw_outbounds_by_name(
     env: &dyn ShareEnv,
