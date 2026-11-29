@@ -89,7 +89,13 @@ fn base(bean: &Obj) -> Obj {
     if port > 0 {
         out.insert("server_port".into(), port.into());
     }
-    // DialFields: flags written when on, text when set.
+    out.extend(dial_fields(bean));
+    out
+}
+
+/// `DialFields::Build`: flags written when on, text when set.
+fn dial_fields(bean: &Obj) -> Obj {
+    let mut out = Obj::new();
     for k in [
         "reuse_addr",
         "tcp_fast_open",
@@ -300,6 +306,81 @@ impl Tls {
 /// `ECH::NormalizeConfig` keeps PEM text as it is; anything else is left for the core to decode.
 fn ech_config(v: Option<&Value>) -> Vec<String> {
     pem_lines(v)
+}
+
+/// What `collectEchQueryName` records for a hop whose ECH list the core fetches over DNS (ECH on, no static
+/// config): the name it queries, and the hop's own resolver when `ParseDnsAddress` takes it and it is not dhcp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EchNeed {
+    pub name: String,
+    pub resolver: Option<String>,
+}
+
+/// `collectEchQueryName` for one sing-box hop.
+pub(crate) fn ech_need(o: &Outbound) -> Option<EchNeed> {
+    // `HasTLS()`.
+    let kind = o.kind();
+    if !matches!(
+        kind,
+        "anytls"
+            | "http"
+            | "hysteria"
+            | "hysteria2"
+            | "masque"
+            | "naive"
+            | "shadowtls"
+            | "trojan"
+            | "trusttunnel"
+            | "tuic"
+            | "vless"
+            | "vmess"
+    ) {
+        return None;
+    }
+    let bean = o.json();
+    let tls = obj(bean, "tls");
+    // MASQUE always runs TLS, and a Naive bean starts with it on.
+    let enabled = match kind {
+        "masque" => true,
+        "naive" => tls.get("enabled").is_none_or(|v| v.as_bool() == Some(true)),
+        _ => b(&tls, "enabled"),
+    };
+    let ech = obj(&tls, "ech");
+    if !enabled || !b(&ech, "enabled") {
+        return None;
+    }
+    // `NormalizeConfig`: base64 lines without a PEM block count only when they join to something.
+    let config = ech_config(ech.get("config"));
+    let has_config = if config.iter().any(|l| l.contains("-----BEGIN")) {
+        !config.is_empty()
+    } else {
+        !config.concat().trim().is_empty()
+    };
+    if has_config || !s(&ech, "config_path").is_empty() {
+        return None;
+    }
+    // The core queries query_server_name when set, else the TLS server name, else the dial host.
+    let mut name = s(&ech, "query_server_name");
+    if name.is_empty() {
+        name = s(&tls, "server_name");
+    }
+    if name.is_empty() {
+        name = s(bean, "server");
+    }
+    let name = to_ace_host(name.trim());
+    let is_ip = name.parse::<std::net::IpAddr>().is_ok()
+        || name
+            .split_once('%')
+            .is_some_and(|(a, _)| a.parse::<std::net::Ipv6Addr>().is_ok());
+    if name.is_empty() || is_ip {
+        return None;
+    }
+    let resolver = s(&ech, "resolver");
+    let usable = crate::dns::parse_dns_address(&resolver).is_ok_and(|a| a.kind != "dhcp");
+    Some(EchNeed {
+        name,
+        resolver: usable.then_some(resolver),
+    })
 }
 
 /// `Checks::SpoofServerName`: the preset is refused when the SNI is not a domain or equals the spoof.
@@ -779,6 +860,8 @@ pub const BUILT_TYPES: &[&str] = &[
     "custom",
     "openvpn",
     "openconnect",
+    "direct",
+    "extracore",
 ];
 
 /// Types sing-box runs as endpoints (`IsEndpoint`): they go in `endpoints` and resolve server names via DNS rules.
@@ -831,6 +914,30 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
     }
     if kind == "openvpn" || kind == "openconnect" {
         return Ok(vpn(bean));
+    }
+    // `direct::Build`: the dial fields alone.
+    if kind == "direct" {
+        let mut out = Obj::new();
+        out.insert("type".into(), "direct".into());
+        out.extend(dial_fields(bean));
+        return Ok(out);
+    }
+    // `extracore::Build`: the extra core's local socks server, 127.0.0.1:1080 unless set.
+    if kind == "extracore" {
+        let mut out = Obj::new();
+        out.insert("type".into(), "socks".into());
+        let address = match bean.get("socks_address") {
+            Some(v) => v.as_str().unwrap_or_default(),
+            None => "127.0.0.1",
+        };
+        out.insert("server".into(), address.into());
+        let port = if bean.contains_key("socks_port") {
+            i(bean, "socks_port")
+        } else {
+            1080
+        };
+        out.insert("server_port".into(), port.into());
+        return Ok(out);
     }
     let mut out = Obj::new();
     out.insert("type".into(), kind.into());

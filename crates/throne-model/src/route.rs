@@ -369,12 +369,26 @@ impl RouteProfile {
         }
     }
 
+    /// `QString2QJsonObject(rawRoute)`: the raw route, empty when it is not a JSON object.
+    pub fn raw_route_object(&self) -> Map<String, Value> {
+        match serde_json::from_str::<Value>(&self.raw_route) {
+            Ok(Value::Object(o)) => o,
+            _ => Map::new(),
+        }
+    }
+
     fn live_rules(&self) -> impl Iterator<Item = &RouteRule> {
         self.rules.iter().filter(|r| !r.disabled)
     }
 
-    /// `get_used_outbounds` (structured profiles): one entry per route/bypass rule, duplicates kept.
+    /// `get_used_outbounds`: a raw profile's numeric `outbound`/`final` ids, first seen first (their servers get
+    /// built and their domains added to direct DNS); otherwise one entry per route/bypass rule, duplicates kept.
     pub fn used_outbounds(&self) -> Vec<i64> {
+        if self.is_raw {
+            return crate::route_share::collect_raw_outbound_ids(&Value::Object(
+                self.raw_route_object(),
+            ));
+        }
         self.live_rules()
             .filter(|r| {
                 r.kind != rule_type::ENDPOINT_PREFERRED_BY
