@@ -42,6 +42,7 @@ mod traffic_graph;
 mod tray;
 mod update;
 mod validity;
+mod webdav;
 
 use anyhow::{Context, Result};
 

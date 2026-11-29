@@ -11,6 +11,7 @@ import { RoutesManager, RouteRow } from "routes_manager.slint";
 import { RuntimeStats, StatRow } from "runtime_stats.slint";
 import { QrDialog } from "qr_dialog.slint";
 import { BackupDialog, BackupParts } from "backup_dialog.slint";
+import { WebDavOverlay, WebDavForm } from "webdav_dialog.slint";
 import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
 import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
@@ -24,7 +25,7 @@ import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow }
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -249,6 +250,15 @@ export component MainWindow inherits Window {
     in property <string> backup-restore-header;
     in property <BackupParts> backup-restore-available;
     in-out property <BackupParts> backup-restore-parts;
+    // WebDAV backup (`webdav::gui`): the page over the Backup dialog ("settings", "list" or ""), the busy text,
+    // the WebDAV Settings fields and the server's backups.
+    in-out property <string> webdav-page: "";
+    in property <string> webdav-busy: "";
+    in property <bool> webdav-testing;
+    in-out property <WebDavForm> webdav-form;
+    in property <[[StandardListViewItem]]> webdav-rows;
+    in property <string> webdav-note;
+    in-out property <int> webdav-current: -1;
     // Whether the selected row is pinned, and whether the group keeps a sort.
     in property <bool> current-pinned;
     in property <bool> group-sorted;
@@ -867,7 +877,19 @@ export component MainWindow inherits Window {
         create => { root.action("backup_create"); }
         inspect => { root.action("backup_inspect"); }
         restore => { root.action("backup_restore"); }
-        closed => { root.backup-open = false; }
+        webdav(a) => { root.action(a); }
+        closed => { root.backup-open = false; root.action("webdav_closed"); }
+    }
+
+    if root.webdav-page != "" || root.webdav-busy != "": WebDavOverlay {
+        page: root.webdav-page;
+        busy: root.webdav-busy;
+        testing: root.webdav-testing;
+        form <=> root.webdav-form;
+        rows: root.webdav-rows;
+        note: root.webdav-note;
+        current-row <=> root.webdav-current;
+        action(a) => { root.action(a); }
     }
 
     if root.qr-title != "": QrDialog {

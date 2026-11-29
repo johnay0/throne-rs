@@ -1,6 +1,6 @@
 // Basic Settings' Backup tab and its Restore Backup dialog: the parts to include, where the file goes (a path,
-// as throne-rs has no file chooser), and the parts to restore from a file.
-import { Button, CheckBox, LineEdit, GroupBox, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+// as throne-rs has no file chooser), the parts to restore from a file, and the WebDAV group (`webdav_dialog`).
+import { Button, CheckBox, LineEdit, GroupBox, HorizontalBox, VerticalBox, ScrollView, Palette } from "std-widgets.slint";
 
 export struct BackupParts {
     profiles: bool,
@@ -36,6 +36,8 @@ export component BackupDialog inherits Rectangle {
     callback inspect();
     callback restore();
     callback closed();
+    // The WebDAV group's buttons: "webdav_settings", "webdav_upload", "webdav_restore".
+    callback webdav(string);
 
     background: #00000080;
     TouchArea { }
@@ -44,7 +46,12 @@ export component BackupDialog inherits Rectangle {
         height: min(box.preferred-height, parent.height - 40px);
         background: Palette.background;
         border-radius: 6px;
-        box := VerticalBox {
+        // Scrolls once the Restore part and the WebDAV group no longer fit.
+        ScrollView {
+          viewport-width: self.visible-width;
+          viewport-height: box.preferred-height;
+          box := VerticalBox {
+            width: parent.width;
             Text { text: @tr("Backup"); font-weight: 700; }
             GroupBox {
                 title: @tr("Create Backup");
@@ -88,11 +95,29 @@ export component BackupDialog inherits Rectangle {
                     }
                 }
             }
+            GroupBox {
+                title: @tr("WebDAV");
+                VerticalBox {
+                    padding: 0;
+                    Text {
+                        text: @tr("Keep backups on a WebDAV server such as Nextcloud, a NAS or Yandex Disk. Uploads include the parts checked under Create Backup.");
+                        wrap: word-wrap;
+                    }
+                    HorizontalBox {
+                        alignment: start;
+                        padding: 0;
+                        Button { text: @tr("WebDAV Settings"); clicked => { root.webdav("webdav_settings"); } }
+                        Button { text: @tr("Upload to WebDAV"); clicked => { root.webdav("webdav_upload"); } }
+                        Button { text: @tr("Restore from WebDAV"); clicked => { root.webdav("webdav_restore"); } }
+                    }
+                }
+            }
             HorizontalBox {
                 alignment: end;
                 padding: 0;
                 Button { text: @tr("Close"); clicked => { root.closed(); } }
             }
+          }
         }
     }
 }
