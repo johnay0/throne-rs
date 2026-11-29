@@ -62,18 +62,9 @@ fn qr_image(text: &str) -> Result<slint::Image, String> {
 /// The Traffic Graph's time ranges, in seconds.
 const GRAPH_RANGES: [usize; 4] = [60, 120, 300, 600];
 
-/// `max_log_line`: the Logs tab keeps this many lines.
-static MAX_LOG_LINES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(500);
-
+/// `max_log_line` and `log_exclude_regex` for the Logs tab.
 fn set_max_log_lines(db: &Database) {
-    let n = db
-        .setting("max_log_line")
-        .ok()
-        .flatten()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(500);
-    MAX_LOG_LINES.store(n, std::sync::atomic::Ordering::Relaxed);
+    log_pane::configure(db);
 }
 
 /// UI-thread-only view state.
@@ -95,9 +86,6 @@ struct View {
     running_detail: String,
     groups: Vec<Group>,
     profiles: Vec<Profile>,
-    log_filter: String,
-    /// The connection ids of the Connections tab's rows.
-    connection_ids: Vec<String>,
     /// The open group editor.
     group_dialog: Option<GroupDialogState>,
     /// Why the running profile needs a restart (`restartReasons`): "Group", …
@@ -371,20 +359,12 @@ impl App {
                 slint::CloseRequestResponse::HideWindow
             });
         }
-        ui.set_logs(ModelRc::new(VecModel::<SharedString>::default()));
         ui.set_updater_available(updater_path().is_file());
         ctx.apply_theme();
         // `AutoRun_IsEnabled` once (it asks Task Scheduler on Windows); the toggle reads it again.
         ui.set_autorun(throne_sys::autorun::is_enabled(&autorun_launch()));
-        {
-            // Lines from anywhere (tests, the auto selector, the API) show in the window.
-            let weak = ui.as_weak();
-            crate::logbuf::set_sink(move |lines| {
-                let lines = lines.to_vec();
-                let filter = LOG_FILTER.lock().map(|f| f.clone()).unwrap_or_default();
-                let _ = weak.upgrade_in_event_loop(move |ui| show_log_lines(&ui, &lines, &filter));
-            });
-        }
+        // Lines from anywhere (tests, the auto selector, the API) show in the window.
+        log_pane::setup(ui);
         // After the log sink, so its failures reach the log.
         ctx.register_hotkeys(false);
         if !core.core_path.exists() {
@@ -635,13 +615,7 @@ impl App {
         }
         {
             let ctx = ctx.clone();
-            ui.on_log_filter(move |text| {
-                ctx.view.borrow_mut().log_filter = text.to_string();
-                if let Ok(mut f) = LOG_FILTER.lock() {
-                    *f = text.to_lowercase();
-                }
-                ctx.render_log();
-            });
+            ui.on_conn_action(move |a| ctx.conn_action(a.as_str()));
         }
         {
             let ctx = ctx.clone();
@@ -1389,64 +1363,6 @@ impl Ctx {
         });
     }
 
-    /// The Connections tab (`ConnectionsTreeModel`, flat): process and destination, source, protocol,
-    /// outbound, traffic and speed; open connections first.
-    fn render_connections(&self) {
-        let Some(ui) = self.ui.upgrade() else { return };
-        if ui.get_bottom_tab() != 1 {
-            return;
-        }
-        let (_, rows) = self.engine.connections();
-        let open: Vec<_> = rows.into_iter().filter(|c| c.closed_at_ms == 0).collect();
-        let cells: Vec<ModelRc<StandardListViewItem>> = open
-            .iter()
-            .map(|c| {
-                let target = if c.domain.is_empty() {
-                    c.destination.clone()
-                } else {
-                    c.domain.clone()
-                };
-                let process = if c.process.is_empty() {
-                    "System"
-                } else {
-                    c.process.as_str()
-                };
-                let source = if c.source_local {
-                    "Local".to_owned()
-                } else {
-                    c.source_host.clone()
-                };
-                let protocol = if c.protocol.is_empty() {
-                    c.network.clone()
-                } else {
-                    c.protocol.clone()
-                };
-                let items: Vec<StandardListViewItem> = [
-                    format!("{process}: {target}"),
-                    source,
-                    protocol,
-                    c.outbound_name.clone(),
-                    format!(
-                        "{}↑ {}↓",
-                        readable_size(c.upload),
-                        readable_size(c.download)
-                    ),
-                    format!(
-                        "{}/s↑ {}/s↓",
-                        readable_size(c.upload_speed),
-                        readable_size(c.download_speed)
-                    ),
-                ]
-                .into_iter()
-                .map(|t| StandardListViewItem::from(SharedString::from(t)))
-                .collect();
-                ModelRc::new(VecModel::from(items))
-            })
-            .collect();
-        self.view.borrow_mut().connection_ids = open.into_iter().map(|c| c.id).collect();
-        ui.set_connections(ModelRc::new(VecModel::from(cells)));
-    }
-
     fn close_connections(&self, ids: Vec<String>) {
         if ids.is_empty() {
             return;
@@ -1459,22 +1375,6 @@ impl Ctx {
                 Err(e) => push_log(&ui, format!("[ERROR] Closing connections failed: {e}")),
             });
         });
-    }
-
-    fn render_log(&self) {
-        let Some(ui) = self.ui.upgrade() else { return };
-        let filter = self.view.borrow().log_filter.to_lowercase();
-        let max = MAX_LOG_LINES.load(std::sync::atomic::Ordering::Relaxed);
-        let held = crate::logbuf::tail(5000).lines;
-        let mut lines: Vec<SharedString> = held
-            .iter()
-            .filter(|l| filter.is_empty() || l.text.to_lowercase().contains(&filter))
-            .map(|l| l.text.as_str().into())
-            .collect();
-        if lines.len() > max {
-            lines.drain(..lines.len() - max);
-        }
-        ui.set_logs(ModelRc::new(VecModel::from(lines)));
     }
 
     fn start(&self, id: i64) {
@@ -5437,21 +5337,6 @@ impl Ctx {
             "refresh_labels" => self.refresh_labels(),
             "reload_groups" => self.reload_groups(),
             "reload_profiles" => self.reload_profiles(),
-            "close_connection" => {
-                let id = self.ui.upgrade().and_then(|ui| {
-                    self.view
-                        .borrow()
-                        .connection_ids
-                        .get(ui.get_current_connection() as usize)
-                        .cloned()
-                });
-                self.close_connections(id.into_iter().collect());
-            }
-            "close_all_connections" => {
-                let ids = self.view.borrow().connection_ids.clone();
-                self.close_connections(ids);
-            }
-
             "menu_stop" => self.stop(),
             "menu_add_from_input" => self.open_new_profile(),
             "actionAdd_profile_from_File" => self.prompt("import_file", "Import from file", "File path", ""),
@@ -6292,6 +6177,12 @@ impl Ctx {
             cmd if cmd.starts_with("chain:") => self.chain_action(&cmd["chain:".len()..]),
             cmd if cmd.starts_with("rts:") => self.runtime_extras_action(&cmd["rts:".len()..]),
             cmd if cmd.starts_with("graph:") => self.graph_action(&cmd["graph:".len()..]),
+            cmd if cmd.starts_with("conn:") => self.conn_gui_action(&cmd["conn:".len()..]),
+            cmd if cmd.starts_with("log:") => {
+                if let Some(ui) = self.ui.upgrade() {
+                    log_pane::gui_action(&ui, &cmd["log:".len()..]);
+                }
+            }
             cmd if cmd.starts_with("pp:") => self.process_picker_action(&cmd["pp:".len()..]),
             cmd if cmd.starts_with("je:") => self.json_edit_action(&cmd["je:".len()..]),
             pick if pick.starts_with("settings_pick:") => {
@@ -6760,8 +6651,10 @@ fn display_time(secs: i64) -> String {
 use crate::data_view::readable_size;
 
 mod chain;
+mod connections_pane;
 mod geo_history;
 mod json_edit_gui;
+mod log_pane;
 mod move_group;
 mod otp_codes;
 mod otp_extras;
@@ -6774,29 +6667,9 @@ mod runtime_extras;
 mod services_gui;
 mod traffic_graph_gui;
 
-/// The log search, lower-cased, for the log sink (which runs on any thread).
-static LOG_FILTER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-
 /// `MW_show_log`: into the log buffer, whose sink shows it in the window.
 fn push_log(_ui: &MainWindow, line: String) {
     crate::logbuf::push(&line);
-}
-
-/// The window's side of the log sink: lines matching the search, the oldest dropped past the limit.
-fn show_log_lines(ui: &MainWindow, lines: &[String], filter: &str) {
-    let model = ui.get_logs();
-    if let Some(vec) = model.as_any().downcast_ref::<VecModel<SharedString>>() {
-        let max = MAX_LOG_LINES.load(std::sync::atomic::Ordering::Relaxed);
-        for line in lines {
-            if !filter.is_empty() && !line.to_lowercase().contains(filter) {
-                continue;
-            }
-            while vec.row_count() >= max.max(1) {
-                vec.remove(0);
-            }
-            vec.push(line.as_str().into());
-        }
-    }
 }
 
 #[cfg(test)]
