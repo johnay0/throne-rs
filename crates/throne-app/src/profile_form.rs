@@ -111,6 +111,13 @@ pub enum Bind {
     List(&'static str, &'static str),
     /// A string list, one item per line.
     Lines(&'static str),
+    /// A combo box whose labels stand for stored values (`currentData()`): `(path, labels, values)`.
+    /// An empty value removes the key; a stored value without a label is shown as it is.
+    Map(
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+    ),
     Custom(Codec),
 }
 
@@ -230,6 +237,8 @@ pub struct Form {
     pub profile_type: String,
     pub title: String,
     pub sections: Vec<Section>,
+    /// Run after an edit is written (what the type's `onEnd` keeps consistent across rows).
+    pub finish: Option<fn(&mut Obj, &Ctx)>,
 }
 
 impl Form {
@@ -408,7 +417,7 @@ fn read(row: &Row, o: &Obj) -> String {
     let path = match row.bind {
         Bind::Custom(c) => return (c.get)(o),
         Bind::Str(p) | Bind::Text(p) | Bind::Int(p) | Bind::Pos(p) | Bind::Flag(p) => p,
-        Bind::List(p, _) | Bind::Lines(p) => p,
+        Bind::List(p, _) | Bind::Lines(p) | Bind::Map(p, _, _) => p,
     };
     let Some(value) = get(o, path) else {
         return match row.bind {
@@ -420,6 +429,13 @@ fn read(row: &Row, o: &Obj) -> String {
         Bind::Flag(_) => value.as_bool().unwrap_or(false).to_string(),
         Bind::List(_, sep) => list_text(Some(value), &sep[..1]),
         Bind::Lines(_) => list_text(Some(value), "\n"),
+        Bind::Map(_, labels, stored) => {
+            let v = get_str(o, path);
+            match stored.iter().position(|s| *s == v) {
+                Some(i) => labels[i].into(),
+                None => v,
+            }
+        }
         _ => get_str(o, path),
     }
 }
@@ -458,6 +474,10 @@ fn write(row: &Row, o: &mut Obj, value: &str, ctx: &Ctx) {
                 .collect();
             put(o, p, (!items.is_empty()).then(|| items.into()));
         }
+        Bind::Map(p, labels, stored) => {
+            let v = labels.iter().position(|l| *l == v).map_or(v, |i| stored[i]);
+            put_str(o, p, v);
+        }
     }
 }
 
@@ -472,6 +492,7 @@ pub fn store(form: &Form, values: &[String], original: &Obj) -> Obj {
     let ctx = Ctx { form, values };
     let mut out = original.clone();
     let mut forced: Vec<&str> = Vec::new();
+    let mut wrote = false;
     for (i, row) in form.rows().enumerate() {
         let Some(value) = values.get(i) else { break };
         if !ctx.eval(&row.show) {
@@ -481,10 +502,14 @@ pub fn store(form: &Form, values: &[String], original: &Obj) -> Obj {
         let force = row.groups.iter().any(|g| forced.contains(g));
         if changed || force {
             write(row, &mut out, value, &ctx);
+            wrote = true;
         }
         if changed && !row.resets.is_empty() {
             forced.push(row.resets);
         }
+    }
+    if wrote && let Some(finish) = form.finish {
+        finish(&mut out, &ctx);
     }
     out
 }
@@ -1187,7 +1212,6 @@ const TLS_GROUP: &[&str] = &["tls"];
 #[derive(Clone, Copy)]
 enum QuicDial {
     Never,
-    Always,
     /// Behind this check box row.
     Check(&'static str),
 }
@@ -1203,7 +1227,7 @@ struct Traits {
     transport: bool,
     mux: bool,
     quic: bool,
-    /// `usesQuic()`: always for QUIC types, behind the QUIC check box for TrustTunnel.
+    /// `usesQuic()`: only TrustTunnel's editor overrides it (behind its QUIC check box).
     quic_dial: QuicDial,
     reality: bool,
     server: bool,
@@ -1431,7 +1455,6 @@ fn tls_boxes(t: Traits, out: &mut Vec<Section>) {
     let quic_off = match t.quic_dial {
         QuicDial::Never => Cond::Always,
         QuicDial::Check(k) => Cond::Unset(k),
-        QuicDial::Always => Cond::Never,
     };
     let utls = if t.limited || !t.utls {
         Cond::Never
@@ -1680,6 +1703,7 @@ fn assemble_with(
         profile_type: profile_type.into(),
         title: title.into(),
         sections,
+        finish: None,
     }
 }
 
@@ -1705,6 +1729,8 @@ pub fn form_for(profile_type: &str) -> Option<Form> {
         "mieru" => mieru(),
         "trusttunnel" => trusttunnel(),
         "masque" => masque(),
+        "dnstt" => dnstt(),
+        "masterdns" => masterdns(),
         _ => return None,
     })
 }
@@ -1920,7 +1946,6 @@ const QUIC_TLS: Traits = Traits {
     tls: true,
     must_tls: true,
     quic: true,
-    quic_dial: QuicDial::Always,
     utls: false,
     ..NONE
 };
@@ -2586,7 +2611,6 @@ fn masque() -> Form {
         "MASQUE",
         Traits {
             quic: true,
-            quic_dial: QuicDial::Always,
             reality: false,
             ..MUST_TLS
         },
@@ -2603,6 +2627,353 @@ fn masque() -> Form {
             .tip("Tunnel addresses, comma-separated, e.g. 172.16.0.2/32,2606:4700::1/128."),
             number("mtu", "MTU"),
             http,
+        ],
+    )
+}
+
+// DNS tunnels: no server of their own (the resolvers carry the traffic).
+
+const SERVERLESS: Traits = Traits {
+    server: false,
+    ..NONE
+};
+
+fn mapped(
+    key: &'static str,
+    label: &'static str,
+    labels: &'static [&'static str],
+    stored: &'static [&'static str],
+) -> Row {
+    let mut r = Row::new(key, label, Kind::Choice, Bind::Map(key, labels, stored));
+    r.options = labels;
+    r.default = labels[0];
+    r
+}
+
+const DNSTT_MODES: &[&str] = &["DNSTT", "VayDNS", "VayDNS (dnstt-compatible)"];
+const DNSTT_BACKENDS: &[&str] = &["None (chain only)", "SOCKS5", "Shadowsocks", "SSH"];
+const DNSTT_BACKEND_KEYS: &[&str] = &["", "socks", "shadowsocks", "ssh"];
+
+fn dnstt_mode_get(o: &Obj) -> String {
+    let i = if get_str(o, "mode") != "vaydns" {
+        0
+    } else if get_bool(o, "dnstt_compat") {
+        2
+    } else {
+        1
+    };
+    DNSTT_MODES[i].into()
+}
+
+fn dnstt_mode_set(o: &mut Obj, v: &str, _: &Ctx) {
+    let i = DNSTT_MODES.iter().position(|m| *m == v).unwrap_or(0);
+    o.insert(
+        "mode".into(),
+        if i == 0 { "dnstt" } else { "vaydns" }.into(),
+    );
+    put(o, "dnstt_compat", (i == 2).then_some(true.into()));
+}
+
+fn dnstt_backend_get(o: &Obj) -> String {
+    let i = DNSTT_BACKEND_KEYS
+        .iter()
+        .skip(1)
+        .position(|k| o.get(*k).is_some_and(Value::is_object))
+        .map_or(0, |i| i + 1);
+    DNSTT_BACKENDS[i].into()
+}
+
+/// Only the chosen backend's object is kept, even when it holds no field yet.
+fn dnstt_backend_finish(o: &mut Obj, ctx: &Ctx) {
+    let chosen = DNSTT_BACKENDS
+        .iter()
+        .position(|b| *b == ctx.get("backend"))
+        .map_or("", |i| DNSTT_BACKEND_KEYS[i]);
+    for key in &DNSTT_BACKEND_KEYS[1..] {
+        if *key != chosen {
+            o.remove(*key);
+        }
+    }
+    if !chosen.is_empty() && !o.get(chosen).is_some_and(Value::is_object) {
+        o.insert(chosen.into(), Obj::new().into());
+    }
+}
+
+fn rps_set(o: &mut Obj, v: &str, _: &Ctx) {
+    let t = v.strip_suffix('.').unwrap_or(v);
+    match t.parse::<f64>() {
+        Ok(r) if r.is_finite() && r > 0.0 => {
+            let n = if r.fract() == 0.0 && r < 1e15 {
+                Value::from(r as i64)
+            } else {
+                Value::from(r)
+            };
+            o.insert("rps".into(), n);
+        }
+        Ok(_) => {
+            o.remove("rps");
+        }
+        Err(_) if t.is_empty() => {
+            o.remove("rps");
+        }
+        Err(_) => {}
+    }
+}
+
+fn dnstt() -> Form {
+    let vay = Cond::Not("mode", &["DNSTT"]);
+    let native = Cond::Is("mode", &["VayDNS"]);
+    let socks = Cond::Is("backend", &["SOCKS5"]);
+    let ss = Cond::Is("backend", &["Shadowsocks"]);
+    let ssh = Cond::Is("backend", &["SSH"]);
+    let mut mode = custom("mode", "Mode", Kind::Choice, dnstt_mode_get, dnstt_mode_set);
+    mode.options = DNSTT_MODES;
+    let mut backend = custom(
+        "backend",
+        "Type",
+        Kind::Choice,
+        dnstt_backend_get,
+        |_, _, _| {},
+    );
+    backend.options = DNSTT_BACKENDS;
+    let mut ss_method = choice(
+        "shadowsocks.method",
+        "Encryption",
+        throne_shadowsocks_methods(),
+    )
+    .show(&ss)
+    .fields(&["ss_method", "shadowsocks"]);
+    ss_method.default = "";
+    let ssh_key = Row::new(
+        "ssh.private_key",
+        "Private Key",
+        Kind::Lines,
+        Bind::Str("ssh.private_key"),
+    )
+    .show(&ssh)
+    .fields(&["ssh_private_key"]);
+    let mut form = assemble_with(
+        "dnstt",
+        "DNSTT / VayDNS",
+        SERVERLESS,
+        Bind::Str("server"),
+        Bind::Pos("server_port"),
+        vec![
+            Section {
+                title: "DNSTT / VayDNS",
+                rows: vec![
+                    mode,
+                    text("domain", "Domain").tip("t.example.com"),
+                    text("public_key", "Public Key"),
+                    mapped(
+                        "record_type",
+                        "Record Type",
+                        &["Default", "TXT", "NULL", "CNAME", "A", "AAAA", "MX", "NS", "SRV", "CAA"],
+                        &["", "txt", "null", "cname", "a", "aaaa", "mx", "ns", "srv", "caa"],
+                    )
+                    .show(&native),
+                    number("client_id_size", "Client ID Size").show(&native),
+                    number("max_qname_len", "Max QNAME Length").show(&vay),
+                ],
+            },
+            Section {
+                title: "Resolvers",
+                rows: vec![
+                    lines("resolvers", "Resolvers").tip(
+                        "One resolver per line. A resolver IP list chosen in 1.4.5 stays as stored.",
+                    ),
+                    mapped(
+                        "resolver_strategy",
+                        "Strategy",
+                        &["Default", "round_robin", "failover", "fanout"],
+                        &["", "round_robin", "failover", "fanout"],
+                    ),
+                    checkbox("tcp_fallback", "Retry truncated replies over TCP"),
+                ],
+            },
+            Section {
+                title: "Backend",
+                rows: vec![
+                    backend,
+                    text("socks.username", "Username").show(&socks),
+                    secret("socks.password", "Password").show(&socks),
+                    checkbox("socks.udp_over_tcp", "UDP over TCP").show(&socks),
+                    ss_method,
+                    secret("shadowsocks.password", "Password")
+                        .show(&ss)
+                        .fields(&["ss_password"]),
+                    checkbox("shadowsocks.udp_over_tcp", "UDP over TCP").show(&ss),
+                    text("ssh.user", "User").show(&ssh).fields(&["ssh"]),
+                    secret("ssh.password", "Password")
+                        .show(&ssh)
+                        .fields(&["ssh_auth"]),
+                    ssh_key,
+                    text("ssh.private_key_path", "Private Key Path").show(&ssh),
+                    secret("ssh.private_key_passphrase", "Private Key Password").show(&ssh),
+                    lines("ssh.host_key", "Host Keys")
+                        .tip("One per line")
+                        .show(&ssh)
+                        .fields(&["ssh_host_key"]),
+                    Row::new(
+                        "ssh.host_key_algorithms",
+                        "Host Key Algorithms",
+                        Kind::Text,
+                        Bind::List("ssh.host_key_algorithms", ","),
+                    )
+                    .show(&ssh),
+                    text("ssh.client_version", "Client Version")
+                        .show(&ssh)
+                        .fields(&["ssh_client_version"]),
+                ],
+            },
+            Section {
+                title: "Advanced",
+                rows: vec![
+                    text("idle_timeout", "Idle Timeout"),
+                    text("keepalive_interval", "Keepalive Interval"),
+                    custom(
+                        "rps",
+                        "Queries per Second",
+                        Kind::Text,
+                        |o| get_str(o, "rps"),
+                        rps_set,
+                    ),
+                ],
+            },
+        ],
+    );
+    form.finish = Some(dnstt_backend_finish);
+    form
+}
+
+fn masterdns() -> Form {
+    const COMPRESSION_LABELS: &[&str] = &["Default", "Off", "zstd", "lz4", "zlib"];
+    const COMPRESSIONS: &[&str] = &["", "off", "zstd", "lz4", "zlib"];
+    const STRATEGIES: &[&str] = &[
+        "",
+        "round_robin",
+        "random",
+        "least_loss",
+        "lowest_latency",
+        "hybrid",
+        "loss_then_latency",
+        "least_loss_top_random",
+        "least_loss_top_round_robin",
+    ];
+    const STRATEGY_LABELS: &[&str] = &[
+        "Default",
+        "round_robin",
+        "random",
+        "least_loss",
+        "lowest_latency",
+        "hybrid",
+        "loss_then_latency",
+        "least_loss_top_random",
+        "least_loss_top_round_robin",
+    ];
+    let mut method = choice(
+        "encryption_method",
+        "Encryption",
+        &[
+            "none",
+            "xor",
+            "chacha20",
+            "aes-128-gcm",
+            "aes-192-gcm",
+            "aes-256-gcm",
+        ],
+    )
+    .default("xor");
+    method.bind = Bind::Custom(Codec {
+        get: |o| match get_str(o, "encryption_method") {
+            m if m.is_empty() => "xor".into(),
+            m => m,
+        },
+        set: |o, v, _| put_str(o, "encryption_method", v),
+    });
+    let mtu = |key: &'static str, label: &'static str| number(key, label);
+    assemble_with(
+        "masterdns",
+        "MasterDNS",
+        SERVERLESS,
+        Bind::Str("server"),
+        Bind::Pos("server_port"),
+        vec![
+            Section {
+                title: "MasterDNS",
+                rows: vec![
+                    lines("domain", "Domains").tip("One per line"),
+                    mapped(
+                        "mode",
+                        "Mode",
+                        &["SOCKS5", "TCP / custom chain"],
+                        &["socks5", "tcp"],
+                    ),
+                    method,
+                    secret("encryption_key", "Key"),
+                ],
+            },
+            Section {
+                title: "Resolvers",
+                rows: vec![
+                    lines("resolvers", "Resolvers").tip(
+                        "One resolver per line. A resolver IP list chosen in 1.4.5 stays as stored.",
+                    ),
+                    mapped("balancing_strategy", "Strategy", STRATEGY_LABELS, STRATEGIES),
+                ],
+            },
+            Section {
+                title: "Transfer",
+                rows: vec![
+                    number("packet_duplication", "Duplication").tip("3"),
+                    number("setup_packet_duplication", "Setup Duplication").tip("4"),
+                    mapped(
+                        "upload_compression",
+                        "Upload Compression",
+                        COMPRESSION_LABELS,
+                        COMPRESSIONS,
+                    ),
+                    mapped(
+                        "download_compression",
+                        "Download Compression",
+                        COMPRESSION_LABELS,
+                        COMPRESSIONS,
+                    ),
+                    checkbox("base64_response", "Base64-encoded replies"),
+                ],
+            },
+            Section {
+                title: "MTU",
+                rows: vec![
+                    mtu("mtu.min_upload", "Min Upload").fields(&["mtu_min_upload"]),
+                    mtu("mtu.max_upload", "Max Upload"),
+                    mtu("mtu.min_download", "Min Download").fields(&["mtu_min_download"]),
+                    mtu("mtu.max_download", "Max Download"),
+                ],
+            },
+            Section {
+                title: "Advanced",
+                rows: vec![
+                    mtu("mtu.test_retries", "MTU Test Retries").fields(&["mtu_test_retries"]),
+                    text("mtu.test_timeout", "MTU Test Timeout").fields(&["mtu_test_timeout"]),
+                    mtu("mtu.test_parallelism", "MTU Test Parallelism")
+                        .fields(&["mtu_test_parallelism"]),
+                    custom(
+                        "mtu.auto_remove_low",
+                        "Drop resolvers below the minimum MTU",
+                        Kind::Check,
+                        |o| {
+                            get(o, "mtu.auto_remove_low")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(true)
+                                .to_string()
+                        },
+                        |o, v, _| {
+                            put(o, "mtu.auto_remove_low", (v != "true").then_some(false.into()))
+                        },
+                    ),
+                ],
+            },
         ],
     )
 }
@@ -2937,7 +3308,8 @@ mod tests {
         assert_eq!(row(&f, &v, "idle_timeout"), "30s");
         let s = states(&f, &v);
         assert!(!s[f.index("tls.utls.fingerprint").unwrap()].enabled);
-        assert!(!s[f.index("tls.reality.public_key").unwrap()].enabled);
+        // usesQuic() is TrustTunnel's alone, so the dialog leaves Reality enabled here.
+        assert!(s[f.index("tls.reality.public_key").unwrap()].enabled);
         set(&f, &mut v, "congestion_control", "Default");
         set(&f, &mut v, "heartbeat", "soon");
         let out = store(&f, &v, &o);
@@ -3154,6 +3526,59 @@ mod tests {
     }
 
     #[test]
+    fn dnstt_round_trip_and_backend() {
+        let (f, o, mut v) = round_trip(
+            "dnstt",
+            json!({"type": "dnstt", "tag": "d", "mode": "vaydns", "domain": "t.example.com",
+                   "public_key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                   "record_type": "txt", "resolvers": ["1.1.1.1"], "rps": 2.5,
+                   "socks": {"username": "u"}}),
+        );
+        assert_eq!(row(&f, &v, "mode"), "VayDNS");
+        assert_eq!(row(&f, &v, "record_type"), "TXT");
+        assert_eq!(row(&f, &v, "backend"), "SOCKS5");
+        assert_eq!(row(&f, &v, "rps"), "2.5");
+        assert!(
+            !f.sections
+                .iter()
+                .any(|s| s.rows.iter().any(|r| r.key == "server"))
+        );
+        // Clearing the only socks field keeps the backend.
+        set(&f, &mut v, "socks.username", "");
+        let out = store(&f, &v, &o);
+        assert_eq!(out["socks"], json!({}));
+        set(&f, &mut v, "backend", "SSH");
+        set(&f, &mut v, "ssh.user", "root");
+        set(&f, &mut v, "mode", "VayDNS (dnstt-compatible)");
+        let out = store(&f, &v, &o);
+        assert!(!out.contains_key("socks"));
+        assert_eq!(out["ssh"], json!({"user": "root"}));
+        assert_eq!(out["dnstt_compat"], true);
+        let s = states(&f, &v);
+        assert!(!s[f.index("record_type").unwrap()].visible);
+        assert!(s[f.index("max_qname_len").unwrap()].visible);
+    }
+
+    #[test]
+    fn masterdns_round_trip() {
+        let (f, o, mut v) = round_trip(
+            "masterdns",
+            json!({"type": "masterdns", "tag": "m", "domain": ["t.example.com"], "mode": "tcp",
+                   "encryption_method": "chacha20", "encryption_key": "k", "resolvers": ["1.1.1.1"],
+                   "upload_compression": "off", "mtu": {"min_upload": 40, "auto_remove_low": false}}),
+        );
+        assert_eq!(row(&f, &v, "mode"), "TCP / custom chain");
+        assert_eq!(row(&f, &v, "upload_compression"), "Off");
+        assert_eq!(row(&f, &v, "download_compression"), "Default");
+        assert_eq!(row(&f, &v, "mtu.auto_remove_low"), "false");
+        set(&f, &mut v, "mtu.auto_remove_low", "true");
+        set(&f, &mut v, "upload_compression", "Default");
+        let out = store(&f, &v, &o);
+        assert_eq!(out["mtu"], json!({"min_upload": 40}));
+        assert!(!out.contains_key("upload_compression"));
+    }
+
+    #[test]
     fn view_marks_sections_and_choices() {
         let f = form_for("vless").unwrap();
         let o = obj(
@@ -3216,7 +3641,8 @@ mod tests {
             "xrayvless",
             "tailscale",
             "autoselector",
-            "dnstt",
+            "openvpn",
+            "openconnect",
         ] {
             assert!(form_for(t).is_none(), "{t}");
         }
@@ -3242,6 +3668,8 @@ mod tests {
             "mieru",
             "trusttunnel",
             "masque",
+            "dnstt",
+            "masterdns",
         ] {
             let f = form_for(t).unwrap();
             let mut keys: Vec<&str> = f.rows().map(|r| r.key).collect();
