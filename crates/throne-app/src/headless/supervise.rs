@@ -29,8 +29,6 @@ pub(crate) fn show_log(line: &str) {
     tracing::info!("{line}");
 }
 
-/// `Logging::PreviousSessionCrashed`: set by the log file's unclean-shutdown marker.
-pub static PREVIOUS_CRASH: AtomicBool = AtomicBool::new(false);
 /// `HeadlessDialogCount`: dialogs a headless process logged instead of showing (`LogHeadlessDialog`); no
 /// throne-rs code path shows a dialog headless, so it stays 0.
 pub static HEADLESS_DIALOGS: AtomicI64 = AtomicI64::new(0);
@@ -450,7 +448,7 @@ impl Runtime {
                 ),
                 (
                     "previous_crash",
-                    json!(PREVIOUS_CRASH.load(Ordering::Relaxed)),
+                    json!(crate::logfile::previous_session_crashed()),
                 ),
                 (
                     "headless_dialogs",

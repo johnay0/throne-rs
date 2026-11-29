@@ -300,7 +300,7 @@ pub(crate) fn windows_elevated() -> bool {
 // ---- 1. build
 
 /// `QSysInfo::prettyProductName`.
-fn pretty_product_name() -> String {
+pub(crate) fn pretty_product_name() -> String {
     #[cfg(target_os = "linux")]
     {
         for path in ["/etc/os-release", "/usr/lib/os-release"] {
@@ -340,11 +340,16 @@ fn cpu_architecture() -> &'static str {
 
 /// `QSysInfo::kernelVersion`: uname's release.
 #[cfg(unix)]
-fn kernel_version() -> String {
+pub(crate) fn kernel_version() -> String {
     rustix::system::uname()
         .release()
         .to_string_lossy()
         .into_owned()
+}
+
+#[cfg(not(unix))]
+pub(crate) fn kernel_version() -> String {
+    String::new()
 }
 
 fn build(report: &mut Report) {
@@ -1038,32 +1043,18 @@ fn last_line(bytes: &[u8]) -> String {
 /// `ServiceManager::ChildEnvironment`, then without the socket and guard variables: an older core without
 /// --check would wait for the socket instead of failing at once.
 fn core_environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    const MANAGER: [&str; 7] = [
-        "NOTIFY_SOCKET",
-        "WATCHDOG_USEC",
-        "WATCHDOG_PID",
-        "LISTEN_PID",
-        "LISTEN_FDS",
-        "LISTEN_FDNAMES",
-        "CREDENTIALS_DIRECTORY",
-    ];
-    let same = |a: &str, b: &str| {
-        if cfg!(windows) {
-            a.eq_ignore_ascii_case(b)
-        } else {
-            a == b
-        }
+    let socket_or_guard = |k: &std::ffi::OsStr| {
+        let k = k.to_string_lossy();
+        ["THRONE_CORE_SOCKET", "THRONE_GUARD"].iter().any(|v| {
+            if cfg!(windows) {
+                k.eq_ignore_ascii_case(v)
+            } else {
+                k == *v
+            }
+        })
     };
     std::env::vars_os()
-        .filter(|(k, _)| {
-            let k = k.to_string_lossy();
-            let throne = if cfg!(windows) {
-                k.to_ascii_uppercase().starts_with("THRONE_")
-            } else {
-                k.starts_with("THRONE_")
-            };
-            !MANAGER.iter().any(|m| same(&k, m)) && (!throne || same(&k, "THRONE_CORE_DEBUG"))
-        })
+        .filter(|(k, _)| throne_ipc::child_env::kept(k) && !socket_or_guard(k))
         .collect()
 }
 
