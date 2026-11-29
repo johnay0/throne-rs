@@ -1,0 +1,153 @@
+// 1.4.5's per-type profile editor, drawn from the sections and rows `profile_form::view` builds: each section
+// a titled group of rows (a check box, a text field, a combo box or several lines), hidden rows left out,
+// disabled ones greyed, with the problem validation found under the row it concerns.
+import { Button, CheckBox, ComboBox, LineEdit, TextEdit, ScrollView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export struct ProfileFormRow {
+    // The row's index in the form's values; the callbacks pass it back.
+    index: int,
+    // 1 check box, 2 text, 3 choice, 4 several lines, 5 password (shown in clear, as 1.4.5 does), 6 number.
+    kind: int,
+    label: string,
+    text: string,
+    checked: bool,
+    options: [string],
+    // The current option, -1 for none.
+    current: int,
+    visible: bool,
+    enabled: bool,
+    error: string,
+    // A problem that does not stop OK.
+    warning: string,
+    tip: string,
+}
+
+export struct ProfileFormSection {
+    title: string,
+    visible: bool,
+    rows: [ProfileFormRow],
+}
+
+export component ProfileForm inherits Rectangle {
+    in property <string> title;
+    in property <[ProfileFormSection]> sections;
+    // A problem no row owns (a refusal's summary, a save error).
+    in property <string> error;
+    // Hide "Edit JSON" for a type the JSON editor cannot take either.
+    in property <bool> json-enabled: true;
+    callback edited(int, string);
+    callback toggled(int, bool);
+    callback chosen(int, int);
+    callback accepted();
+    callback cancelled();
+    // 1.4.5's "Edit JSON": the outbound as text, in the JSON editor.
+    callback json();
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(760px, parent.width - 40px);
+        height: parent.height - 40px;
+        background: Palette.background;
+        border-radius: 6px;
+        VerticalBox {
+            Text { text: root.title; font-weight: 700; }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalBox {
+                    alignment: start;
+                    spacing: 0px;
+                    for section in root.sections: VerticalLayout {
+                        if section.visible: VerticalLayout {
+                            spacing: 0px;
+                            padding-bottom: 8px;
+                            Text {
+                                text: section.title;
+                                font-weight: 700;
+                            }
+                            Rectangle {
+                                height: 1px;
+                                background: Palette.border;
+                            }
+                            for row in section.rows: VerticalLayout {
+                                if row.visible: VerticalLayout {
+                                    spacing: 2px;
+                                    padding-top: 6px;
+                                    if row.kind == 1: CheckBox {
+                                        text: row.label;
+                                        checked: row.checked;
+                                        enabled: row.enabled;
+                                        toggled => { root.toggled(row.index, self.checked); }
+                                    }
+                                    if row.kind == 2 || row.kind == 5 || row.kind == 6: HorizontalLayout {
+                                        spacing: 8px;
+                                        Text {
+                                            text: row.label;
+                                            vertical-alignment: center;
+                                            min-width: 200px;
+                                            wrap: word-wrap;
+                                            color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5);
+                                        }
+                                        LineEdit {
+                                            text: row.text;
+                                            enabled: row.enabled;
+                                            horizontal-stretch: 1;
+                                            edited(t) => { root.edited(row.index, t); }
+                                        }
+                                    }
+                                    if row.kind == 3: HorizontalLayout {
+                                        spacing: 8px;
+                                        Text {
+                                            text: row.label;
+                                            vertical-alignment: center;
+                                            min-width: 200px;
+                                            wrap: word-wrap;
+                                            color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5);
+                                        }
+                                        ComboBox {
+                                            model: row.options;
+                                            current-index: row.current;
+                                            enabled: row.enabled;
+                                            horizontal-stretch: 1;
+                                            selected => { root.chosen(row.index, self.current-index); }
+                                        }
+                                    }
+                                    if row.kind == 4: VerticalLayout {
+                                        spacing: 2px;
+                                        Text {
+                                            text: row.label;
+                                            color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5);
+                                        }
+                                        TextEdit {
+                                            text: row.text;
+                                            enabled: row.enabled;
+                                            min-height: 90px;
+                                            font-size: 12px;
+                                            edited(t) => { root.edited(row.index, t); }
+                                        }
+                                    }
+                                    if row.tip != "": Text {
+                                        text: row.tip;
+                                        font-size: 11px;
+                                        color: Palette.foreground.transparentize(0.4);
+                                        wrap: word-wrap;
+                                    }
+                                    if row.error != "": Text { text: row.error; color: #d32f2f; wrap: word-wrap; }
+                                    if row.warning != "": Text { text: row.warning; color: #e08600; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.error != "": Text { text: root.error; color: #d32f2f; wrap: word-wrap; }
+            HorizontalBox {
+                padding: 0;
+                if root.json-enabled: Button { text: "Edit JSON"; clicked => { root.json(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Cancel"; clicked => { root.cancelled(); } }
+                Button { text: "OK"; primary: true; clicked => { root.accepted(); } }
+            }
+        }
+    }
+}
