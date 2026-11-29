@@ -197,7 +197,7 @@ pub fn fields() -> Vec<Field> {
             Choice(&["System", "English", "简体中文", "فارسی", "Русский"], None),
             "0",
             false,
-            "Applies after a restart; Persian is not translated yet and shows English.",
+            "Stored for Throne 1.4.5; throne-rs shows English until its translations are ported.",
         ),
         f(
             "General",

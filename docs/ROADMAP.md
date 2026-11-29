@@ -39,6 +39,5 @@ database 8k, sys 6k, API 5k, other 14k, headers/forms 43k). The Go core (~25k li
    object) is intricate; it reuses the Go core's `--attach` flow unchanged.
 4. **Throne API crypto** (custom handshake + ChaCha20-Poly1305) must interoperate with existing clients;
    test against thronectl from the start of 0.8.
-5. **Translations**: Qt `.ts` (≈4.1k strings) need converting to a Rust i18n format with plural support,
-   without losing the completed zh_CN/ru_RU work. Persian (fa_IR, RTL) is deferred past 1.0.0; pick an
-   i18n format that can take it later.
+5. **Translations**: deferred past 1.0.0, zh_CN and ru_RU as well as Persian (fa_IR, RTL). The UI keeps its
+   texts marked (`@tr` in Slint, `i18n::tr` in Rust), so 1.4.5's `.ts` catalogs can be converted later.

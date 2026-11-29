@@ -47,43 +47,6 @@ use anyhow::{Context, Result};
 
 slint::include_modules!();
 
-/// `language` (0 System, 1 English, 2 简体中文, 3 فارسی, 4 Русский): 1.4.5's translations; Persian is not
-/// translated yet and shows English.
-fn select_language(data_dir: &std::path::Path) {
-    let index = throne_db::Database::open(&data_dir.join("throne.db"))
-        .ok()
-        .and_then(|db| db.setting("language").ok().flatten())
-        .and_then(|v| v.trim().parse::<i64>().ok())
-        .unwrap_or(0);
-    let system = || {
-        ["LC_ALL", "LC_MESSAGES", "LANG"]
-            .iter()
-            .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
-            .unwrap_or_default()
-    };
-    let lang = match index {
-        2 => "zh_CN".to_owned(),
-        4 => "ru_RU".to_owned(),
-        0 => {
-            let s = system();
-            if s.starts_with("zh") {
-                "zh_CN".into()
-            } else if s.starts_with("ru") {
-                "ru_RU".into()
-            } else {
-                String::new()
-            }
-        }
-        _ => String::new(),
-    };
-    crate::i18n::set_language(&lang);
-    if !lang.is_empty()
-        && let Err(e) = slint::select_bundled_translation(&lang)
-    {
-        tracing::warn!("translation {lang}: {e}");
-    }
-}
-
 fn main() -> Result<()> {
     throne_sys::console::attach_parent_console();
     tracing_subscriber::fmt()
@@ -282,7 +245,6 @@ fn main() -> Result<()> {
 
     drop(db);
     let ui = MainWindow::new()?;
-    select_language(&data_dir);
     let app = controller::App::new(data_dir, core, rt.handle().clone(), &ui)?;
     // `InstanceServer`: a second launch's link and files arrive here, and the window comes forward.
     {
