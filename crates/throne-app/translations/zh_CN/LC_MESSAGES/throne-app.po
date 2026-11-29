@@ -834,6 +834,12 @@ msgstr "正在测试..."
 msgid "The test failed: %1"
 msgstr "该测试失败: %1"
 
+msgid "Unable to capture screen"
+msgstr "无法捕获屏幕"
+
+msgid "QR Code not found"
+msgstr "未找到二维码"
+
 msgid "%n remote rule-set(s) refreshed"
 msgstr "刷新了 %n 个远程规则集"
 

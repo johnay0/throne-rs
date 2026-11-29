@@ -20,6 +20,7 @@ mod logbuf;
 mod palette;
 mod paths;
 mod profile_form;
+mod qr_scan;
 mod restart;
 mod route_lookup;
 mod run;

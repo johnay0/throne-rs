@@ -834,6 +834,12 @@ msgstr "Проверка…"
 msgid "The test failed: %1"
 msgstr "Проверка не удалась: %1"
 
+msgid "Unable to capture screen"
+msgstr "Не удалось сделать снимок экрана"
+
+msgid "QR Code not found"
+msgstr "QR-код не найден"
+
 msgid "%n remote rule-set(s) refreshed"
 msgstr "%n удаленный набор правил был обновлён"
 

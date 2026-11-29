@@ -1442,10 +1442,32 @@ impl Ctx {
     fn prompt_accepted(&self, kind: &str, a: &str, _b: &str) {
         match kind {
             "new_profile" => self.import_text(a),
-            "import_file" => match std::fs::read_to_string(a.trim()) {
-                Ok(text) => self.import_text(&text),
-                Err(e) => self.message(format!("Could not read {}: {e}", a.trim())),
-            },
+            // `importFromFiles`: an image is read for QR codes, anything else as text.
+            "import_file" => {
+                let path = std::path::Path::new(a.trim());
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                match std::fs::read(path) {
+                    Err(e) => self.message(format!("Could not read {}: {e}", a.trim())),
+                    Ok(bytes) => match crate::qr_scan::decode_image(&bytes) {
+                        Some(texts) if texts.is_empty() => {
+                            self.log(format!("{name}: no QR code found"))
+                        }
+                        Some(texts) => {
+                            for text in texts {
+                                self.log(format!("QR Code Result:\n{text}"));
+                                self.import_text(text.trim());
+                            }
+                        }
+                        None => match String::from_utf8(bytes) {
+                            Ok(text) if !text.trim().is_empty() => self.import_text(&text),
+                            _ => self.log(format!("{name}: not a readable config file")),
+                        },
+                    },
+                }
+            }
             _ => {}
         }
     }
@@ -4687,6 +4709,48 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            // `ScreenQr::ScanScreens`: the window steps aside while the screens are captured.
+            "menu_scan_qr" => {
+                let Some(ui) = self.ui.upgrade() else { return };
+                let visible = ui.window().is_visible();
+                if visible {
+                    let _ = ui.hide();
+                }
+                let (rt, weak) = (self.rt.clone(), self.ui.clone());
+                slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
+                    rt.spawn(async move {
+                        let shots = crate::qr_scan::capture_screens().await;
+                        let mut texts: Vec<String> = Vec::new();
+                        for shot in &shots {
+                            for t in crate::qr_scan::decode_luma(shot) {
+                                if !texts.contains(&t) {
+                                    texts.push(t);
+                                }
+                            }
+                        }
+                        let captured = !shots.is_empty();
+                        let _ = weak.upgrade_in_event_loop(move |ui| {
+                            if visible {
+                                let _ = ui.show();
+                            }
+                            if !captured {
+                                ui.set_message(crate::i18n::tr("Unable to capture screen").into());
+                            } else if texts.is_empty() {
+                                ui.set_message(crate::i18n::tr("QR Code not found").into());
+                            } else {
+                                for t in texts {
+                                    ui.invoke_action(format!("qr_import:{t}").into());
+                                }
+                            }
+                        });
+                    });
+                });
+            }
+            t if t.starts_with("qr_import:") => {
+                let text = &t["qr_import:".len()..];
+                self.log(format!("QR Code Result:\n{text}"));
+                self.import_text(text.trim());
+            }
             offer if offer.starts_with("update_offer:") => {
                 let v: serde_json::Value = serde_json::from_str(&offer["update_offer:".len()..]).unwrap_or_default();
                 self.view.borrow_mut().update = Some(crate::update::Release {
@@ -5367,7 +5431,6 @@ fn hop_warning(db: &Database, ids: &std::collections::HashSet<i64>, deleted_grou
 /// The window actions throne-rs does not do yet, by what each would do.
 pub(crate) fn unported(action: &str) -> Option<&'static str> {
     Some(match action {
-        "menu_scan_qr" => "Scanning QR codes",
         "menu_download_route" => "Downloading routing profiles",
         "menu_remove_insecure" => "This clean-up",
         _ => return None,
