@@ -21,6 +21,7 @@ mod restart;
 mod route_lookup;
 mod run;
 mod runtime_stats;
+mod scanner;
 mod sd_notify;
 mod services;
 mod session;
