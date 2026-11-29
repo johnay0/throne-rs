@@ -1915,6 +1915,7 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "menu_vpn_settings" => self.open_settings(crate::settings_dialog::Dialog::Tun),
+            "menu_preset_settings" => self.open_settings(crate::settings_dialog::Dialog::Preset),
             "settings_accept" => self.settings_accepted(),
             // "Graph options" > Time range: 1, 2, 5 or 10 minutes.
             range if range.starts_with("graph_range:") => {
@@ -2011,7 +2012,7 @@ impl Ctx {
                 "menu_scan_qr" | "menu_qr" => "QR codes",
                 "actionStart_with_system" => "Start with system",
                 "actionCheck_For_Update" => "The updater",
-                "menu_routing_settings" | "menu_preset_settings"
+                "menu_routing_settings"
                 | "menu_integration_settings" => "The settings dialogs",
                 "menu_edit" => "The profile editor",
                 "menu_find_warp_endpoint" => "The WARP endpoint finder",
