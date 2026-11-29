@@ -9,6 +9,7 @@
 mod autoselector;
 mod beans;
 mod chain;
+mod chain_step;
 mod dns;
 pub mod net;
 pub mod rules;
@@ -27,6 +28,10 @@ pub use beans::build as build_outbound;
 pub use beans::outbound_is_endpoint;
 pub use beans::warp_configured;
 pub use chain::chain_list;
+pub use chain_step::{
+    ChainStepBuild, ChainStepInput, StepProbe, build_chain_step_test, step_involved, step_precheck,
+    step_probes,
+};
 pub use dns::{DnsAddress, parse_dns_address, parse_predefined_dns, split_dns_addresses};
 pub use test::{TestInput, TestOutput, TestProfile, build_test};
 

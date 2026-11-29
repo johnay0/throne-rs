@@ -9,6 +9,7 @@ mod auto_selector_view;
 mod autoselector;
 mod backup;
 mod backup_api;
+mod chain_hops;
 mod controller;
 mod dashboard;
 mod data_view;

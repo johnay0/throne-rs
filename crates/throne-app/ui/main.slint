@@ -25,9 +25,10 @@ import { WarpFinderDialog } from "warp_finder.slint";
 import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
+import { ChainEditor, ChainView, ChainHopRow } from "chain_editor.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType }
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -113,6 +114,8 @@ export component MainWindow inherits Window {
     in-out property <int> current-profile: -1;
     in property <[string]> logs;
     in property <string> running-label: "";
+    // `label_running`'s tool tip (Select mode's hint).
+    in property <string> running-tip: "";
     in property <string> inbound-label: "";
     // `label_inbound`'s tool tip: the wildcard address it listens on.
     in property <string> inbound-tip: "";
@@ -303,6 +306,9 @@ export component MainWindow inherits Window {
     in-out property <string> editor-title: "";
     // The per-type profile form (`DialogEditProfile`).
     in-out property <string> form-title: "";
+    // The chain editor (`EditChain`); hidden while a hop is being picked.
+    in property <bool> chain-open;
+    in property <ChainView> chain-view;
     in property <[ProfileFormSection]> form-sections;
     in property <string> form-error;
     callback form-edited(int, string);
@@ -751,7 +757,30 @@ export component MainWindow inherits Window {
                     text: root.running-label;
                     overflow: elide;
                     horizontal-stretch: 1;
-                    TouchArea { clicked => { root.action("label_running_clicked"); } }
+                    TouchArea {
+                        clicked => { root.action("label_running_clicked"); }
+                        changed has-hover => {
+                            if (self.has-hover && root.running-tip != "") {
+                                running-tip-popup.show();
+                            } else {
+                                running-tip-popup.close();
+                            }
+                        }
+                    }
+                    running-tip-popup := PopupWindow {
+                        y: -30px;
+                        close-policy: no-auto-close;
+                        Rectangle {
+                            background: Palette.alternate-background;
+                            border-color: Palette.border;
+                            border-width: 1px;
+                            border-radius: 4px;
+                            VerticalLayout {
+                                padding: 6px;
+                                Text { text: root.running-tip; font-size: 12px; }
+                            }
+                        }
+                    }
                 }
                 TipText {
                     text: root.inbound-label;
@@ -960,6 +989,11 @@ export component MainWindow inherits Window {
         cancelled => { root.form-title = ""; }
         json => { root.form-json(); }
         button(a) => { root.action(a); }
+    }
+
+    if root.chain-open: ChainEditor {
+        view: root.chain-view;
+        action(a) => { root.action(a); }
     }
 
     if root.editor-title != "": ProfileEditor {
