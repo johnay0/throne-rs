@@ -2,6 +2,7 @@
 // (Program, Settings, Groups, Routing, Tools), Start/Stop and the Tun / System proxy switches; group tabs
 // over the profiles table; Logs / Connections / Traffic Graph / Runtime Stats below; the status labels last.
 // Every menu item reports its 1.4.5 action name (menu_start, actionUrl_Test_Selected, …) through `action`.
+import { OtpCodes } from "otp_codes.slint";
 import { TipText } from "tip_text.slint";
 import { GroupDialog, GroupDialogData } from "group_dialog.slint";
 import { SettingsDialog, SettingRow } from "settings_dialog.slint";
@@ -30,11 +31,13 @@ import { UpdateDialog } from "update_dialog.slint";
 import { WarpFinderDialog } from "warp_finder.slint";
 import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
+import { ChoiceBox, ChoiceButton } from "choice_box.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
 import { ChainEditor, ChainView, ChainHopRow } from "chain_editor.slint";
 import { RouteEditorDialog, RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow } from "route_editor.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
+export { ChoiceButton }
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
 export { JsonPaneView, JsonProblem, JsonOutlineRow, JsonCompletionItem }
@@ -297,6 +300,12 @@ export component MainWindow inherits Window {
     // The OTP manager.
     in-out property <bool> otp-open: false;
     in property <[OtpRow]> otp-rows;
+    // The tray's OTP codes.
+    in-out property <bool> otp-codes-open: false;
+    in-out property <string> otp-codes-query;
+    in property <[OtpRow]> otp-codes-rows;
+    in property <string> otp-codes-empty;
+    in property <string> otp-codes-note;
     in-out property <bool> otp-editing;
     in-out property <OtpForm> otp-form;
     callback otp-clicked(string, int);
@@ -473,6 +482,10 @@ export component MainWindow inherits Window {
     in property <bool> scan-find-available;
     // A message box; empty when none is open.
     in-out property <string> message: "";
+    // A message box with its own buttons (the kill switch's); empty text when none is open.
+    in-out property <string> choice-title: "";
+    in-out property <string> choice-text: "";
+    in property <[ChoiceButton]> choice-buttons;
 
     callback action(string);
     callback group-selected(int);
@@ -1055,6 +1068,17 @@ export component MainWindow inherits Window {
         closed => { root.otp-open = false; }
     }
 
+    if root.otp-codes-open: OtpCodes {
+        rows: root.otp-codes-rows;
+        query <=> root.otp-codes-query;
+        empty-text: root.otp-codes-empty;
+        note: root.otp-codes-note;
+        search(t) => { root.action("otp_codes_search"); }
+        copy(id) => { root.action("otp_codes_copy:" + id); }
+        copy-first => { root.action("otp_codes_copy:"); }
+        closed => { root.otp-codes-open = false; }
+    }
+
     if root.backup-open: BackupDialog {
         create-parts <=> root.backup-create-parts;
         create-path <=> root.backup-create-path;
@@ -1303,6 +1327,18 @@ export component MainWindow inherits Window {
                         clicked => { root.message = ""; }
                     }
                 }
+            }
+        }
+    }
+
+    if root.choice-text != "": ChoiceBox {
+        title: root.choice-title;
+        text: root.choice-text;
+        buttons: root.choice-buttons;
+        chosen(what) => {
+            root.choice-text = "";
+            if (what != "") {
+                root.action(what);
             }
         }
     }

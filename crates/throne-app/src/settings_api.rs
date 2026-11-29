@@ -611,6 +611,13 @@ fn clash_exposure(stored: &Stored, patch: &Patch) -> Option<Refusal> {
 }
 
 /// `SettingsRegistry::Put`: the API keys that changed, sorted.
+/// `SettingsSchema::KillSwitch`: changing this API setting re-applies the kill switch.
+pub fn kill_switch_effect(api: &str) -> bool {
+    keys()
+        .iter()
+        .any(|k| k.api == api && throne_engine::killswitch::SETTING_KEYS.contains(&k.db))
+}
+
 pub fn put(
     db: &Database,
     patch_json: &Map<String, Value>,

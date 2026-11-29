@@ -422,6 +422,7 @@ impl Router {
             }
             None => Value::Null,
         };
+        let kill_switch = self.engine.kill_switch().status();
         json!({
             "state": state_name(self.engine.state()),
             "profile": profile,
@@ -430,17 +431,19 @@ impl Router {
             "tun_conflict": Value::Null,
             "system_proxy": self.engine.system_proxy(),
             "route": route,
-            "kill_switch": "off",
-            "kill_switch_error": Value::Null,
+            "kill_switch": crate::kill_switch::state_name(settings.kill_switch, &kill_switch),
+            "kill_switch_error": crate::kill_switch::error_code(settings.kill_switch, &kill_switch),
             "core": self.engine.core_state() == throne_engine::CoreState::Connected,
             "inbound": {
                 "enabled": !settings.disable_mixed_inbound,
                 "address": settings.inbound_address,
                 "port": settings.inbound_socks_port,
             },
-            "capabilities": {"tun": self.engine.core_privileged(), "kill_switch": false, "headless": true},
+            "capabilities": {"tun": self.engine.core_privileged(), "kill_switch": crate::kill_switch::capability(&self.engine), "headless": true},
             "restart_needed": self.restart_pending.load(std::sync::atomic::Ordering::SeqCst),
-            "degraded": crate::vpn_auth::degraded_reason().map_or(Value::Null, Value::from),
+            "degraded": crate::kill_switch::degraded(settings.kill_switch, &kill_switch)
+                .or_else(crate::vpn_auth::degraded_reason)
+                .map_or(Value::Null, Value::from),
             "version": "1.4.5",
         })
     }
@@ -767,6 +770,18 @@ impl Router {
                     | StartOutcome::TunFailed(e)
                     | StartOutcome::StrictRouteUnavailable(e)
                     | StartOutcome::StartFailed(e) => (422, e.clone()),
+                    StartOutcome::KillSwitchInactive(e) => (
+                        409,
+                        if e.is_empty() {
+                            "The kill switch is on but not working, so Throne does not start profiles".to_owned()
+                        } else {
+                            e.clone()
+                        },
+                    ),
+                    StartOutcome::ExtraCoreBlocked => (
+                        409,
+                        "The kill switch could not allow the profile's extra core".to_owned(),
+                    ),
                     StartOutcome::Started => unreachable!(),
                 };
                 Err(Response::error(status, failure.code(), message))
@@ -1290,6 +1305,13 @@ impl Router {
             "sub_respect_server_interval",
             "route_auto_update",
         ];
+        // `SettingsSchema::KillSwitch`.
+        if changed
+            .iter()
+            .any(|k| crate::settings_api::kill_switch_effect(k))
+        {
+            self.engine.kill_switch().apply();
+        }
         let restart = self.engine.running_profile().await.is_some()
             && changed.iter().any(|k| !NO_RESTART.contains(&k.as_str()));
         if restart {
@@ -2907,14 +2929,15 @@ impl HealthWatch {
         });
         let mut core = engine.supervisor().state_watch();
         let restarts = watch.core_restarts.clone();
+        // `restartCount`: every core started after the first, whether or not it connected.
         tokio::spawn(async move {
-            let mut connected_once = false;
+            let mut started_once = *core.borrow() != throne_engine::CoreState::NotStarted;
             while core.changed().await.is_ok() {
-                if *core.borrow() == throne_engine::CoreState::Connected {
-                    if connected_once {
+                if *core.borrow() == throne_engine::CoreState::Starting {
+                    if started_once {
                         restarts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     }
-                    connected_once = true;
+                    started_once = true;
                 }
             }
         });
@@ -2945,6 +2968,7 @@ impl HealthWatch {
         let ok = ready
             && core == throne_engine::CoreState::Connected
             && stuck == 0
+            && crate::kill_switch::healthy(&router.engine.kill_switch().status())
             && !*router.shutdown.borrow();
         if let Value::Object(o) = &mut reply {
             for (k, v) in [
@@ -2971,6 +2995,16 @@ impl HealthWatch {
     }
 }
 
+/// `SetApiPort`'s port: loopback replies already pass the guard, and its port-only exemption would also cover other
+/// programs on this port.
+fn guard_api_port(addr: SocketAddr) -> u16 {
+    if addr.ip().is_loopback() {
+        0
+    } else {
+        addr.port()
+    }
+}
+
 /// Binds the listener and serves the Throne API until `shutdown`.
 async fn spawn_server(
     router: Arc<Router>,
@@ -2981,6 +3015,7 @@ async fn spawn_server(
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("listen on {addr}"))?;
+    throne_engine::killswitch::set_api_port(guard_api_port(addr));
     tracing::info!("[API] Listening on {addr}");
     crate::logbuf::push(&format!("[API] Listening on {addr}"));
     Ok(tokio::spawn(throne_api::serve(
@@ -3021,6 +3056,7 @@ pub async fn run(
     data_dir: PathBuf,
     api: ApiOptions,
     resume: bool,
+    no_kill_switch: bool,
 ) -> Result<bool> {
     let ApiOptions {
         listen,
@@ -3054,6 +3090,24 @@ pub async fn run(
     }
     engine.restore_modes(boot.tun, false);
     crate::net::register(&engine);
+    // Before the first apply: its state changes reach the log below (`attachKillSwitch`).
+    let mut log = engine.subscribe();
+    // `EngineHost::construct`: the override, the API port, then the first apply, before the core can resume.
+    {
+        let ks = engine.kill_switch();
+        ks.set_override(no_kill_switch);
+        let setting = throne_db::Database::open(&db_path)
+            .ok()
+            .and_then(|db| db.settings().ok())
+            .is_some_and(|s| s.kill_switch);
+        if no_kill_switch && setting {
+            tracing::warn!(
+                "[Kill switch] kill_switch is on, but --no-kill-switch (THRONE_KILL_SWITCH) keeps it off for this run; profiles stay refused until kill_switch is turned off"
+            );
+        }
+        throne_engine::killswitch::set_api_port(listen.map_or(0, guard_api_port));
+        ks.apply();
+    }
     let last_target = crate::session::persist_starts(&engine, db_path.clone());
     let (router, shutdown_rx) = new_router(
         engine.clone(),
@@ -3110,9 +3164,9 @@ pub async fn run(
         });
     }
     spawn_status_poll(router.clone());
-    let mut log = engine.subscribe();
     let pending = router.restart_pending.clone();
     tokio::spawn(async move {
+        let mut ks_failed = false;
         while let Ok(n) = log.recv().await {
             match n {
                 throne_engine::Notice::CoreLog(line) => {
@@ -3122,6 +3176,20 @@ pub async fn run(
                 throne_engine::Notice::CoreGaveUp(reason) => {
                     crate::logbuf::push(&format!("[ERROR] {reason}"));
                     tracing::info!("engine: core gave up: {reason}");
+                }
+                throne_engine::Notice::Log(line) => {
+                    crate::logbuf::push(&line);
+                    tracing::info!("{line}");
+                }
+                // `onKillSwitchStateChanged` → `HeadlessPolicy::killSwitchProblem` on entering Failed.
+                throne_engine::Notice::KillSwitch(status) => {
+                    let failed = status.state == throne_engine::killswitch::State::Failed;
+                    let entered = failed && !ks_failed;
+                    ks_failed = failed;
+                    if entered && let Some(line) = crate::kill_switch::headless_problem(&status) {
+                        crate::logbuf::push(&line);
+                        tracing::warn!("{line}");
+                    }
                 }
                 other => {
                     // A start or stop applies whatever was pending.
@@ -3177,6 +3245,8 @@ pub async fn run(
         crate::sd_notify::start(ready_rx);
         let engine = engine.clone();
         tokio::spawn(async move {
+            // `RuntimeStatus::KillSwitchStep`.
+            engine.kill_switch().when_settled().await;
             let mut core = engine.supervisor().state_watch();
             let state = core
                 .wait_for(|s| {
@@ -3203,8 +3273,16 @@ pub async fn run(
     let hup = hangup.recv();
     #[cfg(not(unix))]
     let hup = std::future::pending::<Option<()>>();
+    // SIGTERM (systemd, Docker, `kill`) stops as Ctrl+C does: exit 0 after the profile, core and kill switch.
+    #[cfg(unix)]
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    #[cfg(unix)]
+    let term = terminate.recv();
+    #[cfg(not(unix))]
+    let term = std::future::pending::<Option<()>>();
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
+        _ = term => {}
         _ = stop.wait_for(|s| *s) => {}
         _ = hup => {
             router.restart.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -3340,6 +3418,7 @@ impl GuiApi {
     pub async fn stop(self) {
         let _ = self.router.shutdown.send(true);
         let _ = self.server.await;
+        throne_engine::killswitch::set_api_port(0);
     }
 }
 

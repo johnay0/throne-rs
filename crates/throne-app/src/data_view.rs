@@ -93,6 +93,16 @@ pub struct State {
     pub vpn_endpoint: Option<(String, String, bool)>,
     /// Summary, detail.
     pub auto_selector: Option<(String, String)>,
+    /// The start/stop button's kill switch lock (`StartStopButton::Lock`), which throne-rs shows here.
+    pub kill_switch: Option<KillSwitchLine>,
+}
+
+/// The kill switch's line: the lock's tool tip text, and whether it is the fault.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct KillSwitchLine {
+    pub text: String,
+    pub tone: Tone,
+    pub fault: bool,
 }
 
 /// `kScannerPanelLines`.
@@ -179,7 +189,30 @@ pub fn build(s: &State) -> Content {
     if let Some((summary, detail)) = &s.auto_selector {
         return two_lines(text(summary.clone(), Tone::Normal), detail);
     }
+    if let Some(k) = &s.kill_switch {
+        return kill_switch_section(k);
+    }
     Content::default()
+}
+
+/// The lock's text with the start/stop button's menu ("Disable kill switch") and, when it is the fault, the
+/// problem box.
+fn kill_switch_section(k: &KillSwitchLine) -> Content {
+    let mut spans = vec![text(tr(&k.text), k.tone)];
+    if k.fault {
+        spans.push(text("  ·  ", Tone::Normal));
+        spans.push(link("Details", Tone::Accent, "kill_switch_problem"));
+    }
+    spans.push(text("  ·  ", Tone::Normal));
+    spans.push(link(
+        "Disable kill switch",
+        Tone::Accent,
+        "kill_switch_disable_confirm",
+    ));
+    Content {
+        lines: vec![line(spans)],
+        tool_tip: String::new(),
+    }
 }
 
 fn two_lines(first: Span, detail: &str) -> Content {

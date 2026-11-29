@@ -1,0 +1,38 @@
+// A message box with buttons of its own (`QMessageBox` with custom buttons): each reports its action.
+import { Button, VerticalBox, HorizontalBox, Palette } from "std-widgets.slint";
+
+export struct ChoiceButton {
+    text: string,
+    action: string,
+    primary: bool,
+}
+
+export component ChoiceBox inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <[ChoiceButton]> buttons;
+    // The clicked button's action; empty for a plain close (Cancel).
+    callback chosen(string);
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(520px, parent.width - 40px);
+        height: box.preferred-height;
+        background: Palette.background;
+        border-radius: 6px;
+        box := VerticalBox {
+            Text { text: root.title; font-weight: 700; }
+            Text { text: root.text; wrap: word-wrap; }
+            HorizontalBox {
+                alignment: end;
+                padding: 0;
+                for b in root.buttons: Button {
+                    text: b.text;
+                    primary: b.primary;
+                    clicked => { root.chosen(b.action); }
+                }
+            }
+        }
+    }
+}

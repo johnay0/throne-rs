@@ -940,7 +940,7 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             true,
-            NOT_ACTED_ON,
+            "",
         ),
         f(
             "Security",
