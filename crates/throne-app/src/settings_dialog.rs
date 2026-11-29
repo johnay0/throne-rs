@@ -1,0 +1,1369 @@
+//! Basic Settings (`DialogBasicSettings`, include/ui/setting/dialog_basic_settings.ui): each widget as a
+//! field over its stored settings key (`SettingsSchema`), with the dialog's validation rules and texts.
+//! Appearance (themes, fonts) and Backup are left to their own work; settings throne-rs stores but does
+//! not act on yet say so in their tooltip.
+
+use throne_db::Database;
+use throne_model::validation;
+
+/// How a field reads and writes its key.
+#[derive(Clone, Copy)]
+pub enum Kind {
+    /// "true" / "false".
+    Check,
+    Text(Rule),
+    /// A combo box: the shown options, and what is stored for each (the index when `None`).
+    Choice(&'static [&'static str], Option<&'static [&'static str]>),
+    /// A list, one item per line (`bindLines`), each checked by the rule.
+    Lines(Rule),
+}
+
+/// Which dialog a field list belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dialog {
+    /// `DialogBasicSettings`.
+    Basic,
+    /// `DialogVPNSettings`.
+    Tun,
+}
+
+impl Dialog {
+    pub fn title(self) -> &'static str {
+        match self {
+            Dialog::Basic => "Basic Settings",
+            Dialog::Tun => "Tun Settings",
+        }
+    }
+
+    pub fn tabs(self) -> &'static [&'static str] {
+        match self {
+            Dialog::Basic => TABS,
+            Dialog::Tun => &["Tun"],
+        }
+    }
+
+    pub fn fields(self) -> Vec<Field> {
+        match self {
+            Dialog::Basic => fields(),
+            Dialog::Tun => tun_fields(),
+        }
+    }
+}
+
+/// A field's validation (`bindValidation`).
+#[derive(Clone, Copy)]
+pub enum Rule {
+    Any,
+    Ip,
+    /// `Rules::Port()` and `Rules::Int(1, 65535, Required)`.
+    Port,
+    Int(i64, i64),
+    Url {
+        required: bool,
+    },
+    /// Milliseconds, with an example; 0 allowed as the default.
+    Millis {
+        example: i64,
+        zero_default: bool,
+    },
+    Regex,
+    HeaderValue,
+    HwidParams,
+    Host,
+    /// 0 means 123.
+    NtpPort,
+    /// `Rules::Cidr(family)`: 4, 6, or 0 for either.
+    Cidr(u8),
+    /// A private range to bypass: a CIDR that is not a default route.
+    PrivateRange,
+}
+
+pub struct Field {
+    pub tab: &'static str,
+    pub section: &'static str,
+    pub label: &'static str,
+    /// The stored key; `sub_auto_update_enable` is the sign of `sub_auto_update`.
+    pub key: &'static str,
+    pub kind: Kind,
+    pub default: &'static str,
+    /// `RestartProfile` / `RestartRouting`: a running profile needs a restart.
+    pub restart: bool,
+    pub tip: &'static str,
+}
+
+const NOT_ACTED_ON: &str = "Stored for Throne 1.4.5; throne-rs does not act on this setting yet.";
+const LOG_LEVELS: &[&str] = &["trace", "debug", "info", "warn", "error", "fatal", "panic"];
+const XRAY_LOG_LEVELS: &[&str] = &["debug", "info", "warning", "error", "none"];
+const EXIT_PROVIDERS: &[&str] = &[
+    "Automatic",
+    "ip-api.com",
+    "ipwho.is",
+    "ipinfo.io",
+    "ipapi.co",
+    "IP2Location.io",
+    "FreeIPAPI",
+    "Cloudflare",
+];
+const EXIT_PROVIDER_IDS: &[&str] = &[
+    "auto",
+    "ip-api",
+    "ipwho",
+    "ipinfo",
+    "ipapi-co",
+    "ip2location",
+    "freeipapi",
+    "cloudflare",
+];
+
+pub const TABS: &[&str] = &[
+    "General",
+    "Connection",
+    "Testing",
+    "Subscriptions",
+    "Core",
+    "Logs",
+    "Security",
+];
+
+pub fn fields() -> Vec<Field> {
+    use Kind::*;
+    use Rule::*;
+    let f = |tab, section, label, key, kind, default, restart, tip| Field {
+        tab,
+        section,
+        label,
+        key,
+        kind,
+        default,
+        restart,
+        tip,
+    };
+    vec![
+        f(
+            "General",
+            "Interface",
+            "Language",
+            "language",
+            Choice(&["System", "English", "简体中文", "فارسی", "Русский"], None),
+            "0",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "General",
+            "Window",
+            "Hide main window at startup",
+            "start_minimal",
+            Check,
+            "false",
+            false,
+            "",
+        ),
+        f(
+            "General",
+            "Window",
+            "Disable tray",
+            "disable_tray",
+            Check,
+            "false",
+            false,
+            "Exit when the window is closed instead of minimizing to the tray.",
+        ),
+        f(
+            "General",
+            "Window",
+            "Skip confirmation when deleting profiles",
+            "skip_delete_confirmation",
+            Check,
+            "false",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "General",
+            "Updates and Downloads",
+            "Allow updating to beta versions",
+            "allow_beta_update",
+            Check,
+            "false",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "General",
+            "Updates and Downloads",
+            "Send Throne's own requests through the proxy",
+            "net_use_proxy",
+            Check,
+            "false",
+            false,
+            "Send subscription updates and downloads through the proxy.",
+        ),
+        f(
+            "General",
+            "Updates and Downloads",
+            "Ignore TLS errors in Throne's own requests",
+            "net_insecure",
+            Check,
+            "false",
+            false,
+            "",
+        ),
+        f(
+            "General",
+            "Links and Files",
+            "Register throne:// links at startup",
+            "url_scheme_auto_register",
+            Check,
+            "false",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "General",
+            "Links and Files",
+            "Register config files at startup",
+            "file_assoc_auto_register",
+            Check,
+            "false",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "General",
+            "Appearance",
+            "Enable custom icons",
+            "use_custom_icons",
+            Check,
+            "false",
+            false,
+            "Use the icons in the config folder's icons directory for the tray.",
+        ),
+        f(
+            "General",
+            "Appearance",
+            "Follow status icon in taskbar",
+            "follow_status_in_taskbar",
+            Check,
+            "true",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "General",
+            "Appearance",
+            "Show profile security",
+            "show_config_security",
+            Check,
+            "false",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "Connection",
+            "Local Proxy",
+            "Listen Address",
+            "inbound_address",
+            Text(Ip),
+            "127.0.0.1",
+            true,
+            "",
+        ),
+        f(
+            "Connection",
+            "Local Proxy",
+            "Listen Port",
+            "inbound_socks_port",
+            Text(Port),
+            "2080",
+            true,
+            "",
+        ),
+        f(
+            "Connection",
+            "Local Proxy",
+            "Random port",
+            "random_inbound_port",
+            Check,
+            "false",
+            true,
+            "Selects a random available port on every start.",
+        ),
+        f(
+            "Connection",
+            "Local Proxy",
+            "Proxy Format",
+            "proxy_scheme",
+            Choice(
+                &["{ip}:{port}", "http://{ip}:{port}", "socks={ip}:{port}"],
+                Some(&["{ip}:{port}", "http://{ip}:{port}", "socks={ip}:{port}"]),
+            ),
+            "{ip}:{port}",
+            true,
+            "",
+        ),
+        f(
+            "Connection",
+            "Local Proxy",
+            "Disable mixed inbound",
+            "disable_mixed_inbound",
+            Check,
+            "false",
+            true,
+            "",
+        ),
+        f(
+            "Connection",
+            "Local Proxy",
+            "Restart proxy when the system proxy is turned off",
+            "reset_proxy_on_disable_sp",
+            Check,
+            "false",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "Connection",
+            "Authentication",
+            "Enable authorization",
+            "inbound_auth",
+            Check,
+            "false",
+            true,
+            "",
+        ),
+        f(
+            "Connection",
+            "Authentication",
+            "Inbound Username",
+            "inbound_user",
+            Text(Any),
+            "",
+            true,
+            "",
+        ),
+        f(
+            "Connection",
+            "Authentication",
+            "Inbound Password",
+            "inbound_pass",
+            Text(Any),
+            "",
+            true,
+            "",
+        ),
+        f(
+            "Connection",
+            "Local DNS Server",
+            "Listen Port",
+            "core_dns_in_port",
+            Text(Port),
+            "5533",
+            true,
+            "",
+        ),
+        f(
+            "Connection",
+            "Local DNS Server",
+            "Allow other devices to use this DNS server",
+            "core_dns_in_lan",
+            Check,
+            "false",
+            true,
+            "Let other devices on your network use this DNS server.",
+        ),
+        f(
+            "Testing",
+            "Latency",
+            "Latency Test URL",
+            "test_url",
+            Text(Url { required: true }),
+            "http://cp.cloudflare.com/",
+            false,
+            "",
+        ),
+        f(
+            "Testing",
+            "Latency",
+            "Concurrency",
+            "test_concurrent",
+            Text(Int(0, 499)),
+            "10",
+            false,
+            "",
+        ),
+        f(
+            "Testing",
+            "Latency",
+            "Timeout",
+            "url_test_timeout_ms",
+            Text(Millis {
+                example: 3000,
+                zero_default: true,
+            }),
+            "3000",
+            false,
+            "",
+        ),
+        f(
+            "Testing",
+            "Latency",
+            "Direct Test URL",
+            "direct_test_url",
+            Text(Url { required: false }),
+            "",
+            true,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "Testing",
+            "Speed Test",
+            "Speed test mode",
+            "speed_test_mode",
+            Choice(
+                &[
+                    "Download + upload",
+                    "Only download",
+                    "Only upload",
+                    "Simple download",
+                ],
+                None,
+            ),
+            "0",
+            false,
+            "",
+        ),
+        f(
+            "Testing",
+            "Speed Test",
+            "Timeout",
+            "speed_test_timeout_ms",
+            Text(Millis {
+                example: 5000,
+                zero_default: false,
+            }),
+            "5000",
+            false,
+            "",
+        ),
+        f(
+            "Testing",
+            "Speed Test",
+            "Simple Download URL",
+            "simple_dl_url",
+            Text(Url { required: true }),
+            "http://cachefly.cachefly.net/5mb.test",
+            false,
+            "",
+        ),
+        f(
+            "Testing",
+            "Exit Country",
+            "Look up exit country",
+            "exit_country_lookup",
+            Check,
+            "true",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "Testing",
+            "Exit Country",
+            "Lookup service",
+            "exit_lookup_provider",
+            Choice(EXIT_PROVIDERS, Some(EXIT_PROVIDER_IDS)),
+            "auto",
+            false,
+            "",
+        ),
+        f(
+            "Subscriptions",
+            "Auto Update",
+            "Enable",
+            "sub_auto_update_enable",
+            Check,
+            "false",
+            false,
+            "",
+        ),
+        f(
+            "Subscriptions",
+            "Auto Update",
+            "Interval (minute, invalid if less than 30)",
+            "sub_auto_update",
+            Text(Int(30, 525_600)),
+            "30",
+            false,
+            "",
+        ),
+        f(
+            "Subscriptions",
+            "Auto Update",
+            "Use the update interval sent by the server",
+            "sub_respect_server_interval",
+            Check,
+            "false",
+            false,
+            "Use the update interval a subscription server sends, if any.",
+        ),
+        f(
+            "Subscriptions",
+            "When Updating",
+            "Clear profiles before updating subscription",
+            "sub_clear",
+            Check,
+            "false",
+            false,
+            "",
+        ),
+        f(
+            "Subscriptions",
+            "When Updating",
+            "Show the changes window after a manual subscription update",
+            "sub_show_change_popup",
+            Check,
+            "true",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "Subscriptions",
+            "When Updating",
+            "Allow stopping the active profile",
+            "allow_stopping_active_profile",
+            Check,
+            "false",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "Subscriptions",
+            "Requests",
+            "User Agent",
+            "user_agent2",
+            Text(HeaderValue),
+            "",
+            false,
+            "",
+        ),
+        f(
+            "Subscriptions",
+            "Requests",
+            "TLS Version",
+            "sub_tls_version",
+            Choice(&["Auto", "TLS 1.2", "TLS 1.3"], None),
+            "0",
+            false,
+            "",
+        ),
+        f(
+            "Subscriptions",
+            "Requests",
+            "HTTP Version",
+            "sub_http_version",
+            Choice(&["Auto", "HTTP/1.1"], None),
+            "0",
+            false,
+            "",
+        ),
+        f(
+            "Subscriptions",
+            "Requests",
+            "Enable sending HWID, device model, and OS version when updating subscription",
+            "sub_send_hwid",
+            Check,
+            "false",
+            false,
+            "",
+        ),
+        f(
+            "Subscriptions",
+            "Requests",
+            "Custom System Parameters (optional)",
+            "sub_custom_hwid_params",
+            Text(HwidParams),
+            "",
+            false,
+            "",
+        ),
+        f(
+            "Core",
+            "Statistics",
+            "Enable connection statistics",
+            "enable_stats",
+            Check,
+            "true",
+            true,
+            "",
+        ),
+        f(
+            "Core",
+            "Statistics",
+            "Disable traffic statistics",
+            "disable_traffic_aggregation",
+            Check,
+            "false",
+            false,
+            "Stop recording per-profile and per-app usage history for Traffic Statistics.",
+        ),
+        f(
+            "Core",
+            "NTP Settings",
+            "Enable",
+            "enable_ntp",
+            Check,
+            "false",
+            true,
+            "",
+        ),
+        f(
+            "Core",
+            "NTP Settings",
+            "server",
+            "ntp_server_address",
+            Text(Host),
+            "",
+            true,
+            "",
+        ),
+        f(
+            "Core",
+            "NTP Settings",
+            "Port",
+            "ntp_server_port",
+            Text(NtpPort),
+            "0",
+            true,
+            "",
+        ),
+        f(
+            "Core",
+            "NTP Settings",
+            "sync interval",
+            "ntp_interval",
+            Choice(&["5m", "10m", "30m"], Some(&["5m", "10m", "30m"])),
+            "",
+            true,
+            "In minutes",
+        ),
+        f(
+            "Core",
+            "NTP Settings",
+            "outbound",
+            "ntp_outbound",
+            Choice(&["direct", "proxy"], Some(&["direct", "proxy"])),
+            "direct",
+            true,
+            "Outbound the NTP query goes through.",
+        ),
+        f(
+            "Core",
+            "Xray Core",
+            "Xray VLESS Preference",
+            "xray_vless_preference",
+            Choice(&["XHTTP Only", "XHTTP And Reality", "All VLESS"], None),
+            "1",
+            true,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "Core",
+            "Xray Core",
+            "GeoIP Asset URL",
+            "xray_geoip_url",
+            Text(Url { required: false }),
+            "https://github.com/Loyalsoldier/v2ray-rules-dat/raw/release/geoip.dat",
+            false,
+            "",
+        ),
+        f(
+            "Core",
+            "Xray Core",
+            "GeoSite Asset URL",
+            "xray_geosite_url",
+            Text(Url { required: false }),
+            "https://github.com/Loyalsoldier/v2ray-rules-dat/raw/release/geosite.dat",
+            false,
+            "",
+        ),
+        f(
+            "Logs",
+            "Logs Tab",
+            "Max log lines",
+            "max_log_line",
+            Text(Int(1, i64::from(i32::MAX))),
+            "500",
+            false,
+            "",
+        ),
+        f(
+            "Logs",
+            "Log Level",
+            "sing-box Log level",
+            "log_level",
+            Choice(LOG_LEVELS, Some(LOG_LEVELS)),
+            "info",
+            true,
+            "",
+        ),
+        f(
+            "Logs",
+            "Log Level",
+            "Xray Log level",
+            "xray_log_level",
+            Choice(XRAY_LOG_LEVELS, Some(XRAY_LOG_LEVELS)),
+            "warning",
+            true,
+            "",
+        ),
+        f(
+            "Logs",
+            "Log Filtering",
+            "Hide lines matching",
+            "log_exclude_regex",
+            Text(Regex),
+            "[]",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "Security",
+            "Protection",
+            "Kill switch",
+            "kill_switch",
+            Check,
+            "false",
+            true,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "Security",
+            "Certificates",
+            "Use Mozilla certificate store",
+            "use_mozilla_certs",
+            Check,
+            "false",
+            true,
+            "",
+        ),
+        f(
+            "Security",
+            "Certificates",
+            "Trust system certificates in Xray",
+            "xray_use_system_ca",
+            Check,
+            "false",
+            true,
+            "Let Xray also trust the root certificates installed in the system.",
+        ),
+        f(
+            "Security",
+            "Certificates",
+            "Skip TLS certificate authentication by default (allowInsecure)",
+            "skip_cert",
+            Check,
+            "false",
+            true,
+            "",
+        ),
+        f(
+            "Security",
+            "Privileges",
+            "Disable privilege request",
+            "disable_privilege_req",
+            Check,
+            "false",
+            false,
+            NOT_ACTED_ON,
+        ),
+        f(
+            "Security",
+            "Privileges",
+            "Always start as standard user",
+            "disable_win_admin",
+            Check,
+            "false",
+            false,
+            NOT_ACTED_ON,
+        ),
+    ]
+}
+
+/// `DialogVPNSettings`: MTU, the Tun switches, its addresses and the private ranges it bypasses.
+pub fn tun_fields() -> Vec<Field> {
+    use Kind::*;
+    use Rule::*;
+    let f = |section, label, key, kind, default, tip| Field {
+        tab: "Tun",
+        section,
+        label,
+        key,
+        kind,
+        default,
+        restart: true,
+        tip,
+    };
+    let mut list = vec![
+        f("Tun", "MTU", "vpn_mtu", Text(Int(1000, 10000)), "1500", ""),
+        f("Tun", "Enable IPv6", "vpn_ipv6", Check, "false", ""),
+        f(
+            "Tun",
+            "Strict route",
+            "vpn_strict_route",
+            Check,
+            if cfg!(windows) { "true" } else { "false" },
+            "",
+        ),
+        f(
+            "Tun",
+            "Enable Tun routing",
+            "enable_tun_routing",
+            Check,
+            "false",
+            "Also exclude direct IPs and rule-sets in OS routing; big rule-sets cost CPU.",
+        ),
+    ];
+    // `UnavailableWidgets`: auto redirect is Linux-only.
+    if cfg!(target_os = "linux") {
+        list.push(f(
+            "Tun",
+            "Auto redirect",
+            "vpn_auto_redirect",
+            Check,
+            "true",
+            "Faster Tun routing with nftables; this machine can't act as a gateway.",
+        ));
+    }
+    list.extend([
+        f(
+            "Tun",
+            "L3 bridge bypass",
+            "vpn_l3_bridge",
+            Check,
+            "false",
+            "Forward bypassed UDP and ICMP straight out, keeping NAT intact for games.",
+        ),
+        f(
+            "Tun Address",
+            "IPv4 CIDR",
+            "vpn_tun_ipv4_cidr",
+            Text(Cidr(4)),
+            "172.19.0.1/24",
+            "",
+        ),
+        f(
+            "Tun Address",
+            "IPv6 CIDR",
+            "vpn_tun_ipv6_cidr",
+            Text(Cidr(6)),
+            "fdfe:dcba:9876::1/96",
+            "",
+        ),
+        f(
+            "Private Range Bypass",
+            "Private Range Bypass",
+            "private_range_bypass",
+            Check,
+            "true",
+            "",
+        ),
+        f(
+            "Private Range Bypass",
+            "",
+            "vpn_private_ranges",
+            Lines(PrivateRange),
+            DEFAULT_PRIVATE_RANGES,
+            "",
+        ),
+    ]);
+    list
+}
+
+/// `defaultTunPrivateRanges`, as stored.
+const DEFAULT_PRIVATE_RANGES: &str = r#"["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16","224.0.0.0/4","fc00::/7","fe80::/10","ff00::/8"]"#;
+
+/// `WithPrefixLength`: older builds saved bare addresses.
+fn with_prefix_length(saved: &str) -> String {
+    let range = saved.trim();
+    if range.contains('/') {
+        range.to_owned()
+    } else if validation::is_ipv4(range) {
+        format!("{range}/32")
+    } else if validation::is_ipv6(range) && !range.contains('%') {
+        format!("{range}/128")
+    } else {
+        range.to_owned()
+    }
+}
+
+/// The values as the widgets show them: text fields their text, checks "true"/"false", choices the
+/// stored value. `log_exclude_regex` shows its patterns joined by `|`; `sub_auto_update` its magnitude.
+pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
+    let stored = |key: &str, default: &str| {
+        db.setting(key)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| default.to_owned())
+    };
+    let auto_update: i64 = stored("sub_auto_update", "-30")
+        .trim()
+        .parse()
+        .unwrap_or(-30);
+    fields
+        .iter()
+        .map(|f| match f.key {
+            "sub_auto_update_enable" => (auto_update > 0).to_string(),
+            "sub_auto_update" => auto_update.abs().to_string(),
+            "log_exclude_regex" => serde_json::from_str::<Vec<String>>(&stored(f.key, "[]"))
+                .unwrap_or_default()
+                .join("|"),
+            "private_range_bypass" => {
+                (stored("disable_private_range_bypass", "false") != "true").to_string()
+            }
+            "vpn_private_ranges" => serde_json::from_str::<Vec<String>>(&stored(f.key, f.default))
+                .unwrap_or_default()
+                .iter()
+                .map(|r| with_prefix_length(r))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            key => {
+                let v = stored(key, f.default);
+                match f.kind {
+                    Kind::Check => (v == "true").to_string(),
+                    // A combo box shows its first entry for a value it does not list (`setCurrentText`).
+                    Kind::Choice(_, Some(stored)) if !stored.contains(&v.as_str()) => {
+                        stored[0].to_owned()
+                    }
+                    Kind::Choice(shown, None)
+                        if !v.parse::<usize>().is_ok_and(|i| i < shown.len()) =>
+                    {
+                        "0".to_owned()
+                    }
+                    _ => v,
+                }
+            }
+        })
+        .collect()
+}
+
+/// The stored text of each field (`accept`): trimmed text, the auto-update sign, the regex list. The
+/// private ranges are left out while their bypass is off (the list is disabled, so neither checked nor saved).
+pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)> {
+    let enabled = value(fields, values, "sub_auto_update_enable") == "true";
+    let bypass_off = value(fields, values, "private_range_bypass") == "false";
+    fields
+        .iter()
+        .zip(values)
+        .filter(|(f, _)| f.key != "sub_auto_update_enable")
+        .filter(|(f, _)| !(bypass_off && f.key == "vpn_private_ranges"))
+        .map(|(f, v)| {
+            let v = v.trim();
+            let text = match f.key {
+                "sub_auto_update" => {
+                    let n: i64 = v.parse().unwrap_or(30);
+                    (if enabled { n } else { -n }).to_string()
+                }
+                "log_exclude_regex" if v.is_empty() => "[]".to_owned(),
+                "log_exclude_regex" => serde_json::to_string(&[v]).unwrap_or_default(),
+                "vpn_private_ranges" => serde_json::to_string(
+                    &v.lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap_or_default(),
+                _ => v.to_owned(),
+            };
+            let key = match f.key {
+                "private_range_bypass" => {
+                    return ("disable_private_range_bypass", (v != "true").to_string());
+                }
+                key => key,
+            };
+            (key, text)
+        })
+        .collect()
+}
+
+/// `Validation::Cidr(text, family)` on a non-empty value.
+fn cidr_problem(t: &str, family: u8) -> Option<String> {
+    let need_prefix =
+        || "Use an address with a prefix length, for example 10.0.0.0/8 or fd00::/8.".to_owned();
+    let Some((ip, bits)) = t.rsplit_once('/') else {
+        return Some(need_prefix());
+    };
+    let (v4, v6) = (validation::is_ipv4(ip), validation::is_ipv6(ip));
+    let ip_message = match family {
+        4 => "Not a valid IPv4 address (four numbers from 0 to 255 separated by dots).",
+        6 => "Not a valid IPv6 address.",
+        _ => "Not a valid IP address.",
+    };
+    if !(v4 || v6) || (family == 4 && !v4) || (family == 6 && !v6) {
+        return Some(ip_message.into());
+    }
+    if ip.contains('%') {
+        return Some("An IPv6 zone (the part starting with %) is not allowed here.".into());
+    }
+    if bits.contains('.') {
+        return Some("Use a prefix length instead of a netmask, for example 10.0.0.0/8.".into());
+    }
+    if bits.is_empty() || !bits.chars().all(|c| c.is_ascii_digit()) {
+        return Some(need_prefix());
+    }
+    if bits.len() > 1 && bits.starts_with('0') {
+        return Some("Write the prefix length without leading zeros.".into());
+    }
+    let max = if v4 { 32 } else { 128 };
+    if bits.len() > 3 || bits.parse::<u32>().unwrap_or(u32::MAX) > max {
+        return Some(format!("The prefix length must be from 0 to {max}."));
+    }
+    None
+}
+
+/// `formElide`.
+fn elide(text: &str, max: usize) -> String {
+    if text.chars().count() > max {
+        format!("{}…", text.chars().take(max - 1).collect::<String>())
+    } else {
+        text.to_owned()
+    }
+}
+
+/// `linesMessage`: the first bad line, and how many more there are.
+fn lines_problem(rule: Rule, text: &str) -> Option<String> {
+    let mut first = None;
+    let mut count = 0;
+    for (n, line) in text.split('\n').enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(message) = rule_problem(rule, line) {
+            count += 1;
+            if first.is_none() {
+                first = Some(format!(
+                    "Line {} (\"{}\"): {message}",
+                    n + 1,
+                    elide(line, 40)
+                ));
+            }
+        }
+    }
+    first.map(|f| {
+        if count > 1 {
+            format!("{f} {} more line(s) have problems.", count - 1)
+        } else {
+            f
+        }
+    })
+}
+
+/// Problems that do not stop OK (`Severity::Warning`).
+pub fn warnings(fields: &[Field], values: &[String]) -> Vec<Option<String>> {
+    let v = |key| value(fields, values, key);
+    fields
+        .iter()
+        .map(|f| match f.key {
+            "vpn_mtu" if v("vpn_ipv6") == "true" => to_int(v("vpn_mtu"))
+                .filter(|m| (1000..1280).contains(m))
+                .map(|_| "IPv6 needs an MTU of at least 1280; below that the system may drop IPv6 from the Tun.".into()),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn value<'a>(fields: &[Field], values: &'a [String], key: &str) -> &'a str {
+    fields
+        .iter()
+        .position(|f| f.key == key)
+        .map_or("", |i| values[i].as_str())
+}
+
+/// `Validation::ToInt`.
+fn to_int(text: &str) -> Option<i64> {
+    text.trim().parse().ok()
+}
+
+fn int_problem(text: &str, min: i64, max: i64) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Some(validation::REQUIRED.into());
+    }
+    let signed_digits = {
+        let d = t.strip_prefix(['+', '-']).unwrap_or(t);
+        !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())
+    };
+    match t.parse::<i64>() {
+        Ok(v) if (min..=max).contains(&v) => None,
+        Ok(_) => Some(format!("Must be from {min} to {max}.")),
+        Err(_) if signed_digits => Some(format!("Must be from {min} to {max}.")),
+        Err(_) => Some("Must be a whole number.".into()),
+    }
+}
+
+fn port_problem(text: &str, required: bool) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return required.then(|| validation::REQUIRED.into());
+    }
+    match t.parse::<i64>() {
+        Ok(v) if (1..=65535).contains(&v) => None,
+        _ => Some("Must be a port number from 1 to 65535.".into()),
+    }
+}
+
+fn host_problem(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if t.contains("://") {
+        return Some("Enter only the host name, without a scheme such as https://.".into());
+    }
+    if t.chars().any(char::is_whitespace) {
+        return Some("Must not contain spaces.".into());
+    }
+    if t.contains(['/', '?', '#', '@']) {
+        return Some("Enter only the host name, without a path or user name.".into());
+    }
+    validation::host_problem(t).map(str::to_owned)
+}
+
+fn header_value_problem(text: &str) -> Option<String> {
+    (text.chars().count() >= 1000 || text.contains(['\n', '\r']))
+        .then(|| "Must be shorter than 1000 characters, on a single line.".into())
+}
+
+fn rule_problem(rule: Rule, text: &str) -> Option<String> {
+    let t = text.trim();
+    match rule {
+        Rule::Any => None,
+        Rule::Ip if t.is_empty() => Some(validation::REQUIRED.into()),
+        Rule::Ip if t.contains('%') && validation::is_ipv6(t) => {
+            Some("An IPv6 zone (the part starting with %) is not allowed here.".into())
+        }
+        Rule::Ip if validation::is_ipv4(t) || validation::is_ipv6(t) => None,
+        Rule::Ip => Some("Not a valid IP address.".into()),
+        Rule::Port => port_problem(t, true),
+        Rule::Int(min, max) => int_problem(t, min, max),
+        Rule::Url { required } => validation::url(t, &["http", "https"], required),
+        Rule::Millis {
+            example,
+            zero_default,
+        } => {
+            let min = i64::from(!zero_default);
+            if to_int(t).is_some_and(|ms| ms >= min && ms <= i64::from(i32::MAX)) {
+                return None;
+            }
+            Some(if zero_default {
+                format!("Enter a whole number of milliseconds, for example {example} (without a unit), or 0 for the default.")
+            } else {
+                format!("Enter a whole number of milliseconds, for example {example} (without a unit).")
+            })
+        }
+        Rule::Regex if t.is_empty() => None,
+        Rule::Regex => fancy_regex::Regex::new(t)
+            .err()
+            .map(|e| format!("Invalid regular expression: {e}.")),
+        Rule::HeaderValue => header_value_problem(text),
+        Rule::HwidParams => text
+            .split(',')
+            .map(str::trim)
+            .filter(|i| !i.is_empty())
+            .find(|item| {
+                let Some((k, v)) = item.split_once('=') else {
+                    return true;
+                };
+                let v = v.trim();
+                k.trim().is_empty()
+                    || !["hwid", "os", "osversion", "model"]
+                        .contains(&k.trim().to_lowercase().as_str())
+                    || v.is_empty()
+                    || header_value_problem(v).is_some()
+            })
+            .map(|item| {
+                let shown = if item.chars().count() > 40 {
+                    format!("{}…", item.chars().take(39).collect::<String>())
+                } else {
+                    item.to_owned()
+                };
+                format!("Unknown or malformed parameter \"{shown}\". Use hwid=…, os=…, osVersion=…, model=… separated by commas.")
+            }),
+        Rule::Host => host_problem(t),
+        Rule::NtpPort if to_int(t) == Some(0) => None,
+        Rule::NtpPort => port_problem(t, false),
+        Rule::Cidr(_) if t.is_empty() => Some(validation::REQUIRED.into()),
+        Rule::Cidr(family) => cidr_problem(t, family),
+        Rule::PrivateRange => cidr_problem(t, 0).or_else(|| {
+            // Excluding a default route leaves the Tun with no routes at all.
+            t.rsplit_once('/')
+                .filter(|(_, bits)| *bits == "0")
+                .map(|_| "This covers every address, which would stop Tun from routing anything.".into())
+        }),
+    }
+}
+
+/// Every field's problem (`form->validateAll()`), including the port clashes.
+pub fn problems(
+    fields: &[Field],
+    values: &[String],
+    saved_ports: &[(i64, &str)],
+) -> Vec<Option<String>> {
+    let v = |key| value(fields, values, key);
+    let mut out: Vec<Option<String>> = fields
+        .iter()
+        .zip(values)
+        .map(|(f, text)| match (f.key, f.kind) {
+            ("simple_dl_url", _) if v("speed_test_mode") != "3" => None,
+            ("sub_auto_update", _) if v("sub_auto_update_enable") != "true" => None,
+            ("vpn_private_ranges", _) if v("private_range_bypass") == "false" => None,
+            (_, Kind::Text(rule)) => rule_problem(rule, text),
+            (_, Kind::Lines(rule)) => lines_problem(rule, text),
+            _ => None,
+        })
+        .collect();
+    // The mixed inbound and the DNS server, and the API ports saved in Integration Settings.
+    let mixed_used = v("disable_mixed_inbound") != "true" && v("random_inbound_port") != "true";
+    let ports = [
+        ("inbound_socks_port", "Mixed inbound", mixed_used),
+        ("core_dns_in_port", "DNS server", true),
+    ];
+    let index = |key: &str| fields.iter().position(|f| f.key == key);
+    for (i, (key, _, used)) in ports.iter().enumerate() {
+        let Some(at) = index(key) else { continue };
+        if !used || out[at].is_some() {
+            continue;
+        }
+        let Some(port) = to_int(v(key)).filter(|p| *p > 0) else {
+            continue;
+        };
+        for (other, name, other_used) in ports.iter().skip(i + 1) {
+            if *other_used && to_int(v(other)) == Some(port) {
+                out[at] = Some(format!(
+                    "Port {port} is already used by: {name}. Choose a different port."
+                ));
+            }
+        }
+        if out[at].is_none()
+            && let Some((_, name)) = saved_ports.iter().find(|(p, _)| *p == port)
+        {
+            out[at] = Some(format!(
+                "Port {port} is already used by: {name}. Choose a different port."
+            ));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules() {
+        assert_eq!(
+            rule_problem(Rule::Port, "70000").as_deref(),
+            Some("Must be a port number from 1 to 65535.")
+        );
+        assert_eq!(
+            rule_problem(Rule::Int(0, 499), "500").as_deref(),
+            Some("Must be from 0 to 499.")
+        );
+        assert_eq!(
+            rule_problem(Rule::Int(0, 499), "x").as_deref(),
+            Some("Must be a whole number.")
+        );
+        assert_eq!(
+            rule_problem(
+                Rule::Millis {
+                    example: 3000,
+                    zero_default: true
+                },
+                "3s"
+            )
+            .as_deref(),
+            Some(
+                "Enter a whole number of milliseconds, for example 3000 (without a unit), or 0 for the default."
+            )
+        );
+        assert_eq!(rule_problem(Rule::Ip, "::1"), None);
+        assert_eq!(
+            rule_problem(Rule::HwidParams, "hwid=1, foo=2").as_deref(),
+            Some(
+                "Unknown or malformed parameter \"foo=2\". Use hwid=…, os=…, osVersion=…, model=… separated by commas."
+            )
+        );
+        assert_eq!(rule_problem(Rule::HwidParams, "hwid=1,osVersion=14"), None);
+        assert_eq!(rule_problem(Rule::NtpPort, "0"), None);
+    }
+
+    #[test]
+    fn tun_rules() {
+        assert_eq!(
+            cidr_problem("10.0.0.1", 4).as_deref(),
+            Some("Use an address with a prefix length, for example 10.0.0.0/8 or fd00::/8.")
+        );
+        assert_eq!(
+            cidr_problem("fd00::/8", 4).as_deref(),
+            Some("Not a valid IPv4 address (four numbers from 0 to 255 separated by dots).")
+        );
+        assert_eq!(
+            cidr_problem("10.0.0.0/255.0.0.0", 0).as_deref(),
+            Some("Use a prefix length instead of a netmask, for example 10.0.0.0/8.")
+        );
+        assert_eq!(
+            cidr_problem("10.0.0.0/08", 0).as_deref(),
+            Some("Write the prefix length without leading zeros.")
+        );
+        assert_eq!(
+            cidr_problem("10.0.0.0/33", 0).as_deref(),
+            Some("The prefix length must be from 0 to 32.")
+        );
+        assert_eq!(
+            lines_problem(Rule::PrivateRange, "10.0.0.0/8\n\n0.0.0.0/0\nbad"),
+            Some("Line 3 (\"0.0.0.0/0\"): This covers every address, which would stop Tun from routing anything. 1 more line(s) have problems.".into())
+        );
+        let fields = tun_fields();
+        let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();
+        let at = |k: &str| fields.iter().position(|f| f.key == k).unwrap();
+        values[at("vpn_ipv6")] = "true".into();
+        values[at("vpn_mtu")] = "1200".into();
+        assert!(warnings(&fields, &values)[at("vpn_mtu")].is_some());
+        values[at("private_range_bypass")] = "false".into();
+        values[at("vpn_private_ranges")] = "10.0.0.0/8\nfd00::/8".into();
+        let s = stored(&fields, &values);
+        assert!(s.iter().all(|(k, _)| *k != "vpn_private_ranges"));
+        assert!(s.contains(&("disable_private_range_bypass", "true".into())));
+        values[at("private_range_bypass")] = "true".into();
+        let s = stored(&fields, &values);
+        assert!(s.contains(&("vpn_private_ranges", "[\"10.0.0.0/8\",\"fd00::/8\"]".into())));
+    }
+
+    #[test]
+    fn port_clash() {
+        let fields = fields();
+        let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();
+        let at = |k: &str| fields.iter().position(|f| f.key == k).unwrap();
+        values[at("core_dns_in_port")] = "2080".into();
+        let p = problems(&fields, &values, &[]);
+        assert_eq!(
+            p[at("inbound_socks_port")].as_deref(),
+            Some("Port 2080 is already used by: DNS server. Choose a different port.")
+        );
+        values[at("disable_mixed_inbound")] = "true".into();
+        assert!(problems(&fields, &values, &[])[at("inbound_socks_port")].is_none());
+    }
+
+    #[test]
+    fn auto_update_sign_and_regex_list() {
+        let fields = fields();
+        let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();
+        let at = |k: &str| fields.iter().position(|f| f.key == k).unwrap();
+        values[at("sub_auto_update")] = "60".into();
+        values[at("log_exclude_regex")] = "foo|bar".into();
+        let s = stored(&fields, &values);
+        let get = |k| s.iter().find(|(key, _)| *key == k).unwrap().1.clone();
+        assert_eq!(get("sub_auto_update"), "-60");
+        assert_eq!(get("log_exclude_regex"), "[\"foo|bar\"]");
+    }
+}

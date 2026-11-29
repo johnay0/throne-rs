@@ -1,0 +1,192 @@
+{
+ "description": "Auto selectors through the API: listing (the tracked groups as the address), their stored config, tests skipping them, starting one and a chain around one (the plan reranks and records the build), and select: lowest_latency with its refusals.",
+ "sql": [
+  "INSERT INTO groups (id, name, profiles_json) VALUES (2, 'Members', '[2,3]')",
+  "INSERT INTO groups (id, name, archive, profiles_json) VALUES (3, 'Archived', 1, '[7]')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (1, 'autoselector', 'auto', 1, '{\"type\": \"autoselector\", \"name\": \"auto\", \"gids\": [2, 9]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (2, 'socks', 'dead1', 2, '{\"type\": \"socks\", \"tag\": \"dead1\", \"server\": \"127.0.0.1\", \"server_port\": 1}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (3, 'socks', 'dead2', 2, '{\"type\": \"socks\", \"tag\": \"dead2\", \"server\": \"127.0.0.1\", \"server_port\": 2}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (4, 'autoselector', 'nothing', 1, '{\"type\": \"autoselector\", \"name\": \"nothing\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (5, 'autoselector', 'gone', 1, '{\"type\": \"autoselector\", \"name\": \"gone\", \"gid\": 9}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (6, 'chain', 'around', 1, '{\"type\": \"chain\", \"name\": \"around\", \"list\": [1, 3]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (7, 'socks', 'archived', 3, '{\"type\": \"socks\", \"tag\": \"archived\", \"server\": \"127.0.0.1\", \"server_port\": 3}')",
+  "UPDATE entity_ids SET profile_last_id = 7, group_last_id = 3",
+  "UPDATE groups SET profiles_json = '[1,4,5,6]' WHERE id = 1",
+  "UPDATE profiles SET latency = 55, latency_at = strftime('%s','now') - 30 WHERE id = 3"
+ ],
+ "mask": [
+  "core",
+  "pool_ranked_at",
+  "last_built_at",
+  "first",
+  "last"
+ ],
+ "dump": true,
+ "calls": [
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/1",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/4/config",
+   null
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "profiles": [
+     1,
+     4
+    ],
+    "wait": true
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "lowest_latency",
+    "group": 99
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "lowest_latency",
+    "group": 3
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "lowest_latency",
+    "group": 2,
+    "name": "("
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "lowest_latency",
+    "group": 2,
+    "max_age": -1
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "lowest_latency",
+    "group": 2,
+    "max_age": "x"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "lowest_latency",
+    "group": 2,
+    "name": "^nomatch$"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "lowest_latency",
+    "group": 1
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "lowest_latency",
+    "group": 2,
+    "max_age": 3600,
+    "wait": true
+   }
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "select": "lowest_latency",
+    "group": 2,
+    "max_age": 0,
+    "wait": true
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 4
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 5
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 1
+   }
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 6
+   }
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ]
+ ]
+}

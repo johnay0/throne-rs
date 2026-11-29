@@ -1,0 +1,24 @@
+{
+  "description": "Auto selectors behind the WARP exit: a started selector (group under warp-bypass, the exit as proxy), a chain with only the exit in front of its selector, a chain with exit hops and the exit, an Xray member; Tun.",
+  "settings": {
+    "exit_through": "warp", "warp_mode": "wireguard",
+    "warp_private_key": "d2FycC1wcml2YXRl", "warp_public_key": "bmNmLXB1YmxpYw==", "warp_ifc_addrs": ["172.16.0.2/32", "2606:4700:110:8a36::1/128"],
+    "warp_ep": "engage.cloudflareclient.com:2408", "warp_reserved": ["12", "x", "200"]
+  },
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "trojan", "tag": "t1", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com"}},
+      {"type": "socks", "tag": "hop", "server": "192.0.2.1", "server_port": 1080, "version": "4"},
+      {"tag": "xray a", "protocol": "vless", "settings": {"address": "a.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"}, "streamSettings": {"network": "raw", "security": "tls", "tlsSettings": {"serverName": "a.example.com"}}}
+    ]},
+    {"name": "Selectors", "profiles": [
+      {"type": "autoselector", "name": "sel", "gids": [1], "pinned_id": 3, "passive": true},
+      {"type": "chain", "name": "only the exit", "list": [4]},
+      {"type": "chain", "name": "exit hop", "list": [4, 2]},
+      {"type": "chain", "name": "upstream", "list": [2, 4]}
+    ]}
+  ],
+  "sql": [
+    "UPDATE profiles SET latency = 80, latency_at = strftime('%s','now') - 100 WHERE id = 1"
+  ]
+}

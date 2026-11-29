@@ -278,6 +278,17 @@ pub struct RouteSummary {
 
 pub struct Database {
     conn: Connection,
+    /// `ClearHopReferences`' log lines since the last `take_hop_log`.
+    hop_log: Vec<String>,
+}
+
+/// A group that chains a profile as its front or landing proxy (`HopReference`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HopReference {
+    pub group_id: i64,
+    pub group_name: String,
+    pub front: bool,
+    pub profile_id: i64,
 }
 
 impl Database {
@@ -296,7 +307,10 @@ impl Database {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
-        let db = Self { conn };
+        let db = Self {
+            conn,
+            hop_log: Vec::new(),
+        };
         for (table, column, decl) in ADDED_COLUMNS {
             if !db.column_exists(table, column)? {
                 db.conn
@@ -499,13 +513,81 @@ impl Database {
     /// Deletes a group with its profiles.
     pub fn delete_group(&mut self, id: i64) -> Result<()> {
         let tx = self.conn.transaction()?;
+        let owned: std::collections::HashSet<i64> = {
+            let mut stmt = tx.prepare("SELECT id FROM profiles WHERE gid = ?")?;
+            stmt.query_map([id], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?
+        };
         tx.execute("DELETE FROM profiles WHERE gid = ?", [id])?;
         tx.execute("DELETE FROM groups_order WHERE group_id = ?", [id])?;
         if tx.execute("DELETE FROM groups WHERE id = ?", [id])? == 0 {
             return Err(DbError::NoSuchGroup(id));
         }
         tx.commit()?;
+        self.clear_hop_references(&owned)?;
         Ok(())
+    }
+
+    /// `GroupsRepo::HopReferences`: the groups (but `except_group`) chaining one of `profile_ids`.
+    pub fn hop_references(
+        &self,
+        profile_ids: &std::collections::HashSet<i64>,
+        except_group: i64,
+    ) -> Result<Vec<HopReference>> {
+        let mut refs = Vec::new();
+        if profile_ids.is_empty() {
+            return Ok(refs);
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, front_proxy_id, landing_proxy_id FROM groups ORDER BY id")?;
+        let rows: Vec<(i64, String, i64, i64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        for (gid, name, front, landing) in rows {
+            if gid == except_group {
+                continue;
+            }
+            for (front_role, id) in [(true, front), (false, landing)] {
+                if profile_ids.contains(&id) {
+                    refs.push(HopReference {
+                        group_id: gid,
+                        group_name: name.clone(),
+                        front: front_role,
+                        profile_id: id,
+                    });
+                }
+            }
+        }
+        Ok(refs)
+    }
+
+    /// `ClearHopReferences`: groups chaining a deleted profile connect without it.
+    fn clear_hop_references(&mut self, deleted: &std::collections::HashSet<i64>) -> Result<()> {
+        for r in self.hop_references(deleted, -1)? {
+            let column = if r.front {
+                "front_proxy_id"
+            } else {
+                "landing_proxy_id"
+            };
+            let n = self.conn.execute(
+                &format!("UPDATE groups SET {column} = -1 WHERE id = ? AND {column} = ?"),
+                params![r.group_id, r.profile_id],
+            )?;
+            if n > 0 {
+                self.hop_log.push(format!(
+                    "[Groups] {}: {} proxy removed (its profile was deleted)",
+                    r.group_name,
+                    if r.front { "front" } else { "landing" }
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The `[Groups] …: front proxy removed` lines of the deletes since the last call.
+    pub fn take_hop_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.hop_log)
     }
 
     /// Writes a group's subscription state: metadata, the legacy info text, options and last update.
@@ -674,6 +756,7 @@ impl Database {
             }
         }
         tx.commit()?;
+        self.clear_hop_references(&deleted.iter().copied().collect())?;
         Ok(deleted)
     }
 
@@ -1212,6 +1295,33 @@ fn id_list_json(ids: &[i64]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn deletes_clear_hop_references() {
+        let dir = std::env::temp_dir().join(format!("throne-hop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut db = super::Database::open(&dir.join("t.db")).unwrap();
+        let a = db.add_group("A", "").unwrap();
+        let b = db.add_group("B", "").unwrap();
+        let mut p = throne_model::Profile::new(
+            a,
+            throne_model::links::parse_link("socks5://1.2.3.4:1080#x").unwrap(),
+        );
+        db.add_profile(&mut p).unwrap();
+        db.set_group_routing(b, -1, p.id, p.id).unwrap();
+        db.delete_group(a).unwrap();
+        let g = db.group(b).unwrap().unwrap();
+        assert_eq!((g.front_proxy_id, g.landing_proxy_id), (-1, -1));
+        assert_eq!(
+            db.take_hop_log(),
+            [
+                "[Groups] B: front proxy removed (its profile was deleted)",
+                "[Groups] B: landing proxy removed (its profile was deleted)"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn ss(name: &str) -> Outbound {

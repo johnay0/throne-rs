@@ -1,0 +1,24 @@
+{
+ "description": "An auto selector whose pool is larger than its build limit: the start first measures the members without a fresh result (a client-side URL test sweep), ranks the pool, then builds the best; a second start reuses the results.",
+ "sql": [
+  "INSERT INTO groups (id, name, profiles_json) VALUES (2, 'Members', '[2,3,4,5]')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (1, 'autoselector', 'ranked', 1, '{\"type\": \"autoselector\", \"name\": \"ranked\", \"gids\": [2], \"build_limit\": 2, \"pool\": [5, 4]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (2, 'socks', 'dead1', 2, '{\"type\": \"socks\", \"tag\": \"dead1\", \"server\": \"127.0.0.1\", \"server_port\": 1}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (3, 'socks', 'dead2', 2, '{\"type\": \"socks\", \"tag\": \"dead2\", \"server\": \"127.0.0.1\", \"server_port\": 2}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (4, 'socks', 'dead3', 2, '{\"type\": \"socks\", \"tag\": \"dead3\", \"server\": \"127.0.0.1\", \"server_port\": 3}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (5, 'socks', 'fresh', 2, '{\"type\": \"socks\", \"tag\": \"fresh\", \"server\": \"127.0.0.1\", \"server_port\": 4}')",
+  "UPDATE entity_ids SET profile_last_id = 5, group_last_id = 2",
+  "UPDATE groups SET profiles_json = '[1]' WHERE id = 1",
+  "UPDATE profiles SET latency = 70, latency_at = strftime('%s','now') - 30 WHERE id = 5"
+ ],
+ "mask": ["core", "pool_ranked_at", "last_built_at", "first", "last"],
+ "dump": true,
+ "calls": [
+  ["PUT", "/v1/connection", {"profile": 1}],
+  ["GET", "/v1/profiles", null],
+  ["GET", "/v1/profiles/1/config", null],
+  ["PUT", "/v1/connection", {"profile": 1, "restart": true}],
+  ["GET", "/v1/profiles/1/config", null],
+  ["GET", "/v1/status", null]
+ ]
+}

@@ -6,6 +6,7 @@
 //! database and the generator.
 
 pub mod connections;
+pub mod selector;
 pub mod supervisor;
 pub mod traffic;
 
@@ -18,6 +19,7 @@ use throne_proto as pb;
 use tokio::sync::{Mutex, broadcast, watch};
 
 pub use connections::{AppDelta, Connection};
+pub use selector::{Prepare, SelectorInfo, SelectorView};
 pub use supervisor::{CoreState, Supervisor};
 pub use traffic::{Deltas, LiveRates, TrafficGroup};
 
@@ -76,6 +78,8 @@ pub enum Built {
 pub struct StartInfo {
     pub traffic: Vec<TrafficGroup>,
     pub outbound_names: std::collections::HashMap<String, String>,
+    /// The auto selector the config runs, watched while it runs.
+    pub auto_selector: Option<SelectorInfo>,
 }
 
 /// Where the system proxy points: the mixed inbound (`InboundConnectHost`, `inbound_socks_port`) and the
@@ -107,6 +111,23 @@ pub trait Builder: Send + Sync + 'static {
     fn stats_enabled(&self) -> bool {
         true
     }
+
+    /// Runs before a start builds (`rankBeforeStart`), or before the rebuild of an exhausted auto selector
+    /// pool (`onPoolExhausted`). For [`Prepare::Exhausted`], `false` keeps the running config.
+    fn prepare<'a>(
+        &'a self,
+        _engine: &'a Engine,
+        _profile_id: i64,
+        _why: Prepare,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
+        Box::pin(async { true })
+    }
+
+    /// The core accepted the config of `profile_id` (`noteBuilt`).
+    fn started(&self, _profile_id: i64, _info: &StartInfo) {}
+
+    /// What the core measured of an auto selector's members: (profile id, latency) (`PersistHealth`).
+    fn selector_health(&self, _latencies: Vec<(i64, i64)>) {}
 }
 
 /// What the engine reports as it runs.
@@ -150,6 +171,8 @@ pub struct Engine {
     connections: Arc<std::sync::Mutex<connections::State>>,
     /// True while a looper should run; replaced for every started profile.
     traffic_alive: Arc<std::sync::Mutex<Option<watch::Sender<bool>>>>,
+    /// The running auto selector, as last polled.
+    selector: Arc<std::sync::Mutex<Option<SelectorView>>>,
 }
 
 struct TrafficSink {
@@ -199,6 +222,7 @@ impl Engine {
             traffic: Arc::default(),
             connections: Arc::default(),
             traffic_alive: Arc::default(),
+            selector: Arc::default(),
         };
         let e = engine.clone();
         tokio::spawn(async move {
@@ -261,7 +285,8 @@ impl Engine {
     }
 
     /// `SetChainGroups` and the looper for the started profile.
-    fn start_traffic(&self, client: CoreClient, info: StartInfo) {
+    fn start_traffic(&self, client: CoreClient, info: StartInfo, profile_id: i64) {
+        let selector_info = info.auto_selector.clone();
         self.traffic
             .lock()
             .expect("traffic")
@@ -291,16 +316,58 @@ impl Engine {
         ));
         let (enabled, apps) = (self.builder.clone(), self.builder.clone());
         tokio::spawn(connections::run(
-            client,
+            client.clone(),
             self.connections.clone(),
             Arc::new(move || enabled.stats_enabled()),
             Arc::new(move |deltas| apps.persist_app_traffic(deltas)),
-            alive_rx,
+            alive_rx.clone(),
         ));
+        // `SetBuild`: an ordinary profile puts the monitor back to sleep.
+        *self.selector.lock().expect("selector") = selector_info.map(|info| SelectorView {
+            info,
+            ..SelectorView::default()
+        });
+        if self.selector.lock().expect("selector").is_some() {
+            tokio::spawn(selector::run(
+                self.clone(),
+                client,
+                profile_id,
+                self.selector.clone(),
+                alive_rx,
+            ));
+        }
+    }
+
+    /// The running auto selector as last polled (`AutoSelectorMonitor::Snapshot`).
+    pub fn selector_view(&self) -> Option<SelectorView> {
+        self.selector.lock().expect("selector").clone()
+    }
+
+    /// `onPoolExhausted`: every member of the running selector failed; rebuild from the next candidates.
+    pub async fn restart_exhausted(&self, profile_id: i64) {
+        if self.running_profile().await != Some(profile_id) {
+            return;
+        }
+        if !self
+            .builder
+            .prepare(self, profile_id, Prepare::Exhausted)
+            .await
+        {
+            return;
+        }
+        if self.running_profile().await == Some(profile_id) {
+            let outcome = self.start(profile_id).await;
+            if outcome != StartOutcome::Started {
+                tracing::warn!("rebuilding the auto selector failed: {outcome:?}");
+            }
+        }
     }
 
     /// Ends the looper; what it counted so far is persisted.
     fn stop_traffic(&self) {
+        // `noteStopped`: what the selector's members measured is kept (`Clear` → `PersistHealth`).
+        selector::persist(self, &self.selector);
+        self.selector.lock().expect("selector").take();
         if let Some(alive) = self.traffic_alive.lock().expect("traffic").take() {
             let _ = alive.send(false);
         }
@@ -461,6 +528,8 @@ impl Engine {
 
     /// `requestStart`: builds the profile and starts it, replacing the running one.
     pub async fn start(&self, profile_id: i64) -> StartOutcome {
+        // Ranking an auto selector's pool runs URL tests, so it comes before the start claims the engine.
+        self.builder.prepare(self, profile_id, Prepare::Start).await;
         let _op = self.ops.lock().await;
         let (req, info) = match self.builder.build(profile_id, self.tun()) {
             Built::Request(req, info) => (req, info),
@@ -496,7 +565,8 @@ impl Engine {
         };
         if outcome == StartOutcome::Started {
             self.shared.lock().await.running = Some(profile_id);
-            self.start_traffic(client.clone(), info);
+            self.builder.started(profile_id, &info);
+            self.start_traffic(client.clone(), info, profile_id);
             if self.system_proxy() {
                 self.apply_system_proxy(true);
             }

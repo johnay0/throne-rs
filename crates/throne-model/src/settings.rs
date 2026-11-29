@@ -38,6 +38,8 @@ pub struct Settings {
     pub log_level: String,
     /// URL tests (`test_url` in the database).
     pub test_latency_url: String,
+    /// A URL fetched directly (not through a proxy) to tell a local outage from a broken server.
+    pub direct_test_url: String,
     pub url_test_timeout_ms: i64,
     pub test_concurrent: i64,
 
@@ -195,6 +197,7 @@ impl Default for Settings {
         Self {
             log_level: "info".into(),
             test_latency_url: "http://cp.cloudflare.com/".into(),
+            direct_test_url: String::new(),
             url_test_timeout_ms: 3000,
             test_concurrent: 10,
             skip_cert: false,
@@ -371,7 +374,7 @@ impl Settings {
             (@ list $t:expr, $raw:expr) => { if let Some(v) = parse_list($raw) { $t = v } };
         }
         load! {
-            str log_level, int url_test_timeout_ms, int test_concurrent, bool enable_stats,
+            str log_level, str direct_test_url, int url_test_timeout_ms, int test_concurrent, bool enable_stats,
             bool skip_cert, str fragment_implementation, bool fragment_default_on, str fragment_size, str fragment_sleep,
             bool tls_tricks_default_on, str tls_spoof, str tls_spoof_method, bool tls_spoof_default_on,
             str mux_protocol, bool mux_padding, str mux_mode, int mux_concurrency, int mux_max_connections, int mux_min_streams,

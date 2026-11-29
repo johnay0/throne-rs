@@ -176,8 +176,14 @@ fn full_document(
             if !out.tun_ipv4_cidr.is_empty() {
                 doc["tun_ipv4_cidr"] = out.tun_ipv4_cidr.into();
             }
+            let has_xray = out.xray.is_some() || !out.xray_full_configs.is_empty();
             if let Some(xray) = out.xray {
                 doc["xray"] = mask_volatile(xray);
+            }
+            if !out.xray_full_configs.is_empty() {
+                doc["xray_full_configs"] = mask_volatile(out.xray_full_configs.into());
+            }
+            if has_xray {
                 doc["xray_outbound_dns_strategy"] = out.xray_dns_strategy.into();
             }
             doc
@@ -261,6 +267,12 @@ fn mask_volatile(value: Value) -> Value {
                 if o.contains_key("port") {
                     o.insert("port".into(), PORT.into());
                 }
+            }
+            // Warm entries are aged against the build time.
+            if o.get("type").and_then(Value::as_str) == Some("auto-selector")
+                && o.contains_key("warm")
+            {
+                o.insert("warm".into(), VOLATILE.into());
             }
             Value::Object(o.into_iter().map(|(k, v)| (k, mask_volatile(v))).collect())
         }

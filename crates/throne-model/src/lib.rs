@@ -4,6 +4,7 @@
 //! `profiles.outbound_json`: a sing-box outbound object whose `tag` is the profile name.
 //! Keeping that shape lets throne-rs open an existing `throne.db` unchanged.
 
+pub mod autoselector;
 mod clash;
 pub mod diag;
 pub mod dnstunnel;

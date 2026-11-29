@@ -53,16 +53,18 @@ pub struct State {
     pub tun: bool,
     pub remember_last: bool,
     pub allow_lan: bool,
+    /// `use_custom_icons`: `<config>/icons/<Name>.png` replace the bundled icons.
+    pub custom_icons: bool,
     /// The tooltip (`refresh_tray_tooltip`).
     pub tooltip: String,
 }
 
-/// The bundled icons, overridden by `<config>/icons/<Name>.png` (the backup's icons part).
-fn icon_png(config_dir: &Path, status: IconStatus) -> Vec<u8> {
-    let custom = config_dir
-        .join("icons")
-        .join(format!("{}.png", status.name()));
-    if let Ok(bytes) = std::fs::read(&custom) {
+/// The bundled icons, overridden by `<config>/icons/<Name>.png` (the backup's icons part) when
+/// custom icons are on.
+fn icon_png(config_dir: Option<&Path>, status: IconStatus) -> Vec<u8> {
+    if let Some(dir) = config_dir
+        && let Ok(bytes) = std::fs::read(dir.join("icons").join(format!("{}.png", status.name())))
+    {
         return bytes;
     }
     match status {
@@ -204,7 +206,8 @@ mod imp {
         }
 
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            pixmaps(&icon_png(&self.config_dir, self.state.icon))
+            let custom = self.state.custom_icons.then_some(self.config_dir.as_path());
+            pixmaps(&icon_png(custom, self.state.icon))
                 .into_iter()
                 .map(|(width, height, data)| ksni::Icon {
                     width,
@@ -382,9 +385,9 @@ mod tests {
             IconStatus::SystemProxy,
             IconStatus::Vpn,
         ] {
-            let (w, h, data) = argb32(&icon_png(Path::new("/nonexistent"), status)).unwrap();
+            let (w, h, data) = argb32(&icon_png(None, status)).unwrap();
             assert_eq!(data.len(), (w * h * 4) as usize);
-            let sizes: Vec<_> = pixmaps(&icon_png(Path::new("/nonexistent"), status))
+            let sizes: Vec<_> = pixmaps(&icon_png(None, status))
                 .iter()
                 .map(|(w, h, d)| {
                     assert_eq!(d.len(), (w * h * 4) as usize);

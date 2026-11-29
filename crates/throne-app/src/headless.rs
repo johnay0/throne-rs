@@ -285,7 +285,31 @@ impl Router {
             .map_err(|e| Response::error(500, "internal", e.to_string()))
     }
 
+    /// `DisplayEffectiveAddress`: an auto selector shows the groups it tracks.
+    fn display_address(&self, p: &throne_model::Profile) -> String {
+        let Some(selector) = throne_model::autoselector::settings_of(p) else {
+            return p.outbound.address();
+        };
+        if selector.gids.is_empty() {
+            return "no group".into();
+        }
+        let Ok(db) = self.db() else {
+            return String::new();
+        };
+        let names: Vec<String> = selector
+            .gids
+            .iter()
+            .filter_map(|gid| db.group(*gid).ok().flatten().map(|g| g.name))
+            .collect();
+        if names.is_empty() {
+            "missing group".into()
+        } else {
+            names.join(", ")
+        }
+    }
+
     async fn profile_json(&self, p: &throne_model::Profile) -> Value {
+        let address = self.display_address(p);
         let running = self.engine.running_profile().await;
         let latency = if p.latency < 0 && p.latency != -2 {
             -1
@@ -297,7 +321,7 @@ impl Router {
             "group": p.gid,
             "name": p.name(),
             "type": p.profile_type,
-            "address": p.outbound.address(),
+            "address": address,
             "latency_ms": latency,
             "latency_at": p.latency_at,
             "download_bps": bits_per_second(&p.dl_speed),
@@ -636,9 +660,7 @@ impl Router {
                 .running_profile()
                 .await
                 .ok_or_else(|| Response::not_found("Throne has no profile to resume"))?,
-            (None, Some("lowest_latency")) => {
-                return Ok(Response::not_ported("\"select\": \"lowest_latency\""));
-            }
+            (None, Some("lowest_latency")) => self.lowest_latency(&body).await?,
             (None, Some(other)) => {
                 return Err(Response::bad_request(format!(
                     "Unknown \"select\": {other}"
@@ -693,6 +715,135 @@ impl Router {
                 Err(Response::error(status, failure.code(), message))
             }
         }
+    }
+
+    /// `startLowestLatency` and `startBestCandidate`: tests the group's profiles without a result young enough,
+    /// then names the fastest.
+    async fn lowest_latency(&self, body: &Map<String, Value>) -> Result<i64, Response> {
+        const DEFAULT_MAX_AGE_SECS: i64 = 3600;
+        let gid = read_id(body, "group")?;
+        let pattern = read_str(body, "name")?.unwrap_or_default().to_owned();
+        let filter = fancy_regex::RegexBuilder::new(&pattern)
+            .case_insensitive(true)
+            .build()
+            .map_err(|e| {
+                Response::bad_request(format!(
+                    "\"name\" is not a valid regular expression: {}",
+                    pcre_message(&e)
+                ))
+            })?;
+        let max_age = crate::backup_api::read_integer(body, "max_age")?;
+        if max_age.unwrap_or(0) < 0 {
+            return Err(Response::bad_request("\"max_age\" must not be negative"));
+        }
+        let age = max_age.unwrap_or(DEFAULT_MAX_AGE_SECS);
+        let requested_at = now();
+        // A result this request's own test produced counts even under max_age 0.
+        let counts = |p: &throne_model::Profile| {
+            p.latency_at > 0 && (p.latency_at >= requested_at || requested_at - p.latency_at < age)
+        };
+        let (candidates, untested) = {
+            let db = self.db()?;
+            let gid = match gid {
+                Some(g) => g,
+                None => db
+                    .setting("current_group")
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0),
+            };
+            let group = db
+                .group(gid)
+                .ok()
+                .flatten()
+                .ok_or_else(|| Response::not_found(format!("Unknown group {gid}")))?;
+            if group.archive {
+                return Err(Response::error(
+                    409,
+                    "group_archived",
+                    "The group is archived",
+                ));
+            }
+            let mut candidates = Vec::new();
+            let mut untested = Vec::new();
+            for id in throne_model::autoselector::displayed_profiles(&group) {
+                let Some(p) = db.profile(id).ok().flatten() else {
+                    continue;
+                };
+                if p.profile_type == "autoselector"
+                    || candidates.contains(&id)
+                    || !filter.is_match(p.name()).unwrap_or(false)
+                {
+                    continue;
+                }
+                candidates.push(id);
+                if !counts(&p) {
+                    untested.push(id);
+                }
+            }
+            (candidates, untested)
+        };
+        if candidates.is_empty() {
+            return Err(Response::error(
+                400,
+                "no_profiles",
+                "The selection matched no profile",
+            ));
+        }
+        if matches!(
+            self.engine.state(),
+            ConnectionState::Connecting | ConnectionState::Stopping
+        ) {
+            return Err(Response::error(
+                409,
+                "busy",
+                "A profile is starting or stopping",
+            ));
+        }
+        if !untested.is_empty() {
+            crate::logbuf::push(&format!(
+                "[API] Testing {} profile(s) to find the lowest latency",
+                untested.len()
+            ));
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            if let Err(e) = crate::testrunner::url_test_cancellable(
+                &self.engine,
+                &self.db_path,
+                &untested,
+                &stop,
+            )
+            .await
+            {
+                crate::logbuf::push(&e.to_string());
+            }
+        }
+        let db = self.db()?;
+        let mut best: Option<throne_model::Profile> = None;
+        for p in candidates
+            .iter()
+            .filter_map(|id| db.profile(*id).ok().flatten())
+        {
+            if p.latency <= 0 || !counts(&p) {
+                continue;
+            }
+            if best.as_ref().is_none_or(|b| p.latency < b.latency) {
+                best = Some(p);
+            }
+        }
+        let best = best.ok_or_else(|| {
+            Response::error(
+                409,
+                "no_working_profile",
+                "No candidate passed the latency test",
+            )
+        })?;
+        crate::logbuf::push(&format!(
+            "[API] Lowest latency: {} ({} ms)",
+            best.name(),
+            best.latency
+        ));
+        Ok(best.id)
     }
 
     async fn delete_connection(&self, r: &Request) -> Result<Response, Response> {
@@ -2191,16 +2342,19 @@ impl Router {
     async fn refresh(&self, gid: i64) -> throne_sub::UpdateOutcome {
         let (db_path, data_dir) = (self.db_path.clone(), self.data_dir.clone());
         let running = self.engine.running_profile().await;
-        tokio::task::spawn_blocking(move || {
+        let result = tokio::task::spawn_blocking(move || {
             let mut db = match throne_db::Database::open(&db_path) {
                 Ok(db) => db,
                 Err(e) => {
-                    return throne_sub::UpdateOutcome {
-                        gid,
-                        failure: Some(throne_sub::Failure::Database),
-                        error: e.to_string(),
-                        ..Default::default()
-                    };
+                    return (
+                        throne_sub::UpdateOutcome {
+                            gid,
+                            failure: Some(throne_sub::Failure::Database),
+                            error: e.to_string(),
+                            ..Default::default()
+                        },
+                        None,
+                    );
                 }
             };
             let settings = crate::assemble::settings(&db);
@@ -2211,10 +2365,23 @@ impl Router {
                 running_profile: running,
                 now: now(),
             };
-            throne_sub::refresh(&mut db, &ctx, gid)
+            let before = crate::autoselector::snapshot_group(&db, gid);
+            let outcome = throne_sub::refresh(&mut db, &ctx, gid);
+            let restart = if outcome.ok() {
+                crate::autoselector::after_refresh(&db, gid, &before, running)
+            } else {
+                None
+            };
+            (outcome, restart)
         })
         .await
-        .unwrap_or_default()
+        .unwrap_or_default();
+        let (outcome, restart) = result;
+        if let Some(id) = restart {
+            let engine = self.engine.clone();
+            tokio::spawn(async move { engine.start(id).await });
+        }
+        outcome
     }
 
     fn update_json(o: &throne_sub::UpdateOutcome) -> Value {
@@ -2345,6 +2512,9 @@ impl Router {
         }
         db.delete_group(gid)
             .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+        for line in db.take_hop_log() {
+            crate::logbuf::push(&line);
+        }
         Ok(Response::ok(json!({"deleted": gid})))
     }
 
@@ -2368,6 +2538,9 @@ impl Router {
         let deleted = db
             .delete_profiles(&ids)
             .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+        for line in db.take_hop_log() {
+            crate::logbuf::push(&line);
+        }
         Ok(Response::ok(json!({"deleted": deleted.len()})))
     }
 
@@ -2380,8 +2553,12 @@ impl Router {
             .ok_or_else(|| Response::not_found(format!("Unknown profile {id}")))?;
         // `profileServiceForeignReason`: why only Throne's window may edit it.
         let reason = throne_model::diag::config::foreign_reason(&p).map_err(refusal_response)?;
-        // `ExportToJson`: an empty name is left out (Tailscale writes its tag always).
-        let mut outbound = p.outbound.json().clone();
+        // `ExportToJson`: an empty name is left out (Tailscale writes its tag always); an auto selector writes
+        // every setting, normalized.
+        let mut outbound = match throne_model::autoselector::settings_of(&p) {
+            Some(selector) => selector.export(),
+            None => p.outbound.json().clone(),
+        };
         if p.outbound.kind() != "tailscale"
             && outbound.get("tag").and_then(Value::as_str) == Some("")
         {

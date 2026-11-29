@@ -15,9 +15,21 @@ use throne_ipc::CoreLaunch;
 use throne_model::{Group, Profile};
 use tokio::runtime::Handle;
 
-use crate::{GroupDialogData, GroupItem, MainWindow};
+use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, SettingRow};
 
-const MAX_LOG_LINES: usize = 2000;
+/// `max_log_line`: the Logs tab keeps this many lines.
+static MAX_LOG_LINES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(500);
+
+fn set_max_log_lines(db: &Database) {
+    let n = db
+        .setting("max_log_line")
+        .ok()
+        .flatten()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(500);
+    MAX_LOG_LINES.store(n, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// UI-thread-only view state.
 #[derive(Default)]
@@ -32,6 +44,19 @@ struct View {
     group_dialog: Option<GroupDialogState>,
     /// Why the running profile needs a restart (`restartReasons`): "Group", …
     restart_reasons: Vec<&'static str>,
+    /// The open Basic Settings dialog.
+    settings: Option<SettingsState>,
+}
+
+struct SettingsState {
+    dialog: crate::settings_dialog::Dialog,
+    fields: Vec<crate::settings_dialog::Field>,
+    loaded: Vec<String>,
+    values: Vec<String>,
+    tab: usize,
+    /// The field behind each shown row; `None` for a section header.
+    row_fields: Vec<Option<usize>>,
+    rows: Rc<VecModel<crate::SettingRow>>,
 }
 
 /// What `DialogEditGroup` keeps beside its widgets.
@@ -48,6 +73,7 @@ pub struct App {
     /// Refreshes the Connections tab while it shows.
     _connections_timer: slint::Timer,
     restart: Rc<std::cell::Cell<bool>>,
+    start_hidden: bool,
 }
 
 #[derive(Clone)]
@@ -86,7 +112,16 @@ impl App {
             crate::session::persist_starts(&engine, db_path.clone());
             engine
         };
-        let tray = {
+        let setting_on = |key: &str| {
+            Database::open(&db_path)
+                .ok()
+                .and_then(|db| db.setting(key).ok().flatten())
+                .is_some_and(|v| v == "true")
+        };
+        // `disable_tray`: no tray, and closing the window quits.
+        let tray = if setting_on("disable_tray") {
+            None
+        } else {
             let weak = ui.as_weak();
             let dispatch: crate::tray::Dispatch = Arc::new(move |name: String| {
                 let _ = weak.upgrade_in_event_loop(move |ui| ui.invoke_action(name.into()));
@@ -98,6 +133,7 @@ impl App {
             .ok()
             .flatten()
         };
+        let start_hidden = tray.is_some() && setting_on("start_minimal");
         let ctx = Ctx {
             engine: engine.clone(),
             rt: rt.clone(),
@@ -239,6 +275,47 @@ impl App {
         }
         {
             let ctx = ctx.clone();
+            ui.on_manage_groups_clicked(move |what, id| {
+                ctx.manage_groups_clicked(what.as_str(), i64::from(id))
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_settings_tab_selected(move |i| ctx.settings_tab(i as usize));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_settings_text_edited(move |row, text| {
+                ctx.settings_set(row as usize, text.to_string())
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_settings_toggled(move |row, on| ctx.settings_set(row as usize, on.to_string()));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_settings_chosen(move |row, choice| {
+                ctx.settings_choose(row as usize, choice as usize)
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_settings_accepted(move || ctx.settings_accepted());
+        }
+        if let Some(db) = ctx.db() {
+            set_max_log_lines(&db);
+        }
+        // Debug builds: run window actions at startup (`THRONE_GUI_ACTION=a,b`), for screenshots in tests.
+        if cfg!(debug_assertions)
+            && let Ok(actions) = std::env::var("THRONE_GUI_ACTION")
+        {
+            for action in actions.split(',').filter(|a| !a.is_empty()) {
+                ctx.action(action);
+            }
+        }
+        {
+            let ctx = ctx.clone();
             ui.on_group_dialog_button(move |b| ctx.group_dialog_button(b.as_str()));
         }
         {
@@ -265,7 +342,13 @@ impl App {
             db_path,
             _connections_timer: connections_timer,
             restart: ctx.restart.clone(),
+            start_hidden,
         })
+    }
+
+    /// `start_minimal`, when a tray can bring the window back.
+    pub fn start_hidden(&self) -> bool {
+        self.start_hidden
     }
 
     /// "Restart Program" ended the event loop.
@@ -349,6 +432,13 @@ impl Ctx {
     }
 
     fn reload_groups(&self) {
+        if self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| ui.get_manage_groups_open())
+        {
+            self.render_manage_groups();
+        }
         let Some(ui) = self.ui.upgrade() else { return };
         let groups = self
             .db()
@@ -609,6 +699,7 @@ impl Ctx {
                 .flatten()
                 .is_some_and(|v| v == "true"),
             allow_lan: matches!(settings.inbound_address.as_str(), "0.0.0.0" | "::"),
+            custom_icons: db.setting("use_custom_icons").ok().flatten().as_deref() == Some("true"),
             tooltip: tooltip.join("\n"),
         });
     }
@@ -789,6 +880,7 @@ impl Ctx {
         let (db_path, data_dir, weak) =
             (self.db_path.clone(), self.data_dir.clone(), self.ui.clone());
         let running = self.rt.block_on(self.engine.running_profile());
+        let (engine, rt) = (self.engine.clone(), self.rt.clone());
         self.rt.spawn_blocking(move || {
             for gid in gids {
                 let Ok(mut db) = Database::open(&db_path) else {
@@ -802,7 +894,14 @@ impl Ctx {
                     running_profile: running,
                     now: now(),
                 };
+                let before = crate::autoselector::snapshot_group(&db, gid);
                 let outcome = throne_sub::refresh(&mut db, &ctx, gid);
+                if outcome.ok()
+                    && let Some(id) = crate::autoselector::after_refresh(&db, gid, &before, running)
+                {
+                    let engine = engine.clone();
+                    rt.spawn(async move { engine.start(id).await });
+                }
                 let mut lines = outcome.log.clone();
                 if !outcome.ok() {
                     lines.push(format!("[ERROR] {}", outcome.error));
@@ -1143,6 +1242,385 @@ impl Ctx {
             .collect()
     }
 
+    /// `DialogBasicSettings`: every field loaded from the settings table.
+    fn open_settings(&self, dialog: crate::settings_dialog::Dialog) {
+        let Some(db) = self.db() else { return };
+        let fields = dialog.fields();
+        let loaded = crate::settings_dialog::load(&db, &fields);
+        self.view.borrow_mut().settings = Some(SettingsState {
+            dialog,
+            values: loaded.clone(),
+            loaded,
+            fields,
+            tab: 0,
+            row_fields: Vec::new(),
+            rows: Rc::new(VecModel::default()),
+        });
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_settings_tabs(ModelRc::new(VecModel::from(
+                dialog
+                    .tabs()
+                    .iter()
+                    .map(|t| SharedString::from(*t))
+                    .collect::<Vec<_>>(),
+            )));
+            ui.set_settings_title(dialog.title().into());
+        }
+        self.settings_tab(0);
+    }
+
+    /// The API ports saved in Integration Settings, which the dialog's ports must not take.
+    fn saved_ports(&self) -> Vec<(i64, &'static str)> {
+        let Some(db) = self.db() else {
+            return Vec::new();
+        };
+        let int = |k: &str| {
+            db.setting(k)
+                .ok()
+                .flatten()
+                .and_then(|v| v.trim().parse::<i64>().ok())
+        };
+        let mut taken = Vec::new();
+        if let Some(p) = int("core_box_clash_api").filter(|p| *p > 0) {
+            taken.push((p, "Clash API"));
+        }
+        if let Some(p) = int("core_box_api_port").filter(|p| *p > 0) {
+            taken.push((p, "sing-box API"));
+        }
+        if db.setting("remote_api_enable").ok().flatten().as_deref() == Some("true") {
+            taken.push((int("remote_api_port").unwrap_or(9095), "Throne API"));
+        }
+        taken
+    }
+
+    fn settings_row(
+        f: &crate::settings_dialog::Field,
+        value: &str,
+        error: Option<String>,
+        warning: Option<String>,
+    ) -> SettingRow {
+        use crate::settings_dialog::Kind;
+        let (kind, options, index) = match f.kind {
+            Kind::Check => (1, Vec::new(), 0),
+            Kind::Text(_) => (2, Vec::new(), 0),
+            Kind::Lines(_) => (4, Vec::new(), 0),
+            Kind::Choice(shown, stored) => {
+                let index = match stored {
+                    Some(stored) => stored.iter().position(|s| *s == value).unwrap_or(0),
+                    None => value.parse().unwrap_or(0),
+                };
+                (
+                    3,
+                    shown.iter().map(|s| SharedString::from(*s)).collect(),
+                    index as i32,
+                )
+            }
+        };
+        SettingRow {
+            kind,
+            label: f.label.into(),
+            text: value.into(),
+            checked: value == "true",
+            options: ModelRc::new(VecModel::from(options)),
+            index,
+            error: error.unwrap_or_default().into(),
+            warning: warning.unwrap_or_default().into(),
+            tip: f.tip.into(),
+        }
+    }
+
+    /// Shows one tab: its section headers and fields.
+    fn settings_tab(&self, tab: usize) {
+        let saved = self.saved_ports();
+        let mut view = self.view.borrow_mut();
+        let Some(st) = view.settings.as_mut() else {
+            return;
+        };
+        let Some(name) = st.dialog.tabs().get(tab) else {
+            return;
+        };
+        st.tab = tab;
+        let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
+        let warnings = crate::settings_dialog::warnings(&st.fields, &st.values);
+        let (mut rows, mut row_fields, mut section) = (Vec::new(), Vec::new(), "");
+        for (i, f) in st.fields.iter().enumerate().filter(|(_, f)| f.tab == *name) {
+            if f.section != section {
+                section = f.section;
+                rows.push(SettingRow {
+                    kind: 0,
+                    label: section.into(),
+                    ..Default::default()
+                });
+                row_fields.push(None);
+            }
+            rows.push(Self::settings_row(
+                f,
+                &st.values[i],
+                problems[i].clone(),
+                warnings[i].clone(),
+            ));
+            row_fields.push(Some(i));
+        }
+        st.rows = Rc::new(VecModel::from(rows));
+        st.row_fields = row_fields;
+        let model = ModelRc::from(st.rows.clone());
+        drop(view);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_settings_tab(tab as i32);
+            ui.set_settings_rows(model);
+        }
+    }
+
+    /// A field changed: its value, then every shown row's problem (rules depend on other fields).
+    fn settings_set(&self, row: usize, value: String) {
+        let saved = self.saved_ports();
+        let mut view = self.view.borrow_mut();
+        let Some(st) = view.settings.as_mut() else {
+            return;
+        };
+        let Some(Some(field)) = st.row_fields.get(row).copied() else {
+            return;
+        };
+        st.values[field] = value;
+        let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
+        let warnings = crate::settings_dialog::warnings(&st.fields, &st.values);
+        for (r, f) in st.row_fields.iter().enumerate() {
+            let Some(f) = *f else { continue };
+            let Some(mut data) = st.rows.row_data(r) else {
+                continue;
+            };
+            let error: SharedString = problems[f].clone().unwrap_or_default().into();
+            let warning: SharedString = warnings[f].clone().unwrap_or_default().into();
+            if r == row || data.error != error || data.warning != warning {
+                data.error = error;
+                data.warning = warning;
+                if r == row {
+                    data.text = st.values[f].as_str().into();
+                    data.checked = st.values[f] == "true";
+                }
+                st.rows.set_row_data(r, data);
+            }
+        }
+    }
+
+    fn settings_choose(&self, row: usize, choice: usize) {
+        let value = {
+            let view = self.view.borrow();
+            let Some(st) = view.settings.as_ref() else {
+                return;
+            };
+            let Some(Some(field)) = st.row_fields.get(row).copied() else {
+                return;
+            };
+            match st.fields[field].kind {
+                crate::settings_dialog::Kind::Choice(_, Some(stored)) => {
+                    stored.get(choice).copied().unwrap_or_default().to_owned()
+                }
+                _ => choice.to_string(),
+            }
+        };
+        self.settings_set(row, value);
+    }
+
+    /// `accept`: validated, then only the changed keys written (`SettingsService::ApplyEdit`).
+    fn settings_accepted(&self) {
+        let saved = self.saved_ports();
+        let (first_bad, changed, restart) = {
+            let view = self.view.borrow();
+            let Some(st) = view.settings.as_ref() else {
+                return;
+            };
+            let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
+            let tabs = st.dialog.tabs();
+            let first_bad = problems.iter().position(Option::is_some).map(|i| {
+                tabs.iter()
+                    .position(|t| *t == st.fields[i].tab)
+                    .unwrap_or(0)
+            });
+            // By key: a list whose switch is off is left out of `stored` and stays as it was.
+            let before: std::collections::HashMap<_, _> =
+                crate::settings_dialog::stored(&st.fields, &st.loaded)
+                    .into_iter()
+                    .collect();
+            let changed: Vec<(&'static str, String)> =
+                crate::settings_dialog::stored(&st.fields, &st.values)
+                    .into_iter()
+                    .filter(|(k, v)| before.get(k) != Some(v))
+                    .collect();
+            let restart = changed
+                .iter()
+                .any(|(k, _)| st.fields.iter().any(|f| f.key == *k && f.restart));
+            (first_bad, changed, restart)
+        };
+        if let Some(index) = first_bad {
+            self.settings_tab(index);
+            return;
+        }
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_settings_title("".into());
+        }
+        self.view.borrow_mut().settings = None;
+        let Some(db) = self.db() else { return };
+        for (key, value) in &changed {
+            if let Err(e) = db.set_setting(key, value) {
+                self.message(format!("Could not save {key}: {e}"));
+                return;
+            }
+        }
+        set_max_log_lines(&db);
+        if restart && self.rt.block_on(self.engine.running_profile()).is_some() {
+            self.set_restart_reasons(vec!["Settings"]);
+        }
+        self.refresh_labels();
+    }
+
+    /// Deletes profiles, logging the groups that lose a front or landing proxy.
+    fn delete_profiles(&self, db: &mut Database, ids: &[i64]) {
+        if let Err(e) = db.delete_profiles(ids) {
+            self.log(e.to_string());
+        }
+        for line in db.take_hop_log() {
+            self.log(line);
+        }
+    }
+
+    /// `QMessageBox::question`: Yes runs `action`.
+    fn confirm(&self, text: &str, action: &str) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_confirm_action(action.into());
+            ui.set_confirm_text(text.into());
+        }
+    }
+
+    /// "Remove %1?" with `HopReferenceWarning`; the last group is never removed.
+    fn ask_delete_group(&self, gid: i64) {
+        let Some(db) = self.db() else { return };
+        let groups = db.groups().unwrap_or_default();
+        let Some(group) = groups.iter().find(|g| g.id == gid) else {
+            return;
+        };
+        if groups.len() <= 1 {
+            return;
+        }
+        let owned: std::collections::HashSet<i64> = db
+            .profiles_in_group(gid)
+            .unwrap_or_default()
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        let refs = db.hop_references(&owned, gid).unwrap_or_default();
+        let mut text = format!("Remove {}?", group.name);
+        if !refs.is_empty() {
+            text += "\n\nThese groups use a profile being deleted as their front or landing proxy. It will be removed from them, so they will connect without it:";
+            for r in refs.iter().take(5) {
+                let role = if r.front {
+                    "front proxy"
+                } else {
+                    "landing proxy"
+                };
+                text += &format!("\n{} ({role})", r.group_name);
+            }
+            if refs.len() > 5 {
+                text += &format!("\n…and {} more", refs.len() - 5);
+            }
+        }
+        self.confirm(&text, &format!("delete_group:{gid}"));
+    }
+
+    /// `delete_group`: the running profile stops first when it belongs to the group.
+    fn delete_group(&self, gid: i64) {
+        let Some(mut db) = self.db() else { return };
+        if db.groups().map(|g| g.len()).unwrap_or(0) <= 1 {
+            return;
+        }
+        let running = self.rt.block_on(self.engine.running_profile());
+        if running
+            .and_then(|id| db.profile(id).ok().flatten())
+            .is_some_and(|p| p.gid == gid)
+        {
+            self.rt.block_on(self.engine.stop());
+        }
+        if let Err(e) = db.delete_group(gid) {
+            self.message(e.to_string());
+        }
+        for line in db.take_hop_log() {
+            self.log(line);
+        }
+        self.reload_groups();
+        self.refresh_labels();
+    }
+
+    /// `DialogManageGroups::refreshGroups`: a `GroupItem` per group in tab order.
+    fn render_manage_groups(&self) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let rows: Vec<ManagedGroup> = db
+            .groups()
+            .unwrap_or_default()
+            .iter()
+            .map(|g| {
+                let mut kind = if g.url.is_empty() {
+                    "Basic"
+                } else {
+                    "Subscription"
+                }
+                .to_owned();
+                if g.archive {
+                    kind = format!("Archive {kind}");
+                }
+                let mut info = Vec::new();
+                if !g.url.is_empty() {
+                    if g.sub_last_update != 0 {
+                        info.push(format!("Last update: {}", display_time(g.sub_last_update)));
+                    }
+                    let sub = &g.sub_info;
+                    if sub.valid && sub.has_quota {
+                        let used = sub.upload + sub.download;
+                        let remain = if sub.total > 0 {
+                            quota_size(sub.total - used)
+                        } else {
+                            "∞".into()
+                        };
+                        let expire = if sub.expire > 0 {
+                            display_time(sub.expire)
+                        } else {
+                            "None".into()
+                        };
+                        info.push(format!(
+                            "Used: {} Remain: {remain} Expire: {expire}",
+                            quota_size(used)
+                        ));
+                    }
+                }
+                ManagedGroup {
+                    id: g.id as i32,
+                    name: g.name.as_str().into(),
+                    r#type: format!("{kind} ({})", g.profile_order.len()).into(),
+                    url: g.url.as_str().into(),
+                    info: info.join(" | ").into(),
+                    subscription: !g.url.is_empty(),
+                }
+            })
+            .collect();
+        ui.set_managed_groups(ModelRc::new(VecModel::from(rows)));
+    }
+
+    fn manage_groups_clicked(&self, what: &str, gid: i64) {
+        match what {
+            "update" => self.refresh_groups(vec![gid]),
+            "edit" => {
+                if let Some(g) = self.db().and_then(|db| db.group(gid).ok().flatten()) {
+                    self.open_group_dialog(g, false);
+                }
+            }
+            "remove" => self.ask_delete_group(gid),
+            "new" => self.open_group_dialog(Group::default(), false),
+            "update_all" => self.confirm("Update all subscriptions?", "update_all_confirmed"),
+            _ => {}
+        }
+    }
+
     /// `showRestartReasons`: the "Settings changed, restart to apply" banner.
     fn set_restart_reasons(&self, reasons: Vec<&'static str>) {
         if let Some(ui) = self.ui.upgrade() {
@@ -1207,28 +1685,22 @@ impl Ctx {
                 let profiles: Vec<Profile> = db.all_profiles().unwrap_or_default().into_iter().filter(|p| ids.contains(&p.id)).collect();
                 let doomed = self.unavailable(&profiles);
                 if !doomed.is_empty() {
-                    let _ = db.delete_profiles(&doomed);
+                    self.delete_profiles(&mut db, &doomed);
                 }
                 self.reload_profiles();
             }
             "actionDelete_Group" => {
-                if let (Some(mut db), Some(gid)) = (self.db(), self.current_gid()) {
-                    if db.groups().map(|g| g.len()).unwrap_or(0) <= 1 {
-                        self.message("The last group cannot be deleted.");
-                        return;
-                    }
-                    if let Err(e) = db.delete_group(gid) {
-                        self.message(e.to_string());
-                    }
-                }
-                self.reload_groups();
-            }
-            "menu_update_subscription" => {
                 if let Some(gid) = self.current_gid() {
-                    self.refresh_groups(vec![gid]);
+                    self.ask_delete_group(gid);
                 }
             }
-            "actionUpdate_All_Subscriptions" => {
+            "menu_manage_groups" => {
+                self.render_manage_groups();
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_manage_groups_open(true);
+                }
+            }
+            "update_all_confirmed" => {
                 let gids = self
                     .view
                     .borrow()
@@ -1238,6 +1710,19 @@ impl Ctx {
                     .map(|g| g.id)
                     .collect();
                 self.refresh_groups(gids);
+            }
+            id if id.starts_with("delete_group:") => {
+                if let Ok(gid) = id["delete_group:".len()..].parse() {
+                    self.delete_group(gid);
+                }
+            }
+            "menu_update_subscription" => {
+                if let Some(gid) = self.current_gid() {
+                    self.refresh_groups(vec![gid]);
+                }
+            }
+            "actionUpdate_All_Subscriptions" => {
+                self.confirm("Update all subscriptions?", "update_all_confirmed")
             }
             "actionUrl_Test_Selected" => {
                 if let Some(p) = self.current_profile() {
@@ -1311,7 +1796,7 @@ impl Ctx {
                     self.stop();
                 }
                 if let Some(mut db) = self.db() {
-                    let _ = db.delete_profiles(&[p.id]);
+                    self.delete_profiles(&mut db, &[p.id]);
                 }
                 self.reload_profiles();
             }
@@ -1331,7 +1816,7 @@ impl Ctx {
                     doomed = self.unavailable(&profiles);
                 }
                 if let Some(mut db) = self.db() {
-                    let _ = db.delete_profiles(&doomed);
+                    self.delete_profiles(&mut db, &doomed);
                 }
                 self.log(format!("Removed {} profiles.", doomed.len()));
                 self.reload_profiles();
@@ -1369,6 +1854,14 @@ impl Ctx {
                 "Throne (throne-rs) {}\nA Rust rewrite of Throne 1.4.5.\nhttps://github.com/johnay0/throne-rs",
                 env!("CARGO_PKG_VERSION")
             )),
+            "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            "menu_vpn_settings" => self.open_settings(crate::settings_dialog::Dialog::Tun),
+            "settings_accept" => self.settings_accepted(),
+            tab if tab.starts_with("settings_tab_") => {
+                if let Ok(i) = tab["settings_tab_".len()..].parse() {
+                    self.settings_tab(i);
+                }
+            }
             "menu_exit" => {
                 let _ = slint::quit_event_loop();
             }
@@ -1439,7 +1932,7 @@ impl Ctx {
                 "menu_scan_qr" | "menu_qr" => "QR codes",
                 "actionStart_with_system" => "Start with system",
                 "actionCheck_For_Update" => "The updater",
-                "menu_basic_settings" | "menu_routing_settings" | "menu_vpn_settings" | "menu_preset_settings"
+                "menu_routing_settings" | "menu_preset_settings"
                 | "menu_integration_settings" => "The settings dialogs",
                 "menu_edit" => "The profile editor",
                 "menu_find_warp_endpoint" => "The WARP endpoint finder",
@@ -1451,7 +1944,6 @@ impl Ctx {
                 "menu_export_config" => "Exporting a config",
                 "menu_pin" => "Pinning",
                 "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
-                "menu_manage_groups" => "The group manager",
                 "actionAuto_Selector" => "Auto Selector stats",
                 "menu_open_dashboard" => "The web dashboard",
                 "menu_otp_manager" => "The OTP manager",
@@ -1470,6 +1962,60 @@ fn group_url_problem(text: &str) -> Option<String> {
     throne_model::validation::url(text, &["http", "https", "file"], true)
 }
 
+/// `QuotaSize`: binary steps with KB/MB/… names, 2/1/0 decimals by size, trailing zeros dropped.
+fn quota_size(bytes: i64) -> String {
+    const UNITS: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+    if bytes < 1024 {
+        return format!("{} B", bytes.max(0));
+    }
+    let (mut value, mut unit) = (bytes as f64, 0);
+    while value >= 1024.0 && unit < 6 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    let mut text;
+    loop {
+        let decimals = if value < 10.0 {
+            2
+        } else if value < 100.0 {
+            1
+        } else {
+            0
+        };
+        text = format!("{value:.decimals$}");
+        if unit == 6 || text.parse::<f64>().unwrap_or(0.0) < 1024.0 {
+            break;
+        }
+        value /= 1024.0;
+        unit += 1;
+    }
+    if text.contains('.') {
+        text = text.trim_end_matches('0').trim_end_matches('.').to_owned();
+    }
+    format!("{text} {}", UNITS[unit])
+}
+
+/// `DisplayTime`, as UTC `yyyy-MM-dd HH:mm` (throne-rs has no locale formatting yet).
+fn display_time(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        rem / 3600,
+        rem % 3600 / 60
+    )
+}
+
 /// `ReadableSize`: binary units, always two decimals ("0.00 B").
 fn readable_size(bytes: i64) -> String {
     const UNITS: [&str; 9] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"];
@@ -1486,9 +2032,26 @@ fn push_log(ui: &MainWindow, line: String) {
     crate::logbuf::push(&line);
     let model = ui.get_logs();
     if let Some(vec) = model.as_any().downcast_ref::<VecModel<SharedString>>() {
-        if vec.row_count() >= MAX_LOG_LINES {
+        let max = MAX_LOG_LINES.load(std::sync::atomic::Ordering::Relaxed);
+        while vec.row_count() >= max.max(1) {
             vec.remove(0);
         }
         vec.push(line.into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn quota_and_time() {
+        assert_eq!(super::quota_size(512), "512 B");
+        assert_eq!(super::quota_size(1536), "1.5 KB");
+        assert_eq!(super::quota_size(100 * 1024 * 1024 * 1024), "100 GB");
+        assert_eq!(
+            super::quota_size(1023 * 1024 * 1024 + 1023 * 1024 * 1024 / 1000),
+            "1 GB"
+        );
+        assert_eq!(super::display_time(0), "1970-01-01 00:00 UTC");
+        assert_eq!(super::display_time(1_798_502_400), "2026-12-29 00:00 UTC");
     }
 }

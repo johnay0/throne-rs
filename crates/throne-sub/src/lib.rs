@@ -121,6 +121,13 @@ pub fn subscribe(
 
 /// `GroupUpdater::refresh` for one group.
 pub fn refresh(db: &mut Database, ctx: &Context<'_>, gid: i64) -> UpdateOutcome {
+    let mut outcome = refresh_group(db, ctx, gid);
+    // `ClearHopReferences`: groups that chained a removed profile.
+    outcome.log.extend(db.take_hop_log());
+    outcome
+}
+
+fn refresh_group(db: &mut Database, ctx: &Context<'_>, gid: i64) -> UpdateOutcome {
     let group = match db.group(gid) {
         Ok(Some(g)) => g,
         Ok(None) => {

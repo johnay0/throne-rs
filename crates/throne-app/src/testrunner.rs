@@ -99,6 +99,10 @@ pub async fn url_test_cancellable(
                 continue;
             }
         };
+        // Untestable profiles (auto selectors, chains holding one, extra cores) keep their results.
+        for (_, why) in &built.untestable {
+            crate::logbuf::push(why);
+        }
         for (id, why) in &built.skipped {
             db.set_latency(*id, -1, now())?;
             out.push((*id, UrlResult::Failed(why.clone())));

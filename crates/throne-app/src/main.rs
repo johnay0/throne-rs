@@ -2,6 +2,7 @@
 //! accept a parent with that name in their own directory.
 
 mod assemble;
+mod autoselector;
 mod backup;
 mod backup_api;
 mod controller;
@@ -15,6 +16,7 @@ mod run;
 mod services;
 mod session;
 mod settings_api;
+mod settings_dialog;
 mod smoke;
 mod sub;
 mod testrunner;
@@ -155,7 +157,9 @@ fn main() -> Result<()> {
     drop(db);
     let ui = MainWindow::new()?;
     let app = controller::App::new(data_dir, core, rt.handle().clone(), &ui)?;
-    ui.show()?;
+    if !app.start_hidden() {
+        ui.show()?;
+    }
     // The window may hide to the tray; the loop ends on Exit (or on close when there is no tray).
     slint::run_event_loop_until_quit()?;
     let _ = ui.hide();

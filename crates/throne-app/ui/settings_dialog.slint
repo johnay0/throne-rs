@@ -1,0 +1,109 @@
+// A settings dialog built from rows the controller supplies (`DialogBasicSettings`): tab buttons on top,
+// then each row of the current tab, a section header, a check box, a text field or a combo box, with
+// the problem the dialog's validation found under it.
+import { Button, CheckBox, ComboBox, LineEdit, TextEdit, ScrollView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export struct SettingRow {
+    // 0 section header, 1 check box, 2 text, 3 choice, 4 several lines.
+    kind: int,
+    label: string,
+    text: string,
+    checked: bool,
+    options: [string],
+    index: int,
+    error: string,
+    // A problem that does not stop OK.
+    warning: string,
+    tip: string,
+}
+
+export component SettingsDialog inherits Rectangle {
+    in property <string> title;
+    in property <[string]> tabs;
+    in property <int> current-tab;
+    in property <[SettingRow]> rows;
+    callback tab-selected(int);
+    callback text-edited(int, string);
+    callback toggled(int, bool);
+    callback chosen(int, int);
+    callback accepted();
+    callback cancelled();
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(720px, parent.width - 40px);
+        height: parent.height - 40px;
+        background: Palette.background;
+        border-radius: 6px;
+        VerticalBox {
+            Text { text: root.title; font-weight: 700; }
+            if root.tabs.length > 1: HorizontalBox {
+                padding: 0;
+                spacing: 2px;
+                alignment: start;
+                for tab[i] in root.tabs: Button {
+                    text: tab;
+                    primary: i == root.current-tab;
+                    clicked => { root.tab-selected(i); }
+                }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalBox {
+                    alignment: start;
+                    for row[i] in root.rows: VerticalLayout {
+                        spacing: 2px;
+                        if row.kind == 0: Text {
+                            text: row.label;
+                            font-weight: 700;
+                        }
+                        if row.kind == 1: CheckBox {
+                            text: row.label;
+                            checked: row.checked;
+                            toggled => { root.toggled(i, self.checked); }
+                        }
+                        if row.kind == 2: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; }
+                            LineEdit {
+                                text: row.text;
+                                horizontal-stretch: 1;
+                                edited(t) => { root.text-edited(i, t); }
+                            }
+                        }
+                        if row.kind == 3: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; }
+                            ComboBox {
+                                model: row.options;
+                                current-index: row.index;
+                                horizontal-stretch: 1;
+                                selected => { root.chosen(i, self.current-index); }
+                            }
+                        }
+                        if row.kind == 4: TextEdit {
+                            text: row.text;
+                            min-height: 150px;
+                            edited(t) => { root.text-edited(i, t); }
+                        }
+                        if row.tip != "" && row.kind != 0: Text {
+                            text: row.tip;
+                            font-size: 11px;
+                            color: Palette.foreground.transparentize(0.4);
+                            wrap: word-wrap;
+                        }
+                        if row.error != "": Text { text: row.error; color: #d32f2f; wrap: word-wrap; }
+                        if row.warning != "": Text { text: row.warning; color: #e08600; wrap: word-wrap; }
+                    }
+                }
+            }
+            HorizontalBox {
+                alignment: end;
+                padding: 0;
+                Button { text: "Cancel"; clicked => { root.cancelled(); } }
+                Button { text: "OK"; primary: true; clicked => { root.accepted(); } }
+            }
+        }
+    }
+}
