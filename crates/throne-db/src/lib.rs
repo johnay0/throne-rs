@@ -27,6 +27,9 @@ pub enum DbError {
 
 pub type Result<T> = std::result::Result<T, DbError>;
 
+/// A group and some of its profiles.
+pub type GroupIds = (i64, Vec<i64>);
+
 pub mod backup;
 mod ip_lists;
 mod ip_scans;
@@ -765,6 +768,84 @@ impl Database {
         )?;
         tx.commit()?;
         Ok(added)
+    }
+
+    /// `ProfileService::MoveToGroup`'s writes: the profiles not already in `target` join its listing, leave their
+    /// groups' listings, pins and custom orders, and take its id, in one transaction. Returns the moved ids and
+    /// each source group with the ids that left it.
+    pub fn move_profiles(&mut self, ids: &[i64], target: i64) -> Result<(Vec<i64>, Vec<GroupIds>)> {
+        let tx = self.conn.transaction()?;
+        let target_order: String = tx
+            .query_row(
+                "SELECT profiles_json FROM groups WHERE id = ?",
+                [target],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(DbError::NoSuchGroup(target))?;
+        let mut moving = Vec::new();
+        let mut sources: Vec<GroupIds> = Vec::new();
+        for &id in ids {
+            let gid: Option<i64> = tx
+                .query_row("SELECT gid FROM profiles WHERE id = ?", [id], |r| r.get(0))
+                .optional()?;
+            let Some(gid) = gid else { continue };
+            if gid == target || moving.contains(&id) {
+                continue;
+            }
+            moving.push(id);
+            match sources.iter_mut().find(|(g, _)| *g == gid) {
+                Some((_, list)) => list.push(id),
+                None => sources.push((gid, vec![id])),
+            }
+        }
+        if moving.is_empty() {
+            return Ok((moving, sources));
+        }
+        // `AddProfileBatch`: appended, never listed twice.
+        let mut order = parse_id_list(&target_order);
+        for id in &moving {
+            if !order.contains(id) {
+                order.push(*id);
+            }
+        }
+        tx.execute(
+            "UPDATE groups SET profiles_json = ?, updated_at = strftime('%s', 'now') WHERE id = ?",
+            params![id_list_json(&order), target],
+        )?;
+        // `RemoveProfileBatch`: out of the listing, the pins and the custom order.
+        for (gid, leaving) in &sources {
+            let row: Option<(String, String, String)> = tx
+                .query_row(
+                    "SELECT profiles_json, COALESCE(pinned_json, '[]'), COALESCE(custom_order_json, '[]') FROM groups WHERE id = ?",
+                    [gid],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((p, pin, custom)) = row else {
+                continue;
+            };
+            let keep = |json: &str| {
+                id_list_json(
+                    &parse_id_list(json)
+                        .into_iter()
+                        .filter(|id| !leaving.contains(id))
+                        .collect::<Vec<_>>(),
+                )
+            };
+            tx.execute(
+                "UPDATE groups SET profiles_json = ?, pinned_json = ?, custom_order_json = ?, updated_at = strftime('%s', 'now') WHERE id = ?",
+                params![keep(&p), keep(&pin), keep(&custom), gid],
+            )?;
+        }
+        for id in &moving {
+            tx.execute(
+                "UPDATE profiles SET gid = ? WHERE id = ?",
+                params![target, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok((moving, sources))
     }
 
     /// `Profile::SetLatency`: ms, -1 failed, -2 connect only; 0 clears the timestamp.
@@ -1510,6 +1591,46 @@ mod tests {
         assert_eq!(db.column_widths(g).unwrap(), "[90,200,0,0,0,0,100]");
         db.set_column_widths(g, &[]).unwrap();
         assert_eq!(db.column_widths(g).unwrap(), "[]");
+    }
+
+    #[test]
+    fn moves_profiles_between_groups() {
+        let mut db = super::Database::open_in_memory().unwrap();
+        let a = db.add_group("A", "").unwrap();
+        let b = db.add_group("B", "").unwrap();
+        let mut ps: Vec<_> = (0..3)
+            .map(|i| {
+                throne_model::Profile::new(
+                    a,
+                    throne_model::parse_link(&format!("socks5://h{i}:1080")).unwrap(),
+                )
+            })
+            .collect();
+        let ids = db.add_profiles(a, &mut ps).unwrap();
+        let mut ga = db.group(a).unwrap().unwrap();
+        ga.pinned = vec![ids[1]];
+        ga.custom_order = ids.clone();
+        db.save_group_order(&ga).unwrap();
+        // One already there, one twice: moved once each.
+        let (moved, sources) = db.move_profiles(&[ids[1], ids[2], ids[1]], b).unwrap();
+        assert_eq!(moved, [ids[1], ids[2]]);
+        assert_eq!(sources, [(a, vec![ids[1], ids[2]])]);
+        let ga = db.group(a).unwrap().unwrap();
+        assert_eq!(
+            (
+                ga.profile_order.as_slice(),
+                ga.pinned.as_slice(),
+                ga.custom_order.as_slice()
+            ),
+            (&[ids[0]][..], &[][..], &[ids[0]][..])
+        );
+        assert_eq!(
+            db.group(b).unwrap().unwrap().profile_order,
+            [ids[1], ids[2]]
+        );
+        assert_eq!(db.profile(ids[2]).unwrap().unwrap().gid, b);
+        assert_eq!(db.move_profiles(&[ids[2]], b).unwrap().0, Vec::<i64>::new());
+        assert!(db.move_profiles(&[ids[0]], b + 99).is_err());
     }
 
     #[test]

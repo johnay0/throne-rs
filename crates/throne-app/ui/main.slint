@@ -80,6 +80,12 @@ component GroupTab inherits Rectangle {
     }
 }
 
+// A group profiles can be moved into (Move to group).
+export struct MoveTarget {
+    id: int,
+    name: string,
+}
+
 export struct GroupItem {
     name: string,
     subscription: bool,
@@ -137,6 +143,8 @@ export component MainWindow inherits Window {
     in property <string> inbound-label: "";
     // `label_inbound`'s tool tip: the wildcard address it listens on.
     in property <string> inbound-tip: "";
+    // Move to group's targets: local groups other than the current one.
+    in property <[MoveTarget]> move-targets;
     in property <string> speed-label: "";
     in property <bool> running: false;
     in property <bool> busy: false;
@@ -676,6 +684,15 @@ export component MainWindow inherits Window {
                     MenuItem { title: @tr("Reset traffic"); activated => { root.action("menu_reset_traffic"); } }
                     MenuItem { title: @tr("Delete"); activated => { root.action("menu_delete"); } }
                     MenuItem { title: root.current-pinned ? @tr("Unpin") : @tr("Pin to top"); activated => { root.action("menu_pin"); } }
+                    Menu {
+                        title: @tr("Move to group");
+                        for g in root.move-targets: MenuItem {
+                            title: g.name;
+                            activated => { root.action("move_to_group:" + g.id); }
+                        }
+                        MenuSeparator { }
+                        MenuItem { title: @tr("New group"); activated => { root.action("move_to_new_group"); } }
+                    }
                     if root.group-sorted: MenuItem { title: @tr("Restore original order"); activated => { root.action("restore_original_order"); } }
                 }
                 table := ProfilesTable {

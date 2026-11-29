@@ -81,6 +81,8 @@ fn set_max_log_lines(db: &Database) {
 struct View {
     /// Counts the runs; an exit lookup answers for the run it was started for.
     run_serial: u64,
+    /// The profiles "Move to group › New group" moves once that group is saved.
+    pending_move: Option<Vec<i64>>,
     /// The global hotkeys registered with the desktop (`globalHotkeys`).
     hotkeys: Option<crate::hotkeys::Hotkeys>,
     /// `last_test_time`: a test result holds the running label for 2 s.
@@ -448,7 +450,10 @@ impl App {
 
         {
             let ctx = ctx.clone();
-            ui.on_group_selected(move |_| ctx.reload_profiles());
+            ui.on_group_selected(move |_| {
+                ctx.reload_profiles();
+                ctx.render_move_targets();
+            });
         }
         {
             let ctx = ctx.clone();
@@ -883,6 +888,7 @@ impl Ctx {
         }
         self.view.borrow_mut().groups = groups;
         self.reload_profiles();
+        self.render_move_targets();
     }
 
     /// `SubscriptionInfoCard::updateData` for the current group.
@@ -1517,7 +1523,9 @@ impl Ctx {
                     country_tester: true,
                 };
                 let before = crate::autoselector::snapshot_group(&db, gid);
+                move_group::set_refreshing(gid, true);
                 let mut outcome = throne_sub::refresh(&mut db, &ctx, gid);
+                move_group::set_refreshing(gid, false);
                 let editing =
                     outcome.routing.is_some() && crate::subpost::routes_being_edited(&weak);
                 let routing = crate::routes_remote::import_subscription_route(
@@ -1720,6 +1728,7 @@ impl Ctx {
 
     /// `DialogEditGroup`'s constructor: the lists, then the group's values.
     fn open_group_dialog(&self, group: Group, as_subscription: bool) {
+        self.view.borrow_mut().pending_move = None;
         let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
             return;
         };
@@ -1889,7 +1898,8 @@ impl Ctx {
             .get(d.landing as usize)
             .copied()
             .unwrap_or(-1);
-        let saved = if g.id < 0 {
+        let created = g.id < 0;
+        let saved = if created {
             db.add_group(&g.name, &g.url).and_then(|id| {
                 g.id = id;
                 db.save_group_settings(&g)
@@ -1897,6 +1907,9 @@ impl Ctx {
         } else {
             db.save_group_settings(&g)
         };
+        if created && saved.is_ok() {
+            self.finish_pending_move(g.id);
+        }
         match saved {
             Ok(()) if restart => self.set_restart_reasons(vec!["Group"]),
             Ok(()) => {}
@@ -5293,6 +5306,9 @@ impl Ctx {
         {
             return;
         }
+        if self.move_group_action(name) {
+            return;
+        }
         if self.profiles_table_action(name) {
             return;
         }
@@ -6569,6 +6585,7 @@ fn display_time(secs: i64) -> String {
 use crate::data_view::readable_size;
 
 mod chain;
+mod move_group;
 mod profiles_table;
 mod route_editor;
 mod route_share;
