@@ -208,8 +208,11 @@ fn member_valid(member: &Profile, settings: &Settings) -> Result<bool, BuildErro
         ));
     }
     if model::is_xray(o) {
-        // Build failures of Xray hops are throne-rs gaps (`NotPorted`), never a dropped member.
-        return Ok(true);
+        // `BuildXray()` refuses only a bad xdns resolver line; the core's check is not run offline.
+        return Ok(!throne_model::xray::is_xray_bean(o.json())
+            || throne_model::xray::XrayVless::load(o.json())
+                .build_xray(settings)
+                .is_ok());
     }
     if !SUPPORTED_TYPES.contains(&o.kind()) {
         return Err(crate::unported_type(o.kind()));

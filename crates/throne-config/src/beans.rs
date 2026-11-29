@@ -1715,10 +1715,7 @@ fn dns_tunnel(bean: &Obj, st: &Settings) -> Result<Obj, BuildError> {
             .map_err(BuildError::Refused)?
             .build_fields(&st.utls_fingerprint)
     };
-    out.extend(fields.map_err(|e| match e {
-        ResolverBuildError::Refused(m) => BuildError::Refused(m),
-        ResolverBuildError::NotPorted(m) => BuildError::NotPorted(m),
-    })?);
+    out.extend(fields.map_err(|ResolverBuildError::Refused(m)| BuildError::Refused(m))?);
     Ok(out)
 }
 

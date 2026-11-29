@@ -332,6 +332,72 @@ pub(crate) fn xdns_names(settings: &Obj) -> Vec<String> {
     names
 }
 
+/// `xrayXdnsSourcedResolvers`: a DoH address keeps the settings of the mask resolver that listed it, else gets
+/// the serverName Xray's DoH dialer needs; the other addresses share one resolver, first.
+fn xdns_sourced_resolvers(settings: &Obj, addresses: &[Value]) -> Vec<Value> {
+    let mut known: std::collections::HashMap<String, Obj> = std::collections::HashMap::new();
+    for entry in array(stream_value(settings, "resolvers", true).as_ref()) {
+        let mut resolver = object(Some(&entry));
+        let addrs = array(stream_value(&resolver, "addrs", true).as_ref());
+        remove_named(&mut resolver, "addrs");
+        for addr in addrs {
+            if let Some(key) = crate::dnstunnel::xdns_resolver_address(&text(Some(&addr))) {
+                known.entry(key).or_insert_with(|| resolver.clone());
+            }
+        }
+    }
+    let mut plain = Vec::new();
+    let mut resolvers = Vec::new();
+    for value in addresses {
+        let address = text(Some(value));
+        let Some(rest) = address.strip_prefix("https://") else {
+            plain.push(Value::from(address));
+            continue;
+        };
+        let mut resolver = known.get(&address).cloned().unwrap_or_else(|| {
+            // QUrl(address).host(): the authority without port or brackets.
+            let authority = rest.split('/').next().unwrap_or_default();
+            let host = match authority.strip_prefix('[') {
+                Some(v6) => v6.split(']').next().unwrap_or_default(),
+                None => authority.split(':').next().unwrap_or_default(),
+            };
+            let mut o = Obj::new();
+            o.insert("tlsConfig".into(), json!({"serverName": host}));
+            o
+        });
+        resolver.insert("addrs".into(), json!([address]));
+        resolvers.push(Value::from(resolver));
+    }
+    if !plain.is_empty() {
+        resolvers.insert(0, json!({"addrs": plain}));
+    }
+    resolvers
+}
+
+/// `xrayXdnsReplaceResolvers`: every xdns mask's resolvers become the built addresses.
+pub(crate) fn xdns_replace_resolvers(finalmask: &mut Obj, addresses: &[Value]) {
+    for layer in keys_named(finalmask, "udp") {
+        let Some(Value::Array(masks)) = finalmask.get(&layer) else {
+            continue;
+        };
+        let mut masks = masks.clone();
+        for mask_value in &mut masks {
+            if mask_type(mask_value) != "xdns" {
+                continue;
+            }
+            let mut mask = object(Some(mask_value));
+            let mut settings = object(stream_value(&mask, "settings", true).as_ref());
+            let resolvers = xdns_sourced_resolvers(&settings, addresses);
+            remove_named(&mut settings, "resolvers");
+            settings.insert("resolvers".into(), resolvers.into());
+            remove_named(&mut mask, "settings");
+            mask.insert("settings".into(), settings.into());
+            *mask_value = mask.into();
+        }
+        finalmask.insert(layer, masks.into());
+    }
+}
+
 /// The errors of `xrayXdnsIssues`.
 fn xdns_errors(mask: &Obj) -> Check {
     let settings = object(stream_value(mask, "settings", true).as_ref());

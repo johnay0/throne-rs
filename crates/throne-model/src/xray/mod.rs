@@ -56,12 +56,6 @@ impl Diag {
     pub(crate) fn warn(&mut self) {
         self.warned = true;
     }
-
-    pub(crate) fn unported(&mut self, what: String) {
-        if self.unported.is_none() {
-            self.unported = Some(what);
-        }
-    }
 }
 
 // ---- Multiplex ---------------------------------------------------------------------------------------
@@ -447,16 +441,33 @@ impl XrayVless {
         s
     }
 
-    /// `xrayVless::BuildXray`; `Err` names a feature throne-rs cannot build yet.
+    /// `DisplayTypeAndName`: the name, else the address.
+    fn display_type_and_name(&self) -> String {
+        let name = if self.name.is_empty() {
+            let unwrapped = self.server.trim_start_matches('[').trim_end_matches(']');
+            if self.server.is_empty() && self.server_port == 0 {
+                String::new()
+            } else if unwrapped.parse::<std::net::Ipv6Addr>().is_ok() {
+                format!("[{unwrapped}]:{}", self.server_port)
+            } else {
+                format!("{}:{}", self.server, self.server_port)
+            }
+        } else {
+            self.name.clone()
+        };
+        format!("[VLESS (Xray)] {name}")
+    }
+
+    /// `xrayVless::BuildXray`; `Err` is Throne's refusal (a bad xdns resolver line).
     pub fn build_xray(&self, s: &Settings) -> Result<Obj, String> {
-        if self.stream.is_xdns() && self.stream.has_xdns_resolver_source() {
-            return Err("XDNS resolver lists".into());
-        }
         let mut o = Obj::new();
         o.insert("protocol".into(), "vless".into());
         o.insert("settings".into(), self.settings().into());
-        let stream =
-            with_bind_interface(self.stream.build(&s.utls_fingerprint), &self.bind_interface);
+        let stream = with_bind_interface(
+            self.stream
+                .build(&s.utls_fingerprint, &self.display_type_and_name())?,
+            &self.bind_interface,
+        );
         if !stream.is_empty() {
             o.insert("streamSettings".into(), stream.into());
         }
