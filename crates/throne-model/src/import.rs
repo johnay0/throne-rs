@@ -323,6 +323,17 @@ fn accept(
 ) {
     out.note(&diag);
     let mut issues = diag.issues;
+    // `Parser::accept`: an Error reported while parsing refuses the profile too.
+    let entry = match entry {
+        singbox::Entry::Profile(_) if crate::diag::has_error(&issues) => {
+            let first = issues
+                .iter()
+                .find(|i| i.is_error())
+                .map(|i| i.message.clone());
+            singbox::Entry::Refused(first.unwrap_or_default())
+        }
+        other => other,
+    };
     match entry {
         singbox::Entry::Profile(o) => {
             if !issues.is_empty() {
@@ -375,20 +386,32 @@ fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: u
     }
     if crate::wireguard::has_sections(text) {
         // Parser::wireguardFile: the whole text is one configuration.
-        let (entry, diag) = scoped(|| match crate::wireguard::parse_conf(text, "") {
-            Ok(bean) => {
-                let json = bean.export();
-                match singbox::validate(&json) {
-                    Ok(()) => singbox::Entry::Profile(Outbound::from_json(json)),
-                    Err(singbox::Problem::Refused(r)) => singbox::Entry::Refused(r),
-                    Err(singbox::Problem::Unported(w)) => {
-                        singbox::Entry::Unported("wireguard".into(), w)
+        let mut name = String::new();
+        let (entry, diag) = scoped(|| {
+            crate::diag::parse_ext::wireguard_conf(text, true);
+            match crate::wireguard::parse_conf(text, "") {
+                Ok(bean) => {
+                    name = bean.name.clone();
+                    let json = bean.export();
+                    match singbox::validate(&json) {
+                        Ok(()) => singbox::Entry::Profile(Outbound::from_json(json)),
+                        Err(singbox::Problem::Refused(r)) => singbox::Entry::Refused(r),
+                        Err(singbox::Problem::Unported(w)) => {
+                            singbox::Entry::Unported("wireguard".into(), w)
+                        }
                     }
                 }
+                Err(reason) => singbox::Entry::Refused(reason),
             }
-            Err(reason) => singbox::Entry::Refused(reason),
         });
-        accept(out, entry, "WireGuard config".into(), String::new(), diag);
+        // `namedFileSource`.
+        let shown = elide(&name);
+        let source = if shown.is_empty() {
+            "WireGuard config".to_owned()
+        } else {
+            format!("WireGuard config \"{shown}\"")
+        };
+        accept(out, entry, source, String::new(), diag);
         return;
     }
     // Parser::openVpnFile: the whole text is one configuration.
@@ -609,6 +632,22 @@ pub(crate) fn link_source(link: &str, bean: Option<&serde_json::Map<String, Valu
         .and_then(|b| b.get("server_port"))
         .and_then(Value::as_i64)
         .unwrap_or(0);
+    // WireGuard's `ParseFromLink` sets the server from its peer.
+    if let Some(peer) = bean
+        .and_then(|b| b.get("peers"))
+        .and_then(Value::as_array)
+        .and_then(|p| p.first())
+        .and_then(Value::as_object)
+        && host.is_empty()
+    {
+        host = peer
+            .get("address")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        port = peer.get("port").and_then(Value::as_i64).unwrap_or(0);
+    }
     let mut name = bean
         .map(|b| {
             b.get("tag")

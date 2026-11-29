@@ -350,7 +350,7 @@ fn proxy(node: &Yaml) -> Entry {
     };
     let checked = parsed.and_then(|out| validate(&out).map(|()| out));
     match checked {
-        Ok(out) => Entry::Profile(Outbound::from_json(out)),
+        Ok(out) => Entry::Profile(Outbound::from_json(crate::singbox::stored(out))),
         Err(Problem::Refused(reason)) => Entry::Refused(reason),
         Err(Problem::Unported(what)) => Entry::Unported(crate::registry_id(&kind).into(), what),
     }
@@ -814,9 +814,6 @@ fn hysteria2(h: &Hash) -> Parsed {
         "none" | "plain" => String::new(),
         t => t.to_owned(),
     };
-    if obfs_type == "gecko" {
-        return Err(Problem::Unported("Hysteria2 gecko obfuscation".into()));
-    }
     let obfs = string(h, "obfs-password");
     if !obfs.is_empty() {
         out.insert(

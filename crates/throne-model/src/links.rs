@@ -159,6 +159,24 @@ pub(crate) fn parse_link_as(kind: &str, link: &str) -> Result<Outbound, LinkErro
         "tuic" => crate::links2::parse_tuic(link),
         "anytls" => crate::links2::parse_anytls(link),
         "shadowtls" => crate::links2::parse_shadowtls(link),
+        "hysteria" => crate::links2::parse_hysteria(link),
+        "wireguard" if crate::wireguard::has_sections(link) => {
+            crate::diag::parse_ext::wireguard_conf(link, false);
+            match crate::wireguard::parse_conf(link, "") {
+                // Only an import names the profile after the file's comments.
+                Ok(mut bean) => {
+                    bean.name.clear();
+                    checked(Outbound::from_json(bean.export()))
+                }
+                Err(reason) => Err(LinkError::Invalid(reason)),
+            }
+        }
+        "wireguard" => crate::links2::parse_wireguard(link),
+        "ssh" => crate::links2::parse_ssh(link),
+        "naive" => crate::links2::parse_naive(link),
+        "snell" => crate::links2::parse_snell(link),
+        "mieru" => crate::links2::parse_mieru(link),
+        "trusttunnel" => crate::links2::parse_trusttunnel(link),
         other => Err(LinkError::Unported {
             kind: other.to_owned(),
             name: link_name(link),
@@ -561,20 +579,6 @@ fn parse_shadowsocks(link: &str) -> Result<Outbound, LinkError> {
     Ok(o)
 }
 
-/// Shadowsocks 2022 takes base64 keys of the cipher's exact size (each of a multi-user `key:key` pair).
-pub(crate) fn shadowsocks_2022_key_problem(method: &str, password: &str) -> Option<String> {
-    let bytes: usize = match method {
-        "2022-blake3-aes-128-gcm" => 16,
-        "2022-blake3-aes-256-gcm" | "2022-blake3-chacha20-poly1305" => 32,
-        _ => return None,
-    };
-    let chars = 4 * bytes.div_ceil(3);
-    let bad = password
-        .split(':')
-        .any(|key| STANDARD.decode(key).map_or(true, |k| k.len() != bytes));
-    bad.then(|| format!("Must be a {bytes}-byte key in base64 ({chars} characters)."))
-}
-
 fn encode_userinfo(userinfo: &str) -> String {
     match userinfo.split_once(':') {
         Some((m, p)) => format!(
@@ -811,10 +815,14 @@ mod tests {
                    "server_ports":["20000:30000"],"obfs":{"type":"salamander","password":"x","min_packet_size":0,"max_packet_size":0},
                    "tls":{"enabled":true,"server_name":"s","insecure":true}})
         );
-        assert!(matches!(
-            parse_link("hysteria2://s@h:443?pinSHA256=AB:CD#P"),
-            Err(LinkError::Invalid(_))
-        ));
+        // A bad pin is reported as an Error, which refuses the profile on import; the parse goes on.
+        let scope = crate::diag::Scope::new();
+        let pinned = parse_link("hysteria2://s@h:443?pinSHA256=AB:CD#P").unwrap();
+        assert!(pinned.json()["tls"].get("certificate_sha256").is_none());
+        assert_eq!(
+            scope.issues()[0].line(),
+            "pinSHA256: The certificate pin must be a SHA-256 hash in hex (64 characters) or base64 (44 characters)."
+        );
     }
 
     #[test]

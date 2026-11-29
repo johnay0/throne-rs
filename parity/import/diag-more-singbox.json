@@ -1,0 +1,147 @@
+[
+ {
+  "type": "hysteria2",
+  "tag": "j-hy2",
+  "server": "jh.example.com",
+  "server_port": 443,
+  "password": "p",
+  "server_ports": [
+   "2000:3000",
+   "x"
+  ],
+  "hop_interval": "1s",
+  "hop_interval_max": "bad",
+  "obfs": {
+   "type": "weird",
+   "password": "o"
+  },
+  "tls": {
+   "enabled": true,
+   "server_name": "jh.example.com"
+  }
+ },
+ {
+  "type": "hysteria",
+  "tag": "j-hy1",
+  "server": "jh1.example.com",
+  "server_port": 443,
+  "up": "lots",
+  "down": -1,
+  "auth": "!!",
+  "tls": {
+   "enabled": true
+  }
+ },
+ {
+  "type": "wireguard",
+  "tag": "j-wg",
+  "private_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "address": [
+   "10.0.0.2/32",
+   "10.0.0.3/40"
+  ],
+  "peers": [
+   {
+    "address": "wg.example.com",
+    "port": 51820,
+    "public_key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+    "reserved": "AQI=",
+    "persistent_keepalive_interval": "9-3"
+   },
+   {
+    "address": "x"
+   }
+  ],
+  "udp_timeout": "z",
+  "amnezia_wg": {
+   "i1": "<q>",
+   "header_protection_key": "short"
+  }
+ },
+ {
+  "type": "ssh",
+  "tag": "j-ssh",
+  "server": "js.example.com",
+  "server_port": 22,
+  "private_key": "PuTTY-User-Key-File-3: ssh-ed25519",
+  "private_key_path": "/k",
+  "host_key": [
+   "junk"
+  ]
+ },
+ {
+  "type": "naive",
+  "tag": "j-nv",
+  "server": "jn.example.com",
+  "server_port": 443,
+  "quic": true,
+  "quic_congestion_control": "vegas",
+  "extra_headers": {
+   "bad name": "v"
+  },
+  "tls": {
+   "enabled": true,
+   "certificate": [
+    1,
+    "x"
+   ]
+  }
+ },
+ {
+  "type": "mieru",
+  "tag": "j-mi",
+  "server": "jm.example.com",
+  "server_port": 2999,
+  "username": "u",
+  "password": "p",
+  "transport": "QUIC",
+  "multiplexing": "MULTIPLEXING_LOW",
+  "traffic_pattern": "abc"
+ },
+ {
+  "type": "snell",
+  "tag": "j-sn",
+  "server": "jsn.example.com",
+  "server_port": 443,
+  "psk": "k",
+  "version": 4,
+  "network": [
+   "tcp",
+   "sctp"
+  ],
+  "obfs_mode": "tls",
+  "obfs_host": "o.example.com",
+  "mode": "unshaped"
+ },
+ {
+  "type": "masque",
+  "tag": "j-mq",
+  "server": "162.159.198.1",
+  "server_port": 443,
+  "private_key": "nope",
+  "peer_public_key": "x",
+  "address": [
+   "172.16.0.2",
+   "bad"
+  ],
+  "http_version": 5
+ },
+ {
+  "type": "trusttunnel",
+  "tag": "j-tt",
+  "server": "jt.example.com",
+  "server_port": 443,
+  "username": "u",
+  "password": "p",
+  "quic_congestion_control": "vegas",
+  "custom_sni": "c.example.com",
+  "client_random_auth_key": "abcd",
+  "tls": {
+   "enabled": true,
+   "server_name": "jt.example.com",
+   "ech": {
+    "enabled": true
+   }
+  }
+ }
+]

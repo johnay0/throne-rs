@@ -28,6 +28,14 @@ pub fn ported(profile_type: &str) -> bool {
             | "tuic"
             | "shadowtls"
             | "chain"
+            | "hysteria"
+            | "wireguard"
+            | "ssh"
+            | "naive"
+            | "mieru"
+            | "snell"
+            | "masque"
+            | "trusttunnel"
     )
 }
 
@@ -67,26 +75,26 @@ fn env() -> Env {
 
 // ---- stored-JSON reading ----------------------------------------------------------------------------
 
-fn s<'a>(o: &'a Obj, key: &str) -> &'a str {
+pub(super) fn s<'a>(o: &'a Obj, key: &str) -> &'a str {
     o.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn b(o: &Obj, key: &str) -> bool {
+pub(super) fn b(o: &Obj, key: &str) -> bool {
     o.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-fn i(o: &Obj, key: &str) -> i64 {
+pub(super) fn i(o: &Obj, key: &str) -> i64 {
     o.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
 
-fn obj(o: &Obj, key: &str) -> Obj {
+pub(super) fn obj(o: &Obj, key: &str) -> Obj {
     o.get(key)
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default()
 }
 
-fn list(o: &Obj, key: &str) -> Vec<String> {
+pub(super) fn list(o: &Obj, key: &str) -> Vec<String> {
     match o.get(key) {
         Some(Value::String(t)) => vec![t.clone()],
         Some(Value::Array(a)) => a
@@ -97,18 +105,18 @@ fn list(o: &Obj, key: &str) -> Vec<String> {
     }
 }
 
-struct Out(Vec<Issue>);
+pub(super) struct Out(pub(super) Vec<Issue>);
 
 impl Out {
-    fn add(&mut self, severity: Severity, field: &str, message: Check, value: &str) {
+    pub(super) fn add(&mut self, severity: Severity, field: &str, message: Check, value: &str) {
         if let Some(m) = message {
             self.0.push(Issue::new(severity, field, m, value));
         }
     }
-    fn err(&mut self, field: &str, message: Check, value: &str) {
+    pub(super) fn err(&mut self, field: &str, message: Check, value: &str) {
         self.add(Severity::Error, field, message, value);
     }
-    fn warn(&mut self, field: &str, message: Check, value: &str) {
+    pub(super) fn warn(&mut self, field: &str, message: Check, value: &str) {
         self.add(Severity::Warning, field, message, value);
     }
 }
@@ -124,9 +132,10 @@ struct Traits {
     has_mux: bool,
     server_endpoint: bool,
     port_optional: bool,
+    address_optional: bool,
 }
 
-fn traits(kind: &str) -> Traits {
+fn traits(kind: &str, o: &Obj) -> Traits {
     let mut t = Traits {
         has_tls: false,
         must_tls: false,
@@ -137,6 +146,7 @@ fn traits(kind: &str) -> Traits {
         has_mux: false,
         server_endpoint: true,
         port_optional: false,
+        address_optional: false,
     };
     match kind {
         "http" => t.has_tls = true,
@@ -156,16 +166,65 @@ fn traits(kind: &str) -> Traits {
             t.has_quic = true;
             t.utls_supported = false;
         }
-        "chain" => t.server_endpoint = false,
+        "chain" | "tailscale" | "dnstt" | "masterdns" | "autoselector" | "custom" => {
+            t.server_endpoint = false
+        }
+        "hysteria" | "hysteria2" => {
+            t.has_tls = true;
+            t.must_tls = true;
+            t.has_quic = true;
+            t.utls_supported = false;
+            let realm = kind == "hysteria2" && o.get("realm").is_some_and(Value::is_object);
+            t.port_optional = realm || !list(o, "server_ports").is_empty();
+            t.address_optional = realm;
+        }
+        "naive" => {
+            t.has_tls = true;
+            t.must_tls = true;
+            t.limited_tls = true;
+            t.utls_supported = false;
+        }
+        "masque" => {
+            t.has_tls = true;
+            t.must_tls = true;
+            t.has_quic = true;
+            t.port_optional = true;
+        }
+        "trusttunnel" => {
+            t.has_tls = true;
+            t.must_tls = true;
+        }
+        "ssh" | "openconnect" => t.port_optional = true,
+        "mieru" => t.port_optional = super::validate_ext::mieru_port_optional(o),
+        "openvpn" => {
+            let servers = super::validate_ext::openvpn_has_servers(o);
+            t.port_optional = servers;
+            t.address_optional = servers;
+        }
         _ => {}
     }
     t
 }
 
+/// `GetAddress()` / `GetPort()`: WireGuard dials its peer.
+fn endpoint(kind: &str, o: &Obj) -> (String, i64) {
+    if kind == "wireguard" {
+        let peer = o
+            .get("peers")
+            .and_then(Value::as_array)
+            .and_then(|p| p.first())
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        return (s(&peer, "address").to_owned(), i(&peer, "port"));
+    }
+    (s(o, "server").to_owned(), i(o, "server_port"))
+}
+
 // ---- Checks shared by the common blocks ----------------------------------------------------------------
 
 /// `Checks::ServerName`.
-fn server_name(text: &str) -> Check {
+pub(super) fn server_name(text: &str) -> Check {
     let message = v::host(text, Empty::Allowed)?;
     if v::host_port(text, true, Empty::Required).is_none() {
         return Some("Enter only the domain name, without a port.".into());
@@ -740,16 +799,19 @@ pub(crate) fn dial_rule(key: &str, value: &str) -> Check {
 
 /// `outbound::Validate`.
 fn outbound(out: &mut Out, kind: &str, o: &Obj) {
-    let t = traits(kind);
-    let address = s(o, "server").trim().to_owned();
+    let t = traits(kind, o);
+    let (address, port_number) = endpoint(kind, o);
+    let address = address.trim().to_owned();
     if t.server_endpoint {
         if address.is_empty() {
-            out.err("server", Some("The server address is missing.".into()), "");
+            if !t.address_optional {
+                out.err("server", Some("The server address is missing.".into()), "");
+            }
         } else {
             out.err("server", v::host(&address, Empty::Required), &address);
         }
-        let port = i(o, "server_port").to_string();
-        if i(o, "server_port") == 0 {
+        let port = port_number.to_string();
+        if port_number == 0 {
             if !t.port_optional {
                 out.err(
                     "server_port",
@@ -1076,7 +1138,7 @@ fn type_issues(out: &mut Out, kind: &str, o: &Obj) {
                 );
             }
         }
-        _ => {}
+        _ => super::validate_ext::type_issues(out, kind, o),
     }
 }
 

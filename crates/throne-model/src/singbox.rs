@@ -10,7 +10,6 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde_json::{Map, Value, json};
 
 use crate::Outbound;
-use crate::links::shadowsocks_2022_key_problem;
 use crate::settings::is_valid_duration;
 
 pub(crate) type Obj = Map<String, Value>;
@@ -81,7 +80,7 @@ pub(crate) fn entry(value: &Value) -> Entry {
     };
     match parsed {
         Ok(out) => match validate(&out) {
-            Ok(()) => Entry::Profile(Outbound::from_json(out)),
+            Ok(()) => Entry::Profile(Outbound::from_json(stored(out))),
             Err(Problem::Refused(reason)) => Entry::Refused(reason),
             Err(Problem::Unported(what)) => Entry::Unported(crate::registry_id(kind).into(), what),
         },
@@ -330,30 +329,6 @@ pub fn to_ace_host(host: &str) -> String {
         Ok(ace) if !ace.is_empty() => ace,
         _ => host.to_owned(),
     }
-}
-
-/// gofrs `uuid.FromString`: canonical, braced, `urn:uuid:` or 32 bare hex digits.
-fn is_uuid(t: &str) -> bool {
-    let t = t.strip_prefix("urn:uuid:").unwrap_or(t);
-    let t = t
-        .strip_prefix('{')
-        .and_then(|x| x.strip_suffix('}'))
-        .unwrap_or(t);
-    let hex = |s: &str| s.bytes().all(|c| c.is_ascii_hexdigit());
-    match t.len() {
-        32 => hex(t),
-        36 => {
-            let parts: Vec<&str> = t.split('-').collect();
-            parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12]) && parts.iter().all(|p| hex(p))
-        }
-        _ => false,
-    }
-}
-
-fn port_ok(t: &str) -> bool {
-    t.trim()
-        .parse::<u32>()
-        .is_ok_and(|p| (1..=65535).contains(&p))
 }
 
 /// `outbound::Validate`'s server checks.
@@ -1287,7 +1262,7 @@ pub(crate) fn snell_import_network(raw: &str) -> String {
     }
 }
 
-/// The fields `snell::ExportToJson` writes after the base: the chosen version's options only.
+/// The fields `snell::ExportToJson` writes after the base.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn snell_fields(
     out: &mut Obj,
@@ -1305,12 +1280,24 @@ pub(crate) fn snell_fields(
     put_str(out, "userkey", userkey);
     put_true(out, "reuse", reuse);
     put_str(out, "network", network);
-    if version == 6 {
-        put_str(out, "mode", mode);
-    } else {
-        put_str(out, "obfs_mode", obfs_mode);
-        put_str(out, "obfs_host", obfs_host);
+    // Both versions' options until `Validate` has seen them; [`stored`] drops the other version's.
+    put_str(out, "mode", mode);
+    put_str(out, "obfs_mode", obfs_mode);
+    put_str(out, "obfs_host", obfs_host);
+}
+
+/// `ExportToJson` of a bean `Validate` has seen: what `Validate` reads but the stored bean does not keep.
+pub(crate) fn stored(mut out: Obj) -> Obj {
+    match s(&out, "type") {
+        "snell" => crate::diag::validate_ext::snell_strip(&mut out),
+        "hysteria" | "hysteria2" => {
+            let ports = ports_to_ports(&string_list(out.get("server_ports")));
+            out.remove("server_ports");
+            put_list(&mut out, "server_ports", &ports);
+        }
+        _ => {}
     }
+    out
 }
 
 /// `snell::ParseFromJson` (importing) + `ExportToJson`.
@@ -1564,15 +1551,6 @@ fn masque(o: &Obj) -> Parsed {
     Ok(out)
 }
 
-/// `Checks::MasqueKey`: padded standard base64 (Go's StdEncoding).
-fn masque_key_ok(text: &str, required: bool) -> bool {
-    let t = text.trim();
-    if t.is_empty() {
-        return !required;
-    }
-    t.len().is_multiple_of(4) && qt_base64_ok(t)
-}
-
 /// `trustTunnelCongestionControls` without the empty entry.
 pub(crate) const TRUSTTUNNEL_CONGESTION: &[&str] = &[
     "bbr",
@@ -1645,94 +1623,6 @@ fn trusttunnel(o: &Obj) -> Parsed {
     Ok(out)
 }
 
-/// `Validation::Hex(text, min, max)` with an even length, empty allowed.
-fn hex_ok(text: &str, min: usize, max: usize) -> bool {
-    let t = text.trim();
-    t.is_empty()
-        || (t.bytes().all(|c| c.is_ascii_hexdigit())
-            && t.len().is_multiple_of(2)
-            && (max == 0 || t.len() <= max)
-            && (min == 0 || t.len() >= min))
-}
-
-/// `trusttunnel::Validate`.
-fn trusttunnel_problem(out: &Obj) -> Option<String> {
-    let username = s(out, "username");
-    let password = s(out, "password");
-    if username.trim().is_empty() || password.is_empty() {
-        return Some("TrustTunnel needs both a username and a password.".into());
-    }
-    let custom_sni = s(out, "custom_sni");
-    if !custom_sni.trim().is_empty()
-        && let Some(p) = host_problem(custom_sni.trim())
-    {
-        return Some(p.into());
-    }
-    let client_random = s(out, "client_random");
-    let value = client_random.trim();
-    if !value.is_empty() {
-        let (prefix, mask) = match value.split_once('/') {
-            Some((p, m)) => (p, Some(m)),
-            None => (value, None),
-        };
-        let ok = !prefix.is_empty()
-            && hex_ok(prefix, 2, 64)
-            && mask.is_none_or(|m| m.len() == prefix.len() && hex_ok(m, 0, 0));
-        if !ok {
-            return Some("Use 1 to 32 bytes in hex, optionally followed by /mask of the same length, for example a0b0/f0f0.".into());
-        }
-    }
-    let auth_key = s(out, "client_random_auth_key");
-    if !hex_ok(auth_key, 0, 0) {
-        return Some("Must be hexadecimal (0-9, a-f).".into());
-    }
-    if !client_random.is_empty() && !auth_key.is_empty() {
-        return Some("Use either Client Random or Client Random Key, not both.".into());
-    }
-    let tls = obj(out, "tls");
-    let disable_sni = b(&tls, "disable_sni");
-    let tricks = b(&obj(&tls, "tls_tricks"), "mixedcase_sni");
-    if !auth_key.is_empty() {
-        let sni = [custom_sni, s(&tls, "server_name"), s(out, "server")]
-            .into_iter()
-            .find(|v| !v.is_empty())
-            .unwrap_or_default();
-        if disable_sni {
-            return Some("Client Random Key cannot be combined with Disable SNI.".into());
-        }
-        if tricks {
-            return Some("Client Random Key cannot be combined with mixed-case SNI.".into());
-        }
-        let name = sni.trim().trim_end_matches('.');
-        if name.is_empty() || name.parse::<std::net::IpAddr>().is_ok() {
-            return Some("Client Random Key needs a domain name as the SNI; set Custom SNI or the TLS server name.".into());
-        }
-    }
-    let client_random_on = !client_random.is_empty() || !auth_key.is_empty();
-    let custom = !custom_sni.is_empty();
-    let ech = b(&obj(&tls, "ech"), "enabled");
-    if client_random_on && ech {
-        return Some("Client random cannot be combined with ECH.".into());
-    }
-    if custom && ech {
-        return Some("Custom SNI cannot be combined with ECH.".into());
-    }
-    if custom && disable_sni {
-        return Some("Custom SNI cannot be combined with Disable SNI.".into());
-    }
-    if b(out, "quic") {
-        return None;
-    }
-    if (client_random_on || custom) && b(&obj(&tls, "reality"), "enabled") {
-        return Some("Client random and custom SNI cannot be combined with REALITY.".into());
-    }
-    let utls = obj(&tls, "utls");
-    if client_random_on && b(&utls, "enabled") && s(&utls, "fingerprint") == "custom" {
-        return Some("Client random cannot be combined with the custom uTLS fingerprint.".into());
-    }
-    None
-}
-
 /// `dnstt` / `masterdns::ParseFromJson` (importing), checked on the bean, + `ExportToJson`.
 fn dns_tunnel(o: &Obj) -> Parsed {
     let mut out = crate::dnstunnel::from_singbox(o).map_err(Problem::Refused)?;
@@ -1777,7 +1667,7 @@ fn non_blank(v: Option<&Value>) -> Vec<String> {
 }
 
 /// The algorithm a wire-format public key blob names (`sshKeyBlobType`).
-fn ssh_key_blob_type(text: &str) -> Option<String> {
+pub(crate) fn ssh_key_blob_type(text: &str) -> Option<String> {
     if text.is_empty() || !text.len().is_multiple_of(4) {
         return None;
     }
@@ -1829,22 +1719,8 @@ pub(crate) fn ports_to_ports(ports: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// `Checks::HysteriaPortItem`: a port, or a range with `:` or `-` whose ends may be open.
-fn hysteria_port_item_ok(item: &str) -> bool {
-    let t = item.trim();
-    if t.is_empty() {
-        return true;
-    }
-    match t.split_once([':', '-']) {
-        Some((a, z)) => {
-            !z.contains([':', '-']) && (a.is_empty() || port_ok(a)) && (z.is_empty() || port_ok(z))
-        }
-        None => port_ok(t),
-    }
-}
-
 /// `hysteriaJsonSpeedMbps`: a JSON number is bytes per second, a string digits and a unit.
-fn json_speed_mbps(v: &Value) -> Option<i64> {
+pub(crate) fn json_speed_mbps(v: &Value) -> Option<i64> {
     let bytes_per_second = match v {
         Value::Number(n) => {
             let f = n.as_f64()?;
@@ -1912,7 +1788,10 @@ fn speed_unit(unit: &str) -> f64 {
 fn hysteria1(o: &Obj) -> Parsed {
     let mut out = base(o, "hysteria");
     let server_ports = string_list(o.get("server_ports"));
-    put_list(&mut out, "server_ports", &ports_to_ports(&server_ports));
+    // As written until `Validate` has seen them; [`stored`] applies `portsToPorts`.
+    if !server_ports.is_empty() {
+        out.insert("server_ports".into(), json!(server_ports));
+    }
     if let Some(v) = import_duration(o, "hop_interval") {
         put_str(&mut out, "hop_interval", &v);
     }
@@ -1967,7 +1846,10 @@ fn hysteria2(o: &Obj) -> Parsed {
         return Err(Problem::Unported("Hysteria2 realm outbounds".into()));
     }
     let server_ports = string_list(o.get("server_ports"));
-    put_list(&mut out, "server_ports", &ports_to_ports(&server_ports));
+    // As written until `Validate` has seen them; [`stored`] applies `portsToPorts`.
+    if !server_ports.is_empty() {
+        out.insert("server_ports".into(), json!(server_ports));
+    }
     if let Some(v) = import_duration(o, "hop_interval") {
         put_str(&mut out, "hop_interval", &v);
     }
@@ -1996,8 +1878,11 @@ fn hysteria2(o: &Obj) -> Parsed {
                 }
             }
         }
-        if obfs_type == "gecko" {
-            return Err(Problem::Unported("Hysteria2 gecko obfuscation".into()));
+        // `hysteriaDropBadGeckoSizes`: sizes the core would refuse are reported and dropped.
+        if obfs_type == "gecko"
+            && crate::diag::validate_ext::hysteria_gecko_sizes(min_size, max_size).is_some()
+        {
+            (min_size, max_size) = (0, 0);
         }
     }
     if o.contains_key("obfsPassword") {
@@ -2273,240 +2158,11 @@ pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
             None => Ok(()),
         };
     }
-    let required = |key: &str| -> Result<(), Problem> {
-        if s(out, key).is_empty() {
-            Err(refuse("Required."))
-        } else {
-            Ok(())
-        }
-    };
     match kind {
-        "wireguard" => {
-            let peer = out
-                .get("peers")
-                .and_then(Value::as_array)
-                .and_then(|p| p.first())
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default();
-            let mut server = Obj::new();
-            put_str(&mut server, "server", s(&peer, "address"));
-            put_positive(&mut server, "server_port", i(&peer, "port"));
-            validate_server(&server, false)?;
-            let key = "Must be a 32-byte key in base64 (44 characters).";
-            if !base64_key_ok(s(out, "private_key"), 32)
-                || !base64_key_ok(s(&peer, "public_key"), 32)
-            {
-                return Err(refuse(key));
-            }
-            let psk = s(&peer, "pre_shared_key");
-            if !psk.trim().is_empty() && !base64_key_ok(psk, 32) {
-                return Err(refuse(key));
-            }
-            if string_list(out.get("address")).is_empty() {
-                return Err(refuse(
-                    "At least one local address is required, for example 10.0.0.2/32.",
-                ));
-            }
-            if let Some(problem) = out
-                .get("amnezia_wg")
-                .and_then(Value::as_object)
-                .and_then(crate::wireguard::amnezia_problem)
-            {
-                return Err(Problem::Refused(problem));
-            }
-            return Ok(());
-        }
-        "hysteria2" | "hysteria" => {
-            let ports = string_list(out.get("server_ports"));
-            let hopping = ports.iter().any(|p| !p.trim().is_empty());
-            validate_server(out, hopping)?;
-            if let Some(bad) = ports.iter().find(|p| !hysteria_port_item_ok(p)) {
-                return Err(Problem::Refused(format!("Not a port or port range: {bad}")));
-            }
-            let obfs = obj(out, "obfs");
-            let obfs_type = s(&obfs, "type");
-            if !s(&obfs, "password").is_empty() && !one_of(obfs_type, &["salamander", "gecko"]) {
-                return Err(Problem::Refused(format!("Unknown value \"{obfs_type}\".")));
-            }
-            return Ok(());
-        }
         // Serverless; dns_tunnel checked the bean itself.
-        "dnstt" | "masterdns" => return Ok(()),
-        // The core dials port 22 when none is set; MASQUE dials 443.
-        "ssh" | "masque" => validate_server(out, true)?,
-        "mieru" => validate_server(out, !string_list(out.get("server_ports")).is_empty())?,
-        _ => validate_server(out, false)?,
+        "dnstt" | "masterdns" => Ok(()),
+        _ => validate_server(out, false),
     }
-    match kind {
-        "shadowsocks" => {
-            let method = s(out, "method");
-            let password = s(out, "password");
-            if !SHADOWSOCKS_METHODS.contains(&method) {
-                return Err(refuse(&format!("Unknown value \"{method}\".")));
-            }
-            if method != "none" {
-                required("password")?;
-                if method == "2022-blake3-chacha20-poly1305" && password.contains(':') {
-                    return Err(refuse(
-                        "2022-blake3-chacha20-poly1305 takes a single key; several keys joined with : need an AES 2022 method.",
-                    ));
-                }
-                if method.starts_with("2022-") && password.chars().any(char::is_whitespace) {
-                    return Err(refuse("Must not contain spaces."));
-                }
-                if let Some(problem) = shadowsocks_2022_key_problem(method, password) {
-                    return Err(Problem::Refused(problem));
-                }
-            }
-            let plugin_name = s(out, "plugin").split(';').next().unwrap_or_default();
-            if !one_of(plugin_name, &["obfs-local", "v2ray-plugin"]) {
-                return Err(refuse(&format!("Unknown value \"{plugin_name}\".")));
-            }
-        }
-        "trojan" | "anytls" => required("password")?,
-        "masque" => {
-            let key =
-                "Must be the base64 key from WARP registration (standard base64 with = padding).";
-            if s(out, "private_key").trim().is_empty() {
-                return Err(refuse("Required."));
-            }
-            if !masque_key_ok(s(out, "private_key"), true)
-                || !masque_key_ok(s(out, "peer_public_key"), false)
-            {
-                return Err(refuse(key));
-            }
-            let address = string_list(out.get("address"));
-            if address.is_empty() {
-                return Err(refuse(
-                    "At least one local address is required, for example 10.0.0.2/32.",
-                ));
-            }
-            if address
-                .iter()
-                .any(|a| !a.trim().is_empty() && !cidr_ok(a.trim()))
-            {
-                return Err(refuse("Not a CIDR."));
-            }
-            if !matches!(i(out, "http_version"), 0 | 2 | 3) {
-                return Err(refuse("Unknown HTTP version."));
-            }
-        }
-        "trusttunnel" => {
-            if let Some(problem) = trusttunnel_problem(out) {
-                return Err(Problem::Refused(problem));
-            }
-        }
-        "mieru" => {
-            required("username")?;
-            required("password")?;
-            let unknown = |v: &str| refuse(&format!("Unknown value \"{}\".", v.trim()));
-            let transport = s(out, "transport");
-            if !one_of(transport, &["TCP", "UDP"]) {
-                return Err(unknown(transport));
-            }
-            let multiplexing = s(out, "multiplexing");
-            if !one_of(multiplexing, MIERU_MULTIPLEXING) {
-                return Err(unknown(multiplexing));
-            }
-            if let Some(bad) = string_list(out.get("server_ports"))
-                .iter()
-                .find(|p| !mieru_port_range_ok(p))
-            {
-                return Err(refuse(&format!("Not a port range: {bad}")));
-            }
-            if !mieru_traffic_pattern_ok(s(out, "traffic_pattern")) {
-                return Err(refuse("Not valid base64."));
-            }
-        }
-        "snell" => {
-            required("psk")?;
-            let userkey = s(out, "userkey").len();
-            if userkey > 255 {
-                return Err(refuse(&format!(
-                    "Must be at most 255 bytes; this one is {userkey} bytes."
-                )));
-            }
-            let unknown = |v: &str| refuse(&format!("Unknown value \"{}\".", v.trim()));
-            let network = s(out, "network");
-            if !one_of(network, &["tcp", "udp"]) {
-                return Err(unknown(network));
-            }
-            if i(out, "version") == 6 {
-                let mode = s(out, "mode");
-                if !one_of(mode, &["default", "unshaped", "unsafe-raw"]) {
-                    return Err(unknown(mode));
-                }
-            } else {
-                let obfs = s(out, "obfs_mode");
-                if !one_of(&obfs.to_lowercase(), SNELL_OBFS_MODES) {
-                    return Err(unknown(obfs));
-                }
-            }
-        }
-        "naive" => {
-            if b(out, "quic") {
-                let cc = s(out, "quic_congestion_control");
-                if !one_of(cc, NAIVE_CONGESTION_CONTROLS) {
-                    return Err(refuse(&format!("Unknown value \"{}\".", cc.trim())));
-                }
-            }
-        }
-        "vmess" => {
-            if s(out, "uuid").trim().is_empty() {
-                return Err(refuse("Required."));
-            }
-        }
-        "vless" => {
-            if s(out, "uuid").trim().is_empty() {
-                return Err(refuse("Required."));
-            }
-            let tls_on = b(&obj(out, "tls"), "enabled");
-            let transport = obj(out, "transport");
-            if let Some(problem) = vless_flow_problem(s(out, "flow"), tls_on, s(&transport, "type"))
-            {
-                return Err(refuse(problem));
-            }
-        }
-        "tuic" => {
-            if !is_uuid(s(out, "uuid").trim()) {
-                return Err(refuse(
-                    "Must be a UUID, for example 123e4567-e89b-12d3-a456-426614174000.",
-                ));
-            }
-        }
-        "shadowtls" => {
-            let version = i(out, "version");
-            if !(0..=3).contains(&version) {
-                return Err(refuse("Use ShadowTLS version 1, 2 or 3."));
-            }
-            if version >= 2 && s(out, "password").is_empty() {
-                return Err(refuse(
-                    "ShadowTLS v2 and v3 need the password set on the server.",
-                ));
-            }
-        }
-        "ssh" => {
-            let key = s(out, "private_key").trim();
-            if !key.is_empty() && !(key.contains("-----BEGIN ") && key.contains("PRIVATE KEY-----"))
-            {
-                return Err(refuse(
-                    "Not a private key: paste the whole block from -----BEGIN to the PRIVATE KEY----- line.",
-                ));
-            }
-            for host_key in string_list(out.get("host_key")) {
-                let fields: Vec<&str> = host_key.split_whitespace().collect();
-                let typed = fields.len() >= 2
-                    && ssh_key_blob_type(fields[1]).is_some_and(|t| t == fields[0]);
-                if !typed {
-                    // Checks::SshHostKey also accepts known_hosts lines; that form is not ported.
-                    return Err(Problem::Unported("SSH known_hosts host keys".into()));
-                }
-            }
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 #[cfg(test)]
