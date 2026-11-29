@@ -12,6 +12,7 @@ import { RuntimeStats, StatRow } from "runtime_stats.slint";
 import { QrDialog } from "qr_dialog.slint";
 import { BackupDialog, BackupParts } from "backup_dialog.slint";
 import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
+import { TrafficStats } from "traffic_stats.slint";
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
@@ -108,6 +109,12 @@ export component MainWindow inherits Window {
     in property <string> qr-link;
     in-out property <bool> qr-deep;
     callback qr-deep-toggled(bool);
+    // Traffic Statistics.
+    in-out property <bool> stats-open: false;
+    in-out property <int> stats-period: 0;
+    in property <[[StandardListViewItem]]> stats-profiles;
+    in property <[[StandardListViewItem]]> stats-apps;
+    in property <string> stats-note;
     // The OTP manager.
     in-out property <bool> otp-open: false;
     in property <[OtpRow]> otp-rows;
@@ -567,6 +574,15 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.stats-open: TrafficStats {
+        period <=> root.stats-period;
+        profiles: root.stats-profiles;
+        apps: root.stats-apps;
+        note: root.stats-note;
+        refresh => { root.action("traffic_stats_refresh"); }
+        closed => { root.stats-open = false; }
     }
 
     if root.otp-open: OtpManager {

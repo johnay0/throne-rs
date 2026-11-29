@@ -2555,6 +2555,103 @@ impl Ctx {
         ui.set_current_pinned(pinned);
     }
 
+    /// `DialogTrafficStats::refresh`: the period's usage, by profile and by app, largest first.
+    fn render_traffic_stats(&self) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let row = |cells: Vec<String>| -> ModelRc<StandardListViewItem> {
+            ModelRc::new(VecModel::from(
+                cells
+                    .into_iter()
+                    .map(|c| StandardListViewItem::from(SharedString::from(c)))
+                    .collect::<Vec<_>>(),
+            ))
+        };
+        let empty = || ModelRc::new(VecModel::<ModelRc<StandardListViewItem>>::default());
+        if db
+            .setting("disable_traffic_aggregation")
+            .ok()
+            .flatten()
+            .is_some_and(|v| v == "true")
+        {
+            ui.set_stats_profiles(empty());
+            ui.set_stats_apps(empty());
+            ui.set_stats_note("Traffic statistics are turned off (Basic Settings > Core).".into());
+            return;
+        }
+        // The current minute stays in memory until flushed.
+        self.engine.flush_traffic();
+        let to = now();
+        let from = to - [1, 7, 30, 90][ui.get_stats_period().clamp(0, 3) as usize] * 24 * 3600;
+        let Ok(stats) =
+            throne_db::stats::StatsDb::open(&self.db_path.with_file_name("throne_stats.db"))
+        else {
+            ui.set_stats_profiles(empty());
+            ui.set_stats_apps(empty());
+            ui.set_stats_note("No traffic recorded yet.".into());
+            return;
+        };
+        let names = stats.config_names().unwrap_or_default();
+        let groups = db.groups().unwrap_or_default();
+        let mut usage = stats.config_usage(from, to).unwrap_or_default();
+        usage.sort_by_key(|u| std::cmp::Reverse(u.up + u.down));
+        let profiles: Vec<_> = usage
+            .iter()
+            .map(|u| {
+                let profile = db.profile(u.profile_id).ok().flatten();
+                // `trafficProfileName`.
+                let name = if u.profile_id == throne_engine::traffic::DIRECT_STAT_PROFILE_ID {
+                    "Direct".to_owned()
+                } else if let Some(n) = names.get(&u.profile_id).filter(|n| !n.is_empty()) {
+                    n.clone()
+                } else if let Some(p) = &profile {
+                    throne_model::subscription::display_name(&p.outbound)
+                } else {
+                    format!("#{}", u.profile_id)
+                };
+                let group = profile
+                    .and_then(|p| {
+                        groups
+                            .iter()
+                            .find(|g| g.id == p.gid)
+                            .map(|g| g.name.clone())
+                    })
+                    .unwrap_or_default();
+                row(vec![
+                    name,
+                    group,
+                    readable_size(u.down),
+                    readable_size(u.up),
+                    readable_size(u.up + u.down),
+                ])
+            })
+            .collect();
+        let mut apps = stats.app_usage(from, to).unwrap_or_default();
+        apps.sort_by_key(|(_, up, down)| std::cmp::Reverse(up + down));
+        let apps: Vec<_> = apps
+            .into_iter()
+            .map(|(name, up, down)| {
+                row(vec![
+                    name,
+                    readable_size(down),
+                    readable_size(up),
+                    readable_size(up + down),
+                ])
+            })
+            .collect();
+        ui.set_stats_note(
+            if profiles.is_empty() && apps.is_empty() {
+                "No traffic in this period."
+            } else {
+                ""
+            }
+            .into(),
+        );
+        ui.set_stats_profiles(ModelRc::new(VecModel::from(profiles)));
+        ui.set_stats_apps(ModelRc::new(VecModel::from(apps)));
+    }
+
     /// `QMessageBox::question`: Yes runs `action`.
     fn confirm(&self, text: &str, action: &str) {
         if let Some(ui) = self.ui.upgrade() {
@@ -2926,6 +3023,13 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            "actionTraffic_Stats" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_stats_open(true);
+                }
+                self.render_traffic_stats();
+            }
+            "traffic_stats_refresh" => self.render_traffic_stats(),
             // `Pin to top` / `Unpin`.
             "menu_pin" => {
                 if let (Some(db), Some(gid), Some(p)) = (self.db(), self.current_gid(), self.current_profile())
@@ -3277,7 +3381,6 @@ impl Ctx {
                 "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
                 "actionAuto_Selector" => "Auto Selector stats",
                 "menu_open_dashboard" => "The web dashboard",
-                "actionTraffic_Stats" => "Traffic statistics",
                 _ => "This action",
             }),
         }
