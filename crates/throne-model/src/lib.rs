@@ -178,6 +178,7 @@ pub mod otp;
 pub mod route;
 pub mod route_edit;
 pub mod scanner;
+pub mod security;
 pub mod setting_scopes;
 pub mod settings;
 pub mod subscription;

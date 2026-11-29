@@ -7,6 +7,10 @@ use serde_json::{Map, Value};
 use crate::Outbound;
 use crate::diag::rules::{self as v, Empty};
 use crate::diag::{Issue, Severity};
+use crate::security::{
+    SecurityInfo, SecurityLevel, display_transport_name, with_private_server,
+    with_xray_download_leg,
+};
 use crate::xray::Issues;
 
 type Obj = Map<String, Value>;
@@ -489,8 +493,9 @@ fn xray_agreed_protocol(o: &Obj) -> Option<String> {
     }
 }
 
-/// `xrayPeer`: a non-null top-level address replaces vnext/servers; only VMess and VLESS read vnext.
-fn xray_peer(settings: &Obj, protocol: &str) -> Obj {
+/// `xrayInlinePeer`: Xray lets a non-null top-level address replace vnext/servers, taking the inline user
+/// with it; `None` when the spellings disagree.
+fn xray_inline_peer(settings: &Obj) -> Option<bool> {
     let (mut set, mut unset) = (false, false);
     for key in keys_named(settings, "address") {
         if settings.get(&key).is_some_and(Value::is_null) {
@@ -499,10 +504,15 @@ fn xray_peer(settings: &Obj, protocol: &str) -> Obj {
             set = true;
         }
     }
-    if set && unset {
+    if set && unset { None } else { Some(set) }
+}
+
+/// `xrayPeer`: a non-null top-level address replaces vnext/servers; only VMess and VLESS read vnext.
+fn xray_peer(settings: &Obj, protocol: &str) -> Obj {
+    let Some(inline) = xray_inline_peer(settings) else {
         return Obj::new();
-    }
-    if set {
+    };
+    if inline {
         return settings.clone();
     }
     let list = if protocol == "vmess" || protocol == "vless" {
@@ -533,6 +543,308 @@ pub(crate) fn xray_peer_address(config: &str) -> Option<(String, i64)> {
         .filter(|d| d.fract() == 0.0 && d.abs() <= f64::from(i32::MAX))
         .map_or(0, |d| d as i64);
     Some((host, port))
+}
+
+// ---- security (`Custom::GetSecurity`, `Custom::GetAddress`) ----
+
+/// `xrayAgreed(..).toObject()`.
+fn xray_agreed_object(o: &Obj, name: &str) -> Obj {
+    xray_agreed(o, name)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// `xrayAgreed(..).toArray().at(0).toObject()`.
+fn xray_agreed_first(o: &Obj, name: &str) -> Obj {
+    xray_agreed(o, name)
+        .and_then(|v| v.as_array().and_then(|a| a.first().cloned()))
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// `xrayOutboundPeer`: empty when the protocol is missing or its spellings disagree.
+fn xray_outbound_peer(o: &Obj) -> Obj {
+    match xray_agreed_protocol(o) {
+        Some(protocol) if !protocol.is_empty() => {
+            xray_peer(&xray_agreed_object(o, "settings"), &protocol)
+        }
+        _ => Obj::new(),
+    }
+}
+
+/// `xrayOutboundAddress`: the destination Xray dials.
+fn xray_outbound_address(o: &Obj) -> String {
+    text(xray_agreed(&xray_outbound_peer(o), "address").as_ref())
+}
+
+/// `xrayVlessEncryption`.
+fn xray_vless_encryption(settings: &Obj) -> String {
+    let Some(inline) = xray_inline_peer(settings) else {
+        return String::new();
+    };
+    let user = if inline {
+        settings.clone()
+    } else {
+        xray_agreed_first(&xray_peer(settings, "vless"), "users")
+    };
+    text(xray_agreed(&user, "encryption").as_ref())
+}
+
+/// `isXrayInfra`: direct and block are Xray's aliases of freedom and blackhole.
+fn xray_infra(protocol: &str) -> bool {
+    matches!(
+        protocol,
+        "freedom" | "direct" | "blackhole" | "block" | "dns" | "loopback"
+    )
+}
+
+/// `isSingBoxInfra`.
+fn sing_box_infra(kind: &str) -> bool {
+    matches!(kind, "direct" | "block" | "dns")
+}
+
+/// `xrayAgreedName`: empty when there are none, `None` when they differ.
+fn xray_agreed_name(lower_cased: &[String]) -> Option<String> {
+    match lower_cased.first() {
+        None => Some(String::new()),
+        Some(first) if lower_cased.iter().all(|n| n == first) => Some(first.clone()),
+        Some(_) => None,
+    }
+}
+
+/// `xrayOutboundSecurity`.
+fn xray_outbound_security(o: &Obj) -> SecurityInfo {
+    let agreed = xray_agreed_protocol(o);
+    if agreed
+        .as_deref()
+        .is_some_and(|p| p.is_empty() || xray_infra(p))
+    {
+        return SecurityInfo::default();
+    }
+    // Disagreeing spellings leave the protocol unknown, so only TLS or REALITY lift the label above Raw.
+    let protocol = agreed.unwrap_or_default();
+
+    // Go's decoder fills one stream from every spelling of streamSettings; a null one discards those decoded before it.
+    let mut streams: Vec<Obj> = Vec::new();
+    let mut streams_known = true;
+    for key in keys_named(o, "streamSettings") {
+        let v = o.get(&key);
+        streams_known = streams_known && v.is_some_and(Value::is_object);
+        streams.push(v.and_then(Value::as_object).cloned().unwrap_or_default());
+    }
+    let first = streams.first().cloned().unwrap_or_default();
+    let network = text(value_named(&first, "network")).to_lowercase();
+    let finalmask = value_named(&first, "finalmask")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let transport = if crate::xray::checks::normalize_network(&network) == "kcp"
+        && crate::xray::finalmask::has_xdns(&finalmask)
+    {
+        "XDNS".to_owned()
+    } else {
+        display_transport_name(&network)
+    };
+    let mut info = SecurityInfo {
+        transport,
+        ..SecurityInfo::default()
+    };
+
+    let mut securities = Vec::new();
+    for stream in &streams {
+        for key in keys_named(stream, "security") {
+            securities.push(text(stream.get(&key)).to_lowercase());
+        }
+    }
+    let security = if streams_known {
+        xray_agreed_name(&securities).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    if security == "reality" {
+        info.label = "Reality".into();
+        info.level = SecurityLevel::Secure;
+    } else if security == "tls" {
+        let mut insecure = false;
+        for stream in &streams {
+            for tls_key in keys_named(stream, "tlsSettings") {
+                let tls = stream
+                    .get(&tls_key)
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                for key in keys_named(&tls, "allowInsecure") {
+                    insecure = insecure || truthy(tls.get(&key));
+                }
+            }
+        }
+        info.label = if insecure { "Insecure TLS" } else { "TLS" }.into();
+        info.level = if insecure {
+            SecurityLevel::Weak
+        } else {
+            SecurityLevel::Secure
+        };
+    } else {
+        info.label = "Raw".into();
+        info.level = SecurityLevel::None;
+    }
+    // Shadowsocks, WireGuard and VLESS Encryption wrap the whole connection, both XHTTP legs included; Xray's none and plain ciphers do not encrypt.
+    let ss_method = crate::xray::checks::xray_lower(&text(
+        xray_agreed(&xray_outbound_peer(o), "method").as_ref(),
+    ));
+    let encrypts = (protocol == "shadowsocks"
+        && !ss_method.is_empty()
+        && ss_method != "none"
+        && ss_method != "plain")
+        || protocol == "wireguard"
+        || (protocol == "vless"
+            && crate::xray::checks::vless_encrypted(&xray_vless_encryption(&xray_agreed_object(
+                o, "settings",
+            ))));
+    if !encrypts {
+        info = with_xray_download_leg(
+            info,
+            &xray_outbound_address(o),
+            &crate::xray::download_leg(o),
+        );
+    }
+    if info.level != SecurityLevel::None {
+        return info;
+    }
+    // Without transport security those still encrypt; VMess counts as insecure.
+    if encrypts {
+        info.label = "Encrypted".into();
+        info.level = SecurityLevel::Secure;
+        return info;
+    }
+    if protocol == "vmess" {
+        info.label = "Insecure".into();
+        info.level = SecurityLevel::Weak;
+    }
+    info
+}
+
+/// `analyzeXrayOutbound`.
+fn analyze_xray_outbound(o: &Obj) -> SecurityInfo {
+    with_private_server(xray_outbound_security(o), &xray_outbound_address(o))
+}
+
+/// `analyzeSingBoxOutbound`: the outbound loaded as its own type (an unknown one has no security).
+fn analyze_sing_box_outbound(o: &Obj) -> SecurityInfo {
+    let kind = text(o.get("type"));
+    if kind.is_empty()
+        || kind == "custom"
+        || kind == "selector"
+        || kind == "urltest"
+        || sing_box_infra(&kind)
+    {
+        return SecurityInfo::default();
+    }
+    crate::security::sing_box_outbound_security(o)
+}
+
+/// `resolveSingBoxEgress`: the named tag, or the first outbound (sing-box's default egress), through
+/// selectors and URL tests.
+fn resolve_sing_box_egress(outbounds: &[Value], tag: &str, depth: i32) -> Obj {
+    if depth <= 0 || outbounds.is_empty() {
+        return Obj::new();
+    }
+    let as_object = |v: &Value| v.as_object().cloned().unwrap_or_default();
+    let target = if tag.is_empty() {
+        as_object(&outbounds[0])
+    } else {
+        outbounds
+            .iter()
+            .map(as_object)
+            .find(|o| text(o.get("tag")) == tag)
+            .unwrap_or_default()
+    };
+    if target.is_empty() {
+        return Obj::new();
+    }
+    let kind = text(target.get("type"));
+    if kind == "selector" || kind == "urltest" {
+        let subs = target
+            .get("outbounds")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut next = text(target.get("default"));
+        if next.is_empty() && !subs.is_empty() {
+            next = text(subs.first());
+        }
+        return resolve_sing_box_egress(outbounds, &next, depth - 1);
+    }
+    if kind.is_empty() || sing_box_infra(&kind) {
+        return Obj::new();
+    }
+    target
+}
+
+/// `firstXrayEgress`: Xray routes to the first outbound by default; the first real proxy.
+fn first_xray_egress(outbounds: &[Value]) -> Obj {
+    outbounds
+        .iter()
+        .map(|v| v.as_object().cloned().unwrap_or_default())
+        .find(|o| !xray_infra(&text(o.get("protocol"))))
+        .unwrap_or_default()
+}
+
+fn array_of(o: &Obj, key: &str) -> Vec<Value> {
+    o.get(key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// `Custom::GetSecurity` of a stored bean.
+pub(crate) fn security(bean: &Obj) -> SecurityInfo {
+    let Some(c) = Custom::from_json(bean) else {
+        return SecurityInfo::default();
+    };
+    let config = parse_object(&c.config);
+    match c.subtype.as_str() {
+        OUTBOUND => analyze_sing_box_outbound(&config),
+        FULL_CONFIG => {
+            let route = config
+                .get("route")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let egress = resolve_sing_box_egress(
+                &array_of(&config, "outbounds"),
+                &text(route.get("final")),
+                5,
+            );
+            if egress.is_empty() {
+                SecurityInfo::default()
+            } else {
+                analyze_sing_box_outbound(&egress)
+            }
+        }
+        XRAY_OUTBOUND => analyze_xray_outbound(&config),
+        XRAY_FULL_CONFIG => {
+            let egress = first_xray_egress(&array_of(&config, "outbounds"));
+            if egress.is_empty() {
+                SecurityInfo::default()
+            } else {
+                analyze_xray_outbound(&egress)
+            }
+        }
+        _ => SecurityInfo::default(),
+    }
+}
+
+/// `Custom::GetAddress` of a stored bean: what `EffectiveSecurity`'s private-server check reads.
+pub(crate) fn security_address(bean: &Obj) -> String {
+    let Some(c) = Custom::from_json(bean) else {
+        return String::new();
+    };
+    match c.subtype.as_str() {
+        OUTBOUND => text(parse_object(&c.config).get("server")),
+        XRAY_OUTBOUND => xray_outbound_address(&parse_object(&c.config)),
+        _ => String::new(),
+    }
 }
 
 /// `Custom::ParseFromJson` of a stored or sent bean: name, subtype (trimmed) and config; `None` when empty.
