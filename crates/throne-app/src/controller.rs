@@ -1101,9 +1101,28 @@ impl Ctx {
             .filter(|p| filter.accepts(p))
             .collect();
         let running = self.rt.block_on(self.engine.running_profile());
+        let (settings, show_security) = self
+            .db()
+            .map(|db| {
+                let on = db
+                    .setting("show_config_security")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|v| v == "true");
+                (crate::assemble::settings(&db), on)
+            })
+            .unwrap_or_default();
         let rows: Vec<ModelRc<StandardListViewItem>> = profiles
             .iter()
             .map(|p| {
+                // `ProfilesTableModel`'s Type column: `DisplayType`, with the security when shown.
+                let mut kind = throne_model::group_order::display_type(p);
+                if show_security {
+                    let sec = throne_model::security::display_security(&p.outbound, &settings);
+                    if !sec.is_empty() {
+                        kind = format!("{kind} ({sec})");
+                    }
+                }
                 let latency = crate::i18n::tr(&p.display_latency());
                 let traffic = if p.traffic_dl + p.traffic_up == 0 {
                     String::new()
@@ -1119,16 +1138,11 @@ impl Ctx {
                 } else {
                     p.name().to_owned()
                 };
-                let cells: Vec<StandardListViewItem> = [
-                    p.profile_type.clone(),
-                    p.outbound.address(),
-                    name,
-                    latency,
-                    traffic,
-                ]
-                .into_iter()
-                .map(|s| StandardListViewItem::from(SharedString::from(s)))
-                .collect();
+                let cells: Vec<StandardListViewItem> =
+                    [kind, p.outbound.address(), name, latency, traffic]
+                        .into_iter()
+                        .map(|s| StandardListViewItem::from(SharedString::from(s)))
+                        .collect();
                 ModelRc::new(VecModel::from(cells))
             })
             .collect();
@@ -4920,6 +4934,34 @@ impl Ctx {
                 );
             }
             "menu_remove_invalid" => self.remove_invalid(),
+            // `on_menu_remove_insecure_triggered`.
+            "menu_remove_insecure" => {
+                let Some(gid) = self.current_gid() else { return };
+                let Some(db) = self.db() else { return };
+                let Some(group) = db.group(gid).ok().flatten() else { return };
+                let settings = crate::assemble::settings(&db);
+                let rows: std::collections::HashMap<i64, Profile> =
+                    db.profiles_in_group(gid).unwrap_or_default().into_iter().map(|p| (p.id, p)).collect();
+                let ids = throne_model::security::insecure_profiles(&group, &rows, &settings);
+                if ids.is_empty() {
+                    return self.message("Remove insecure profiles\n\nNo insecure profiles found.");
+                }
+                let mut preview = String::new();
+                for (i, id) in ids.iter().enumerate().take(REMOVE_PREVIEW_LIMIT) {
+                    if let Some(p) = rows.get(id) {
+                        preview += &format!("{}\n", throne_model::subscription::display_type_and_name(p));
+                    }
+                    if i + 1 == REMOVE_PREVIEW_LIMIT {
+                        preview += "...";
+                    }
+                }
+                let warning = hop_warning(&db, &ids.iter().copied().collect(), -1);
+                self.confirm_delete(
+                    format!("Remove {} insecure profile(s)?\n{preview}{warning}", ids.len()),
+                    &ids,
+                    true,
+                );
+            }
             "menu_reset_traffic" => {
                 if let (Some(db), Some(mut p)) = (self.db(), self.current_profile()) {
                     p.traffic_dl = 0;
@@ -5691,7 +5733,6 @@ fn hop_warning(db: &Database, ids: &std::collections::HashSet<i64>, deleted_grou
 pub(crate) fn unported(action: &str) -> Option<&'static str> {
     Some(match action {
         "menu_download_route" => "Downloading routing profiles",
-        "menu_remove_insecure" => "This clean-up",
         _ => return None,
     })
 }
