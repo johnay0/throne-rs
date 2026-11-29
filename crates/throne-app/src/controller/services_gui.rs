@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use throne_db::Database;
 use throne_model::Profile;
-use throne_model::group_order::COL_EXIT_IP;
+use throne_model::group_order::{COL_EXIT_IP, COL_LATENCY, COL_SPEED, COL_TRAFFIC, COL_TYPE};
 
 use super::{Ctx, push_log};
 use crate::data_view::TestKind;
@@ -71,9 +71,16 @@ fn disabled(db: &Database) -> Vec<String> {
 pub(super) struct Table {
     /// The shown columns, in `ProfilesTableModel` order.
     pub shown: Vec<usize>,
+    /// `Group::visible_columns`.
+    pub visible: i64,
     /// `Group::show_services`.
-    show_services: bool,
-    disabled: Vec<String>,
+    pub show_services: bool,
+    /// The services turned off in Basic Settings.
+    pub disabled: Vec<String>,
+    /// `Group::column_width`: every column's kept width, or none while the widths are fitted.
+    pub widths: Vec<i64>,
+    /// The column showing the kept sort's indicator (`columnOfSort`), and whether it descends.
+    pub sort: Option<(usize, bool)>,
 }
 
 impl Table {
@@ -81,10 +88,22 @@ impl Table {
         let (show_services, visible) = db
             .and_then(|db| db.group_columns(gid).ok().flatten())
             .unwrap_or((true, profile_columns::DEFAULT_VISIBLE));
+        let widths = db
+            .and_then(|db| db.column_widths(gid).ok())
+            .map(|w| profile_columns::parse_widths(&w))
+            .unwrap_or_default();
+        let sort = db
+            .and_then(|db| db.group(gid).ok().flatten())
+            .and_then(|g| {
+                throne_model::group_order::column_of_sort(&g).map(|c| (c, g.sort_descending))
+            });
         Self {
             shown: profile_columns::shown(visible),
+            visible,
             show_services,
             disabled: db.map(disabled).unwrap_or_default(),
+            widths,
+            sort,
         }
     }
 
@@ -112,10 +131,24 @@ impl Table {
             )),
             services: icons(&items),
             services_tip: tip.into(),
+            ..Default::default()
         }
     }
 
-    /// Shows the columns when they changed, so a kept sort indicator stays; Exit IP as wide as its widest cell.
+    /// A column 1.4.5 sizes to its contents (Type, Latency, Speed, Traffic) as wide as its widest cell.
+    fn content_width(&self, rows: &[ProfileRow], column: usize) -> f32 {
+        let at = self.shown.iter().position(|c| *c == column);
+        let chars = rows
+            .iter()
+            .filter_map(|r| at.and_then(|at| r.cells.row_data(at)))
+            .map(|t| t.chars().count())
+            .max()
+            .unwrap_or(0);
+        profile_columns::content_width(column, chars)
+    }
+
+    /// Shows the columns when they changed: the kept widths (`refresh_proxy_list_column_size`), else Exit IP
+    /// as wide as its widest cell.
     pub fn apply(&self, ui: &crate::MainWindow, rows: &[ProfileRow]) {
         let exit_width = rows
             .iter()
@@ -134,20 +167,23 @@ impl Table {
             .map(|c| {
                 let mut column = slint::TableColumn::default();
                 column.title = crate::i18n::tr(profile_columns::TITLES[*c]).into();
-                column.min_width = if *c == COL_EXIT_IP {
-                    exit_width.max(profile_columns::MIN_WIDTHS[*c])
-                } else {
-                    profile_columns::MIN_WIDTHS[*c]
+                column.min_width = match *c {
+                    COL_EXIT_IP => exit_width.max(profile_columns::MIN_WIDTHS[*c]),
+                    COL_TYPE | COL_LATENCY | COL_SPEED | COL_TRAFFIC => {
+                        self.content_width(rows, *c)
+                    }
+                    _ => profile_columns::MIN_WIDTHS[*c],
                 };
+                column.width = profile_columns::kept_width(&self.widths, *c);
+                column.horizontal_stretch = profile_columns::stretch(*c);
                 column
             })
             .collect();
         let current = ui.get_profile_columns();
         let same = current.row_count() == columns.len()
-            && current
-                .iter()
-                .zip(&columns)
-                .all(|(a, b)| a.title == b.title && a.min_width == b.min_width);
+            && current.iter().zip(&columns).all(|(a, b)| {
+                a.title == b.title && a.min_width == b.min_width && a.width == b.width
+            });
         if !same {
             ui.set_profile_columns(ModelRc::new(VecModel::from(columns)));
         }
