@@ -764,6 +764,7 @@ impl App {
                     ctx.render_graph();
                     ctx.render_runtime_stats();
                     ctx.render_otp();
+                    ctx.render_otp_codes();
                     ctx.render_auto_selector();
                     ctx.render_data_view();
                     ctx.render_warp_finder();
@@ -5973,6 +5974,12 @@ impl Ctx {
                 }
                 self.reload_profiles();
             }
+            // The tray's OTP codes (`openTrayOtpCodes`).
+            "tray_otp_codes" => self.open_otp_codes(),
+            "otp_codes_search" => self.render_otp_codes(),
+            copy if copy.starts_with("otp_codes_copy:") => {
+                self.copy_otp_code(copy["otp_codes_copy:".len()..].parse().ok());
+            }
             "menu_otp_manager" => {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_otp_editing(false);
@@ -6664,6 +6671,7 @@ use crate::data_view::readable_size;
 mod chain;
 mod geo_history;
 mod move_group;
+mod otp_codes;
 mod otp_extras;
 mod process_picker_gui;
 mod profile_forms;

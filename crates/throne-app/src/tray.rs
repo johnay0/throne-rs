@@ -290,7 +290,7 @@ mod imp {
                 check("System Proxy", s.system_proxy, "tray_system_proxy"),
                 check("Tun Mode", s.tun, "tray_tun"),
                 MenuItem::Separator,
-                item("OTP codes", "menu_otp_manager"),
+                item("OTP codes", "tray_otp_codes"),
                 item("Show window", "actionShow_window"),
                 SubMenu {
                     label: "Program".into(),
@@ -461,7 +461,7 @@ mod imp {
             &check("System Proxy", s.system_proxy, "tray_system_proxy"),
             &check("Tun Mode", s.tun, "tray_tun"),
             &separator(),
-            &item("OTP codes", "menu_otp_manager", true),
+            &item("OTP codes", "tray_otp_codes", true),
             &item("Show window", "actionShow_window", true),
             &program,
             &restart,
