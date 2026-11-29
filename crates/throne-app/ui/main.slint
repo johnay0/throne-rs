@@ -16,6 +16,7 @@ import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
 import { TextViewer } from "text_viewer.slint";
+import { GroupAdvancedDialog, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType } from "group_advanced.slint";
 import { SubscriptionCard, SubscriptionDetails, SubCard, SubDetailRow } from "sub_card.slint";
 import { UpdateDialog } from "update_dialog.slint";
 import { WarpFinderDialog } from "warp_finder.slint";
@@ -24,7 +25,7 @@ import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow }
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -161,6 +162,11 @@ export component MainWindow inherits Window {
     in property <string> sub-details-announcement;
     in property <bool> sub-details-website;
     in property <bool> sub-details-support;
+    // Advanced Group Settings.
+    in-out property <bool> ga-open: false;
+    in-out property <GroupAdvancedForm> ga-form;
+    in property <GroupAdvancedView> ga-view;
+    in-out property <[GroupAdvancedType]> ga-types;
     // The update offer.
     in-out property <string> update-title: "";
     in property <string> update-heading;
@@ -937,6 +943,15 @@ export component MainWindow inherits Window {
         cancelled => { root.group-dialog-open = false; }
         button(b) => { root.group-dialog-button(b); }
         url-edited(t) => { root.group-dialog-url-edited(t); }
+    }
+
+    if root.ga-open: GroupAdvancedDialog {
+        form <=> root.ga-form;
+        view: root.ga-view;
+        types <=> root.ga-types;
+        edited => { root.action("ga_edited"); }
+        accepted => { root.action("ga_ok"); }
+        cancelled => { root.ga-open = false; }
     }
 
     if root.si-open: ScanInstanceDialog {

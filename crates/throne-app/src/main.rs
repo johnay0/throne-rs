@@ -13,6 +13,7 @@ mod controller;
 mod dashboard;
 mod data_view;
 mod dump;
+mod group_advanced;
 mod headless;
 mod i18n;
 mod import;
