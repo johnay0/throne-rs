@@ -64,9 +64,12 @@ pub fn import_documents(
         ids.push(db.add_profile(&mut Profile::new(gid, outbound))?);
     }
     // `ImportSink::finish`: a sorted group places the arrivals before the import reports back.
-    if let Err(e) = db.reposition(
-        &[(gid, ids.clone())],
-        throne_model::group_order::SortInput::Membership,
+    if let Err(e) = throne_db::health::notify(
+        "reposition",
+        db.reposition(
+            &[(gid, ids.clone())],
+            throne_model::group_order::SortInput::Membership,
+        ),
     ) {
         crate::logbuf::push(&e.to_string());
     }

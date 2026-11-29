@@ -617,7 +617,9 @@ impl Ctx {
             }
             DropPlan::Ask | DropPlan::Move => {}
         }
-        if let Err(e) = db.move_profile(gid, from, target, below) {
+        if let Err(e) =
+            throne_db::health::notify("move_profile", db.move_profile(gid, from, target, below))
+        {
             self.message(e.to_string());
         }
         self.reload_profiles();
@@ -635,7 +637,9 @@ impl Ctx {
             return;
         }
         let widths = columns::resized_widths(&table.widths, &table.shown, &current);
-        if let Err(e) = db.set_column_widths(gid, &widths) {
+        if let Err(e) =
+            throne_db::health::notify("set_column_widths", db.set_column_widths(gid, &widths))
+        {
             self.log(e.to_string());
         }
         self.reload_profiles();
@@ -722,7 +726,10 @@ impl Ctx {
                 };
                 if c == COL_EXIT_IP {
                     let _ = db.set_show_services(gid, !table.show_services);
-                } else if let Err(e) = db.sort_group_by_key(gid, c, value) {
+                } else if let Err(e) = throne_db::health::notify(
+                    "sort_group_by_key",
+                    db.sort_group_by_key(gid, c, value),
+                ) {
                     self.message(e.to_string());
                 }
             }

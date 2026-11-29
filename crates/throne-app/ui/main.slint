@@ -41,12 +41,15 @@ import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint
 import { StartStopButton } from "start_stop.slint";
 import { AboutDialog, AboutView } from "about_dialog.slint";
 import { TrayPicker, PickerItem, TrayPickerView } from "tray_picker.slint";
+import { LogPane, LogCorner, LogRow, LogSpan, LogPaneState } from "log_pane.slint";
+import { ConnectionsPane, ConnCorner, ConnRow, ConnPaneState, ConnRulesDialog, ConnRulesState, ConnMenu, ConnHeaderMenu, RuleBox } from "connections_pane.slint";
+export { LogRow, LogSpan, LogPaneState, ConnRow, ConnPaneState, ConnRulesState, ConnMenu, ConnHeaderMenu, RuleBox }
 export { ChoiceButton, AboutView, PickerItem, TrayPickerView }
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
 export { JsonPaneView, JsonProblem, JsonOutlineRow, JsonCompletionItem }
 export { PickerRow, GraphLegendRow, Spark, EndpointRow, EndpointDetailRow, ChartLine, ChartHover, ChartDot, ChartCardLine }
-import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
+import { Button, CheckBox, LineEdit, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
 component MenuButton inherits Rectangle {
@@ -151,6 +154,9 @@ export struct ThemeColors {
 
 export component MainWindow inherits Window {
     title: @tr("Throne");
+    // `GetTaskbarIcon`: the status icon, or Throne's own (`follow_status_in_taskbar`).
+    in property <image> window-icon;
+    icon: root.window-icon;
     preferred-width: 1100px;
     preferred-height: 720px;
     min-width: 680px;
@@ -172,12 +178,23 @@ export component MainWindow inherits Window {
     in property <ProfilesTableState> profile-table;
     // `get_profile_to_start` finds a profile: one selected, or none selected and a fallback.
     in property <bool> can-start: true;
-    // The Connections tab: rows, and the bottom tab shown (1 = Connections), so they refresh only while seen.
-    in property <[[StandardListViewItem]]> connections;
+    // The bottom tab shown (1 = Connections), so the panes refresh only while seen.
     in-out property <int> bottom-tab;
-    in-out property <int> current-connection: -1;
+    // The Logs and Connections tabs (`controller/log_pane.rs`, `controller/connections_pane.rs`).
+    in property <[LogRow]> log-rows;
+    in property <LogPaneState> log-state;
+    callback log-action(string);
+    // The palette the log's colours are worked out from (`setLogHighlighter`).
+    out property <brush> log-surface: Palette.background;
+    out property <brush> log-on-surface: Palette.foreground;
+    in property <[ConnRow]> conn-rows;
+    in property <ConnPaneState> conn-state;
+    in-out property <[length]> conn-user-widths: [0, 0, 0, 0, 0, 0];
+    // "Modify rules"' dialog, shown while its title is set.
+    in property <ConnRulesState> conn-rules;
+    in-out property <string> conn-rules-search;
+    callback conn-action(string);
     in-out property <int> current-profile: -1;
-    in property <[string]> logs;
     in property <string> running-label: "";
     // `label_running`'s tool tip (Select mode's hint).
     in property <string> running-tip: "";
@@ -480,6 +497,7 @@ export component MainWindow inherits Window {
     // Routing Settings' profile list.
     in-out property <bool> routes-open: false;
     in property <[RouteRow]> route-rows;
+    in-out property <int> routes-selected: -1;
     callback routes-clicked(string, int);
     // The Update button's progress text while remote routing profiles update; empty otherwise.
     in-out property <string> routes-update-text: "";
@@ -552,7 +570,6 @@ export component MainWindow inherits Window {
     callback tun-toggled(bool);
     callback system-proxy-toggled(bool);
     callback prompt-accepted(string, string, string);
-    callback log-filter(string);
 
     // The window's shortcuts (`loadShortcuts`), for keys the focused widget leaves alone.
     shortcut-scope := FocusScope {
@@ -896,64 +913,34 @@ export component MainWindow inherits Window {
                     background: Palette.border;
                 }
             }
-            // Logs, Connections, Traffic Graph, Runtime Stats.
+            // Logs, Connections, Traffic Graph, Runtime Stats, with the Logs and Connections tabs' buttons in
+            // the top-right corner (`stats_widget`'s corner widget).
+            Rectangle {
+            x: 0;
+            y: parent.height - parent.bottom-h;
+            width: parent.width;
+            height: parent.bottom-h;
             TabWidget {
-                x: 0;
-                y: parent.height - parent.bottom-h;
-                width: parent.width;
-                height: parent.bottom-h;
+                width: 100%;
+                height: 100%;
                 current-index <=> root.bottom-tab;
                 Tab {
                     title: @tr("Logs");
-                    VerticalBox {
-                        padding: 0;
-                        LineEdit {
-                            placeholder-text: @tr("Search logs");
-                            edited(text) => { root.log-filter(text); }
-                        }
-                        log-list := ListView {
-                            property <bool> at-end: true;
-                            scrolled => { self.at-end = self.viewport-y <= self.visible-height - self.viewport-height + 20px; }
-                            changed viewport-height => {
-                                if (self.at-end) { self.viewport-y = min(0px, self.visible-height - self.viewport-height); }
-                            }
-                            for line in root.logs: Text {
-                                text: line;
-                                font-family: root.log-font-family;
-                                font-size: root.log-font-size;
-                                wrap: no-wrap;
-                                overflow: elide;
-                            }
-                        }
+                    LogPane {
+                        rows: root.log-rows;
+                        state: root.log-state;
+                        font-family: root.log-font-family;
+                        font-size: root.log-font-size;
+                        action(a) => { root.log-action(a); }
                     }
                 }
                 Tab {
                     title: @tr("Connections");
-                    connections-area := ContextMenuArea {
-                        Menu {
-                            MenuItem { title: @tr("Close connection"); activated => { root.action("close_connection"); } }
-                            MenuItem { title: @tr("Close all connections"); activated => { root.action("close_all_connections"); } }
-                        }
-                        StandardTableView {
-                            width: 100%;
-                            height: 100%;
-                            columns: [
-                                { title: @tr("Process / Destination"), min-width: 260px },
-                                { title: @tr("Source"), min-width: 90px },
-                                { title: @tr("Protocol"), min-width: 80px },
-                                { title: @tr("Outbound"), min-width: 140px },
-                                { title: @tr("Traffic"), min-width: 140px },
-                                { title: @tr("Speed"), min-width: 140px },
-                            ];
-                            rows: root.connections;
-                            current-row <=> root.current-connection;
-                            row-pointer-event(row, e, p) => {
-                                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
-                                    root.current-connection = row;
-                                    connections-area.show({ x: p.x, y: p.y });
-                                }
-                            }
-                        }
+                    ConnectionsPane {
+                        rows: root.conn-rows;
+                        state: root.conn-state;
+                        user-widths <=> root.conn-user-widths;
+                        action(a) => { root.conn-action(a); }
                     }
                 }
                 Tab {
@@ -992,6 +979,21 @@ export component MainWindow inherits Window {
                         endpoint-details(tag) => { root.action("rts:details:" + tag); }
                     }
                 }
+            }
+            if root.bottom-tab == 0: LogCorner {
+                x: parent.width - self.width - 4px;
+                y: 3px;
+                height: 28px;
+                state: root.log-state;
+                action(a) => { root.log-action(a); }
+            }
+            if root.bottom-tab == 1: ConnCorner {
+                x: parent.width - self.width - 4px;
+                y: 3px;
+                height: 28px;
+                state: root.conn-state;
+                action(a) => { root.conn-action(a); }
+            }
             }
 
             }
@@ -1261,6 +1263,7 @@ export component MainWindow inherits Window {
 
     if root.routes-open: RoutesManager {
         routes: root.route-rows;
+        selected <=> root.routes-selected;
         update-text: root.routes-update-text;
         clicked(what, id) => { root.routes-clicked(what, id); }
         manage-ip-lists => { root.action("ipl_open"); }
@@ -1289,6 +1292,12 @@ export component MainWindow inherits Window {
     if root.route-editor-open: RouteEditorDialog {
         view: root.route-editor-view;
         action(a) => { root.action(a); }
+    }
+
+    if root.conn-rules.title != "": ConnRulesDialog {
+        state: root.conn-rules;
+        search <=> root.conn-rules-search;
+        action(a) => { root.conn-action(a); }
     }
 
     if root.pp-title != "": ProcessPickerDialog {

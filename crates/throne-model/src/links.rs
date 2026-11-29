@@ -200,7 +200,7 @@ fn checked(o: Outbound) -> Result<Outbound, LinkError> {
     }
 }
 
-/// `useXrayVless(link)` with the default VLESS preference (Xray for xhttp and REALITY).
+/// `useXrayVless(link)` with the current VLESS preference.
 fn use_xray_vless(link: &str) -> bool {
     let Ok(p) = Parsed::new(link) else {
         return false;
@@ -234,8 +234,46 @@ fn use_xray_vless(link: &str) -> bool {
     use_xray_vless_traits(&transport, reality, xray_only, raw_http_over_tls)
 }
 
-/// `useXrayVless(VlessTraits)` with the default preference (xhttp and REALITY on Xray).
+/// `XrayVlessPreference`: which VLESS links and profiles go to Xray rather than sing-box (the
+/// `xray_vless_preference` setting: 0 XHTTP only, 1 XHTTP and REALITY, 2 all VLESS).
+static XRAY_VLESS_PREFERENCE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(XRAY_VLESS_XHTTP_AND_REALITY);
+pub const XRAY_VLESS_XHTTP_ONLY: u8 = 0;
+pub const XRAY_VLESS_XHTTP_AND_REALITY: u8 = 1;
+pub const XRAY_VLESS_ALL: u8 = 2;
+
+/// `settingsRepo->xray_vless_preference`, as stored (an index; anything else reads as the default).
+pub fn set_xray_vless_preference(stored: &str) {
+    let value = match stored.trim().parse::<u8>() {
+        Ok(v) if v <= XRAY_VLESS_ALL => v,
+        _ => XRAY_VLESS_XHTTP_AND_REALITY,
+    };
+    XRAY_VLESS_PREFERENCE.store(value, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn xray_vless_preference() -> u8 {
+    XRAY_VLESS_PREFERENCE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `useXrayVless(VlessTraits)` with the current preference.
 pub(crate) fn use_xray_vless_traits(
+    transport: &str,
+    reality: bool,
+    xray_only: bool,
+    raw_http_over_tls: bool,
+) -> bool {
+    use_xray_vless_with(
+        xray_vless_preference(),
+        transport,
+        reality,
+        xray_only,
+        raw_http_over_tls,
+    )
+}
+
+/// `useXrayVless(VlessTraits)` under `preference`.
+pub fn use_xray_vless_with(
+    preference: u8,
     transport: &str,
     reality: bool,
     xray_only: bool,
@@ -253,7 +291,12 @@ pub(crate) fn use_xray_vless_traits(
     if !xray_only && reality && !reality_network_ok {
         return false;
     }
-    xray_only || raw_http_over_tls || transport == "xhttp" || transport == "xdrive" || reality
+    xray_only
+        || preference == XRAY_VLESS_ALL
+        || raw_http_over_tls
+        || transport == "xhttp"
+        || transport == "xdrive"
+        || (reality && preference == XRAY_VLESS_XHTTP_AND_REALITY)
 }
 
 /// A subscription body or file (`ParseDocument`); see [`crate::import`].
@@ -711,6 +754,67 @@ fn parse_vmess(link: &str) -> Result<Outbound, LinkError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn xray_vless_preference() {
+        use super::{
+            XRAY_VLESS_ALL, XRAY_VLESS_XHTTP_AND_REALITY, XRAY_VLESS_XHTTP_ONLY,
+            use_xray_vless_with,
+        };
+        // REALITY over raw: Xray unless the preference is XHTTP only.
+        assert!(use_xray_vless_with(
+            XRAY_VLESS_XHTTP_AND_REALITY,
+            "raw",
+            true,
+            false,
+            false
+        ));
+        assert!(!use_xray_vless_with(
+            XRAY_VLESS_XHTTP_ONLY,
+            "raw",
+            true,
+            false,
+            false
+        ));
+        // Plain ws: sing-box, unless all VLESS goes to Xray.
+        assert!(!use_xray_vless_with(
+            XRAY_VLESS_XHTTP_AND_REALITY,
+            "ws",
+            false,
+            false,
+            false
+        ));
+        assert!(use_xray_vless_with(
+            XRAY_VLESS_ALL,
+            "ws",
+            false,
+            false,
+            false
+        ));
+        // xhttp always, and REALITY over ws never (Xray refuses it).
+        assert!(use_xray_vless_with(
+            XRAY_VLESS_XHTTP_ONLY,
+            "xhttp",
+            false,
+            false,
+            false
+        ));
+        assert!(!use_xray_vless_with(
+            XRAY_VLESS_ALL,
+            "ws",
+            true,
+            false,
+            false
+        ));
+        // A network Xray's stream lacks: only for what sing-box cannot carry.
+        assert!(!use_xray_vless_with(
+            XRAY_VLESS_ALL,
+            "quic",
+            false,
+            false,
+            false
+        ));
+    }
+
     use super::*;
 
     fn j(o: &Outbound) -> Value {

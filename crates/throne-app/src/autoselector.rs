@@ -48,7 +48,7 @@ fn with_source<T>(db: &Database, f: impl FnOnce(&Source) -> T) -> T {
 fn save_selector(db: &Database, selector: &Profile, settings: &AutoSelector) {
     let mut p = selector.clone();
     p.outbound = Outbound::from_json(settings.export());
-    if let Err(e) = db.save_profile(&p) {
+    if let Err(e) = throne_db::health::notify("save_profile", db.save_profile(&p)) {
         tracing::warn!("saving auto selector {}: {e}", p.id);
     }
 }
@@ -380,8 +380,10 @@ pub fn persist_health(db_path: &Path, latencies: &[(i64, i64)]) {
             Err(e) => tracing::warn!("saving the latency of {id}: {e}"),
         }
     }
-    if let Err(e) = db.reposition_profiles(&dirty, throne_model::group_order::SortInput::TestResult)
-    {
+    if let Err(e) = throne_db::health::notify(
+        "reposition_profiles",
+        db.reposition_profiles(&dirty, throne_model::group_order::SortInput::TestResult),
+    ) {
         tracing::warn!("sorting by latency: {e}");
     }
 }

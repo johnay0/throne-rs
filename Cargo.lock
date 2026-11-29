@@ -5744,6 +5744,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tray-icon",
+ "unicode-segmentation",
  "url",
  "winresource",
  "x11rb",

@@ -59,7 +59,7 @@ pub fn resolve_otp_code(db_path: &Path, otp_profile_id: i64) -> String {
     }
     if otp.entry.kind == throne_model::otp::Type::Hotp {
         otp.entry.counter += 1;
-        if let Err(e) = db.save_otp_profile(&otp) {
+        if let Err(e) = throne_db::health::notify("save_otp_profile", db.save_otp_profile(&otp)) {
             tracing::warn!("saving the HOTP counter: {e}");
         }
     }

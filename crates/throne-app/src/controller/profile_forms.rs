@@ -22,7 +22,7 @@ static DONE: Mutex<Option<Filled>> = Mutex::new(None);
 /// The profile the form's Find WARP endpoint search started from (`get_draft_profile`).
 static WARP_DRAFT: Mutex<Option<Profile>> = Mutex::new(None);
 
-const WARP_TERMS_URL: &str = "https://www.cloudflare.com/application/terms/";
+pub(super) const WARP_TERMS_URL: &str = "https://www.cloudflare.com/application/terms/";
 
 impl Ctx {
     pub(super) fn form_action(&self, action: &str) {
@@ -157,76 +157,20 @@ impl Ctx {
         } else {
             tr("Failed to generate WARP config")
         };
-        let settings = crate::assemble::settings(&db);
-        // `warpProxy`.
-        let proxy = match crate::net::route(&settings, false) {
-            Ok(None) => String::new(),
-            Ok(Some(p)) => {
-                let host = if p.host.contains(':') {
-                    format!("[{}]", p.host)
-                } else {
-                    p.host
-                };
-                let creds = p.auth.map_or(String::new(), |(u, w)| {
-                    format!(
-                        "{}:{}@",
-                        throne_model::export::to_percent_encoding(&u),
-                        throne_model::export::to_percent_encoding(&w)
-                    )
-                });
-                format!("http://{creds}{host}:{}", p.port)
-            }
+        let request = match warp_request(&db, masque) {
+            Ok(r) => r,
             Err(e) => return self.message(format!("{title}\n\n{e}")),
-        };
-        let hosts: Vec<String> = db
-            .setting("warp_api_hosts")
-            .ok()
-            .flatten()
-            .and_then(|v| serde_json::from_str(&v).ok())
-            .unwrap_or_default();
-        let fragment = flag("warp_api_tls_fragment");
-        // The settings dialog checks the delay only while fragmenting is on.
-        let fallback = if fragment {
-            db.setting("warp_api_tls_fragment_fallback_delay")
-                .ok()
-                .flatten()
-                .unwrap_or_default()
-                .trim()
-                .to_owned()
-        } else {
-            String::new()
-        };
-        let request = throne_proto::WarpRegisterRequest {
-            tunnel_type: Some(if masque { "masque" } else { "wireguard" }.into()),
-            proxy: Some(proxy),
-            api_hosts: hosts,
-            tls_fragment: Some(fragment),
-            tls_record_fragment: Some(flag("warp_api_tls_record_fragment")),
-            tls_fragment_fallback_delay: Some(fallback),
         };
         self.log(if masque {
             tr("Generating identity...")
         } else {
             tr("Generating config...")
         });
-        let (engine, unreachable) = (self.engine.clone(), tr("Failed to reach the core."));
+        let engine = self.engine.clone();
         self.form_fill_later(async move {
-            let fail = |e: &str| format!("{title}\n\n{e}");
-            let client = engine
-                .client(Duration::from_secs(10))
+            let reply = warp_register(&engine, &request)
                 .await
-                .ok_or_else(|| fail(&unreachable))?;
-            let reply = client
-                .call::<_, throne_proto::WarpRegisterResponse>(
-                    "WarpRegister",
-                    &request,
-                    Duration::from_secs(90),
-                )
-                .await
-                .map_err(|_| fail(&unreachable))?;
-            if !reply.error().is_empty() {
-                return Err(fail(reply.error()));
-            }
+                .map_err(|e| format!("{title}\n\n{e}"))?;
             Ok(warp_rows(&reply, masque))
         });
     }
@@ -369,6 +313,107 @@ impl Ctx {
 }
 
 /// `EditWireguard`'s and `EditMasque::applyWarpIdentity`'s fields from `RegisterWarp`'s identity.
+/// `RegisterWarp`'s request (`warpProxy`, the registration domains and TLS fragmenting from the settings).
+pub(super) fn warp_request(
+    db: &throne_db::Database,
+    masque: bool,
+) -> Result<throne_proto::WarpRegisterRequest, String> {
+    let flag = |k: &str| {
+        db.setting(k)
+            .ok()
+            .flatten()
+            .is_some_and(|v| v == "true" || v == "1")
+    };
+    let settings = crate::assemble::settings(db);
+    // `warpProxy`.
+    let proxy = match crate::net::route(&settings, false)? {
+        None => String::new(),
+        Some(p) => {
+            let host = if p.host.contains(':') {
+                format!("[{}]", p.host)
+            } else {
+                p.host
+            };
+            let creds = p.auth.map_or(String::new(), |(u, w)| {
+                format!(
+                    "{}:{}@",
+                    throne_model::export::to_percent_encoding(&u),
+                    throne_model::export::to_percent_encoding(&w)
+                )
+            });
+            format!("http://{creds}{host}:{}", p.port)
+        }
+    };
+    let hosts: Vec<String> = db
+        .setting("warp_api_hosts")
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default();
+    let fragment = flag("warp_api_tls_fragment");
+    // The settings dialog checks the delay only while fragmenting is on.
+    let fallback = if fragment {
+        db.setting("warp_api_tls_fragment_fallback_delay")
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    } else {
+        String::new()
+    };
+    Ok(throne_proto::WarpRegisterRequest {
+        tunnel_type: Some(if masque { "masque" } else { "wireguard" }.into()),
+        proxy: Some(proxy),
+        api_hosts: hosts,
+        tls_fragment: Some(fragment),
+        tls_record_fragment: Some(flag("warp_api_tls_record_fragment")),
+        tls_fragment_fallback_delay: Some(fallback),
+    })
+}
+
+/// `RegisterWarp` through the core: the identity, or the error to show.
+pub(super) async fn warp_register(
+    engine: &throne_engine::Engine,
+    request: &throne_proto::WarpRegisterRequest,
+) -> Result<throne_proto::WarpRegisterResponse, String> {
+    let unreachable = || tr("Failed to reach the core.");
+    let client = engine
+        .client(Duration::from_secs(10))
+        .await
+        .ok_or_else(unreachable)?;
+    let reply = client
+        .call::<_, throne_proto::WarpRegisterResponse>(
+            "WarpRegister",
+            request,
+            Duration::from_secs(90),
+        )
+        .await
+        .map_err(|_| unreachable())?;
+    if !reply.error().is_empty() {
+        return Err(reply.error().to_owned());
+    }
+    Ok(reply)
+}
+
+/// `GenerateWarpCamouflage`: AmneziaWG's QUIC signature packets, imitating www.cloudflare.com.
+pub(super) async fn warp_camouflage(engine: &throne_engine::Engine) -> Result<Vec<String>, String> {
+    let unreachable =
+        || crate::settings_states::warp_camouflage(&tr("Failed to reach the core."), Vec::new());
+    let Some(client) = engine.client(Duration::from_secs(10)).await else {
+        return unreachable();
+    };
+    match client
+        .gen_quic_signature(&throne_proto::GenQuicSignatureRequest {
+            domain: Some("www.cloudflare.com".into()),
+        })
+        .await
+    {
+        Ok(reply) => crate::settings_states::warp_camouflage(reply.error(), reply.packets.clone()),
+        Err(_) => unreachable(),
+    }
+}
+
 fn warp_rows(reply: &throne_proto::WarpRegisterResponse, masque: bool) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = Vec::new();
     let mut put = |k: &str, v: String| rows.push((k.to_owned(), v));
@@ -446,7 +491,7 @@ impl Ctx {
         {
             settings.pinned_id = -1;
             p.outbound = throne_model::Outbound::from_json(settings.export());
-            if let Err(e) = db.save_profile(&p) {
+            if let Err(e) = throne_db::health::notify("save_profile", db.save_profile(&p)) {
                 self.log(format!("[{}] {e}", p.name()));
             }
         }

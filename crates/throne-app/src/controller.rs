@@ -62,18 +62,9 @@ fn qr_image(text: &str) -> Result<slint::Image, String> {
 /// The Traffic Graph's time ranges, in seconds.
 const GRAPH_RANGES: [usize; 4] = [60, 120, 300, 600];
 
-/// `max_log_line`: the Logs tab keeps this many lines.
-static MAX_LOG_LINES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(500);
-
+/// `max_log_line` and `log_exclude_regex` for the Logs tab.
 fn set_max_log_lines(db: &Database) {
-    let n = db
-        .setting("max_log_line")
-        .ok()
-        .flatten()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(500);
-    MAX_LOG_LINES.store(n, std::sync::atomic::Ordering::Relaxed);
+    log_pane::configure(db);
 }
 
 /// UI-thread-only view state.
@@ -81,6 +72,12 @@ fn set_max_log_lines(db: &Database) {
 struct View {
     /// Counts the runs; an exit lookup answers for the run it was started for.
     run_serial: u64,
+    /// How the window's Throne API last applied its settings (Integration Settings' status line).
+    api_outcome: crate::settings_states::ApiOutcome,
+    /// Routing Settings' Generate WARP config while it runs or just succeeded ("Generating config...").
+    warp_busy: String,
+    /// The window icon shown (`GetTaskbarIcon`'s inputs), so it is decoded only when it changes.
+    window_icon: Option<(crate::tray::IconStatus, bool, bool)>,
     /// The profiles "Move to group › New group" moves once that group is saved.
     pending_move: Option<Vec<i64>>,
     /// The global hotkeys registered with the desktop (`globalHotkeys`).
@@ -95,9 +92,6 @@ struct View {
     running_detail: String,
     groups: Vec<Group>,
     profiles: Vec<Profile>,
-    log_filter: String,
-    /// The connection ids of the Connections tab's rows.
-    connection_ids: Vec<String>,
     /// The open group editor.
     group_dialog: Option<GroupDialogState>,
     /// Why the running profile needs a restart (`restartReasons`): "Group", …
@@ -191,6 +185,8 @@ struct SettingsState {
     /// The field behind each shown row; `None` for a section header.
     row_fields: Vec<Option<usize>>,
     rows: Rc<VecModel<crate::SettingRow>>,
+    /// The dialog this one was opened from (Advanced WARP Settings over Routing Settings), shown again after it.
+    parent: Option<Box<SettingsState>>,
 }
 
 /// What `DialogEditGroup` keeps beside its widgets.
@@ -228,7 +224,8 @@ struct Ctx {
     data_dir: PathBuf,
     view: Rc<RefCell<View>>,
     ui: Weak<MainWindow>,
-    tray: Rc<Option<crate::tray::Handle>>,
+    /// `disable_tray` hides it while Throne runs, so it comes and goes.
+    tray: Rc<RefCell<Option<crate::tray::Handle>>>,
     last_target: crate::session::LastTarget,
     /// The Traffic Graph's samples, fed by the engine's notices.
     graph: Arc<std::sync::Mutex<crate::traffic_graph::Graph>>,
@@ -312,10 +309,9 @@ impl App {
             .flatten()
         };
         let start_hidden = tray.is_some() && setting_on("start_minimal");
-        let assets_dir = core
-            .core_path
-            .parent()
-            .map_or_else(|| data_dir.clone(), std::path::Path::to_path_buf);
+        // `GetBasePath()`: where the core's Xray reads geoip.dat and geosite.dat (`XRAY_LOCATION_ASSET`).
+        let assets_dir = core.asset_dir.clone();
+        let _ = crate::geo_assets::PATHS.set((data_dir.join("throne.db"), assets_dir.clone()));
         // Scan events arrive on worker threads; the window refreshes on its own.
         let scanner = {
             let weak = ui.as_weak();
@@ -353,7 +349,7 @@ impl App {
             data_dir,
             view: Rc::new(RefCell::new(View::default())),
             ui: ui.as_weak(),
-            tray: Rc::new(tray),
+            tray: Rc::new(RefCell::new(tray)),
             last_target,
             graph: Arc::default(),
             auto_updates: Rc::default(),
@@ -368,28 +364,20 @@ impl App {
         };
         {
             // With a tray, closing the window hides it (`closeEvent`); without one it quits.
-            let has_tray = ctx.tray.is_some();
+            let tray = ctx.tray.clone();
             ui.window().on_close_requested(move || {
-                if !has_tray {
+                if tray.borrow().is_none() {
                     let _ = slint::quit_event_loop();
                 }
                 slint::CloseRequestResponse::HideWindow
             });
         }
-        ui.set_logs(ModelRc::new(VecModel::<SharedString>::default()));
         ui.set_updater_available(updater_path().is_file());
         ctx.apply_theme();
         // `AutoRun_IsEnabled` once (it asks Task Scheduler on Windows); the toggle reads it again.
         ui.set_autorun(throne_sys::autorun::is_enabled(&autorun_launch()));
-        {
-            // Lines from anywhere (tests, the auto selector, the API) show in the window.
-            let weak = ui.as_weak();
-            crate::logbuf::set_sink(move |lines| {
-                let lines = lines.to_vec();
-                let filter = LOG_FILTER.lock().map(|f| f.clone()).unwrap_or_default();
-                let _ = weak.upgrade_in_event_loop(move |ui| show_log_lines(&ui, &lines, &filter));
-            });
-        }
+        // Lines from anywhere (tests, the auto selector, the API) show in the window.
+        log_pane::setup(ui);
         // After the log sink, so its failures reach the log.
         ctx.register_hotkeys(false);
         if !core.core_path.exists() {
@@ -408,12 +396,15 @@ impl App {
             let ctx2 = ctx.clone_sendable();
             let graph = ctx.graph.clone();
             let db_path = ctx.db_path.clone();
+            let assets_dir = ctx.assets_dir.clone();
             rt.spawn(async move {
                 let mut samples: u64 = 0;
                 let mut runs: u64 = 0;
                 let mut ks_failed = false;
                 let mut is_running = false;
                 while let Ok(n) = notices.recv().await {
+                    // A start the window did not ask for itself (`HandleXrayGeoError` without a prompt).
+                    crate::geo_assets::gui_notice(&n, &db_path, &assets_dir);
                     if let Notice::Running(running) = &n {
                         is_running = running.is_some();
                         runs += 1;
@@ -632,13 +623,7 @@ impl App {
         }
         {
             let ctx = ctx.clone();
-            ui.on_log_filter(move |text| {
-                ctx.view.borrow_mut().log_filter = text.to_string();
-                if let Ok(mut f) = LOG_FILTER.lock() {
-                    *f = text.to_lowercase();
-                }
-                ctx.render_log();
-            });
+            ui.on_conn_action(move |a| ctx.conn_action(a.as_str()));
         }
         {
             let ctx = ctx.clone();
@@ -712,6 +697,12 @@ impl App {
             ui.on_settings_accepted(move || ctx.settings_accepted());
         }
         ctx.restart_api();
+        // `UrlScheme_RegisterIfNeeded`.
+        if let Some(db) = ctx.db() {
+            for line in settings_gui::url_scheme_register_if_needed(&db) {
+                ctx.log(line);
+            }
+        }
         if let Some(db) = ctx.db() {
             set_max_log_lines(&db);
             let seconds = db
@@ -812,6 +803,12 @@ impl App {
                 ctx.check_auto_update()
             });
         }
+        // `EditLock`s: what the window's open editors save back on OK, for the API served from the window.
+        {
+            let ctx = ctx.clone();
+            crate::edit_locks::install_window(move || ctx.edit_snapshot());
+        }
+        let has_tray = ctx.tray.borrow().is_some();
         Ok(Self {
             engine,
             db_path,
@@ -819,7 +816,7 @@ impl App {
             _periodic_timer: periodic_timer,
             restart: ctx.restart.clone(),
             start_hidden,
-            has_tray: ctx.tray.is_some(),
+            has_tray,
             api: ctx.api.clone(),
             ctx,
         })
@@ -865,6 +862,42 @@ struct SendCtx {
 }
 
 impl Ctx {
+    /// The editors open in the window (`EditLock`): Settings for any settings dialog, Routes for the Routing
+    /// Profiles list (all) or one routing profile's editor, a profile's editor or form, a group's dialog.
+    fn edit_snapshot(&self) -> crate::edit_locks::Snapshot {
+        use crate::edit_locks::Target;
+        let mut open = Vec::new();
+        let Some(ui) = self.ui.upgrade() else {
+            return open;
+        };
+        if !ui.get_settings_title().is_empty() {
+            open.push((Target::Settings, -1));
+        }
+        if ui.get_routes_open() {
+            open.push((Target::Routes, -1));
+        }
+        if let Some(id) = route_editor::locked_route() {
+            open.push((Target::Routes, id));
+        }
+        let Ok(v) = self.view.try_borrow() else {
+            return open;
+        };
+        if let Some(e) = &v.editor {
+            match e.target {
+                EditTarget::Profile(id) => open.push((Target::Profile, id)),
+                EditTarget::Route(id) => open.push((Target::Routes, id)),
+                EditTarget::NewRoute => {}
+            }
+        }
+        if let Some(f) = v.form.as_ref().filter(|f| f.profile_id >= 0) {
+            open.push((Target::Profile, f.profile_id));
+        }
+        if let Some(g) = v.group_dialog.as_ref().filter(|g| g.group.id >= 0) {
+            open.push((Target::Group, g.group.id));
+        }
+        open
+    }
+
     fn clone_sendable(&self) -> SendCtx {
         SendCtx {
             ui: self.ui.clone(),
@@ -1258,6 +1291,7 @@ impl Ctx {
         ui.set_exit_warp(settings.exit_through == "warp");
         self.render_routes();
         self.refresh_tray(db.as_ref(), &settings, running);
+        self.refresh_window_icon(running);
     }
 
     /// `get_profile_to_start`: the one selected profile; with none selected the last target, the remembered
@@ -1286,7 +1320,8 @@ impl Ctx {
         settings: &throne_model::settings::Settings,
         running: Option<i64>,
     ) {
-        let Some(tray) = self.tray.as_ref() else {
+        let tray = self.tray.borrow();
+        let Some(tray) = tray.as_ref() else {
             return;
         };
         let Some(db) = db else { return };
@@ -1400,64 +1435,6 @@ impl Ctx {
         });
     }
 
-    /// The Connections tab (`ConnectionsTreeModel`, flat): process and destination, source, protocol,
-    /// outbound, traffic and speed; open connections first.
-    fn render_connections(&self) {
-        let Some(ui) = self.ui.upgrade() else { return };
-        if ui.get_bottom_tab() != 1 {
-            return;
-        }
-        let (_, rows) = self.engine.connections();
-        let open: Vec<_> = rows.into_iter().filter(|c| c.closed_at_ms == 0).collect();
-        let cells: Vec<ModelRc<StandardListViewItem>> = open
-            .iter()
-            .map(|c| {
-                let target = if c.domain.is_empty() {
-                    c.destination.clone()
-                } else {
-                    c.domain.clone()
-                };
-                let process = if c.process.is_empty() {
-                    "System"
-                } else {
-                    c.process.as_str()
-                };
-                let source = if c.source_local {
-                    "Local".to_owned()
-                } else {
-                    c.source_host.clone()
-                };
-                let protocol = if c.protocol.is_empty() {
-                    c.network.clone()
-                } else {
-                    c.protocol.clone()
-                };
-                let items: Vec<StandardListViewItem> = [
-                    format!("{process}: {target}"),
-                    source,
-                    protocol,
-                    c.outbound_name.clone(),
-                    format!(
-                        "{}↑ {}↓",
-                        readable_size(c.upload),
-                        readable_size(c.download)
-                    ),
-                    format!(
-                        "{}/s↑ {}/s↓",
-                        readable_size(c.upload_speed),
-                        readable_size(c.download_speed)
-                    ),
-                ]
-                .into_iter()
-                .map(|t| StandardListViewItem::from(SharedString::from(t)))
-                .collect();
-                ModelRc::new(VecModel::from(items))
-            })
-            .collect();
-        self.view.borrow_mut().connection_ids = open.into_iter().map(|c| c.id).collect();
-        ui.set_connections(ModelRc::new(VecModel::from(cells)));
-    }
-
     fn close_connections(&self, ids: Vec<String>) {
         if ids.is_empty() {
             return;
@@ -1472,22 +1449,6 @@ impl Ctx {
         });
     }
 
-    fn render_log(&self) {
-        let Some(ui) = self.ui.upgrade() else { return };
-        let filter = self.view.borrow().log_filter.to_lowercase();
-        let max = MAX_LOG_LINES.load(std::sync::atomic::Ordering::Relaxed);
-        let held = crate::logbuf::tail(5000).lines;
-        let mut lines: Vec<SharedString> = held
-            .iter()
-            .filter(|l| filter.is_empty() || l.text.to_lowercase().contains(&filter))
-            .map(|l| l.text.as_str().into())
-            .collect();
-        if lines.len() > max {
-            lines.drain(..lines.len() - max);
-        }
-        ui.set_logs(ModelRc::new(VecModel::from(lines)));
-    }
-
     fn start(&self, id: i64) {
         self.set_restart_reasons(Vec::new());
         let (engine, weak) = (self.engine.clone(), self.ui.clone());
@@ -1497,11 +1458,37 @@ impl Ctx {
             ui.set_busy(true);
             self.render_start_stop(&ui);
         }
+        let (db_path, assets_dir) = (self.db_path.clone(), self.assets_dir.clone());
         self.rt.spawn(async move {
+            crate::geo_assets::INTERACTIVE.store(id, std::sync::atomic::Ordering::SeqCst);
             let outcome = engine.start(id).await;
+            crate::geo_assets::INTERACTIVE.store(-1, std::sync::atomic::Ordering::SeqCst);
             let ks = engine.kill_switch().state();
+            // `HandleXrayGeoError` with a prompt.
+            let geo = match &outcome {
+                StartOutcome::GeoAssetsMissing(e) => crate::geo_assets::gui_prompt(
+                    e,
+                    &crate::geo_assets::context_name(&db_path, id),
+                    &assets_dir,
+                ),
+                _ => None,
+            };
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_busy(false);
+                if let StartOutcome::GeoAssetsMissing(_) = outcome {
+                    match geo {
+                        Some(crate::geo_assets::Prompt::Warning(title, text)) => {
+                            ui.set_message(format!("{title}\n\n{text}").into());
+                        }
+                        Some(crate::geo_assets::Prompt::Ask(title, text)) => {
+                            ui.set_confirm_action("geo_download".into());
+                            ui.set_confirm_text(format!("{title}\n\n{text}").into());
+                        }
+                        None => {}
+                    }
+                    ui.invoke_action("refresh_labels".into());
+                    return;
+                }
                 // `killSwitchProblem` / `extraCoreNotPermitted` instead of the start failure.
                 if let StartOutcome::KillSwitchInactive(_) | StartOutcome::ExtraCoreBlocked = outcome {
                     if outcome == StartOutcome::ExtraCoreBlocked
@@ -1569,12 +1556,21 @@ impl Ctx {
         self.rt.spawn(async move {
             let r = engine.set_tun(on).await;
             let _ = weak.upgrade_in_event_loop(move |ui| {
-                if r == Err(TunError::NeedsPrivileges) {
-                    ui.set_tun(false);
-                    ui.set_message(
-                        "Tun mode needs the core to run with privileges. Grant them once with `Throne --grant-core` (it asks for your password), then restart Throne."
-                            .into(),
-                    );
+                match r {
+                    Err(TunError::NeedsPrivileges) => {
+                        ui.set_tun(false);
+                        ui.set_message(
+                            "Tun mode needs the core to run with privileges. Grant them once with `Throne --grant-core` (it asks for your password), then restart Throne."
+                                .into(),
+                        );
+                    }
+                    // `PostNotice(Warning, "Tun mode", reason)`: another Tun owner (a background Throne), or a core
+                    // that cannot use Tun whatever is granted; the engine logged it.
+                    Err(TunError::Conflict(why) | TunError::Unusable(why)) => {
+                        ui.set_tun(false);
+                        ui.set_message(format!("{}\n\n{why}", crate::i18n::tr("Tun mode")).into());
+                    }
+                    Ok(_) => {}
                 }
                 ui.invoke_action("refresh_labels".into());
             });
@@ -1633,6 +1629,11 @@ impl Ctx {
                     config_dir: &data_dir,
                     request: crate::net::request_state(),
                     running_profile: running,
+                    allow_stopping_active_profile: db
+                        .setting("allow_stopping_active_profile")
+                        .ok()
+                        .flatten()
+                        .is_some_and(|v| v == "true"),
                     now: now(),
                     validator: Some(&validator),
                     country_tester: true,
@@ -1655,6 +1656,19 @@ impl Ctx {
                 {
                     let engine = engine.clone();
                     rt.spawn(async move { engine.start(id).await });
+                }
+                // `allow_stopping_active_profile`: the deleted or replaced running profile stops, and its
+                // successor starts from idle (`subscriptionReplacedRunning`).
+                if outcome.stopped_running {
+                    let (engine, successor) = (engine.clone(), outcome.successor);
+                    rt.spawn(async move {
+                        engine.stop().await;
+                        if let Some(id) = successor
+                            && engine.state() == throne_engine::ConnectionState::Idle
+                        {
+                            let _ = engine.start(id).await;
+                        }
+                    });
                 }
                 let mut lines = outcome.log.clone();
                 if !outcome.ok() {
@@ -2093,6 +2107,7 @@ impl Ctx {
             tab: 0,
             row_fields: Vec::new(),
             rows: Rc::new(VecModel::default()),
+            parent: None,
         });
         if let Some(ui) = self.ui.upgrade() {
             ui.set_settings_tabs(ModelRc::new(VecModel::from(
@@ -2108,6 +2123,7 @@ impl Ctx {
             self.load_service_list();
         }
         self.settings_tab(0);
+        self.settings_opened();
     }
 
     /// The API ports saved in Integration Settings, which the dialog's ports must not take.
@@ -2159,6 +2175,8 @@ impl Ctx {
             Kind::ServiceChecks => (5, Vec::new(), 0),
             Kind::GeoUrl { .. } => (7, Vec::new(), 0),
             Kind::KeySeq { .. } => (6, Vec::new(), 0),
+            Kind::DnsServers { .. } => (9, Vec::new(), 0),
+            Kind::Status(_) => (10, Vec::new(), 0),
             Kind::Choice(shown, stored) => {
                 let index = match stored {
                     Some(stored) => stored.iter().position(|s| *s == value).unwrap_or(0),
@@ -2184,6 +2202,7 @@ impl Ctx {
             error: error.unwrap_or_default().into(),
             warning: warning.unwrap_or_default().into(),
             tip: crate::i18n::tr(f.tip).into(),
+            enabled: true,
             ..Default::default()
         };
         if matches!(f.kind, Kind::ServiceChecks) {
@@ -2199,6 +2218,7 @@ impl Ctx {
     /// Shows one tab: its section headers and fields.
     fn settings_tab(&self, tab: usize) {
         let saved = self.saved_ports();
+        let deco = self.settings_deco();
         let mut view = self.view.borrow_mut();
         let Some(st) = view.settings.as_mut() else {
             return;
@@ -2209,8 +2229,11 @@ impl Ctx {
         st.tab = tab;
         let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
         let warnings = crate::settings_dialog::warnings(&st.fields, &st.values);
+        let enabled = crate::settings_states::enabled(&st.fields, &st.values);
+        let visible = crate::settings_states::visible(&st.fields, &st.values);
         let (mut rows, mut row_fields, mut section) = (Vec::new(), Vec::new(), "");
-        for (i, f) in st.fields.iter().enumerate().filter(|(_, f)| f.tab == *name) {
+        for (i, f) in (st.fields.iter().enumerate()).filter(|(i, f)| f.tab == *name && visible[*i])
+        {
             if f.section != section {
                 section = f.section;
                 rows.push(SettingRow {
@@ -2222,12 +2245,17 @@ impl Ctx {
             }
             let mut row =
                 Self::settings_row(f, &st.values[i], problems[i].clone(), warnings[i].clone());
+            // A text box under a header of the same name needs no label of its own.
+            if matches!(f.kind, crate::settings_dialog::Kind::Lines(_)) && f.label == f.section {
+                row.label = SharedString::new();
+            }
             if let crate::settings_dialog::Kind::GeoUrl {
                 geoip, history_key, ..
             } = f.kind
             {
                 geo_history::fill(&self.db_path, &mut row, geoip, history_key);
             }
+            settings_gui::decorate(&deco, st, &enabled, i, &mut row);
             rows.push(row);
             row_fields.push(Some(i));
         }
@@ -2238,9 +2266,11 @@ impl Ctx {
             (crate::settings_dialog::Dialog::Basic, "Core") => {
                 vec!["Download geoip.dat".into(), "Download geosite.dat".into()]
             }
-            (crate::settings_dialog::Dialog::Tun, _) => {
-                vec!["Restore default ranges".into(), "Restart core".into()]
-            }
+            (crate::settings_dialog::Dialog::Tun, _) => vec![
+                "Restore default addresses".into(),
+                "Restore default ranges".into(),
+                "Restart core".into(),
+            ],
             // The DNS Object editor's Format and Document.
             (crate::settings_dialog::Dialog::Routing, "DNS") => {
                 vec!["Format".into(), "Document".into()]
@@ -2320,6 +2350,8 @@ impl Ctx {
                 st.rows.set_row_data(r, data);
             }
         }
+        drop(view);
+        self.settings_refresh(field);
     }
 
     fn settings_choose(&self, row: usize, choice: usize) {
@@ -2343,6 +2375,9 @@ impl Ctx {
 
     /// `accept`: validated, then only the changed keys written (`SettingsService::ApplyEdit`).
     fn settings_accepted(&self) {
+        if self.settings_sub_accepted() {
+            return;
+        }
         let saved = self.saved_ports();
         let (first_bad, changed, restart) = {
             let view = self.view.borrow();
@@ -2378,15 +2413,12 @@ impl Ctx {
         if let Some(ui) = self.ui.upgrade() {
             ui.set_settings_title("".into());
         }
-        let integration = self
-            .view
-            .borrow_mut()
-            .settings
-            .take()
-            .is_some_and(|st| st.dialog == crate::settings_dialog::Dialog::Integration);
+        let dialog = self.view.borrow_mut().settings.take().map(|st| st.dialog);
+        let integration = dialog == Some(crate::settings_dialog::Dialog::Integration);
         let Some(db) = self.db() else { return };
+        let changed = self.settings_effects_before(dialog, changed);
         for (key, value) in &changed {
-            if let Err(e) = db.set_setting(key, value) {
+            if let Err(e) = throne_db::health::notify("set_setting", db.set_setting(key, value)) {
                 self.message(format!("Could not save {key}: {e}"));
                 return;
             }
@@ -2426,9 +2458,7 @@ impl Ctx {
         {
             self.engine.kill_switch().apply();
         }
-        if restart && self.rt.block_on(self.engine.running_profile()).is_some() {
-            self.set_restart_reasons(vec!["Settings"]);
-        }
+        self.settings_effects(dialog, &changed, restart);
         self.refresh_labels();
     }
 
@@ -2454,7 +2484,7 @@ impl Ctx {
 
     /// Deletes profiles, logging the groups that lose a front or landing proxy.
     fn delete_profiles(&self, db: &mut Database, ids: &[i64]) {
-        if let Err(e) = db.delete_profiles(ids) {
+        if let Err(e) = throne_db::health::notify("delete_profiles", db.delete_profiles(ids)) {
             self.log(e.to_string());
         }
         for line in db.take_hop_log() {
@@ -2707,7 +2737,7 @@ impl Ctx {
         if let Some(endpoint) = endpoint {
             profile.endpoint = endpoint;
         }
-        if let Err(e) = db.save_profile(&profile) {
+        if let Err(e) = throne_db::health::notify("save_profile", db.save_profile(&profile)) {
             return ui.set_form_error(e.to_string().into());
         }
         // The stored test results describe the old server.
@@ -2892,7 +2922,7 @@ impl Ctx {
         let mut warnings = warnings;
         self.vpn
             .editor_accepted(&mut profile.outbound, &mut warnings);
-        if let Err(e) = db.save_profile(&profile) {
+        if let Err(e) = throne_db::health::notify("save_profile", db.save_profile(&profile)) {
             return ui.set_editor_error(e.to_string().into());
         }
         if crate::profile_form::extras::server_moved(&old, profile.outbound.json()) {
@@ -2915,11 +2945,26 @@ impl Ctx {
             return;
         };
         let current = crate::assemble::settings(&db).current_route_id;
+        let groups = db.groups().unwrap_or_default();
         let rows: Vec<RouteRow> = db
             .route_summaries()
             .unwrap_or_default()
             .into_iter()
             .map(|r| RouteRow {
+                // `reloadProfileItems`: a subscription that imports its routing overwrites this profile.
+                owner: (groups.iter())
+                    .find(|g| g.id == r.source_gid && g.import_sub_route)
+                    .map(|g| g.name.clone())
+                    .unwrap_or_default()
+                    .into(),
+                tip: (groups.iter())
+                    .find(|g| g.id == r.source_gid && g.import_sub_route)
+                    .map(|g| {
+                        crate::i18n::tr("Each update of \"%1\" overwrites this profile's rules.")
+                            .replace("%1", &g.name)
+                    })
+                    .unwrap_or_default()
+                    .into(),
                 id: r.id as i32,
                 name: r.name.into(),
                 kind: if r.is_raw {
@@ -2938,6 +2983,29 @@ impl Ctx {
 
     fn routes_clicked(&self, what: &str, id: i64) {
         match what {
+            // `reorderRequested`: the dragged row (its index) dropped in a gap; saved at once, as every change here is.
+            m if m.starts_with("move:") => {
+                let (Ok(gap), Some(db)) = (m[5..].parse::<i64>(), self.db()) else {
+                    return;
+                };
+                let ids = db.route_profile_ids_in_order().unwrap_or_default();
+                let from = id.max(0) as usize;
+                let Some(to) =
+                    crate::settings_states::drop_index(from, gap.max(0) as usize, ids.len())
+                else {
+                    return;
+                };
+                if let Err(e) = throne_db::health::notify(
+                    "set_route_order",
+                    db.set_route_order(&crate::otp_view::moved(&ids, from, to)),
+                ) {
+                    self.log(format!("[ERROR] {e}"));
+                }
+                self.render_routes();
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_routes_selected(to as i32);
+                }
+            }
             "use" => self.action(&format!("tray_route:{id}")),
             "delete" => {
                 let Some(db) = self.db() else { return };
@@ -3356,7 +3424,9 @@ impl Ctx {
             self.assets_dir.clone(),
             self.last_target.clone(),
         );
-        match self.rt.block_on(start) {
+        let result = self.rt.block_on(start);
+        self.view.borrow_mut().api_outcome = self.api_outcome_of(&result);
+        match result {
             Ok(api) => *self.api.borrow_mut() = api,
             Err(e) => self.log(format!("[ERROR] {e}")),
         }
@@ -3654,7 +3724,9 @@ impl Ctx {
         let Some(&column) = shown.get(column) else {
             return;
         };
-        if let Err(e) = db.sort_group_by_column(gid, column) {
+        if let Err(e) =
+            throne_db::health::notify("sort_group_by_column", db.sort_group_by_column(gid, column))
+        {
             self.message(e.to_string());
         }
         self.reload_profiles();
@@ -4002,7 +4074,7 @@ impl Ctx {
         {
             self.rt.block_on(self.engine.stop());
         }
-        if let Err(e) = db.delete_group(gid) {
+        if let Err(e) = throne_db::health::notify("delete_group", db.delete_group(gid)) {
             self.message(e.to_string());
         }
         for line in db.take_hop_log() {
@@ -4552,7 +4624,7 @@ impl Ctx {
         profile.test_country.clear();
         profile.ip_out.clear();
         profile.service_checks.clear();
-        if let Err(e) = db.save_profile(&profile) {
+        if let Err(e) = throne_db::health::notify("save_profile", db.save_profile(&profile)) {
             return self.message(e.to_string());
         }
         self.note_profile_edited(id);
@@ -5514,21 +5586,6 @@ impl Ctx {
             "refresh_labels" => self.refresh_labels(),
             "reload_groups" => self.reload_groups(),
             "reload_profiles" => self.reload_profiles(),
-            "close_connection" => {
-                let id = self.ui.upgrade().and_then(|ui| {
-                    self.view
-                        .borrow()
-                        .connection_ids
-                        .get(ui.get_current_connection() as usize)
-                        .cloned()
-                });
-                self.close_connections(id.into_iter().collect());
-            }
-            "close_all_connections" => {
-                let ids = self.view.borrow().connection_ids.clone();
-                self.close_connections(ids);
-            }
-
             "menu_stop" => self.stop(),
             "menu_add_from_input" => self.open_new_profile(),
             "actionAdd_profile_from_File" => {
@@ -5628,6 +5685,23 @@ impl Ctx {
                     .map(|g| g.id)
                     .collect();
                 self.refresh_groups(gids, crate::subpost::Surface::Log);
+            }
+            "geo_download" => {
+                let (db_path, assets_dir, weak) = (
+                    self.db_path.clone(),
+                    self.assets_dir.clone(),
+                    self.ui.clone(),
+                );
+                self.rt.spawn_blocking(move || {
+                    let done = crate::geo_assets::gui_download(&db_path, &assets_dir);
+                    let _ = weak.upgrade_in_event_loop(move |ui| match done {
+                        Some((title, text)) => ui.set_message(format!("{title}\n\n{text}").into()),
+                        // An API request may have started a download while the question was open.
+                        None => {
+                            push_log(&ui, "Geo asset files are already being downloaded.".into())
+                        }
+                    });
+                });
             }
             id if id.starts_with("delete_group:") => {
                 if let Ok(gid) = id["delete_group:".len()..].parse() {
@@ -6437,6 +6511,7 @@ impl Ctx {
             "menu_routing_profiles" => {
                 self.render_routes();
                 if let Some(ui) = self.ui.upgrade() {
+                    ui.set_routes_selected(-1);
                     ui.set_routes_open(true);
                 }
             }
@@ -6447,7 +6522,10 @@ impl Ctx {
                 let Some(db) = self.db() else { return };
                 let current = crate::assemble::settings(&db).current_route_id;
                 let running = self.rt.block_on(self.engine.running_profile());
-                if let Err(e) = db.delete_route_draft(id, current) {
+                if let Err(e) = throne_db::health::notify(
+                    "delete_route_draft",
+                    db.delete_route_draft(id, current),
+                ) {
                     return self.message(e.to_string());
                 }
                 if running.is_some() && current == id {
@@ -6483,6 +6561,12 @@ impl Ctx {
             cmd if cmd.starts_with("chain:") => self.chain_action(&cmd["chain:".len()..]),
             cmd if cmd.starts_with("rts:") => self.runtime_extras_action(&cmd["rts:".len()..]),
             cmd if cmd.starts_with("graph:") => self.graph_action(&cmd["graph:".len()..]),
+            cmd if cmd.starts_with("conn:") => self.conn_gui_action(&cmd["conn:".len()..]),
+            cmd if cmd.starts_with("log:") => {
+                if let Some(ui) = self.ui.upgrade() {
+                    log_pane::gui_action(&ui, &cmd["log:".len()..]);
+                }
+            }
             cmd if cmd.starts_with("pp:") => self.process_picker_action(&cmd["pp:".len()..]),
             cmd if cmd.starts_with("je:") => self.json_edit_action(&cmd["je:".len()..]),
             pick if pick.starts_with("settings_pick:") => {
@@ -6644,7 +6728,7 @@ impl Ctx {
                     let _ = ui.show();
                 }
             }
-            "actionHide_window" if self.tray.is_some() => {
+            "actionHide_window" if self.tray.borrow().is_some() => {
                 if let Some(ui) = self.ui.upgrade() {
                     let _ = ui.hide();
                 }
@@ -6652,6 +6736,9 @@ impl Ctx {
             "actionHide_window" => self
                 .message("There is no tray icon to bring the window back from, so it stays open."),
             "settings_closed" => {
+                if self.settings_pop(false) {
+                    return;
+                }
                 let integration = self
                     .view
                     .borrow_mut()
@@ -6723,6 +6810,25 @@ impl Ctx {
                     let on = !self.engine.tun();
                     ui.set_tun(on);
                     self.set_tun(on);
+                }
+            }
+            "actionRefresh_Column_Widths" => self.action("table:header:widths"),
+            // Ctrl+F: the filter button's toggle; closing the filter clears it.
+            "filter_toggle" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let open = !ui.get_filter_open();
+                    ui.set_filter_open(open);
+                    if !open {
+                        for set in [
+                            MainWindow::set_filter_type,
+                            MainWindow::set_filter_address,
+                            MainWindow::set_filter_name,
+                            MainWindow::set_filter_test,
+                        ] {
+                            set(&ui, SharedString::new());
+                        }
+                        self.reload_profiles();
+                    }
                 }
             }
             // `CoreSupervisor::resetCore`: the running profile stops, nothing resumes, a new core starts.
@@ -6856,7 +6962,7 @@ impl Ctx {
                         );
                     }
                 }
-                _ => {}
+                other => self.settings_more(other),
             },
             "actionRestart_Program" => {
                 self.restart.set(true);
@@ -6869,12 +6975,25 @@ impl Ctx {
                 let Ok(id) = tray["tray_route:".len()..].parse::<i64>() else {
                     return;
                 };
+                // `chooseRoute`: the modeless editor writes current_route_id back on OK.
+                if crate::edit_locks::window_is_being_edited(crate::edit_locks::Target::Routes, -1)
+                {
+                    self.log("Close Routing Settings before switching the routing profile.".into());
+                    return;
+                }
                 if let Some(db) = self.db() {
                     let _ = db.set_setting("current_route_id", &id.to_string());
                 }
-                // A new routing profile applies by restarting the running profile (`put_active_route`).
+                // A new routing profile applies by restarting the running profile (`put_active_route`), unless its
+                // group keeps its own.
                 if let Some(running) = self.rt.block_on(self.engine.running_profile()) {
-                    self.start(running);
+                    match self.rt.block_on(crate::headless::group_keeps_route(
+                        &self.engine,
+                        &self.db_path,
+                    )) {
+                        Some(line) => self.log(line),
+                        None => self.start(running),
+                    }
                 }
                 self.render_routes();
                 self.refresh_labels();
@@ -6999,10 +7118,12 @@ fn display_time(secs: i64) -> String {
 use crate::data_view::readable_size;
 
 mod chain;
+mod connections_pane;
 mod geo_history;
 mod group_tabs;
 mod import_gui;
 mod json_edit_gui;
+mod log_pane;
 mod move_group;
 mod otp_codes;
 mod otp_extras;
@@ -7014,33 +7135,14 @@ mod route_editor;
 mod route_share;
 mod runtime_extras;
 mod services_gui;
+mod settings_gui;
 mod traffic_graph_gui;
 mod tray_picker_gui;
 mod window;
 
-/// The log search, lower-cased, for the log sink (which runs on any thread).
-static LOG_FILTER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-
 /// `MW_show_log`: into the log buffer, whose sink shows it in the window.
 fn push_log(_ui: &MainWindow, line: String) {
     crate::logbuf::push(&line);
-}
-
-/// The window's side of the log sink: lines matching the search, the oldest dropped past the limit.
-fn show_log_lines(ui: &MainWindow, lines: &[String], filter: &str) {
-    let model = ui.get_logs();
-    if let Some(vec) = model.as_any().downcast_ref::<VecModel<SharedString>>() {
-        let max = MAX_LOG_LINES.load(std::sync::atomic::Ordering::Relaxed);
-        for line in lines {
-            if !filter.is_empty() && !line.to_lowercase().contains(filter) {
-                continue;
-            }
-            while vec.row_count() >= max.max(1) {
-                vec.remove(0);
-            }
-            vec.push(line.as_str().into());
-        }
-    }
 }
 
 #[cfg(test)]

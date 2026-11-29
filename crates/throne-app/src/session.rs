@@ -49,29 +49,6 @@ pub fn gui_boot(db: &Database) -> Boot {
     }
 }
 
-/// Headless resumes unless `--no-resume`, and restores Tun but never the system proxy (`HeadlessRuntime`).
-pub fn headless_boot(db: &Database, resume: bool) -> Boot {
-    let target = if resume {
-        remembered(db)
-    } else {
-        tracing::info!(
-            "[Resume] Off (--no-resume or THRONE_RESUME); the core starts with no profile."
-        );
-        None
-    };
-    if resume && target.is_none() && db.settings().is_ok_and(|s| s.remember_id < 0) {
-        tracing::info!("[Resume] No profile to resume.");
-    }
-    if let Some(id) = target {
-        tracing::info!("[Resume] Resuming profile {id} once the core is up.");
-    }
-    Boot {
-        resume: target,
-        tun: flag(db, "tun_mode_enabled"),
-        system_proxy: false,
-    }
-}
-
 /// `EngineState::lastTarget`: the profile last started this session, `remember_id` at launch.
 pub type LastTarget = std::sync::Arc<std::sync::atomic::AtomicI64>;
 
@@ -129,7 +106,7 @@ pub fn persist_modes(db_path: &Path, tun: bool, system_proxy: bool) {
         ("tun_mode_enabled", tun),
         ("system_proxy_enabled", system_proxy),
     ] {
-        if let Err(e) = db.set_setting(k, b(v)) {
+        if let Err(e) = throne_db::health::notify("set_setting", db.set_setting(k, b(v))) {
             tracing::warn!("saving {k}: {e}");
         }
     }

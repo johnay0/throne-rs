@@ -80,7 +80,7 @@ fn save_state(db: &Database, graph: &Graph) {
         ("traffic_graph_smooth", s.smooth.to_string()),
         ("traffic_graph_extras", graph.extras().to_string()),
     ] {
-        if let Err(e) = db.set_setting(key, &value) {
+        if let Err(e) = throne_db::health::notify("set_setting", db.set_setting(key, &value)) {
             tracing::warn!("saving {key}: {e}");
         }
     }

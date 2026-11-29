@@ -1,0 +1,23 @@
+{
+ "description": "allow_stopping_active_profile with sub_clear: a refresh deletes the running profile, so it stops, and its only same-name successor from the new download starts (reconnectSuccessor). Private DNS and inbound ports keep the host's 5533 and 2080 out of it.",
+ "serve": {
+  "/sub": "socks5://127.0.0.1:1#alpha\nsocks5://127.0.0.1:2#beta\n"
+ },
+ "sql": [
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('allow_stopping_active_profile', 'true')",
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('sub_clear', 'true')",
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('core_dns_in_port', '38683')",
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('inbound_socks_port', '38684')",
+  "UPDATE groups SET url = '{serve}/sub' WHERE id = 1"
+ ],
+ "calls": [
+  ["POST", "/v1/groups/1/update", null],
+  ["SLEEP", 2000],
+  ["PUT", "/v1/connection", {"profile": 1}],
+  ["POST", "/v1/groups/1/update", null],
+  ["SLEEP", 4000],
+  ["GET", "/v1/status", null],
+  ["GET", "/v1/profiles", null],
+  ["DELETE", "/v1/connection", null]
+ ]
+}

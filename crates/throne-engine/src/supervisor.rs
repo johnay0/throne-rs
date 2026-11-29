@@ -38,14 +38,40 @@ pub trait CoreGuard: Send + Sync + 'static {
     fn note_identity_unsupported(&self, detail: String);
 }
 
+/// `API::PrivilegeInfo`: the core's privilege report. The options are unset where the core cannot tell.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    /// euid 0 or the Tun capabilities (Linux), an elevated token (Windows).
+    pub privileged: bool,
+    /// Linux: /dev/net/tun opened read-write.
+    pub tun_device: Option<bool>,
+    /// Linux: CAP_NET_ADMIN in the effective set.
+    pub net_admin: Option<bool>,
+    /// `kill_switch_privilege`: Linux euid 0 with CAP_NET_ADMIN, macOS euid 0; unset on Windows.
+    pub kill_switch: Option<bool>,
+    /// The first failing reason, plain English; empty when nothing failed.
+    pub detail: String,
+}
+
+impl Capabilities {
+    pub fn from_reply(r: &pb::IsPrivilegedResponse) -> Self {
+        Self {
+            privileged: r.has_privilege(),
+            tun_device: r.tun_device,
+            net_admin: r.net_admin,
+            kill_switch: r.kill_switch_privilege,
+            detail: r.detail().to_owned(),
+        }
+    }
+}
+
 /// What the supervisor tells the engine.
 pub enum Event {
-    /// A verified core connected and answered the privilege probe. `resume`: the profile to start again.
+    /// A verified core connected and answered the privilege probe (`None` when it did not answer). `resume`:
+    /// the profile to start again.
     Started {
         client: CoreClient,
-        privileged: bool,
-        /// `kill_switch_privilege`: Linux euid 0 with CAP_NET_ADMIN, macOS euid 0; unset on Windows.
-        kill_switch_privilege: Option<bool>,
+        capabilities: Option<Capabilities>,
         resume: Option<i64>,
     },
     /// The core exited unexpectedly.
@@ -62,9 +88,13 @@ pub enum Event {
 }
 
 enum Command {
-    Restart { resume: Option<i64> },
+    Restart {
+        resume: Option<i64>,
+    },
     SetResume(Option<i64>),
     Shutdown(tokio::sync::oneshot::Sender<()>),
+    /// `killForExit`: kill the core now; nothing restarts it.
+    Kill,
 }
 
 /// Talks to the supervisor task.
@@ -78,6 +108,8 @@ pub struct Supervisor {
     /// The running core was started with `THRONE_GUARD=1`.
     guard_identity: Arc<std::sync::atomic::AtomicBool>,
     guard: Option<Arc<dyn CoreGuard>>,
+    /// `consecutiveFailures`.
+    failures: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl Supervisor {
@@ -93,7 +125,9 @@ impl Supervisor {
         let last_error = Arc::new(Mutex::new(String::new()));
         let core_pid = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let guard_identity = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let failures = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let task = Task {
+            shared_failures: failures.clone(),
             core_pid: core_pid.clone(),
             guard_identity: guard_identity.clone(),
             guard: guard.clone(),
@@ -116,6 +150,7 @@ impl Supervisor {
                 core_pid,
                 guard_identity,
                 guard,
+                failures,
             },
             events_rx,
         )
@@ -166,6 +201,16 @@ impl Supervisor {
     /// The profile to start again when a restarted core connects (the running one, or none).
     pub fn set_resume(&self, resume: Option<i64>) {
         let _ = self.commands.send(Command::SetResume(resume));
+    }
+
+    /// `consecutiveFailures`: core exits since the last stable run (or a restart asked for).
+    pub fn consecutive_failures(&self) -> u32 {
+        self.failures.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// `killForExit`: the second stop signal kills the core at once, whatever the teardown waits on.
+    pub fn kill_for_exit(&self) {
+        let _ = self.commands.send(Command::Kill);
     }
 
     /// Stops restarting and kills the core; resolves once it is gone.
@@ -284,6 +329,7 @@ fn strip_go_log_stamp(line: &str) -> &str {
 }
 
 struct Task {
+    shared_failures: Arc<std::sync::atomic::AtomicU32>,
     launch: CoreLaunch,
     commands: mpsc::UnboundedReceiver<Command>,
     events: mpsc::UnboundedSender<Event>,
@@ -312,11 +358,34 @@ enum Ended {
     /// It exited with `kCoreIdentityExitCode`: not a failure; the next core starts without `THRONE_GUARD`.
     Identity,
     Shutdown(tokio::sync::oneshot::Sender<()>),
+    /// Killed for the exit: waits for the shutdown.
+    Killed,
 }
 
 impl Task {
     fn set_state(&self, s: CoreState) {
         let _ = self.state.send(s);
+    }
+
+    fn set_failures(&mut self, n: u32) {
+        self.failures = n;
+        self.shared_failures
+            .store(n, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// After `killForExit`: nothing restarts; only the shutdown is answered.
+    async fn wait_for_shutdown(&mut self) {
+        self.set_state(CoreState::ShuttingDown);
+        loop {
+            match self.commands.recv().await {
+                None => return,
+                Some(Command::Shutdown(done)) => {
+                    let _ = done.send(());
+                    return;
+                }
+                Some(_) => {}
+            }
+        }
     }
 
     async fn run(mut self) {
@@ -338,11 +407,15 @@ impl Task {
                             }
                             Some(Command::Restart { resume }) => {
                                 self.resume = resume;
-                                self.failures = 0;
+                                self.set_failures(0);
                                 self.start_failures = 0;
                                 break;
                             }
                             Some(Command::SetResume(r)) => self.resume = r,
+                            Some(Command::Kill) => {
+                                self.wait_for_shutdown().await;
+                                return;
+                            }
                         },
                     }
                 }
@@ -356,6 +429,10 @@ impl Task {
                     let _ = done.send(());
                     return;
                 }
+                Ended::Killed => {
+                    self.wait_for_shutdown().await;
+                    return;
+                }
                 Ended::Identity => {
                     let _ = self
                         .events
@@ -365,7 +442,7 @@ impl Task {
                 Ended::Restart { resume } => {
                     // Not a core failure: it leaves the counters and any give-up.
                     self.resume = resume;
-                    self.failures = 0;
+                    self.set_failures(0);
                     self.start_failures = 0;
                     if let Ok(mut e) = self.last_error.lock() {
                         e.clear();
@@ -377,9 +454,9 @@ impl Task {
                     connected_at,
                 } => {
                     if was_connected && connected_at.is_some_and(|t| t.elapsed() >= STABLE) {
-                        self.failures = 0;
+                        self.set_failures(0);
                     }
-                    self.failures += 1;
+                    self.set_failures(self.failures + 1);
                     if !was_connected {
                         self.start_failures += 1;
                     }
@@ -431,11 +508,12 @@ impl Task {
                                 }
                                 Some(Command::Restart { resume }) => {
                                     self.resume = resume;
-                                    self.failures = 0;
+                                    self.set_failures(0);
                                     self.start_failures = 0;
                                     break;
                                 }
                                 Some(Command::SetResume(r)) => self.resume = r,
+                                Some(Command::Kill) => {}
                             }
                         }
                         delay = Duration::ZERO;
@@ -535,16 +613,17 @@ impl Task {
         };
 
         let client = CoreClient::new(stream);
-        let probe = client.is_privileged(&pb::EmptyReq {}).await.ok();
-        let privileged = probe.as_ref().is_some_and(|r| r.has_privilege());
-        let kill_switch_privilege = probe.as_ref().and_then(|r| r.kill_switch_privilege);
+        let capabilities = client
+            .is_privileged(&pb::EmptyReq {})
+            .await
+            .ok()
+            .map(|r| Capabilities::from_reply(&r));
         let connected_at = Instant::now();
         self.start_failures = 0;
         self.set_state(CoreState::Connected);
         let _ = self.events.send(Event::Started {
             client,
-            privileged,
-            kill_switch_privilege,
+            capabilities,
             resume: self.resume.take(),
         });
         loop {
@@ -597,6 +676,7 @@ impl Task {
             }
             Some(Command::Shutdown(done)) => Some(Ended::Shutdown(done)),
             Some(Command::Restart { resume }) => Some(Ended::Restart { resume }),
+            Some(Command::Kill) => Some(Ended::Killed),
             Some(Command::SetResume(r)) => {
                 self.resume = r;
                 None

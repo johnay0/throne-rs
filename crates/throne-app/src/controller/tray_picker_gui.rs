@@ -125,7 +125,7 @@ impl Ctx {
         });
         if let Some(ui) = self.ui.upgrade() {
             ui.set_tp_open(false);
-            if rehide && self.tray.is_some() {
+            if rehide && self.tray.borrow().is_some() {
                 let _ = ui.hide();
             }
         }

@@ -319,7 +319,9 @@ pub(crate) fn fetch_added(db_path: &Path, ids: &[i64], running: Option<i64>) -> 
                 // `RouteService::Save`: an upsert would bring back a route deleted meanwhile.
                 if !db.has_route_profile(route.id).unwrap_or(false) {
                     batch.log.push(format!("Remote routing profile {url} failed: The routing profile was deleted meanwhile"));
-                } else if let Err(e) = db.save_route_draft(&route) {
+                } else if let Err(e) =
+                    throne_db::health::notify("save_route_draft", db.save_route_draft(&route))
+                {
                     batch
                         .log
                         .push(format!("Remote routing profile {url} failed: {e}"));

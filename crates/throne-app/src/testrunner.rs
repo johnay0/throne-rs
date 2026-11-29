@@ -59,7 +59,7 @@ fn reposition_tested(
     inputs: &[throne_model::group_order::SortInput],
 ) {
     for input in inputs {
-        if let Err(e) = db.reposition(tested, *input) {
+        if let Err(e) = throne_db::health::notify("reposition", db.reposition(tested, *input)) {
             crate::logbuf::push(&e.to_string());
         }
     }
@@ -284,7 +284,10 @@ async fn run_url_target(
         let resp = match result {
             Ok(r) => r,
             Err(e) => {
-                tracing::warn!("URL test failed: {e}");
+                let context = crate::geo_assets::context_name(db_path, fallback.unwrap_or(-1));
+                if !crate::geo_assets::report_probe_failure(&e.to_string(), &context) {
+                    tracing::warn!("URL test failed: {e}");
+                }
                 return Ok(());
             }
         };

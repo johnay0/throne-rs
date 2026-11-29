@@ -31,6 +31,7 @@ pub type Result<T> = std::result::Result<T, DbError>;
 pub type GroupIds = (i64, Vec<i64>);
 
 pub mod backup;
+pub mod health;
 mod ip_lists;
 mod ip_scans;
 pub mod maintenance;
@@ -43,6 +44,7 @@ pub mod stats;
 
 /// `BUSY_TIMEOUT_MS` in `include/database/Database.h`.
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5000);
+const XRAY_VLESS_PREFERENCE: &str = "xray_vless_preference";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS entity_ids (
@@ -308,6 +310,15 @@ pub struct HopReference {
     pub profile_id: i64,
 }
 
+impl Drop for Database {
+    /// `maybeCheckpoint`: the rows this connection changed count towards the file's WAL checkpoint.
+    fn drop(&mut self) {
+        if let Some(warning) = health::connection_closing(&self.conn) {
+            health::warn(warning);
+        }
+    }
+}
+
 impl Database {
     /// `Database::RunMaintenance`: the WAL checkpoint and, with enough free pages, a VACUUM.
     pub fn run_maintenance(&self) -> Vec<String> {
@@ -334,6 +345,10 @@ impl Database {
             hop_log: Vec::new(),
             cleared_hops: Vec::new(),
         };
+        // `useXrayVless` reads the preference wherever a link is parsed, as 1.4.5 reads its settings.
+        throne_model::links::set_xray_vless_preference(
+            &db.setting(XRAY_VLESS_PREFERENCE)?.unwrap_or_default(),
+        );
         for (table, column, decl) in ADDED_COLUMNS {
             if !db.column_exists(table, column)? {
                 db.conn
@@ -466,6 +481,9 @@ impl Database {
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         self.conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, value])?;
+        if key == XRAY_VLESS_PREFERENCE {
+            throne_model::links::set_xray_vless_preference(value);
+        }
         Ok(())
     }
 

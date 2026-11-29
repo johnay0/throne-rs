@@ -46,6 +46,7 @@ roxmltree = "0.21.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 if-addrs = "0.15"
 global-hotkey = "0.10"
+unicode-segmentation = "1.13"
 
 [lints]
 workspace = true

@@ -266,7 +266,10 @@ pub fn gui_action(
         "kill_switch_disable" => {
             match throne_db::Database::open(db_path) {
                 Ok(db) => {
-                    if let Err(e) = db.set_setting("kill_switch", "false") {
+                    if let Err(e) = throne_db::health::notify(
+                        "set_setting",
+                        db.set_setting("kill_switch", "false"),
+                    ) {
                         ui.set_message(format!("Could not save kill_switch: {e}").into());
                         return true;
                     }

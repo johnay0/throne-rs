@@ -250,7 +250,8 @@ impl Ctx {
         copy.name += " clone";
         copy.id = -1;
         copy.source_gid = -1;
-        if let Err(e) = db.add_route_draft(&mut copy) {
+        if let Err(e) = throne_db::health::notify("add_route_draft", db.add_route_draft(&mut copy))
+        {
             return self.message(e.to_string());
         }
         self.render_routes();
@@ -400,7 +401,9 @@ impl Ctx {
             return self.open_route_editor(&shell, false);
         }
         let mut profile = profile;
-        if let Err(e) = db.add_route_draft(&mut profile) {
+        if let Err(e) =
+            throne_db::health::notify("add_route_draft", db.add_route_draft(&mut profile))
+        {
             return self.message(e.to_string());
         }
         self.action(&format!("tray_route:{}", profile.id));

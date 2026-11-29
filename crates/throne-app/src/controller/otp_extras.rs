@@ -164,7 +164,10 @@ impl Ctx {
                     .iter()
                     .map(|p| p.id)
                     .collect();
-                if let Err(e) = db.update_otp_profiles_order(&otp_view::moved(&ids, from, to)) {
+                if let Err(e) = throne_db::health::notify(
+                    "update_otp_profiles_order",
+                    db.update_otp_profiles_order(&otp_view::moved(&ids, from, to)),
+                ) {
                     self.log(format!("[ERROR] {e}"));
                 }
                 self.render_otp();

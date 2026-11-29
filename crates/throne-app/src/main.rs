@@ -10,12 +10,16 @@ mod autoselector;
 mod backup;
 mod backup_api;
 mod chain_hops;
+mod conn_tree;
 mod controller;
 mod dashboard;
 mod data_view;
+mod db_notices;
 mod diagnostics;
 mod dump;
+mod edit_locks;
 mod endpoint_details;
+mod geo_assets;
 mod group_advanced;
 mod group_tabs;
 mod headless;
@@ -31,6 +35,7 @@ mod json_edit;
 mod kill_switch;
 mod lan;
 mod live_chart;
+mod log_view;
 mod logbuf;
 mod logfile;
 mod logging;
@@ -39,6 +44,7 @@ mod otp_view;
 mod palette;
 mod paths;
 mod preflight;
+mod process_icon;
 mod process_picker;
 mod profile_columns;
 mod profile_endpoint;
@@ -59,6 +65,7 @@ mod services;
 mod session;
 mod settings_api;
 mod settings_dialog;
+mod settings_states;
 mod shortcuts;
 mod smoke;
 mod startup;
@@ -95,6 +102,7 @@ fn main() -> Result<()> {
     // Client modes answer on stdout for scripts; stderr carries only problems.
     let client = args.check || args.health || args.print_connection;
     logging::init(args.log_format, if client { "warn" } else { "info" });
+    db_notices::install();
     if args.version {
         println!("Throne (throne-rs) {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -225,6 +233,10 @@ fn main() -> Result<()> {
             }
         }
     };
+    // `EngineHost::init`: with `random_inbound_port`, a new mixed inbound port on every run.
+    if let Some(line) = settings_states::pick_random_inbound_port(&db) {
+        tracing::warn!("{line}");
+    }
     if args.headless {
         // `RemoteApi::EffectiveConfig`: the settings' API when they enable it, else the headless default; the
         // flags and their variables over either.
@@ -246,6 +258,7 @@ fn main() -> Result<()> {
             if settings_api { port } else { 9095 },
         )));
         let mut source = if settings_api { "settings" } else { "default" };
+        let explicit = args.api_listen.is_some();
         let mut admin_lan = settings_api && on("remote_api_admin_lan");
         let mut allow = if settings_api {
             headless::parse_allow_list(&setting("remote_api_allow"))
@@ -328,24 +341,26 @@ fn main() -> Result<()> {
             key_error,
             allow,
             source,
+            explicit,
         };
         // Past the option checks that exit.
         startup::headless(&data_dir, &db, &wd);
         drop(db);
-        let restart = rt.block_on(headless::run(
+        let code = rt.block_on(headless::run(
             core,
             data_dir,
             api,
             !args.no_resume,
             args.no_kill_switch,
         ));
+        // Every exit after the start closes the log file cleanly, or the next start reports a crash.
         logfile::shutdown();
-        let restart = restart?;
-        if restart {
-            drop(rt);
+        let code = code?;
+        drop(rt);
+        if code == headless::runtime::exit_code::RESTART {
             std::process::exit(restart::perform(args.restart_mode));
         }
-        return Ok(());
+        std::process::exit(code);
     }
     if let Some(id) = args.run {
         drop(db);
@@ -388,6 +403,7 @@ fn main() -> Result<()> {
     startup::gui(&data_dir, &db, args.appdata.as_ref().map(|_| wd.as_path()));
     drop(db);
     let ui = MainWindow::new()?;
+    db_notices::attach_window(&ui);
     let app = controller::App::new(data_dir, core, rt.handle().clone(), &ui)?;
     startup::gui_ready(&ui, rt.handle());
     // `InstanceServer`: a second launch's link and files arrive here, and the window comes forward.

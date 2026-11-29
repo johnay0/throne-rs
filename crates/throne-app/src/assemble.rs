@@ -41,7 +41,7 @@ pub fn load_request(out: &BuildOutput) -> throne_proto::LoadConfigReq {
 
 /// Settings for a build; mints the api secret first, as `SettingsRepo`'s constructor does.
 pub fn settings(db: &Database) -> Settings {
-    if let Err(e) = db.ensure_api_secret() {
+    if let Err(e) = throne_db::health::notify("ensure_api_secret", db.ensure_api_secret()) {
         tracing::error!("api secret: {e}");
     }
     db.settings().unwrap_or_else(|e| {
