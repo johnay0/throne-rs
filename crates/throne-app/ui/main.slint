@@ -28,9 +28,11 @@ import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
 import { ChainEditor, ChainView, ChainHopRow } from "chain_editor.slint";
+import { RouteEditorDialog, RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow } from "route_editor.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow }
+export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -324,6 +326,9 @@ export component MainWindow inherits Window {
     // The chain editor (`EditChain`); hidden while a hop is being picked.
     in property <bool> chain-open;
     in property <ChainView> chain-view;
+    // The routing-profile editor (`RouteItem`); its controls report `redit:` actions.
+    in property <bool> route-editor-open;
+    in property <RouteEditorView> route-editor-view;
     in property <[ProfileFormSection]> form-sections;
     in property <string> form-error;
     callback form-edited(int, string);
@@ -1010,6 +1015,11 @@ export component MainWindow inherits Window {
 
     if root.chain-open: ChainEditor {
         view: root.chain-view;
+        action(a) => { root.action(a); }
+    }
+
+    if root.route-editor-open: RouteEditorDialog {
+        view: root.route-editor-view;
         action(a) => { root.action(a); }
     }
 

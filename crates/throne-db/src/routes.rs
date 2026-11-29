@@ -284,4 +284,97 @@ mod tests {
             Some("1")
         );
     }
+
+    struct NoProfiles;
+
+    impl throne_model::route_edit::RouteEnv for NoProfiles {
+        fn profile(&self, _: i64) -> Option<throne_model::Profile> {
+            None
+        }
+        fn known_rule_set(&self, name: &str) -> bool {
+            name == "geosite-google"
+        }
+        fn known_spelling(&self, _: &str, _: &str) -> String {
+            String::new()
+        }
+        fn global_dns(&self) -> throne_model::RouteDns {
+            throne_model::RouteDns::default()
+        }
+        fn dns_list_problem(&self, _: &str) -> String {
+            String::new()
+        }
+    }
+
+    /// The routing-profile editor's Save writes the columns 1.4.5's `RoutesRepo` writes for the same edits.
+    #[test]
+    fn editor_save_writes_1_4_5_columns() {
+        use throne_model::route_edit::editor::{self as ed, Editor, Then};
+        let db = Database::open_in_memory().unwrap();
+        let env = NoProfiles;
+        let mut e = Editor::open(&env, &RouteDraft::default());
+        e.name = " Work ".into();
+        let first = e.rules[0].key;
+        e.quick_add(&env, first, "Example.com").unwrap();
+        e.quick_add(&env, first, "geosite-google").unwrap();
+        let key = e.add_rule(None);
+        ed::commit_values(&env, e.rule_mut(key).unwrap(), "port", "443\n8443", None);
+        e.pick_then(key, Then::Block, -1);
+        ed::set_value(e.rule_mut(key).unwrap(), "method", "reply");
+        let (mut route, _) = e.accept(&env);
+        let id = db.add_route_draft(&mut route).unwrap();
+        let rows: Vec<(String, i64, String, i64, String, String, String, String, i64)> = db
+            .conn
+            .prepare(
+                "SELECT name, type, action, outbound_id, domain_suffix_json, rule_set_json, port_json,
+                        reject_method, disabled FROM route_rules WHERE route_profile_id = ? ORDER BY rule_order",
+            )
+            .unwrap()
+            .query_map([id], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                ))
+            })
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "Simple Address Bypass".to_owned(),
+                    2,
+                    "route".to_owned(),
+                    -2,
+                    r#"["example.com"]"#.to_owned(),
+                    r#"["geosite-google"]"#.to_owned(),
+                    "[]".to_owned(),
+                    String::new(),
+                    0
+                ),
+                (
+                    "Rule 1".to_owned(),
+                    0,
+                    "reject".to_owned(),
+                    -2,
+                    "[]".to_owned(),
+                    "[]".to_owned(),
+                    r#"["443","8443"]"#.to_owned(),
+                    "reply".to_owned(),
+                    0
+                ),
+            ]
+        );
+        let back = db.route_draft(id).unwrap().unwrap();
+        assert_eq!(back.name, "Work");
+        assert_eq!(back.default_outbound_id, -1);
+        assert!(back.dns.is_none() && !back.custom_dns);
+    }
 }
