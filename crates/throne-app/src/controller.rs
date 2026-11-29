@@ -15,7 +15,7 @@ use throne_ipc::CoreLaunch;
 use throne_model::{Group, Profile};
 use tokio::runtime::Handle;
 
-use crate::{GroupDialogData, GroupItem, MainWindow, SettingRow};
+use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, SettingRow};
 
 /// `max_log_line`: the Logs tab keeps this many lines.
 static MAX_LOG_LINES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(500);
@@ -275,6 +275,12 @@ impl App {
         }
         {
             let ctx = ctx.clone();
+            ui.on_manage_groups_clicked(move |what, id| {
+                ctx.manage_groups_clicked(what.as_str(), i64::from(id))
+            });
+        }
+        {
+            let ctx = ctx.clone();
             ui.on_settings_tab_selected(move |i| ctx.settings_tab(i as usize));
         }
         {
@@ -426,6 +432,13 @@ impl Ctx {
     }
 
     fn reload_groups(&self) {
+        if self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| ui.get_manage_groups_open())
+        {
+            self.render_manage_groups();
+        }
         let Some(ui) = self.ui.upgrade() else { return };
         let groups = self
             .db()
@@ -1453,6 +1466,153 @@ impl Ctx {
         self.refresh_labels();
     }
 
+    /// Deletes profiles, logging the groups that lose a front or landing proxy.
+    fn delete_profiles(&self, db: &mut Database, ids: &[i64]) {
+        if let Err(e) = db.delete_profiles(ids) {
+            self.log(e.to_string());
+        }
+        for line in db.take_hop_log() {
+            self.log(line);
+        }
+    }
+
+    /// `QMessageBox::question`: Yes runs `action`.
+    fn confirm(&self, text: &str, action: &str) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_confirm_action(action.into());
+            ui.set_confirm_text(text.into());
+        }
+    }
+
+    /// "Remove %1?" with `HopReferenceWarning`; the last group is never removed.
+    fn ask_delete_group(&self, gid: i64) {
+        let Some(db) = self.db() else { return };
+        let groups = db.groups().unwrap_or_default();
+        let Some(group) = groups.iter().find(|g| g.id == gid) else {
+            return;
+        };
+        if groups.len() <= 1 {
+            return;
+        }
+        let owned: std::collections::HashSet<i64> = db
+            .profiles_in_group(gid)
+            .unwrap_or_default()
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        let refs = db.hop_references(&owned, gid).unwrap_or_default();
+        let mut text = format!("Remove {}?", group.name);
+        if !refs.is_empty() {
+            text += "\n\nThese groups use a profile being deleted as their front or landing proxy. It will be removed from them, so they will connect without it:";
+            for r in refs.iter().take(5) {
+                let role = if r.front {
+                    "front proxy"
+                } else {
+                    "landing proxy"
+                };
+                text += &format!("\n{} ({role})", r.group_name);
+            }
+            if refs.len() > 5 {
+                text += &format!("\n…and {} more", refs.len() - 5);
+            }
+        }
+        self.confirm(&text, &format!("delete_group:{gid}"));
+    }
+
+    /// `delete_group`: the running profile stops first when it belongs to the group.
+    fn delete_group(&self, gid: i64) {
+        let Some(mut db) = self.db() else { return };
+        if db.groups().map(|g| g.len()).unwrap_or(0) <= 1 {
+            return;
+        }
+        let running = self.rt.block_on(self.engine.running_profile());
+        if running
+            .and_then(|id| db.profile(id).ok().flatten())
+            .is_some_and(|p| p.gid == gid)
+        {
+            self.rt.block_on(self.engine.stop());
+        }
+        if let Err(e) = db.delete_group(gid) {
+            self.message(e.to_string());
+        }
+        for line in db.take_hop_log() {
+            self.log(line);
+        }
+        self.reload_groups();
+        self.refresh_labels();
+    }
+
+    /// `DialogManageGroups::refreshGroups`: a `GroupItem` per group in tab order.
+    fn render_manage_groups(&self) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let rows: Vec<ManagedGroup> = db
+            .groups()
+            .unwrap_or_default()
+            .iter()
+            .map(|g| {
+                let mut kind = if g.url.is_empty() {
+                    "Basic"
+                } else {
+                    "Subscription"
+                }
+                .to_owned();
+                if g.archive {
+                    kind = format!("Archive {kind}");
+                }
+                let mut info = Vec::new();
+                if !g.url.is_empty() {
+                    if g.sub_last_update != 0 {
+                        info.push(format!("Last update: {}", display_time(g.sub_last_update)));
+                    }
+                    let sub = &g.sub_info;
+                    if sub.valid && sub.has_quota {
+                        let used = sub.upload + sub.download;
+                        let remain = if sub.total > 0 {
+                            quota_size(sub.total - used)
+                        } else {
+                            "∞".into()
+                        };
+                        let expire = if sub.expire > 0 {
+                            display_time(sub.expire)
+                        } else {
+                            "None".into()
+                        };
+                        info.push(format!(
+                            "Used: {} Remain: {remain} Expire: {expire}",
+                            quota_size(used)
+                        ));
+                    }
+                }
+                ManagedGroup {
+                    id: g.id as i32,
+                    name: g.name.as_str().into(),
+                    r#type: format!("{kind} ({})", g.profile_order.len()).into(),
+                    url: g.url.as_str().into(),
+                    info: info.join(" | ").into(),
+                    subscription: !g.url.is_empty(),
+                }
+            })
+            .collect();
+        ui.set_managed_groups(ModelRc::new(VecModel::from(rows)));
+    }
+
+    fn manage_groups_clicked(&self, what: &str, gid: i64) {
+        match what {
+            "update" => self.refresh_groups(vec![gid]),
+            "edit" => {
+                if let Some(g) = self.db().and_then(|db| db.group(gid).ok().flatten()) {
+                    self.open_group_dialog(g, false);
+                }
+            }
+            "remove" => self.ask_delete_group(gid),
+            "new" => self.open_group_dialog(Group::default(), false),
+            "update_all" => self.confirm("Update all subscriptions?", "update_all_confirmed"),
+            _ => {}
+        }
+    }
+
     /// `showRestartReasons`: the "Settings changed, restart to apply" banner.
     fn set_restart_reasons(&self, reasons: Vec<&'static str>) {
         if let Some(ui) = self.ui.upgrade() {
@@ -1517,28 +1677,22 @@ impl Ctx {
                 let profiles: Vec<Profile> = db.all_profiles().unwrap_or_default().into_iter().filter(|p| ids.contains(&p.id)).collect();
                 let doomed = self.unavailable(&profiles);
                 if !doomed.is_empty() {
-                    let _ = db.delete_profiles(&doomed);
+                    self.delete_profiles(&mut db, &doomed);
                 }
                 self.reload_profiles();
             }
             "actionDelete_Group" => {
-                if let (Some(mut db), Some(gid)) = (self.db(), self.current_gid()) {
-                    if db.groups().map(|g| g.len()).unwrap_or(0) <= 1 {
-                        self.message("The last group cannot be deleted.");
-                        return;
-                    }
-                    if let Err(e) = db.delete_group(gid) {
-                        self.message(e.to_string());
-                    }
-                }
-                self.reload_groups();
-            }
-            "menu_update_subscription" => {
                 if let Some(gid) = self.current_gid() {
-                    self.refresh_groups(vec![gid]);
+                    self.ask_delete_group(gid);
                 }
             }
-            "actionUpdate_All_Subscriptions" => {
+            "menu_manage_groups" => {
+                self.render_manage_groups();
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_manage_groups_open(true);
+                }
+            }
+            "update_all_confirmed" => {
                 let gids = self
                     .view
                     .borrow()
@@ -1548,6 +1702,19 @@ impl Ctx {
                     .map(|g| g.id)
                     .collect();
                 self.refresh_groups(gids);
+            }
+            id if id.starts_with("delete_group:") => {
+                if let Ok(gid) = id["delete_group:".len()..].parse() {
+                    self.delete_group(gid);
+                }
+            }
+            "menu_update_subscription" => {
+                if let Some(gid) = self.current_gid() {
+                    self.refresh_groups(vec![gid]);
+                }
+            }
+            "actionUpdate_All_Subscriptions" => {
+                self.confirm("Update all subscriptions?", "update_all_confirmed")
             }
             "actionUrl_Test_Selected" => {
                 if let Some(p) = self.current_profile() {
@@ -1621,7 +1788,7 @@ impl Ctx {
                     self.stop();
                 }
                 if let Some(mut db) = self.db() {
-                    let _ = db.delete_profiles(&[p.id]);
+                    self.delete_profiles(&mut db, &[p.id]);
                 }
                 self.reload_profiles();
             }
@@ -1641,7 +1808,7 @@ impl Ctx {
                     doomed = self.unavailable(&profiles);
                 }
                 if let Some(mut db) = self.db() {
-                    let _ = db.delete_profiles(&doomed);
+                    self.delete_profiles(&mut db, &doomed);
                 }
                 self.log(format!("Removed {} profiles.", doomed.len()));
                 self.reload_profiles();
@@ -1769,7 +1936,6 @@ impl Ctx {
                 "menu_export_config" => "Exporting a config",
                 "menu_pin" => "Pinning",
                 "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
-                "menu_manage_groups" => "The group manager",
                 "actionAuto_Selector" => "Auto Selector stats",
                 "menu_open_dashboard" => "The web dashboard",
                 "menu_otp_manager" => "The OTP manager",
@@ -1786,6 +1952,60 @@ fn group_url_problem(text: &str) -> Option<String> {
         return None;
     }
     throne_model::validation::url(text, &["http", "https", "file"], true)
+}
+
+/// `QuotaSize`: binary steps with KB/MB/… names, 2/1/0 decimals by size, trailing zeros dropped.
+fn quota_size(bytes: i64) -> String {
+    const UNITS: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+    if bytes < 1024 {
+        return format!("{} B", bytes.max(0));
+    }
+    let (mut value, mut unit) = (bytes as f64, 0);
+    while value >= 1024.0 && unit < 6 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    let mut text;
+    loop {
+        let decimals = if value < 10.0 {
+            2
+        } else if value < 100.0 {
+            1
+        } else {
+            0
+        };
+        text = format!("{value:.decimals$}");
+        if unit == 6 || text.parse::<f64>().unwrap_or(0.0) < 1024.0 {
+            break;
+        }
+        value /= 1024.0;
+        unit += 1;
+    }
+    if text.contains('.') {
+        text = text.trim_end_matches('0').trim_end_matches('.').to_owned();
+    }
+    format!("{text} {}", UNITS[unit])
+}
+
+/// `DisplayTime`, as UTC `yyyy-MM-dd HH:mm` (throne-rs has no locale formatting yet).
+fn display_time(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        rem / 3600,
+        rem % 3600 / 60
+    )
 }
 
 /// `ReadableSize`: binary units, always two decimals ("0.00 B").
@@ -1809,5 +2029,21 @@ fn push_log(ui: &MainWindow, line: String) {
             vec.remove(0);
         }
         vec.push(line.into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn quota_and_time() {
+        assert_eq!(super::quota_size(512), "512 B");
+        assert_eq!(super::quota_size(1536), "1.5 KB");
+        assert_eq!(super::quota_size(100 * 1024 * 1024 * 1024), "100 GB");
+        assert_eq!(
+            super::quota_size(1023 * 1024 * 1024 + 1023 * 1024 * 1024 / 1000),
+            "1 GB"
+        );
+        assert_eq!(super::display_time(0), "1970-01-01 00:00 UTC");
+        assert_eq!(super::display_time(1_798_502_400), "2026-12-29 00:00 UTC");
     }
 }

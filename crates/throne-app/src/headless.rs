@@ -2344,6 +2344,9 @@ impl Router {
         }
         db.delete_group(gid)
             .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+        for line in db.take_hop_log() {
+            crate::logbuf::push(&line);
+        }
         Ok(Response::ok(json!({"deleted": gid})))
     }
 
@@ -2367,6 +2370,9 @@ impl Router {
         let deleted = db
             .delete_profiles(&ids)
             .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+        for line in db.take_hop_log() {
+            crate::logbuf::push(&line);
+        }
         Ok(Response::ok(json!({"deleted": deleted.len()})))
     }
 

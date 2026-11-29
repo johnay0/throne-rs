@@ -4,7 +4,8 @@
 // Every menu item reports its 1.4.5 action name (menu_start, actionUrl_Test_Selected, …) through `action`.
 import { GroupDialog, GroupDialogData } from "group_dialog.slint";
 import { SettingsDialog, SettingRow } from "settings_dialog.slint";
-export { GroupDialogData, SettingRow }
+import { ManageGroups, ManagedGroup } from "manage_groups.slint";
+export { GroupDialogData, SettingRow, ManagedGroup }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -94,6 +95,13 @@ export component MainWindow inherits Window {
     callback group-dialog-accepted();
     callback group-dialog-button(string);
     callback group-dialog-url-edited(string);
+    // Manage Groups.
+    in-out property <bool> manage-groups-open: false;
+    in property <[ManagedGroup]> managed-groups;
+    callback manage-groups-clicked(string, int);
+    // A Yes/No question; Yes runs `confirm-action`.
+    in-out property <string> confirm-text: "";
+    in-out property <string> confirm-action: "";
     // A settings dialog; closed when `settings-title` is empty.
     in-out property <string> settings-title: "";
     in property <[string]> settings-tabs;
@@ -437,6 +445,12 @@ export component MainWindow inherits Window {
         }
     }
 
+    if root.manage-groups-open: ManageGroups {
+        groups: root.managed-groups;
+        clicked(what, id) => { root.manage-groups-clicked(what, id); }
+        closed => { root.manage-groups-open = false; }
+    }
+
     if root.settings-title != "": SettingsDialog {
         title: root.settings-title;
         tabs: root.settings-tabs;
@@ -456,6 +470,35 @@ export component MainWindow inherits Window {
         cancelled => { root.group-dialog-open = false; }
         button(b) => { root.group-dialog-button(b); }
         url-edited(t) => { root.group-dialog-url-edited(t); }
+    }
+
+    // A question (`QMessageBox::question`).
+    if root.confirm-text != "": Rectangle {
+        background: #00000080;
+        TouchArea { }
+        Rectangle {
+            width: min(520px, parent.width - 40px);
+            height: confirm-box.preferred-height;
+            background: Palette.background;
+            border-radius: 6px;
+            confirm-box := VerticalBox {
+                Text { text: "Confirmation"; font-weight: 700; }
+                Text { text: root.confirm-text; wrap: word-wrap; }
+                HorizontalBox {
+                    alignment: end;
+                    padding: 0;
+                    Button { text: "No"; clicked => { root.confirm-text = ""; } }
+                    Button {
+                        text: "Yes";
+                        primary: true;
+                        clicked => {
+                            root.confirm-text = "";
+                            root.action(root.confirm-action);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // A message box.
