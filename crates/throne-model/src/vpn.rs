@@ -12,8 +12,28 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use serde_json::{Map, Value};
 
+use crate::diag::{Issue, Severity};
 use crate::singbox::{host_problem, is_ipv4, to_ace_host};
 use crate::xray::checks::{self, Check};
+
+/// `reportItems`: the first item `rule` refuses.
+fn report_items(
+    report: &mut impl FnMut(&str, Check, &str),
+    field: &str,
+    items: &[String],
+    rule: &dyn Fn(&str) -> Check,
+) {
+    if let Some((item, m)) = items.iter().find_map(|i| rule(i).map(|m| (i.clone(), m))) {
+        report(field, Some(m), &item);
+    }
+}
+
+/// `Checks::OtpPlaceholderUnbound`.
+fn otp_placeholder_unbound(value: &str, otp_profile_id: i64) -> Option<String> {
+    (otp_profile_id < 0 && value.contains("{otp}")).then(|| {
+        "{otp} is replaced by a one-time code only when an OTP entry is selected.".to_owned()
+    })
+}
 
 pub type Obj = Map<String, Value>;
 
@@ -171,17 +191,6 @@ enum Family {
     V6,
 }
 
-/// Go `netip.ParseAddr` without a zone.
-fn ip_family(text: &str) -> Option<Family> {
-    if is_ipv4(text) {
-        Some(Family::V4)
-    } else if text.parse::<Ipv6Addr>().is_ok() {
-        Some(Family::V6)
-    } else {
-        None
-    }
-}
-
 /// `Validation::Ip`.
 fn ip(text: &str, family: Family, empty_allowed: bool) -> Check {
     let t = text.trim();
@@ -192,19 +201,28 @@ fn ip(text: &str, family: Family, empty_allowed: bool) -> Check {
             bad("This field is required.")
         };
     }
-    match ip_family(t) {
-        Some(f) if family == Family::Any || f == family => None,
-        _ => bad("Not a valid IP address."),
-    }
+    use crate::route_edit::checks::Family as F;
+    let f = match family {
+        Family::Any => F::Any,
+        Family::V4 => F::V4,
+        Family::V6 => F::V6,
+    };
+    crate::diag::rules::ip(t, f, crate::diag::rules::Empty::Required)
 }
 
 /// `Validation::Cidr` (required).
 fn cidr(text: &str) -> Check {
-    if crate::singbox::cidr_ok(text) {
-        None
-    } else {
-        bad("Use an address with a prefix length, for example 10.0.0.0/8 or fd00::/8.")
-    }
+    crate::diag::rules::cidr(
+        text,
+        crate::route_edit::checks::Family::Any,
+        false,
+        crate::diag::rules::Empty::Required,
+    )
+}
+
+/// `Validation::OneOf` (empty allowed).
+fn one_of(text: &str, allowed: &[&str]) -> Check {
+    crate::diag::rules::one_of(text, allowed)
 }
 
 /// `Validation::OneOf` with an empty value refused.
@@ -212,7 +230,7 @@ fn one_of_required(text: &str, allowed: &[&str]) -> Check {
     if text.trim().is_empty() {
         return bad("This field is required.");
     }
-    checks::one_of(text, allowed)
+    one_of(text, allowed)
 }
 
 /// `Validation::Required`.
@@ -222,15 +240,6 @@ fn required(text: &str) -> Check {
     } else {
         None
     }
-}
-
-/// `Validation::Host` with an empty value allowed.
-fn host_or_empty(text: &str) -> Check {
-    let t = text.trim();
-    if t.is_empty() {
-        return None;
-    }
-    host_problem(t).map(str::to_owned)
 }
 
 /// `QHostAddress(text).protocol() == IPv6Protocol` (a scope id allowed, no brackets).
@@ -439,7 +448,7 @@ pub mod ovpn_checks {
     }
 
     pub fn digest(name: &str) -> Check {
-        checks::one_of(
+        one_of(
             &upper(name),
             &[
                 "SHA1",
@@ -806,17 +815,34 @@ fn read_checked(
         return;
     }
     let value = s(o, key).trim().to_owned();
-    if !importing || rule(&value).is_none() {
+    // `ovpnKeep` / `ocReadChecked`: the field of an OpenVPN TLS key is under "tls.".
+    let field = if TLS_KEYS_READ.with(|t| t.get()) {
+        format!("tls.{key}")
+    } else {
+        key.to_owned()
+    };
+    if !importing || crate::diag::accept_optional(&field, rule(&value), &value) {
         *target = value;
     }
 }
 
+thread_local! {
+    static TLS_KEYS_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// `ovpnKeepItems`: trimmed, empty items dropped, and on import the ones the rule refuses.
-fn keep_items(items: Vec<String>, importing: bool, rule: impl Fn(&str) -> Check) -> Vec<String> {
+fn keep_items(
+    field: &str,
+    items: Vec<String>,
+    importing: bool,
+    rule: impl Fn(&str) -> Check,
+) -> Vec<String> {
     items
         .iter()
         .map(|i| i.trim().to_owned())
-        .filter(|i| !i.is_empty() && (!importing || rule(i).is_none()))
+        .filter(|i| {
+            !i.is_empty() && (!importing || crate::diag::accept_optional(field, rule(i), i))
+        })
         .collect()
 }
 
@@ -878,8 +904,10 @@ impl OvpnTls {
         if o.contains_key("version_max") {
             self.version_max = trimmed("version_max");
         }
+        TLS_KEYS_READ.with(|t| t.set(true));
         read_checked(o, "cipher", &mut self.cipher, importing, oc::tls_cipher);
         read_checked(o, "groups", &mut self.groups, importing, oc::tls_groups);
+        TLS_KEYS_READ.with(|t| t.set(false));
         if o.contains_key("control_wrap") {
             self.control_wrap.read(&obj(o, "control_wrap"));
         }
@@ -1190,8 +1218,12 @@ impl OpenVpn {
             p.cipher = raw("cipher");
         }
         if has("data_ciphers") {
-            p.data_ciphers =
-                keep_items(listable(o.get("data_ciphers")), importing, oc::cipher_name);
+            p.data_ciphers = keep_items(
+                "data_ciphers",
+                listable(o.get("data_ciphers")),
+                importing,
+                oc::cipher_name,
+            );
         }
         read_checked(
             o,
@@ -1214,13 +1246,17 @@ impl OpenVpn {
         }
         if has("fragment") {
             let value = qint(o, "fragment");
-            if !importing || oc::fragment(&value.to_string()).is_none() {
+            let text = value.to_string();
+            if !importing || crate::diag::accept_optional("fragment", oc::fragment(&text), &text) {
                 p.fragment = value;
             }
         }
         if has("replay_window") {
             let value = qint(o, "replay_window");
-            if !importing || oc::replay_window(&value.to_string()).is_none() {
+            let text = value.to_string();
+            if !importing
+                || crate::diag::accept_optional("replay_window", oc::replay_window(&text), &text)
+            {
                 p.replay_window = value;
             }
         }
@@ -1253,7 +1289,7 @@ impl OpenVpn {
                 .collect();
         }
         if has("routes") {
-            p.routes = keep_items(listable(o.get("routes")), importing, cidr);
+            p.routes = keep_items("routes", listable(o.get("routes")), importing, cidr);
         }
         read_checked(o, "route_gateway", &mut p.route_gateway, importing, |t| {
             ip(t, Family::Any, true)
@@ -1687,7 +1723,7 @@ impl OpenVpn {
                 "Pick the control channel wrap type for this key: tls_auth, tls_crypt or tls_crypt_v2.",
             );
         }
-        checks::check!(checks::one_of(
+        checks::check!(one_of(
             &wrap.kind,
             &["tls_auth", "tls_crypt", "tls_crypt_v2"]
         ));
@@ -1702,7 +1738,7 @@ impl OpenVpn {
         if wrap.direction.is_empty() {
             return None;
         }
-        checks::check!(checks::one_of(&wrap.direction, &["server", "client"]));
+        checks::check!(one_of(&wrap.direction, &["server", "client"]));
         if wrap.kind != "tls_auth" {
             return bad("The key direction applies only to tls_auth.");
         }
@@ -1743,199 +1779,370 @@ impl OpenVpn {
         self.problems().into_iter().next()
     }
 
+    /// The first error of `openvpn::Validate` (the base server checks included).
     fn problems(&self) -> Vec<String> {
-        let mut errors: Vec<String> = Vec::new();
-        let mut report = |c: Check| {
-            if let Some(m) = c {
-                errors.push(m);
-            }
-        };
+        let mut errors = Vec::new();
         // outbound::Validate: a non-empty remote list replaces the profile's own server and port.
         let optional = !self.servers.is_empty();
         let address = self.server.trim();
         if address.is_empty() {
             if !optional {
-                report(bad("The server address is missing."));
+                errors.push("The server address is missing.".to_owned());
             }
-        } else {
-            report(host_problem(address).map(str::to_owned));
+        } else if let Some(p) = host_problem(address) {
+            errors.push(p.to_owned());
         }
         let port = self.server_port.to_string();
         if checks::to_int(&port).unwrap_or(0) == 0 {
             if !optional {
-                report(bad("The server port is missing."));
+                errors.push("The server port is missing.".to_owned());
             }
-        } else {
-            report(checks::port(&port, true));
+        } else if let Some(p) = checks::port(&port, true) {
+            errors.push(p);
         }
-        report(dial_problem(&self.dial));
+        errors.extend(dial_problem(&self.dial));
+        errors.extend(
+            self.type_issues()
+                .into_iter()
+                .filter(Issue::is_error)
+                .map(|i| i.message),
+        );
+        errors
+    }
 
-        report(checks::one_of(&self.mode, &["tls", "static_key"]));
-        report(checks::one_of(&self.network, OPENVPN_NETWORKS));
+    /// `openvpn::Validate` after `outbound::Validate`.
+    pub fn type_issues(&self) -> Vec<Issue> {
+        let mut issues: Vec<Issue> = Vec::new();
+        let mut report = |field: &str, c: Check, value: &str| {
+            if let Some(m) = c {
+                issues.push(Issue::new(Severity::Error, field, m, value));
+            }
+        };
+        report(
+            "mode",
+            one_of(&self.mode, &["tls", "static_key"]),
+            &self.mode,
+        );
+        report(
+            "network",
+            one_of(&self.network, OPENVPN_NETWORKS),
+            &self.network,
+        );
         if self.servers.is_empty() && (self.server.starts_with('[') || self.server.ends_with(']')) {
-            report(oc::remote_host(&self.server));
+            report("server", oc::remote_host(&self.server), &self.server);
         }
-        for remote in &self.servers {
-            report(oc::remote_host(&remote.server));
-            report(oc::remote_port(&remote.server_port.to_string()));
-            report(checks::one_of(&remote.network, OPENVPN_NETWORKS));
+        for (i, remote) in self.servers.iter().enumerate() {
+            let port = remote.server_port.to_string();
+            report(
+                &format!("servers[{i}].server"),
+                oc::remote_host(&remote.server),
+                &remote.server,
+            );
+            report(
+                &format!("servers[{i}].server_port"),
+                oc::remote_port(&port),
+                &port,
+            );
+            report(
+                &format!("servers[{i}].network"),
+                one_of(&remote.network, OPENVPN_NETWORKS),
+                &remote.network,
+            );
         }
-        let first =
-            |items: &[String], rule: &dyn Fn(&str) -> Check| items.iter().find_map(|i| rule(i));
-        report(first(&self.address, &cidr));
-        report(ip(&self.peer_address, Family::V4, true));
-        report(ip(&self.peer_address_ipv6, Family::V6, true));
-        report(checks::one_of(&self.topology, &["net30", "p2p", "subnet"]));
-        report(checks::one_of(
+        report_items(&mut report, "address", &self.address, &cidr);
+        report(
+            "peer_address",
+            ip(&self.peer_address, Family::V4, true),
+            &self.peer_address,
+        );
+        report(
+            "peer_address_ipv6",
+            ip(&self.peer_address_ipv6, Family::V6, true),
+            &self.peer_address_ipv6,
+        );
+        report(
+            "topology",
+            one_of(&self.topology, &["net30", "p2p", "subnet"]),
+            &self.topology,
+        );
+        report(
+            "auth_retry",
+            one_of(&self.auth_retry, &["none", "nointeract", "interact"]),
             &self.auth_retry,
-            &["none", "nointeract", "interact"],
-        ));
-        report(checks::one_of(&self.key_direction, &["server", "client"]));
-        report(oc::cipher_name(&self.cipher));
-        report(first(&self.data_ciphers, &oc::cipher_name));
-        report(oc::cipher_name(&self.data_ciphers_fallback));
-        report(oc::digest(&self.auth));
-        report(checks::one_of(&self.mss_fix_mode, &["mtu", "fixed"]));
-        report(oc::fragment(&self.fragment.to_string()));
-        report(oc::replay_window(&self.replay_window.to_string()));
-        report(oc::replay_window_time(&self.replay_window_time));
-        report(first(&self.routes, &cidr));
-        report(ip(&self.route_gateway, Family::Any, true));
-        report(oc::ping_interval(&self.ping_interval));
-        report(oc::ping_interval(&self.ping_restart));
-        report(oc::interval(&self.renegotiate_interval));
-        report(oc::interval(&self.tls_timeout));
-        report(oc::interval(&self.handshake_window));
-        report(duration(&self.udp_timeout, false, None));
-        for filter in &self.pull_filters {
+        );
+        report(
+            "key_direction",
+            one_of(&self.key_direction, &["server", "client"]),
+            &self.key_direction,
+        );
+        report("cipher", oc::cipher_name(&self.cipher), &self.cipher);
+        report_items(
+            &mut report,
+            "data_ciphers",
+            &self.data_ciphers,
+            &oc::cipher_name,
+        );
+        report(
+            "data_ciphers_fallback",
+            oc::cipher_name(&self.data_ciphers_fallback),
+            &self.data_ciphers_fallback,
+        );
+        report("auth", oc::digest(&self.auth), &self.auth);
+        report(
+            "mss_fix_mode",
+            one_of(&self.mss_fix_mode, &["mtu", "fixed"]),
+            &self.mss_fix_mode,
+        );
+        let fragment = self.fragment.to_string();
+        report("fragment", oc::fragment(&fragment), &fragment);
+        let window = self.replay_window.to_string();
+        report("replay_window", oc::replay_window(&window), &window);
+        report(
+            "replay_window_time",
+            oc::replay_window_time(&self.replay_window_time),
+            &self.replay_window_time,
+        );
+        report_items(&mut report, "routes", &self.routes, &cidr);
+        report(
+            "route_gateway",
+            ip(&self.route_gateway, Family::Any, true),
+            &self.route_gateway,
+        );
+        report(
+            "ping_interval",
+            oc::ping_interval(&self.ping_interval),
+            &self.ping_interval,
+        );
+        report(
+            "ping_restart",
+            oc::ping_interval(&self.ping_restart),
+            &self.ping_restart,
+        );
+        report(
+            "renegotiate_interval",
+            oc::interval(&self.renegotiate_interval),
+            &self.renegotiate_interval,
+        );
+        report(
+            "tls_timeout",
+            oc::interval(&self.tls_timeout),
+            &self.tls_timeout,
+        );
+        report(
+            "handshake_window",
+            oc::interval(&self.handshake_window),
+            &self.handshake_window,
+        );
+        report(
+            "udp_timeout",
+            duration(&self.udp_timeout, false, None),
+            &self.udp_timeout,
+        );
+        for (i, filter) in self.pull_filters.iter().enumerate() {
             if filter.action.is_empty() && filter.text.is_empty() {
                 continue;
             }
-            report(one_of_required(
+            report(
+                &format!("pull_filters[{i}].action"),
+                one_of_required(&filter.action, &["accept", "ignore", "reject"]),
                 &filter.action,
-                &["accept", "ignore", "reject"],
-            ));
-            report(required(&filter.text));
+            );
+            report(
+                &format!("pull_filters[{i}].text"),
+                required(&filter.text),
+                "",
+            );
         }
 
         let tls = &self.tls;
-        report(checks::one_of(
+        report(
+            "tls.server_name_type",
+            one_of(&tls.server_name_type, &["subject", "name", "name-prefix"]),
             &tls.server_name_type,
-            &["subject", "name", "name-prefix"],
-        ));
-        report(first(&tls.peer_fingerprint, &oc::fingerprint));
-        report(first(&tls.remote_certificate_ku, &oc::key_usage));
-        report(oc::extended_key_usage(&tls.remote_certificate_eku));
-        report(checks::one_of(
+        );
+        report_items(
+            &mut report,
+            "tls.peer_fingerprint",
+            &tls.peer_fingerprint,
+            &oc::fingerprint,
+        );
+        report_items(
+            &mut report,
+            "tls.remote_certificate_ku",
+            &tls.remote_certificate_ku,
+            &oc::key_usage,
+        );
+        report(
+            "tls.remote_certificate_eku",
+            oc::extended_key_usage(&tls.remote_certificate_eku),
+            &tls.remote_certificate_eku,
+        );
+        report(
+            "tls.remote_certificate_tls",
+            one_of(&tls.remote_certificate_tls, &["server", "client", "none"]),
             &tls.remote_certificate_tls,
-            &["server", "client", "none"],
-        ));
-        report(checks::one_of(
+        );
+        report(
+            "tls.certificate_profile",
+            one_of(
+                &tls.certificate_profile,
+                &["legacy", "preferred", "insecure", "suiteb"],
+            ),
             &tls.certificate_profile,
-            &["legacy", "preferred", "insecure", "suiteb"],
-        ));
-        report(checks::one_of(
+        );
+        report(
+            "tls.ns_certificate_type",
+            one_of(&tls.ns_certificate_type, &["server", "client"]),
             &tls.ns_certificate_type,
-            &["server", "client"],
-        ));
-        report(checks::one_of(
+        );
+        report(
+            "tls.version_min",
+            one_of(&tls.version_min, &["1.0", "1.1", "1.2", "1.3"]),
             &tls.version_min,
-            &["1.0", "1.1", "1.2", "1.3"],
-        ));
-        report(checks::one_of(
+        );
+        report(
+            "tls.version_max",
+            one_of(&tls.version_max, &["1.0", "1.1", "1.2", "1.3"]),
             &tls.version_max,
-            &["1.0", "1.1", "1.2", "1.3"],
-        ));
-        report(oc::tls_cipher(&tls.cipher));
-        report(oc::tls_groups(&tls.groups));
+        );
+        report("tls.cipher", oc::tls_cipher(&tls.cipher), &tls.cipher);
+        report("tls.groups", oc::tls_groups(&tls.groups), &tls.groups);
 
         for key in self.mode_conflicts() {
-            report(self.mode_conflict(key));
+            report(key, self.mode_conflict(key), "");
         }
         if self.static_mode() && self.static_key.is_empty() && self.static_key_path.is_empty() {
-            report(bad(
-                "Static key mode needs the static key, pasted or as a file.",
-            ));
+            report(
+                "static_key",
+                bad("Static key mode needs the static key, pasted or as a file."),
+                "",
+            );
         }
-        report(oc::material_conflict(
-            &self.static_key,
-            &self.static_key_path,
-        ));
+        report(
+            "static_key",
+            oc::material_conflict(&self.static_key, &self.static_key_path),
+            "",
+        );
         if self.static_mode() {
             let cipher = upper(&self.cipher);
-            if cipher.is_empty() {
-                report(bad(
-                    "Static key mode needs a cipher, for example AES-256-CBC.",
-                ));
+            let problem = if cipher.is_empty() {
+                bad("Static key mode needs a cipher, for example AES-256-CBC.")
             } else if ovpn_data_cipher(&cipher) && !ovpn_static_cipher(&cipher) {
-                report(bad(
-                    "Static key mode supports only the CBC ciphers, such as AES-256-CBC, and NONE.",
-                ));
-            }
+                bad("Static key mode supports only the CBC ciphers, such as AES-256-CBC, and NONE.")
+            } else {
+                None
+            };
+            report("cipher", problem, &self.cipher);
         }
-        report(self.static_address());
+        report("address", self.static_address(), "");
         // sing-openvpn requireCAOrPeerFingerprint runs at session start, so a bare client pair still fails.
         if !self.static_mode()
             && tls.certificate.is_empty()
             && tls.certificate_path.trim().is_empty()
             && tls.peer_fingerprint.is_empty()
         {
-            report(bad(
-                "TLS mode needs the CA certificate or a peer fingerprint to verify the server.",
-            ));
+            report(
+                "tls.certificate",
+                bad(
+                    "TLS mode needs the CA certificate or a peer fingerprint to verify the server.",
+                ),
+                "",
+            );
         }
         if !self.static_mode() {
             let certificate =
                 !tls.client_certificate.is_empty() || !tls.client_certificate_path.is_empty();
             let key = !tls.client_key.is_empty() || !tls.client_key_path.is_empty();
             if certificate != key {
-                report(bad(if certificate {
-                    "Add the client key that belongs to this certificate."
-                } else {
-                    "Add the client certificate that belongs to this key."
-                }));
+                report(
+                    "tls.client_certificate",
+                    bad(if certificate {
+                        "Add the client key that belongs to this certificate."
+                    } else {
+                        "Add the client certificate that belongs to this key."
+                    }),
+                    "",
+                );
             }
         }
-        report(oc::material_conflict(
-            &tls.certificate,
-            &tls.certificate_path,
-        ));
-        report(oc::material_conflict(
-            &tls.client_certificate,
-            &tls.client_certificate_path,
-        ));
-        report(oc::material_conflict(&tls.client_key, &tls.client_key_path));
-        report(oc::material_conflict(
-            &tls.control_wrap.key,
-            &tls.control_wrap.key_path,
-        ));
-        report(self.control_wrap_key());
-        report(self.control_wrap_direction());
+        report(
+            "tls.certificate",
+            oc::material_conflict(&tls.certificate, &tls.certificate_path),
+            "",
+        );
+        report(
+            "tls.client_certificate",
+            oc::material_conflict(&tls.client_certificate, &tls.client_certificate_path),
+            "",
+        );
+        report(
+            "tls.client_key",
+            oc::material_conflict(&tls.client_key, &tls.client_key_path),
+            "",
+        );
+        report(
+            "tls.control_wrap.key",
+            oc::material_conflict(&tls.control_wrap.key, &tls.control_wrap.key_path),
+            "",
+        );
+        report(
+            "tls.control_wrap.type",
+            self.control_wrap_key(),
+            &tls.control_wrap.kind,
+        );
+        report(
+            "tls.control_wrap.direction",
+            self.control_wrap_direction(),
+            &tls.control_wrap.direction,
+        );
         if !tls.remote_certificate_eku.trim().is_empty() && !tls.remote_certificate_tls.is_empty() {
-            report(bad(
-                "Use either the remote certificate EKU or the remote certificate TLS role, not both.",
-            ));
+            report(
+                "tls.remote_certificate_eku",
+                bad(
+                    "Use either the remote certificate EKU or the remote certificate TLS role, not both.",
+                ),
+                "",
+            );
         }
-        report(self.tls_versions());
-        report(self.mss_fix_check());
+        report("tls.version_max", self.tls_versions(), &tls.version_max);
+        report("mss_fix", self.mss_fix_check(), "");
         if self.ping_restart_disabled && ovpn_duration_ns(&self.ping_restart).unwrap_or(0) > 0 {
-            report(bad(
-                "Ping restart is disabled; clear the restart time or enable it.",
-            ));
+            report(
+                "ping_restart",
+                bad("Ping restart is disabled; clear the restart time or enable it."),
+                "",
+            );
         }
         if self.renegotiate_disabled
             && ovpn_duration_ns(&self.renegotiate_interval).unwrap_or(0) > 0
         {
-            report(bad(
-                "Renegotiation is disabled; clear the interval or enable it.",
-            ));
+            report(
+                "renegotiate_interval",
+                bad("Renegotiation is disabled; clear the interval or enable it."),
+                "",
+            );
         }
-        errors
+        for (field, value) in [("username", &self.username), ("password", &self.password)] {
+            if let Some(m) = otp_placeholder_unbound(value, self.otp_profile_id) {
+                issues.push(Issue::new(Severity::Warning, field, m, ""));
+            }
+        }
+        issues
     }
 
     /// `openvpn::StripForeignState`: the OTP binding belongs to this installation.
     pub fn strip_foreign_state(&mut self) {
         self.otp_profile_id = -1;
+    }
+
+    /// `StripForeignState` with its warnings.
+    pub fn strip_issues(&mut self) -> Vec<Issue> {
+        let mut issues = Vec::new();
+        if self.otp_profile_id >= 0 {
+            issues.push(Issue::new(Severity::Warning, "otp_profile_id", "Removed the link to an OTP entry; choose the entry again in the profile's settings.", ""));
+        }
+        self.strip_foreign_state();
+        issues
     }
 
     /// The field of the first issue `StripForeignState` would report, if any.
@@ -2049,7 +2256,7 @@ pub mod oc_checks {
         if !flavor.is_empty() && !matches!(flavor, "anyconnect" | "gp" | "pulse") {
             return None;
         }
-        checks::one_of(os, OPENCONNECT_REPORTED_OS)
+        one_of(os, OPENCONNECT_REPORTED_OS)
     }
 
     pub fn certificate_pair(
@@ -2684,7 +2891,8 @@ impl OpenConnect {
                 return;
             }
             let value = qint(o, key);
-            if !importing || rule(&value.to_string()).is_none() {
+            let text = value.to_string();
+            if !importing || crate::diag::accept_optional(key, rule(&text), &text) {
                 *target = value;
             }
         };
@@ -2703,7 +2911,7 @@ impl OpenConnect {
             "compression_mode",
             &mut p.compression_mode,
             importing,
-            |m| checks::one_of(m, &["stateless", "all"]),
+            |m| one_of(m, &["stateless", "all"]),
         );
         for (key, target) in [
             ("ipv6_disabled", &mut p.ipv6_disabled),
@@ -2961,97 +3169,212 @@ impl OpenConnect {
 
     /// The first error of `openconnect::Validate` (the base server checks included).
     pub fn problem(&self) -> Option<String> {
-        let mut errors: Vec<String> = Vec::new();
-        let mut report = |c: Check| {
-            if let Some(m) = c {
-                errors.push(m);
-            }
-        };
         let address = self.server.trim();
         if address.is_empty() {
-            report(bad("The server address is missing."));
-        } else {
-            report(host_problem(address).map(str::to_owned));
+            return bad("The server address is missing.");
+        }
+        if let Some(p) = host_problem(address) {
+            return bad(p);
         }
         if self.server_port != 0 {
-            report(checks::port(&self.server_port.to_string(), true));
+            checks::check!(checks::port(&self.server_port.to_string(), true));
         }
-        report(dial_problem(&self.dial));
-        report(checks::one_of(
+        checks::check!(dial_problem(&self.dial));
+        self.type_issues()
+            .into_iter()
+            .find(Issue::is_error)
+            .map(|i| i.message)
+    }
+
+    /// `openconnect::Validate` after `outbound::Validate`.
+    pub fn type_issues(&self) -> Vec<Issue> {
+        let mut issues: Vec<Issue> = Vec::new();
+        let mut add = |severity: Severity, field: &str, c: Check, value: &str| {
+            if let Some(m) = c {
+                issues.push(Issue::new(severity, field, m, value));
+            }
+        };
+        let e = Severity::Error;
+        let w = Severity::Warning;
+        add(
+            e,
+            "flavor",
+            one_of(
+                &self.flavor,
+                &["anyconnect", "gp", "fortinet", "f5", "pulse", "nc"],
+            ),
             &self.flavor,
-            &["anyconnect", "gp", "fortinet", "f5", "pulse", "nc"],
-        ));
-        report(oc_checks::server_path(&self.server_path));
-        report(checks::int(&self.mtu.to_string(), 0, 65535));
-        report(checks::int(&self.base_mtu.to_string(), 0, 65535));
-        if self.dtls_local_port != 0 {
-            report(checks::port(&self.dtls_local_port.to_string(), true));
-        }
-        report(oc_checks::reported_os(&self.flavor, &self.reported_os));
-        report(checks::one_of(
-            &self.compression_mode,
-            &["stateless", "all"],
-        ));
-        report(duration(&self.dpd_interval, false, None));
-        report(duration(&self.reconnect_timeout, false, None));
-        report(duration(&self.trojan_interval, false, None));
-        report(duration(&self.udp_timeout, false, None));
-        // Checks::ServerName: a host without a port, or nothing.
-        report(host_or_empty(&self.tls.server_name));
-        report(
-            self.tls
-                .peer_fingerprint
-                .iter()
-                .find_map(|l| oc_checks::fingerprint(l)),
         );
+        add(
+            e,
+            "server_path",
+            oc_checks::server_path(&self.server_path),
+            &self.server_path,
+        );
+        let mtu_floor = |text: &str| {
+            let v = checks::to_int(text).unwrap_or(0);
+            (v > 0 && v < 576).then(|| "The core raises values below 576 to 576.".to_owned())
+        };
+        for (field, value) in [("mtu", self.mtu), ("base_mtu", self.base_mtu)] {
+            let text = value.to_string();
+            add(e, field, checks::int(&text, 0, 65535), &text);
+            add(w, field, mtu_floor(&text), &text);
+        }
+        if self.dtls_local_port != 0 {
+            let port = self.dtls_local_port.to_string();
+            add(e, "dtls_local_port", checks::port(&port, true), &port);
+        }
+        add(
+            e,
+            "reported_os",
+            oc_checks::reported_os(&self.flavor, &self.reported_os),
+            &self.reported_os,
+        );
+        add(
+            e,
+            "compression_mode",
+            one_of(&self.compression_mode, &["stateless", "all"]),
+            &self.compression_mode,
+        );
+        add(
+            e,
+            "dpd_interval",
+            duration(&self.dpd_interval, false, None),
+            &self.dpd_interval,
+        );
+        let dpd = duration_ns(self.dpd_interval.trim()).unwrap_or(0);
+        add(
+            w,
+            "dpd_interval",
+            (dpd > 0 && dpd < 2_000_000_000)
+                .then(|| "The core raises values below 2s to 2s.".to_owned()),
+            &self.dpd_interval,
+        );
+        add(
+            e,
+            "reconnect_timeout",
+            duration(&self.reconnect_timeout, false, None),
+            &self.reconnect_timeout,
+        );
+        add(
+            e,
+            "trojan_interval",
+            duration(&self.trojan_interval, false, None),
+            &self.trojan_interval,
+        );
+        add(
+            e,
+            "udp_timeout",
+            duration(&self.udp_timeout, false, None),
+            &self.udp_timeout,
+        );
+        add(
+            e,
+            "tls.server_name",
+            crate::diag::validate_ext::checks_server_name(&self.tls.server_name),
+            &self.tls.server_name,
+        );
+        if let Some((line, m)) = self
+            .tls
+            .peer_fingerprint
+            .iter()
+            .find_map(|l| oc_checks::fingerprint(l).map(|m| (l.clone(), m)))
+        {
+            add(e, "tls.peer_fingerprint", Some(m), &line);
+        }
         let tls = &self.tls;
-        report(oc::material_conflict(
-            &tls.certificate_authority,
-            &tls.certificate_authority_path,
-        ));
-        report(oc::material_conflict(
-            &tls.client_certificate,
-            &tls.client_certificate_path,
-        ));
-        report(oc::material_conflict(&tls.client_key, &tls.client_key_path));
-        report(oc::material_conflict(
-            &tls.mca_certificate,
-            &tls.mca_certificate_path,
-        ));
-        report(oc::material_conflict(&tls.mca_key, &tls.mca_key_path));
-        report(oc_checks::certificate_pair(
-            &tls.client_certificate,
-            &tls.client_certificate_path,
-            &tls.client_key,
-            &tls.client_key_path,
-        ));
-        report(oc_checks::certificate_pair(
-            &tls.mca_certificate,
-            &tls.mca_certificate_path,
-            &tls.mca_key,
-            &tls.mca_key_path,
-        ));
-        for cert in &self.tncc.certificates {
-            report(oc::material_conflict(
-                &cert.certificate,
-                &cert.certificate_path,
-            ));
+        add(
+            e,
+            "tls.certificate_authority",
+            oc::material_conflict(&tls.certificate_authority, &tls.certificate_authority_path),
+            "",
+        );
+        add(
+            e,
+            "tls.client_certificate",
+            oc::material_conflict(&tls.client_certificate, &tls.client_certificate_path),
+            "",
+        );
+        add(
+            e,
+            "tls.client_key",
+            oc::material_conflict(&tls.client_key, &tls.client_key_path),
+            "",
+        );
+        add(
+            e,
+            "tls.mca_certificate",
+            oc::material_conflict(&tls.mca_certificate, &tls.mca_certificate_path),
+            "",
+        );
+        add(
+            e,
+            "tls.mca_key",
+            oc::material_conflict(&tls.mca_key, &tls.mca_key_path),
+            "",
+        );
+        add(
+            e,
+            "tls.client_certificate",
+            oc_checks::certificate_pair(
+                &tls.client_certificate,
+                &tls.client_certificate_path,
+                &tls.client_key,
+                &tls.client_key_path,
+            ),
+            "",
+        );
+        add(
+            e,
+            "tls.mca_certificate",
+            oc_checks::certificate_pair(
+                &tls.mca_certificate,
+                &tls.mca_certificate_path,
+                &tls.mca_key,
+                &tls.mca_key_path,
+            ),
+            "",
+        );
+        for (i, cert) in self.tncc.certificates.iter().enumerate() {
+            add(
+                e,
+                &format!("tncc.certificates[{i}]"),
+                oc::material_conflict(&cert.certificate, &cert.certificate_path),
+                "",
+            );
         }
         let token = &self.token;
-        if !token.mode.is_empty() {
-            if let Some(problem) = checks::one_of(&token.mode, &["totp", "hotp", "stoken", "oidc"])
-            {
-                report(Some(problem));
-            } else if !token.secret.is_empty() && !token.secret_path.is_empty() {
-                report(bad(
-                    "Set the token secret either directly or as a file, not both.",
-                ));
-            } else if token.secret.is_empty() && token.secret_path.is_empty() {
-                report(bad(
-                    "The software token needs its secret, directly or as a file.",
-                ));
-            }
-        }
+        let token_problem = if token.mode.is_empty() {
+            None
+        } else if let Some(problem) = one_of(&token.mode, &["totp", "hotp", "stoken", "oidc"]) {
+            Some(problem)
+        } else if !token.secret.is_empty() && !token.secret_path.is_empty() {
+            bad("Set the token secret either directly or as a file, not both.")
+        } else if token.secret.is_empty() && token.secret_path.is_empty() {
+            bad("The software token needs its secret, directly or as a file.")
+        } else {
+            None
+        };
+        add(e, "token", token_problem, &token.mode);
+        let used = !token.secret.is_empty()
+            || !token.secret_path.is_empty()
+            || !token.pin.is_empty()
+            || !token.password.is_empty()
+            || !token.device_id.is_empty()
+            || token.counter > 0;
+        add(
+            w,
+            "token",
+            (token.mode.is_empty() && used).then(|| "Without a token mode these settings are not used or saved; pick a mode or clear them.".to_owned()),
+            "",
+        );
+        add(
+            w,
+            "token.counter",
+            (token.counter > 0 && !token.mode.is_empty() && token.mode != "hotp")
+                .then(|| "Only hotp tokens use the counter.".to_owned()),
+            "",
+        );
         let mobile = &self.mobile;
         let set = [
             &mobile.platform_version,
@@ -3061,20 +3384,38 @@ impl OpenConnect {
         .iter()
         .filter(|v| !v.is_empty())
         .count();
-        if set != 0 && set != 3 {
-            report(bad(
-                "Fill in all three mobile fields or leave them all empty.",
-            ));
+        add(
+            e,
+            "mobile",
+            (set != 0 && set != 3)
+                .then(|| "Fill in all three mobile fields or leave them all empty.".to_owned()),
+            "",
+        );
+        add(
+            e,
+            "compression_mode",
+            (self.compression_disabled && self.compression_mode == "all").then(|| {
+                "Compression is disabled, so the mode must be empty or stateless.".to_owned()
+            }),
+            &self.compression_mode,
+        );
+        for (i, entry) in self.form_entries.iter().enumerate() {
+            add(
+                e,
+                &format!("form_entries[{i}]"),
+                oc_checks::form_entry(entry),
+                "",
+            );
         }
-        if self.compression_disabled && self.compression_mode == "all" {
-            report(bad(
-                "Compression is disabled, so the mode must be empty or stateless.",
-            ));
+        let mut otp = vec![&self.username, &self.password, &token.pin, &token.password];
+        otp.extend(self.form_entries.iter().map(|f| &f.value));
+        if let Some(m) = otp
+            .into_iter()
+            .find_map(|v| otp_placeholder_unbound(v, self.otp_profile_id))
+        {
+            add(w, "otp_profile_id", Some(m), "");
         }
-        for entry in &self.form_entries {
-            report(oc_checks::form_entry(entry));
-        }
-        errors.into_iter().next()
+        issues
     }
 
     /// `openconnect::StripForeignState`: the OTP binding and the wrapper programs the core would start.
@@ -3083,6 +3424,30 @@ impl OpenConnect {
         self.csd_wrapper_path.clear();
         self.hip_wrapper_path.clear();
         self.tncc.wrapper_path.clear();
+    }
+
+    /// `StripForeignState` with its warnings.
+    pub fn strip_issues(&mut self) -> Vec<Issue> {
+        let mut issues = Vec::new();
+        if self.otp_profile_id >= 0 {
+            issues.push(Issue::new(Severity::Warning, "otp_profile_id", "Removed the link to an OTP entry; choose the entry again in the profile's settings.", ""));
+        }
+        for (field, path, what) in [
+            ("csd.wrapper_path", &self.csd_wrapper_path, "CSD"),
+            ("hip.wrapper_path", &self.hip_wrapper_path, "HIP"),
+            ("tncc.wrapper_path", &self.tncc.wrapper_path, "TNCC"),
+        ] {
+            if !path.is_empty() {
+                issues.push(Issue::new(
+                    Severity::Warning,
+                    field,
+                    format!("Removed the {what} wrapper path from the imported profile; set it again in Advanced settings if you trust it."),
+                    path,
+                ));
+            }
+        }
+        self.strip_foreign_state();
+        issues
     }
 
     /// The field of the first issue `StripForeignState` would report, if any.
@@ -4860,44 +5225,97 @@ pub enum VpnEntry {
     Refused(String),
 }
 
-/// `Parser::openVpnFile`: the parse, then `StripForeignState` and `Validate`.
-pub fn import_ovpn(text: &str) -> VpnEntry {
+/// `appendImporterNotes`: the importers' notes are warnings; when the import failed, the last is the reason.
+fn report_notes(notes: &[String], failure: Option<&str>) {
+    let fatal_is_last = failure.is_some_and(|f| notes.last().is_some_and(|l| l == f));
+    for (i, note) in notes.iter().enumerate() {
+        if fatal_is_last && i + 1 == notes.len() {
+            crate::diag::error("", note.clone(), "");
+        } else {
+            crate::diag::warn("", note.clone(), "");
+        }
+    }
+    if let Some(reason) = failure
+        && !fatal_is_last
+    {
+        crate::diag::error("", reason, "");
+    }
+}
+
+/// `StripForeignState`'s warnings, then the import's `Validate` (reported into the scope).
+fn accept_vpn(json: Obj, stripped: Vec<Issue>, type_issues: Vec<Issue>) -> VpnEntry {
+    for issue in stripped {
+        crate::diag::report(issue);
+    }
+    crate::diag::validate_ext::set_parsed_issues(type_issues);
+    match crate::singbox::validate(&json) {
+        Ok(()) => VpnEntry::Profile(json),
+        Err(crate::singbox::Problem::Refused(r) | crate::singbox::Problem::Unported(r)) => {
+            VpnEntry::Refused(r)
+        }
+    }
+}
+
+/// `Parser::openVpnFile`: the parse, then `StripForeignState` and `Validate`; the entry and the profile's
+/// name (the report's label).
+pub fn import_ovpn(text: &str) -> (VpnEntry, String) {
     let mut profile = OpenVpn::default();
     let mut notes = Vec::new();
     if let Err(reason) = parse_ovpn_config(text.trim(), &mut profile, &mut notes) {
-        return VpnEntry::Refused(reason);
+        report_notes(&notes, Some(&reason));
+        return (VpnEntry::Refused(reason), profile.name);
     }
-    profile.strip_foreign_state();
-    match profile.problem() {
-        Some(problem) => VpnEntry::Refused(problem),
-        None => VpnEntry::Profile(profile.to_json()),
-    }
+    report_notes(&notes, None);
+    let stripped = profile.strip_issues();
+    let entry = accept_vpn(profile.to_json(), stripped, profile.type_issues());
+    (entry, profile.name)
 }
 
-fn accept_openconnect(mut profile: OpenConnect) -> VpnEntry {
-    profile.strip_foreign_state();
-    match profile.problem() {
-        Some(problem) => VpnEntry::Refused(problem),
-        None => VpnEntry::Profile(profile.to_json()),
-    }
+/// One AnyConnect host or OpenConnect profile, stripped and validated (reporting into the scope).
+pub fn accept_openconnect(mut profile: OpenConnect) -> (VpnEntry, String) {
+    let stripped = profile.strip_issues();
+    let entry = accept_vpn(profile.to_json(), stripped, profile.type_issues());
+    (entry, profile.name)
 }
 
-/// `Parser::openConnectProfile`: an AnyConnect XML profile gives one entry per host (`Err` is a document
-/// problem, which is no failed entry); anything else is one profile.
-pub fn import_openconnect(text: &str) -> Result<Vec<VpnEntry>, String> {
+/// What an OpenConnect document gave.
+pub enum OpenConnectImport {
+    /// An AnyConnect XML profile: the document's notes (reported into the scope) and its hosts.
+    Hosts(Vec<OpenConnect>),
+    /// The XML could not be read: reported into the scope as the document's issues.
+    Failed,
+    /// Any other OpenConnect profile, with its notes reported into the scope; the name labels it.
+    Profile(VpnEntry, String),
+}
+
+/// `Parser::openConnectProfile`.
+pub fn import_openconnect(text: &str) -> OpenConnectImport {
     let text = text.trim();
     let mut notes = Vec::new();
     if is_anyconnect_xml(text) {
-        let hosts = parse_anyconnect_xml(text, &mut notes)?;
-        return Ok(hosts.into_iter().map(accept_openconnect).collect());
+        return match parse_anyconnect_xml(text, &mut notes) {
+            Ok(hosts) => {
+                report_notes(&notes, None);
+                OpenConnectImport::Hosts(hosts)
+            }
+            Err(reason) => {
+                report_notes(&notes, Some(&reason));
+                OpenConnectImport::Failed
+            }
+        };
     }
     let mut profile = OpenConnect::default();
-    Ok(vec![
-        match parse_openconnect_profile(text, &mut profile, &mut notes) {
-            Ok(()) => accept_openconnect(profile),
-            Err(reason) => VpnEntry::Refused(reason),
-        },
-    ])
+    match parse_openconnect_profile(text, &mut profile, &mut notes) {
+        Ok(()) => {
+            report_notes(&notes, None);
+            let (entry, name) = accept_openconnect(profile);
+            OpenConnectImport::Profile(entry, name)
+        }
+        Err(reason) => {
+            report_notes(&notes, Some(&reason));
+            OpenConnectImport::Profile(VpnEntry::Refused(reason), profile.name)
+        }
+    }
 }
 
 /// `DisplayAddress` of a stored OpenConnect bean: the composed server URL.

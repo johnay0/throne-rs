@@ -404,24 +404,22 @@ fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: u
                 Err(reason) => singbox::Entry::Refused(reason),
             }
         });
-        // `namedFileSource`.
-        let shown = elide(&name);
-        let source = if shown.is_empty() {
-            "WireGuard config".to_owned()
-        } else {
-            format!("WireGuard config \"{shown}\"")
-        };
-        accept(out, entry, source, String::new(), diag);
+        accept(
+            out,
+            entry,
+            named_file_source("WireGuard config", &name),
+            String::new(),
+            diag,
+        );
         return;
     }
     // Parser::openVpnFile: the whole text is one configuration.
     if crate::vpn::looks_like_ovpn_config(text) {
-        let mut diag = ItemDiag::none();
-        diag.unported.push("openvpn".into());
+        let ((entry, name), diag) = scoped(|| crate::vpn::import_ovpn(text));
         accept(
             out,
-            vpn_entry(crate::vpn::import_ovpn(text)),
-            "OpenVPN config".into(),
+            vpn_entry(entry),
+            named_file_source("OpenVPN config", &name),
             String::new(),
             diag,
         );
@@ -430,20 +428,36 @@ fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: u
     // Parser::openConnectProfile: an AnyConnect XML profile gives a profile per host; a document problem
     // is no failed entry.
     if crate::vpn::looks_like_openconnect_profile(text) {
-        out.note(&ItemDiag {
-            issues: Vec::new(),
-            validated: false,
-            unported: vec!["openconnect".into()],
-            bean: None,
-        });
-        if let Ok(entries) = crate::vpn::import_openconnect(text) {
-            for entry in entries {
-                let mut diag = ItemDiag::none();
-                diag.unported.push("openconnect".into());
+        const KIND: &str = "OpenConnect profile";
+        let (parsed, diag) = scoped(|| crate::vpn::import_openconnect(text));
+        match parsed {
+            crate::vpn::OpenConnectImport::Failed => {
+                let mut issues = diag.issues;
+                if !crate::diag::has_error(&issues) {
+                    issues.push(Issue::error("", "Could not be parsed."));
+                }
+                out.report_document(KIND.into(), issues);
+            }
+            crate::vpn::OpenConnectImport::Hosts(hosts) => {
+                if !diag.issues.is_empty() {
+                    out.report_document(KIND.into(), diag.issues);
+                }
+                for host in hosts {
+                    let ((entry, name), diag) = scoped(|| crate::vpn::accept_openconnect(host));
+                    accept(
+                        out,
+                        vpn_entry(entry),
+                        named_file_source(KIND, &name),
+                        String::new(),
+                        diag,
+                    );
+                }
+            }
+            crate::vpn::OpenConnectImport::Profile(entry, name) => {
                 accept(
                     out,
                     vpn_entry(entry),
-                    "OpenConnect profile".into(),
+                    named_file_source(KIND, &name),
                     String::new(),
                     diag,
                 );
@@ -602,6 +616,16 @@ fn link(out: &mut ImportOutcome, line: &str) {
                 diag,
             );
         }
+    }
+}
+
+/// `namedFileSource`.
+fn named_file_source(kind: &str, name: &str) -> String {
+    let shown = elide(name);
+    if shown.is_empty() {
+        kind.to_owned()
+    } else {
+        format!("{kind} \"{shown}\"")
     }
 }
 

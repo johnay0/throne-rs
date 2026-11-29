@@ -38,6 +38,8 @@ pub fn ported(profile_type: &str) -> bool {
             | "trusttunnel"
             | "dnstt"
             | "masterdns"
+            | "openvpn"
+            | "openconnect"
     )
 }
 

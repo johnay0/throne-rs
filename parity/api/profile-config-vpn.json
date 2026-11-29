@@ -1,0 +1,199 @@
+{
+ "description": "OpenVPN and OpenConnect diagnostics: file imports (importer notes, StripForeignState, Validate) and PUT /v1/profiles/{id}/config with outbounds.",
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "# OVPN_FRIENDLY_PROFILE_NAME=Office (inline)\nclient\ndev tun\nproto udp\nremote vpn.example.com 1194\nresolv-retry infinite\nnobind\npersist-key\npersist-tun\nremote-cert-tls server\ncipher aes-256-gcm\ndata-ciphers AES-256-GCM:aes-128-gcm:?CHACHA20-POLY1305:BF-CFB:des:AES-128-GCM-XX\nauth sha256\nkey-direction 1\nverb 3\ntun-mtu 1400\nmssfix 1360 mtu\nexplicit-exit-notify\nkeepalive 10 60\nreneg-sec 0\ntls-version-min 1.2\ntls-cipher TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256\ntls-groups x25519:p-256\npull-filter ignore \"route-ipv6\"\npull-filter accept \"dhcp-option DNS\"\ncompress lz4-v2\nblock-outside-dns\nsetenv opt block-outside-dns\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUEXAMPLEexampleEXAMPLEexampleEXAMPLEwCgYIKoZIzj0E\nAwIwFjEUMBIGA1UEAwwLRXhhbXBsZSBDQTAeFw0yNjAxMDEwMDAwMDBaFw0zNjAx\n-----END CERTIFICATE-----\n</ca>\n<cert>\n-----BEGIN CERTIFICATE-----\nMIIBtDCCAVqgAwIBAgIUClientCertificateEXAMPLEexampleEXAMPLEwCgYIKoZI\n-----END CERTIFICATE-----\n</cert>\n<key>\n-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgEXAMPLEexampleEXAM\n-----END PRIVATE KEY-----\n</key>\n<tls-auth>\n#\n# 2048 bit OpenVPN static key\n#\n-----BEGIN OpenVPN Static key V1-----\n0123456789abcdef0123456789abcdef\nfedcba9876543210fedcba9876543210\n-----END OpenVPN Static key V1-----\n</tls-auth>\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "openconnect --protocol=gp https://gp.example.com:8443/global-protect \\\n  --user=bob --authgroup \"Corp VPN\" --servercert pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU= \\\n  --servercert sha256:0123456789abcdef --os=win --useragent \"PAN GlobalProtect\" \\\n  --no-dtls --dpd=1 --reconnect-timeout 300 --mtu 1300 --base-mtu 1400 --csd-wrapper /usr/libexec/openconnect/hipreport.sh \\\n  --form-entry main:secondary_password=hunter2 --form-entry broken --token-mode=totp --token-secret=@/home/bob/totp.txt \\\n  -u ignored-later --pfs --no-xmlpost --compression=stateless --queue-len 32 --sni vpn-front.example.com \\\n  --proxy http://proxy:8080 --unknown-flag --verbose\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "client\ndev tun\nremote values.example.com 1194\ntopology weird\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "client\ndev tun\nproto udp\nremote noca.example.com 1194\nauth-user-pass\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "<?xml version=\"1.0\"?>\n<!DOCTYPE AnyConnectProfile [ <!ENTITY host \"evil.example.com\"> ]>\n<AnyConnectProfile>\n  <ServerList>\n    <HostEntry><HostName>Evil</HostName><HostAddress>&host;</HostAddress></HostEntry>\n  </ServerList>\n</AnyConnectProfile>\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<AnyConnectProfile xmlns=\"http://schemas.xmlsoap.org/encoding/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n  <ClientInitialization>\n    <UseStartBeforeLogon UserControllable=\"true\">false</UseStartBeforeLogon>\n  </ClientInitialization>\n  <ServerList>\n    <HostEntry>\n      <HostName>Headquarters</HostName>\n      <HostAddress>vpn.hq.example.com</HostAddress>\n      <UserGroup>employees</UserGroup>\n    </HostEntry>\n    <HostEntry>\n      <HostName>Branch &amp; Lab</HostName>\n      <HostAddress>https://lab.example.com:4443/lab</HostAddress>\n      <CertificatePins>\n        <Pin>ignored</Pin>\n      </CertificatePins>\n      <ServerCertificateHash>sha256:00112233445566778899aabbccddeeff</ServerCertificateHash>\n    </HostEntry>\n    <HostEntry>\n      <HostName>IPsec gateway</HostName>\n      <HostAddress>ipsec.example.com</HostAddress>\n      <PrimaryProtocol>IPsec\n        <StandardAuthenticationOnly>true</StandardAuthenticationOnly>\n      </PrimaryProtocol>\n    </HostEntry>\n    <HostEntry>\n      <HostName>ipv6.example.com</HostName>\n    </HostEntry>\n    <HostEntry>\n      <HostName>Bad fingerprint</HostName>\n      <HostAddress>badfp.example.com</HostAddress>\n      <ServerCertificateHash>AB:CD:EF</ServerCertificateHash>\n    </HostEntry>\n    <HostEntry>\n      <HostAddress><![CDATA[[2001:db8::42]]]></HostAddress>\n    </HostEntry>\n  </ServerList>\n</AnyConnectProfile>\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "openconnect --protocol=anyconnect --user=eve --compression=all --no-compression\n"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "remote x 1194"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "openvpn",
+     "tag": "ov",
+     "server": "vpn.example.com",
+     "server_port": 1194,
+     "topology": "weird",
+     "data_ciphers": [
+      "AES-256-GCM",
+      "des"
+     ],
+     "fragment": -5,
+     "routes": [
+      "10.0.0.0/8",
+      "bad"
+     ],
+     "username": "u",
+     "password": "{otp}x",
+     "tls": {
+      "certificate": [
+       "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"
+      ],
+      "cipher": "bogus"
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "openvpn",
+     "tag": "ov2",
+     "server": "vpn2.example.com",
+     "server_port": 1194,
+     "username": "u",
+     "password": "{otp}",
+     "tls": {
+      "certificate": [
+       "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"
+      ]
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "openvpn",
+     "server": "vpn3.example.com",
+     "otp_profile_id": 2
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "socks"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "outbound": {
+     "type": "openconnect",
+     "tag": "oc",
+     "server": "oc.example.com",
+     "mtu": 100,
+     "dpd_interval": "1s",
+     "token": {
+      "mode": "",
+      "pin": "1"
+     },
+     "flavor": "weird"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "outbound": {
+     "type": "openconnect",
+     "tag": "oc2",
+     "server": "oc2.example.com",
+     "mtu": 100,
+     "dpd_interval": "1s",
+     "username": "{otp}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "outbound": {
+     "type": "openconnect",
+     "server": "oc3.example.com",
+     "csd": {
+      "wrapper_path": "/x"
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "link": "openconnect oc4.example.com"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/2/config",
+   null
+  ]
+ ]
+}

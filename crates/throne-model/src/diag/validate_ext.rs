@@ -891,6 +891,19 @@ pub(super) fn type_issues(out: &mut Out, kind: &str, o: &Obj) {
         "masque" => masque(out, o),
         "trusttunnel" => trusttunnel(out, o),
         // The parser's own bean, when it left one: `ExportToJson` drops values `Validate` reports.
+        "openvpn" | "openconnect" => match PARSED.with(|p| p.borrow_mut().take()) {
+            Some(issues) => out.0.extend(issues),
+            None if kind == "openvpn" => {
+                if let Some(p) = crate::vpn::OpenVpn::from_json(o, false) {
+                    out.0.extend(p.type_issues());
+                }
+            }
+            None => {
+                if let Some(p) = crate::vpn::OpenConnect::from_json(o, false) {
+                    out.0.extend(p.type_issues());
+                }
+            }
+        },
         "dnstt" | "masterdns" => match PARSED.with(|p| p.borrow_mut().take()) {
             Some(issues) => out.0.extend(issues),
             None if kind == "dnstt" => {
@@ -904,6 +917,11 @@ pub(super) fn type_issues(out: &mut Out, kind: &str, o: &Obj) {
         },
         _ => {}
     }
+}
+
+/// `Checks::ServerName`, for the modules outside `diag`.
+pub(crate) fn checks_server_name(text: &str) -> Check {
+    server_name(text)
 }
 
 /// `openvpn::ServerPortOptional`: a server list supplies the endpoint.
