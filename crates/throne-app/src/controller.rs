@@ -139,6 +139,12 @@ struct View {
     /// The command palette's entries (read on its first open) and the rows it shows.
     palette_entries: Vec<crate::palette::Entry>,
     palette_rows: Vec<crate::palette::Row>,
+    /// The WARP finder's run (a negative id), the hits it shows, and whether the user picked a row.
+    wf_run: Option<i64>,
+    wf_profile: i64,
+    wf_hits: Vec<throne_model::scanner::IpListEntry>,
+    wf_error: String,
+    wf_started: Option<std::time::Instant>,
     /// The routing profiles behind Route Lookup's combo box.
     rt_route_ids: Vec<i64>,
     /// The request Route Lookup last sent, for its offline retry.
@@ -216,6 +222,8 @@ pub struct App {
 #[derive(Clone)]
 struct Ctx {
     engine: Engine,
+    /// `Scanner::ScanManager`: resolver scans and the WARP finder; `None` if it could not start.
+    scanner: Option<crate::scanner::ScanManager>,
     /// `mw_sub_updating` for domain resolving: one run at a time.
     resolving: Rc<std::cell::Cell<bool>>,
     rt: Handle,
@@ -291,8 +299,37 @@ impl App {
             .core_path
             .parent()
             .map_or_else(|| data_dir.clone(), std::path::Path::to_path_buf);
+        // Scan events arrive on worker threads; the window refreshes on its own.
+        let scanner = {
+            let weak = ui.as_weak();
+            let listener: crate::scanner::ScanListener = Arc::new(move |event| {
+                let name = match event {
+                    crate::scanner::ScanEvent::Progress(_)
+                    | crate::scanner::ScanEvent::Status(_)
+                    | crate::scanner::ScanEvent::Results(_) => "scan_changed",
+                    _ => "scan_lists_changed",
+                };
+                let _ = weak.upgrade_in_event_loop(move |ui| ui.invoke_action(name.into()));
+            });
+            match crate::scanner::ScanManager::new(
+                db_path.clone(),
+                Arc::new(crate::scanner::EngineCore(engine.clone())),
+                Arc::new(crate::scanner::DbBuilds {
+                    db_path: db_path.clone(),
+                }),
+                rt.clone(),
+                listener,
+            ) {
+                Ok(m) => Some(m),
+                Err(e) => {
+                    tracing::warn!("scanner: {e}");
+                    None
+                }
+            }
+        };
         let ctx = Ctx {
             engine: engine.clone(),
+            scanner,
             resolving: Rc::default(),
             rt: rt.clone(),
             db_path: db_path.clone(),
@@ -655,6 +692,7 @@ impl App {
                     ctx.render_otp();
                     ctx.render_auto_selector();
                     ctx.render_data_view();
+                    ctx.render_warp_finder();
                     // `POST /v1/shutdown` / `/v1/restart` through the window's API.
                     let exit = ctx.api.borrow().as_ref().and_then(|a| a.exit_requested());
                     if let Some(restart) = exit {
@@ -3460,6 +3498,236 @@ impl Ctx {
         });
     }
 
+    /// `DialogWarpFinder::start`: a fresh search from the profile as it is now.
+    fn warp_finder_start(&self) {
+        self.warp_finder_forget();
+        let Some(m) = self.scanner.clone() else {
+            return;
+        };
+        let id = self.view.borrow().wf_profile;
+        let base = self
+            .db()
+            .and_then(|db| db.profile(id).ok().flatten())
+            .ok_or_else(|| crate::i18n::tr("The profile was deleted meanwhile."))
+            .and_then(|p| {
+                throne_model::scanner::profiles::clone_warp_scan_base(&p).map_err(crate::i18n::tr)
+            });
+        {
+            let mut view = self.view.borrow_mut();
+            view.wf_hits.clear();
+            view.wf_started = Some(std::time::Instant::now());
+            match base.and_then(|b| m.start_warp_finder(&b)) {
+                Ok(run) => {
+                    view.wf_run = Some(run);
+                    view.wf_error.clear();
+                }
+                Err(e) => {
+                    view.wf_error = if e.is_empty() {
+                        crate::i18n::tr("The search could not be started")
+                    } else {
+                        e
+                    };
+                }
+            }
+        }
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_wf_row(-1);
+        }
+        self.render_warp_finder();
+    }
+
+    /// `forgetRun`.
+    fn warp_finder_forget(&self) {
+        if let (Some(id), Some(m)) = (self.view.borrow_mut().wf_run.take(), &self.scanner) {
+            m.forget_warp_finder(id);
+        }
+    }
+
+    /// `DialogWarpFinder::refresh`.
+    fn render_warp_finder(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if !ui.get_wf_open() {
+            return;
+        }
+        let tr = crate::i18n::tr;
+        let (run, error, started) = {
+            let v = self.view.borrow();
+            (v.wf_run, v.wf_error.clone(), v.wf_started)
+        };
+        let m = self.scanner.as_ref();
+        let running = run.zip(m).is_some_and(|(id, m)| m.is_running(id));
+        let live = run
+            .zip(m)
+            .map(|(id, m)| m.live_state(id))
+            .unwrap_or_default();
+        let found = live.hits.len();
+        let (status, role) = if run.is_none() {
+            (error, "danger")
+        } else if running {
+            let s = if live.stopping {
+                tr("Stopping")
+            } else if live.stage.is_empty() {
+                tr("Preparing")
+            } else {
+                live.stage.clone()
+            };
+            (s, "")
+        } else if found > 0 {
+            let seconds = if live.total > 0 {
+                live.tested.min(live.total)
+            } else {
+                started.map_or(0, |s| s.elapsed().as_secs())
+            };
+            (
+                tr("Found %n endpoint(s) in %1 s")
+                    .replace("%n", &found.to_string())
+                    .replace("%1", &seconds.to_string()),
+                "success",
+            )
+        } else if !live.error.is_empty() {
+            (live.error.clone(), "danger")
+        } else {
+            (
+                live.log
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| tr("No working endpoint found")),
+                "",
+            )
+        };
+        let detail = if running && !live.stopping {
+            live.log.last().cloned().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        ui.set_wf_status(status.into());
+        ui.set_wf_status_role(role.into());
+        ui.set_wf_detail(detail.into());
+        ui.set_wf_running(running);
+        if live.total == 0 {
+            ui.set_wf_progress(-1.0);
+            ui.set_wf_progress_text(SharedString::new());
+        } else {
+            let tested = live.tested.min(live.total);
+            ui.set_wf_progress(tested as f32 / live.total as f32);
+            ui.set_wf_progress_text(
+                tr("%1 s of %2 s")
+                    .replacen("%1", &tested.to_string(), 1)
+                    .replacen("%2", &live.total.to_string(), 1)
+                    .into(),
+            );
+        }
+        ui.set_wf_found_text(tr("Found %n").replace("%n", &found.to_string()).into());
+        let mut notices = Vec::new();
+        if live.warp_junk {
+            notices.push(tr("Plain WireGuard is blocked on this network, but it gets through with AmneziaWG junk packets. Using an endpoint turns them on."));
+        }
+        if live.warp_http2 {
+            notices.push(tr("HTTP/3 is blocked on this network, but HTTP/2 gets through. Using an endpoint turns on the fallback to HTTP/2."));
+        }
+        ui.set_wf_notices(notices.join("\n").into());
+        ui.set_wf_run_text(
+            if running {
+                tr("Stop")
+            } else {
+                tr("Search again")
+            }
+            .into(),
+        );
+        ui.set_wf_run_enabled(!running || !live.stopping);
+        // `showHits`: rebuilt only when they change; the selection follows the best until the user picks.
+        if live.hits != self.view.borrow().wf_hits {
+            let unknown = "\u{2014}".to_owned();
+            let rows: Vec<ModelRc<StandardListViewItem>> = live
+                .hits
+                .iter()
+                .map(|h| {
+                    let cells = [
+                        if h.port > 0 {
+                            throne_model::scanner::format_target(&h.cidr, h.port)
+                        } else {
+                            h.cidr.clone()
+                        },
+                        if h.latency_ms > 0 {
+                            format!("{} ms", h.latency_ms)
+                        } else {
+                            unknown.clone()
+                        },
+                        if h.loss_pct >= 0 {
+                            format!("{}%", h.loss_pct)
+                        } else {
+                            unknown.clone()
+                        },
+                    ];
+                    ModelRc::new(VecModel::from(
+                        cells
+                            .into_iter()
+                            .map(|c| StandardListViewItem::from(SharedString::from(c)))
+                            .collect::<Vec<_>>(),
+                    ))
+                })
+                .collect();
+            let had = !self.view.borrow().wf_hits.is_empty();
+            ui.set_wf_rows(ModelRc::new(VecModel::from(rows)));
+            if !had || ui.get_wf_row() < 0 {
+                ui.set_wf_row(if live.hits.is_empty() { -1 } else { 0 });
+            }
+            self.view.borrow_mut().wf_hits = live.hits.clone();
+        }
+    }
+
+    /// `useSelected` and `applyFoundWarpEndpoint`.
+    fn warp_finder_use(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let row = ui.get_wf_row();
+        let (entry, run, id) = {
+            let v = self.view.borrow();
+            (
+                usize::try_from(row)
+                    .ok()
+                    .and_then(|r| v.wf_hits.get(r).cloned()),
+                v.wf_run,
+                v.wf_profile,
+            )
+        };
+        let Some(entry) = entry else { return };
+        let live = run
+            .zip(self.scanner.as_ref())
+            .map(|(r, m)| m.live_state(r))
+            .unwrap_or_default();
+        self.warp_finder_forget();
+        ui.set_wf_open(false);
+        let title = "Find WARP endpoint";
+        let Some(db) = self.db() else { return };
+        let Some(mut profile) = db.profile(id).ok().flatten() else {
+            return self.message(format!("{title}\n\nThe profile was deleted meanwhile."));
+        };
+        if !throne_model::scanner::profiles::apply_warp_endpoint(
+            &mut profile,
+            &entry,
+            live.warp_junk,
+            live.warp_http2,
+        ) {
+            return self.message(format!(
+                "{title}\n\n\"{}\" is no longer a WARP profile.",
+                profile.name()
+            ));
+        }
+        // `ClearTestResults`.
+        profile.latency = 0;
+        profile.latency_at = 0;
+        profile.dl_speed.clear();
+        profile.ul_speed.clear();
+        profile.test_country.clear();
+        profile.ip_out.clear();
+        profile.service_checks.clear();
+        if let Err(e) = db.save_profile(&profile) {
+            return self.message(e.to_string());
+        }
+        self.note_profile_edited(id);
+        self.reload_profiles();
+    }
+
     /// `showCommandPalette`: an empty query, the commands by menu.
     fn palette_open(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
@@ -3893,6 +4161,9 @@ impl Ctx {
                 crate::auto_selector_view::detail(status),
             ));
         }
+        if let Some(m) = &self.scanner {
+            state.scanner = m.scanner_panel();
+        }
         let content = dv::build(&state);
         let lines: Vec<DataLine> = content
             .lines
@@ -4164,6 +4435,21 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            // `on_menu_find_warp_endpoint_triggered`.
+            "menu_find_warp_endpoint" => {
+                let Some(p) = self.current_profile() else { return };
+                if self.scanner.is_none() || !throne_model::scanner::profiles::is_warp_scan_profile(&p) {
+                    return;
+                }
+                if let Err(e) = throne_model::scanner::profiles::clone_warp_scan_base(&p) {
+                    return self.message(format!("Find WARP endpoint\n\n{}", crate::i18n::tr(e)));
+                }
+                self.view.borrow_mut().wf_profile = p.id;
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_wf_open(true);
+                }
+                self.warp_finder_start();
+            }
             "actionStart_with_system" => {
                 let launch = autorun_launch();
                 let enable = !throne_sys::autorun::is_enabled(&launch);
@@ -4371,7 +4657,38 @@ impl Ctx {
                 }
                 self.reload_profiles();
             }
-            "refresh_sort_state" => self.refresh_sort_state(),
+            "refresh_sort_state" => {
+                self.refresh_sort_state();
+                // `warpFinderTarget`.
+                if let Some(ui) = self.ui.upgrade() {
+                    let warp = self
+                        .current_profile()
+                        .is_some_and(|p| throne_model::scanner::profiles::is_warp_scan_profile(&p));
+                    ui.set_warp_finder_available(warp && self.scanner.is_some());
+                }
+            }
+            "scan_changed" => {
+                self.render_data_view();
+                self.render_warp_finder();
+            }
+            "scan_lists_changed" => {}
+            "wf_run" => {
+                let running = self.view.borrow().wf_run;
+                match (running, &self.scanner) {
+                    (Some(id), Some(m)) if m.is_running(id) => {
+                        m.pause(id);
+                        self.render_warp_finder();
+                    }
+                    _ => self.warp_finder_start(),
+                }
+            }
+            "wf_use" => self.warp_finder_use(),
+            "wf_close" => {
+                self.warp_finder_forget();
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_wf_open(false);
+                }
+            }
             col if col.starts_with("sort_col:") => {
                 if let Ok(c) = col["sort_col:".len()..].parse() {
                     self.sort_column(c);
@@ -4493,6 +4810,10 @@ impl Ctx {
                 }
                 let path = PathBuf::from(ui.get_backup_restore_path().trim());
                 self.rt.block_on(self.engine.stop());
+                // Scans write to the database being replaced.
+                if let Some(m) = &self.scanner {
+                    m.stop_all(false);
+                }
                 match crate::backup::apply(&self.data_dir, &path, parts, &[], false) {
                     Err(crate::backup::ApplyError::Failed(e) | crate::backup::ApplyError::Refused(e)) => {
                         self.message(format!("Restore failed: {e}"))
@@ -4631,7 +4952,17 @@ impl Ctx {
                 }
             }
             "menu_exit" => {
+                if let Some(m) = &self.scanner {
+                    m.stop_all(true);
+                }
                 let _ = slint::quit_event_loop();
+            }
+            "wf_debug_open" if cfg!(debug_assertions) => {
+                self.view.borrow_mut().wf_profile = -1;
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_wf_open(true);
+                }
+                self.warp_finder_start();
             }
             "actionShow_window" => {
                 if let Some(ui) = self.ui.upgrade() {
@@ -4718,7 +5049,6 @@ pub(crate) fn unported(action: &str) -> Option<&'static str> {
     Some(match action {
         "menu_scan_qr" => "Scanning QR codes",
         "actionCheck_For_Update" => "The updater",
-        "menu_find_warp_endpoint" => "The WARP endpoint finder",
         "menu_download_route" => "Downloading routing profiles",
         "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
         _ => return None,

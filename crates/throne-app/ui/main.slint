@@ -16,6 +16,7 @@ import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
 import { TextViewer } from "text_viewer.slint";
+import { WarpFinderDialog } from "warp_finder.slint";
 import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
@@ -116,6 +117,22 @@ export component MainWindow inherits Window {
     in property <string> qr-link;
     in-out property <bool> qr-deep;
     callback qr-deep-toggled(bool);
+    // Find WARP endpoint.
+    in-out property <bool> wf-open: false;
+    in property <string> wf-status;
+    in property <string> wf-status-role;
+    in property <string> wf-detail;
+    in property <bool> wf-running;
+    in property <float> wf-progress;
+    in property <string> wf-progress-text;
+    in property <string> wf-found-text;
+    in property <string> wf-notices;
+    in property <[[StandardListViewItem]]> wf-rows;
+    in-out property <int> wf-row: -1;
+    in property <string> wf-run-text;
+    in property <bool> wf-run-enabled: true;
+    // `menu_find_warp_endpoint` is enabled for one WARP profile.
+    in property <bool> warp-finder-available;
     // A read-only text viewer (Export Config).
     in-out property <string> viewer-title: "";
     in property <[string]> viewer-tabs;
@@ -461,7 +478,7 @@ export component MainWindow inherits Window {
                     MenuItem { title: @tr("Start"); activated => { root.action("menu_start"); } }
                     MenuItem { title: @tr("Stop"); activated => { root.action("menu_stop"); } }
                     MenuItem { title: @tr("Edit"); activated => { root.action("menu_edit"); } }
-                    MenuItem { title: @tr("Find WARP endpoint"); activated => { root.action("menu_find_warp_endpoint"); } }
+                    MenuItem { title: @tr("Find WARP endpoint"); enabled: root.warp-finder-available; activated => { root.action("menu_find_warp_endpoint"); } }
                     MenuSeparator { }
                     Menu {
                         title: @tr("Test");
@@ -641,6 +658,24 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.wf-open: WarpFinderDialog {
+        status: root.wf-status;
+        status-role: root.wf-status-role;
+        detail: root.wf-detail;
+        running: root.wf-running;
+        progress: root.wf-progress;
+        progress-text: root.wf-progress-text;
+        found-text: root.wf-found-text;
+        notices: root.wf-notices;
+        rows: root.wf-rows;
+        current-row <=> root.wf-row;
+        run-text: root.wf-run-text;
+        run-enabled: root.wf-run-enabled;
+        run => { root.action("wf_run"); }
+        use => { root.action("wf_use"); }
+        closed => { root.action("wf_close"); }
     }
 
     if root.viewer-title != "": TextViewer {

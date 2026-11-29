@@ -570,6 +570,18 @@ msgstr "按应用"
 msgid "App"
 msgstr "应用"
 
+msgid "Endpoint"
+msgstr "端点"
+
+msgid "Loss"
+msgstr "丢包率"
+
+msgid "Working endpoints appear here"
+msgstr "可用的端点将显示在这里"
+
+msgid "Use endpoint"
+msgstr "使用此端点"
+
 msgid "Not Running"
 msgstr "未在运行"
 
@@ -752,6 +764,39 @@ msgstr "仪表盘未安装。立即下载吗?"
 
 msgid "The core did not answer."
 msgstr "核心不应答。"
+
+msgid "The profile was deleted meanwhile."
+msgstr "该配置档已在此期间被删除。"
+
+msgid "The search could not be started"
+msgstr "无法开始搜索"
+
+msgid "Stopping"
+msgstr "正在停止"
+
+msgid "Preparing"
+msgstr "正在准备"
+
+msgid "Found %n endpoint(s) in %1 s"
+msgstr "在 %1 秒内找到 %n 个端点"
+
+msgid "No working endpoint found"
+msgstr "未找到可用的端点"
+
+msgid "%1 s of %2 s"
+msgstr "%1 秒 / %2 秒"
+
+msgid "Found %n"
+msgstr "已找到 %n 个"
+
+msgid "Plain WireGuard is blocked on this network, but it gets through with AmneziaWG junk packets. Using an endpoint turns them on."
+msgstr "此网络拦截了普通 WireGuard，但附带 AmneziaWG 垃圾数据包时可以通过。使用端点时会开启它们。"
+
+msgid "HTTP/3 is blocked on this network, but HTTP/2 gets through. Using an endpoint turns on the fallback to HTTP/2."
+msgstr "此网络拦截了 HTTP/3，但 HTTP/2 可以通过。使用端点时会开启 HTTP/2 回退。"
+
+msgid "Search again"
+msgstr "重新搜索"
 
 msgid "Select a routing profile to test."
 msgstr "选择要测试的路由配置档。"
@@ -1454,9 +1499,6 @@ msgstr "MASQUE"
 
 msgid "WireGuard, AmneziaWG (adds junk packets) or MASQUE (HTTP/3 or HTTP/2)."
 msgstr "WireGuard、AmneziaWG（添加垃圾数据包）或 MASQUE（HTTP/3 或 HTTP/2）。"
-
-msgid "Endpoint"
-msgstr "端点"
 
 msgid "Interface Addresses"
 msgstr "接口地址"

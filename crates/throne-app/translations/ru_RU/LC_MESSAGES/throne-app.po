@@ -570,6 +570,18 @@ msgstr "По приложениям"
 msgid "App"
 msgstr "Приложение"
 
+msgid "Endpoint"
+msgstr "Эндпоинт"
+
+msgid "Loss"
+msgstr "Потери"
+
+msgid "Working endpoints appear here"
+msgstr "Здесь появятся рабочие конечные точки"
+
+msgid "Use endpoint"
+msgstr "Использовать конечную точку"
+
 msgid "Not Running"
 msgstr "Не запущен"
 
@@ -752,6 +764,39 @@ msgstr "Веб-панель ещё не установлена. Загрузит
 
 msgid "The core did not answer."
 msgstr "Ядро не ответило."
+
+msgid "The profile was deleted meanwhile."
+msgstr "Профиль тем временем был удалён."
+
+msgid "The search could not be started"
+msgstr "Не удалось начать поиск"
+
+msgid "Stopping"
+msgstr "Остановка"
+
+msgid "Preparing"
+msgstr "Подготовка"
+
+msgid "Found %n endpoint(s) in %1 s"
+msgstr "Найдена %n конечная точка за %1 с"
+
+msgid "No working endpoint found"
+msgstr "Рабочая конечная точка не найдена"
+
+msgid "%1 s of %2 s"
+msgstr "%1 с из %2 с"
+
+msgid "Found %n"
+msgstr "Найдена %n"
+
+msgid "Plain WireGuard is blocked on this network, but it gets through with AmneziaWG junk packets. Using an endpoint turns them on."
+msgstr "Обычный WireGuard в этой сети заблокирован, но проходит с мусорными пакетами AmneziaWG. При использовании конечной точки они будут включены."
+
+msgid "HTTP/3 is blocked on this network, but HTTP/2 gets through. Using an endpoint turns on the fallback to HTTP/2."
+msgstr "HTTP/3 в этой сети заблокирован, но HTTP/2 проходит. При использовании конечной точки будет включён резервный переход на HTTP/2."
+
+msgid "Search again"
+msgstr "Искать снова"
 
 msgid "Select a routing profile to test."
 msgstr "Выберите профиль маршрутизации для проверки."
@@ -1454,9 +1499,6 @@ msgstr "MASQUE"
 
 msgid "WireGuard, AmneziaWG (adds junk packets) or MASQUE (HTTP/3 or HTTP/2)."
 msgstr "WireGuard, AmneziaWG (добавляет мусорные пакеты) или MASQUE (HTTP/3 или HTTP/2)."
-
-msgid "Endpoint"
-msgstr "Эндпоинт"
 
 msgid "Interface Addresses"
 msgstr "Адреса интерфейса"

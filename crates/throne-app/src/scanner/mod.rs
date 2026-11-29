@@ -7,7 +7,7 @@
 //! them with fakes; [`EngineCore`] and [`DbBuilds`] are the real ones.
 
 // Not wired into the GUI or the API yet; the re-exports below are its API.
-#![allow(dead_code)]
+#![allow(dead_code)] // the IP Lists and Scan Instance dialogs are not wired yet
 
 mod builds;
 mod core;
