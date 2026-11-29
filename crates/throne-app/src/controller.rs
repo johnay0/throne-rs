@@ -17,6 +17,42 @@ use tokio::runtime::Handle;
 
 use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, RouteRow, SettingRow, StatRow};
 
+/// `ProfilesFilterProxyModel`'s type, address and name filters (the test-results term is not ported).
+struct ProfileFilter {
+    kind: String,
+    address: String,
+    name: String,
+}
+
+impl ProfileFilter {
+    /// `portMatches`: `port=N`, or `port=min:max` with either end open.
+    fn port_matches(&self, port: i64) -> bool {
+        let val = &self.address["port=".len()..];
+        let int = |s: &str| s.trim().parse::<i64>().unwrap_or(0);
+        match val.split_once(':') {
+            None => !val.is_empty() && port == int(val),
+            Some((lo, hi)) => {
+                (lo.is_empty() || port >= int(lo)) && (hi.is_empty() || port <= int(hi))
+            }
+        }
+    }
+
+    fn accepts(&self, p: &Profile) -> bool {
+        let has = |hay: &str, needle: &str| hay.to_lowercase().contains(&needle.to_lowercase());
+        if !self.address.is_empty() {
+            if self.address.starts_with("port=") {
+                if !self.port_matches(i64::from(p.outbound.server_port())) {
+                    return false;
+                }
+            } else if !has(&p.outbound.address(), &self.address) {
+                return false;
+            }
+        }
+        (self.name.is_empty() || has(p.name(), &self.name))
+            && (self.kind.is_empty() || has(&p.profile_type, &self.kind))
+    }
+}
+
 /// The Traffic Graph's time ranges, in seconds.
 const GRAPH_RANGES: [usize; 4] = [60, 120, 300, 600];
 
@@ -344,6 +380,10 @@ impl App {
         }
         {
             let ctx = ctx.clone();
+            ui.on_filter_changed(move || ctx.reload_profiles());
+        }
+        {
+            let ctx = ctx.clone();
             ui.on_manage_groups_clicked(move |what, id| {
                 ctx.manage_groups_clicked(what.as_str(), i64::from(id))
             });
@@ -566,10 +606,18 @@ impl Ctx {
             ));
             return;
         };
-        let profiles = self
+        let filter = ProfileFilter {
+            kind: ui.get_filter_type().to_string(),
+            address: ui.get_filter_address().to_string(),
+            name: ui.get_filter_name().to_string(),
+        };
+        let profiles: Vec<Profile> = self
             .db()
             .and_then(|db| db.profiles_in_group(gid).ok())
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| filter.accepts(p))
+            .collect();
         let running = self.rt.block_on(self.engine.running_profile());
         let rows: Vec<ModelRc<StandardListViewItem>> = profiles
             .iter()
@@ -2705,6 +2753,27 @@ fn push_log(ui: &MainWindow, line: String) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn profile_filter() {
+        let p = throne_model::Profile::new(
+            1,
+            throne_model::links::parse_link("socks5://1.2.3.4:1080#Home Proxy").unwrap(),
+        );
+        let f = |kind: &str, address: &str, name: &str| super::ProfileFilter {
+            kind: kind.into(),
+            address: address.into(),
+            name: name.into(),
+        };
+        assert!(f("", "", "").accepts(&p));
+        assert!(f("SOCKS", "1.2.3", "home").accepts(&p));
+        assert!(!f("", "", "work").accepts(&p));
+        assert!(f("", "port=1080", "").accepts(&p));
+        assert!(f("", "port=1000:2000", "").accepts(&p));
+        assert!(f("", "port=:1080", "").accepts(&p));
+        assert!(!f("", "port=1081:", "").accepts(&p));
+        assert!(!f("", "port=", "").accepts(&p));
+    }
+
     #[test]
     fn quota_and_time() {
         assert_eq!(super::quota_size(512), "512 B");

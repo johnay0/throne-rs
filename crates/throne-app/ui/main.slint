@@ -99,6 +99,12 @@ export component MainWindow inherits Window {
     callback group-dialog-accepted();
     callback group-dialog-button(string);
     callback group-dialog-url-edited(string);
+    // The profiles filter.
+    in-out property <bool> filter-open: false;
+    in-out property <string> filter-type;
+    in-out property <string> filter-address;
+    in-out property <string> filter-name;
+    callback filter-changed();
     // The Runtime Stats tab.
     in property <[StatRow]> stat-rows;
     // The Traffic Graph tab.
@@ -312,6 +318,27 @@ export component MainWindow inherits Window {
                 }
             }
             Rectangle { horizontal-stretch: 1; }
+            // The filter button in the tab strip's corner ("Enable Filter").
+            Button {
+                text: root.filter-open ? "Filter ✕" : "Filter";
+                clicked => {
+                    root.filter-open = !root.filter-open;
+                    if (!root.filter-open) {
+                        root.filter-type = "";
+                        root.filter-address = "";
+                        root.filter-name = "";
+                        root.filter-changed();
+                    }
+                }
+            }
+        }
+
+        // `ProfilesTableFilterHeader`: Type, Address (or port=N, port=min:max) and Name.
+        if root.filter-open: HorizontalBox {
+            padding: 0;
+            LineEdit { placeholder-text: "Type"; text <=> root.filter-type; edited => { root.filter-changed(); } }
+            LineEdit { placeholder-text: "Address, port=443 or port=1000:2000"; text <=> root.filter-address; edited => { root.filter-changed(); } }
+            LineEdit { placeholder-text: "Name"; text <=> root.filter-name; edited => { root.filter-changed(); } }
         }
 
         // The profiles table and its Profile menu.
