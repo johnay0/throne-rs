@@ -11,6 +11,7 @@ import { RoutesManager, RouteRow } from "routes_manager.slint";
 import { RuntimeStats, StatRow } from "runtime_stats.slint";
 import { QrDialog } from "qr_dialog.slint";
 import { BackupDialog, BackupParts } from "backup_dialog.slint";
+import { WebDavOverlay, WebDavForm } from "webdav_dialog.slint";
 import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
 import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
@@ -25,7 +26,7 @@ import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType }
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -167,6 +168,7 @@ export component MainWindow inherits Window {
     in-out property <GroupAdvancedForm> ga-form;
     in property <GroupAdvancedView> ga-view;
     in-out property <[GroupAdvancedType]> ga-types;
+    in property <[string]> settings-extra-buttons;
     // The update offer.
     in-out property <string> update-title: "";
     in property <string> update-heading;
@@ -198,6 +200,14 @@ export component MainWindow inherits Window {
     public function apply-font(family: string, points: int) {
         if (family != "") { root.default-font-family = family; }
         if (points > 0) { root.default-font-size = points * 4px / 3; }
+    }
+    // `applyLogBrowserFont`: `log_font_family` (else the system's monospace) and `log_font_size` (points, else
+    // the window's font size).
+    in-out property <string> log-font-family: "monospace";
+    in-out property <length> log-font-size: 12px;
+    public function apply-log-font(family: string, points: int) {
+        root.log-font-family = family != "" ? family : "monospace";
+        root.log-font-size = points > 0 ? points * 4px / 3 : 12px;
     }
     // A key the window's shortcuts may claim; true when one ran.
     callback key-shortcut(string, bool, bool, bool, bool) -> bool;
@@ -257,6 +267,15 @@ export component MainWindow inherits Window {
     in property <string> backup-restore-header;
     in property <BackupParts> backup-restore-available;
     in-out property <BackupParts> backup-restore-parts;
+    // WebDAV backup (`webdav::gui`): the page over the Backup dialog ("settings", "list" or ""), the busy text,
+    // the WebDAV Settings fields and the server's backups.
+    in-out property <string> webdav-page: "";
+    in property <string> webdav-busy: "";
+    in property <bool> webdav-testing;
+    in-out property <WebDavForm> webdav-form;
+    in property <[[StandardListViewItem]]> webdav-rows;
+    in property <string> webdav-note;
+    in-out property <int> webdav-current: -1;
     // Whether the selected row is pinned, and whether the group keeps a sort.
     in property <bool> current-pinned;
     in property <bool> group-sorted;
@@ -301,6 +320,8 @@ export component MainWindow inherits Window {
     in-out property <bool> routes-open: false;
     in property <[RouteRow]> route-rows;
     callback routes-clicked(string, int);
+    // The Update button's progress text while remote routing profiles update; empty otherwise.
+    in-out property <string> routes-update-text: "";
     // Manage Groups.
     in-out property <bool> manage-groups-open: false;
     in property <[ManagedGroup]> managed-groups;
@@ -308,6 +329,9 @@ export component MainWindow inherits Window {
     // A Yes/No question; Yes runs `confirm-action`.
     in-out property <string> confirm-text: "";
     in-out property <string> confirm-action: "";
+    // A check box under the question when not empty (`MessageBoxCheck`), and its state.
+    in-out property <string> confirm-check: "";
+    in-out property <bool> confirm-checked: false;
     // A settings dialog; closed when `settings-title` is empty.
     in-out property <string> settings-title: "";
     in property <[string]> settings-tabs;
@@ -474,7 +498,12 @@ export component MainWindow inherits Window {
                             MenuSeparator { }
                             MenuItem { title: @tr("Route lookup"); activated => { root.action("actionRule_Tester"); } }
                             MenuItem { title: @tr("Update rule-sets"); activated => { root.action("actionUpdate_Rule_Sets"); } }
-                            MenuItem { title: @tr("Download routing profile"); activated => { root.action("menu_download_route"); } }
+                            Menu {
+                                title: @tr("Download routing profile");
+                                MenuItem { title: @tr("China"); activated => { root.action("rshare:download:China"); } }
+                                MenuItem { title: @tr("Iran"); activated => { root.action("rshare:download:Iran"); } }
+                                MenuItem { title: @tr("Russia"); activated => { root.action("rshare:download:Russia"); } }
+                            }
                             MenuItem { title: @tr("Routing Profiles"); activated => { root.action("menu_routing_profiles"); } }
                         }
                     }
@@ -655,8 +684,8 @@ export component MainWindow inherits Window {
                             }
                             for line in root.logs: Text {
                                 text: line;
-                                font-family: "monospace";
-                                font-size: 12px;
+                                font-family: root.log-font-family;
+                                font-size: root.log-font-size;
                                 wrap: no-wrap;
                                 overflow: elide;
                             }
@@ -875,7 +904,19 @@ export component MainWindow inherits Window {
         create => { root.action("backup_create"); }
         inspect => { root.action("backup_inspect"); }
         restore => { root.action("backup_restore"); }
-        closed => { root.backup-open = false; }
+        webdav(a) => { root.action(a); }
+        closed => { root.backup-open = false; root.action("webdav_closed"); }
+    }
+
+    if root.webdav-page != "" || root.webdav-busy != "": WebDavOverlay {
+        page: root.webdav-page;
+        busy: root.webdav-busy;
+        testing: root.webdav-testing;
+        form <=> root.webdav-form;
+        rows: root.webdav-rows;
+        note: root.webdav-note;
+        current-row <=> root.webdav-current;
+        action(a) => { root.action(a); }
     }
 
     if root.qr-title != "": QrDialog {
@@ -889,6 +930,7 @@ export component MainWindow inherits Window {
 
     if root.routes-open: RoutesManager {
         routes: root.route-rows;
+        update-text: root.routes-update-text;
         clicked(what, id) => { root.routes-clicked(what, id); }
         manage-ip-lists => { root.action("ipl_open"); }
         closed => { root.routes-open = false; }
@@ -935,6 +977,8 @@ export component MainWindow inherits Window {
         chosen(i, c) => { root.settings-chosen(i, c); }
         accepted => { root.settings-accepted(); }
         cancelled => { root.settings-title = ""; }
+        extra-buttons: root.settings-extra-buttons;
+        extra(b) => { root.action("settings_extra:" + b); }
     }
 
     if root.group-dialog-open: GroupDialog {
@@ -1004,16 +1048,21 @@ export component MainWindow inherits Window {
             confirm-box := VerticalBox {
                 Text { text: @tr("Confirmation"); font-weight: 700; }
                 Text { text: root.confirm-text; wrap: word-wrap; }
+                if root.confirm-check != "": CheckBox {
+                    text: root.confirm-check;
+                    checked <=> root.confirm-checked;
+                }
                 HorizontalBox {
                     alignment: end;
                     padding: 0;
-                    Button { text: @tr("No"); clicked => { root.confirm-text = ""; } }
+                    Button { text: @tr("No"); clicked => { root.confirm-text = ""; root.confirm-check = ""; } }
                     Button {
                         text: @tr("Yes");
                         primary: true;
                         clicked => {
                             root.confirm-text = "";
                             root.action(root.confirm-action);
+                            root.confirm-check = "";
                         }
                     }
                 }

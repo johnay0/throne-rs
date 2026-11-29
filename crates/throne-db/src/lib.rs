@@ -1130,7 +1130,12 @@ impl Database {
 
     /// Inserts a new profile at the end of its group and returns its id.
     pub fn add_profile(&mut self, profile: &mut Profile) -> Result<i64> {
-        let tx = self.conn.transaction()?;
+        self.insert_profile(profile)
+    }
+
+    /// [`Database::add_profile`] through a shared reference, for code that holds the database borrowed.
+    pub fn insert_profile(&self, profile: &mut Profile) -> Result<i64> {
+        let tx = self.conn.unchecked_transaction()?;
         let order: String = tx
             .query_row(
                 "SELECT profiles_json FROM groups WHERE id = ?",

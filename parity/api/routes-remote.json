@@ -1,0 +1,193 @@
+{
+ "description": "Remote routing profiles updated by the routing-profile auto update (PeriodicRunner, 10 s after the start): the fetched rules take the remote slots, local rules stay, a rule switched off stays off, outbounds by name, endpoints skipped; profiles not set to auto update are left alone; a missing URL, a raw profile and unreadable content fail; an unnamed profile takes the fetched name.",
+ "serve": {
+  "/r.json": {
+   "kind": "throne-route-profile",
+   "v": 1,
+   "name": "Fetched",
+   "default_outbound": "direct",
+   "dns": {
+    "remote_dns": "https://1.1.1.1/dns-query"
+   },
+   "endpoints": [
+    {
+     "id": 9,
+     "config": {
+      "type": "openvpn",
+      "tag": "v",
+      "server": "v.example.com",
+      "server_port": 1194
+     }
+    }
+   ],
+   "rules": [
+    {
+     "name": "to s",
+     "type": "custom",
+     "action": "route",
+     "domain_suffix": [
+      "s.com"
+     ],
+     "outbound": "s"
+    },
+    {
+     "name": "x",
+     "type": "custom",
+     "action": "route",
+     "domain": [
+      "x.com"
+     ],
+     "outbound": "proxy"
+    },
+    {
+     "name": "v route prefer",
+     "type": "endpoint_preferred_by",
+     "outbound": 9
+    },
+    {
+     "name": "Simple Address Bypass",
+     "type": "simple_address_bypass",
+     "action": "route",
+     "domain_suffix": [
+      "ru"
+     ],
+     "outbound": "direct"
+    },
+    {
+     "name": "bad",
+     "type": "custom",
+     "action": "route",
+     "domain": [
+      "a b"
+     ],
+     "outbound": "proxy"
+    },
+    {
+     "name": "opts",
+     "type": "custom",
+     "action": "route",
+     "domain": [
+      "o.com"
+     ],
+     "outbound": "nope",
+     "override_port": "0",
+     "port": [
+      80,
+      "8080"
+     ]
+    },
+    {
+     "name": "n",
+     "type": "custom",
+     "action": "reject",
+     "ip_cidr": [
+      "10.9.0.0/16",
+      "not-ip"
+     ],
+     "method": "DROP",
+     "no_drop": true
+    },
+    {
+     "name": "z",
+     "type": "custom",
+     "action": "resolve",
+     "strategy": "bogus",
+     "domain": [
+      "z.com"
+     ]
+    }
+   ]
+  },
+  "/r2.json": {
+   "kind": "throne-route-profile",
+   "v": 1,
+   "name": "Named",
+   "rules": [
+    {
+     "name": "only",
+     "type": "custom",
+     "action": "route",
+     "domain": [
+      "only.com"
+     ],
+     "outbound": "direct"
+    }
+   ]
+  },
+  "/raw.json": {
+   "kind": "throne-route-profile",
+   "v": 1,
+   "name": "Raw",
+   "raw": true,
+   "route": {
+    "rules": [],
+    "final": -1
+   }
+  },
+  "/garbage": "<html>nope</html>"
+ },
+ "sql": [
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (1, 'socks', 's', 1, '{\"type\": \"socks\", \"tag\": \"s\", \"server\": \"127.0.0.1\", \"server_port\": 1080}')",
+  "UPDATE entity_ids SET profile_last_id = 1",
+  "UPDATE groups SET profiles_json = '[1]' WHERE id = 1",
+  "INSERT INTO route_profiles (id, name, is_remote, remote_url, auto_update, remote_last_update, remote_rules, display_order) VALUES (2, 'Remote A', 1, '{serve}/r.json', 1, 1700000000, '[1,2]', 1)",
+  "INSERT INTO route_rules (route_profile_id, rule_order, name, type, outbound_id, action, domain_json) VALUES (2, 0, 'local', 0, -2, 'route', '[\"l.com\"]')",
+  "INSERT INTO route_rules (route_profile_id, rule_order, name, type, outbound_id, action, domain_json) VALUES (2, 1, 'old', 0, -1, 'route', '[\"old.com\"]')",
+  "INSERT INTO route_rules (route_profile_id, rule_order, name, type, outbound_id, action, domain_json, disabled) VALUES (2, 2, 'x', 0, -1, 'route', '[\"x.com\"]', 1)",
+  "INSERT INTO route_rules (route_profile_id, rule_order, name, type, outbound_id, action, domain_json) VALUES (2, 3, 'local2', 0, -1, 'route', '[\"l2.com\"]')",
+  "INSERT INTO route_profiles (id, name, is_remote, remote_url, auto_update, remote_last_update, remote_rules, display_order) VALUES (3, 'Manual', 1, '{serve}/r.json', 0, 0, '[]', 2)",
+  "INSERT INTO route_profiles (id, name, is_remote, remote_url, auto_update, remote_last_update, remote_rules, display_order) VALUES (4, 'Missing', 1, '{serve}/missing', 1, 0, '[]', 3)",
+  "INSERT INTO route_profiles (id, name, is_remote, remote_url, auto_update, remote_last_update, remote_rules, display_order) VALUES (5, 'Raw', 1, '{serve}/raw.json', 1, 0, '[]', 4)",
+  "INSERT INTO route_profiles (id, name, is_remote, remote_url, auto_update, remote_last_update, remote_rules, display_order) VALUES (6, '', 1, '{serve}/r2.json', 1, 0, '[]', 5)",
+  "INSERT INTO route_profiles (id, name, is_remote, remote_url, auto_update, remote_last_update, remote_rules, display_order) VALUES (7, 'Garbage', 1, '{serve}/garbage', 1, 0, '[]', 6)",
+  "UPDATE entity_ids SET route_profile_last_id = 7",
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('route_auto_update', '30')",
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('route_auto_update_last', '0')"
+ ],
+ "db": true,
+ "mask": [
+  "remote_updated_at",
+  "core"
+ ],
+ "calls": [
+  [
+   "SLEEP",
+   16000
+  ],
+  [
+   "GET",
+   "/v1/routes",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/2",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/3",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/4",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/5",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/6",
+   null
+  ],
+  [
+   "GET",
+   "/v1/routes/7",
+   null
+  ]
+ ]
+}

@@ -17,6 +17,76 @@ pub struct MixedProxy {
     pub auth: Option<(String, String)>,
 }
 
+/// What decides whether a request goes through the running profile (`RequestUsesMixedInbound`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RequestState {
+    /// A profile is running.
+    pub running: bool,
+    /// `spmode_system_proxy`.
+    pub system_proxy: bool,
+    /// `spmode_vpn`.
+    pub tun: bool,
+}
+
+/// `RequestUsesMixedInbound` with `MixedInboundProxy`: `Ok(Some)` through the running profile's mixed inbound,
+/// `Ok(None)` direct (Tun mode carries it when the mixed inbound is off), `Err` when the request cannot be made.
+/// `use_proxy` asks for the proxy whatever `net_use_proxy` says.
+pub fn request_route(
+    settings: &throne_model::Settings,
+    use_proxy: bool,
+    state: RequestState,
+) -> Result<Option<MixedProxy>, String> {
+    if !settings.net_use_proxy && !state.system_proxy && !use_proxy {
+        return Ok(None);
+    }
+    if !state.running {
+        return Err("Request with proxy but no profile started.".into());
+    }
+    if settings.disable_mixed_inbound {
+        if state.tun {
+            return Ok(None);
+        }
+        return Err(
+            "Request with proxy but the mixed inbound is disabled and Tun mode is off.".into(),
+        );
+    }
+    // `InboundConnectHost`: a wildcard listens on loopback too.
+    let address = settings.inbound_address.trim();
+    let host = match address.parse::<std::net::IpAddr>() {
+        Ok(ip) if !ip.is_unspecified() => ip.to_string(),
+        _ => "127.0.0.1".to_owned(),
+    };
+    Ok(Some(MixedProxy {
+        host,
+        port: settings.inbound_socks_port as u16,
+        auth: settings
+            .inbound_auth
+            .then(|| (settings.inbound_user.clone(), settings.inbound_pass.clone())),
+    }))
+}
+
+fn with_proxy(
+    builder: reqwest::blocking::ClientBuilder,
+    proxy: Option<&MixedProxy>,
+) -> Result<reqwest::blocking::ClientBuilder, String> {
+    Ok(match proxy {
+        Some(p) => {
+            let host = if p.host.contains(':') {
+                format!("[{}]", p.host)
+            } else {
+                p.host.clone()
+            };
+            let mut proxy = reqwest::Proxy::all(format!("http://{host}:{}", p.port))
+                .map_err(|e| e.to_string())?;
+            if let Some((user, pass)) = &p.auth {
+                proxy = proxy.basic_auth(user, pass);
+            }
+            builder.proxy(proxy)
+        }
+        None => builder.no_proxy(),
+    })
+}
+
 /// How the download is sent besides the request identity.
 #[derive(Debug, Clone, Default)]
 pub struct FetchOptions {
@@ -91,17 +161,7 @@ pub fn fetch(
     if identity.http_version == 1 {
         builder = builder.http1_only();
     }
-    builder = match &options.proxy {
-        Some(p) => {
-            let mut proxy = reqwest::Proxy::all(format!("http://{}:{}", p.host, p.port))
-                .map_err(|e| e.to_string())?;
-            if let Some((user, pass)) = &p.auth {
-                proxy = proxy.basic_auth(user, pass);
-            }
-            builder.proxy(proxy)
-        }
-        None => builder.no_proxy(),
-    };
+    builder = with_proxy(builder, options.proxy.as_ref())?;
     let client = builder.build().map_err(|e| e.to_string())?;
     let mut request = client.get(url);
     for (name, value) in identity.headers() {
@@ -153,7 +213,7 @@ pub fn fetch(
 /// Status, headers and body of `http_get`.
 pub type HttpResponse = (u16, Vec<(String, String)>, Vec<u8>);
 
-/// A plain GET (`NetworkRequestHelper::HttpGet` with `HttpGetOptions`): status, headers and at most
+/// A plain GET (`NetworkRequestHelper::HttpGet` with `HttpGetOptions`), direct: status, headers and at most
 /// `max_bytes` of body; a 304 is an answer, not an error.
 pub fn http_get(
     url: &str,
@@ -162,14 +222,27 @@ pub fn http_get(
     user_agent: &str,
     insecure: bool,
 ) -> Result<HttpResponse, String> {
+    http_get_via(url, headers, max_bytes, user_agent, insecure, Ok(None))
+}
+
+/// `http_get` the way `request_route` sent it: through `route`'s proxy, or failing with its error.
+pub fn http_get_via(
+    url: &str,
+    headers: &[(&str, String)],
+    max_bytes: u64,
+    user_agent: &str,
+    insecure: bool,
+    route: Result<Option<MixedProxy>, String>,
+) -> Result<HttpResponse, String> {
     install_crypto();
     let host = url_host(url);
-    let client = reqwest::blocking::Client::builder()
+    let proxy = route?;
+    let builder = reqwest::blocking::Client::builder()
         .user_agent(user_agent.to_owned())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(60))
-        .tls_danger_accept_invalid_certs(insecure)
-        .no_proxy()
+        .tls_danger_accept_invalid_certs(insecure);
+    let client = with_proxy(builder, proxy.as_ref())?
         .build()
         .map_err(|e| e.to_string())?;
     let mut request = client.get(url);

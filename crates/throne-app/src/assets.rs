@@ -69,3 +69,54 @@ pub async fn update_rule_sets(engine: &Engine) -> RuleSets {
         failures,
     }
 }
+
+/// Geo files downloading now, by name: one download per file at a time.
+static GEO_BUSY: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Claims `name` for a download; false while it is already downloading.
+pub fn claim_geo(name: &str) -> bool {
+    let mut busy = GEO_BUSY.lock().expect("geo");
+    if busy.iter().any(|n| n == name) {
+        return false;
+    }
+    busy.push(name.to_owned());
+    true
+}
+
+pub fn release_geo(name: &str) {
+    GEO_BUSY.lock().expect("geo").retain(|n| n != name);
+}
+
+/// `UpdateGeoAssets` for one file (blocking): downloaded beside the old one, then moved into place.
+pub fn download_geo(
+    name: &str,
+    url: &str,
+    path: &std::path::Path,
+    settings: &throne_model::Settings,
+) -> Result<(), String> {
+    let outcome = throne_sub::http_get_via(
+        url,
+        &[],
+        512 * 1024 * 1024,
+        throne_sub::DEFAULT_USER_AGENT,
+        settings.net_insecure,
+        crate::net::route(settings, false),
+    )
+    .and_then(|(_, _, body)| {
+        if body.is_empty() {
+            return Err("Download failed: the server returned an empty response.".to_owned());
+        }
+        let tmp = path.with_extension("dat.tmp");
+        std::fs::write(&tmp, &body).map_err(|_| "Could not write file.".to_owned())?;
+        let _ = std::fs::remove_file(path);
+        std::fs::rename(&tmp, path).map_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+            "Could not save downloaded file.".to_owned()
+        })
+    });
+    match &outcome {
+        Ok(()) => crate::logbuf::push(&format!("[Geo assets] Downloaded {name}.")),
+        Err(e) => crate::logbuf::push(&format!("[Geo assets] {name} download failed: {e}")),
+    }
+    outcome
+}

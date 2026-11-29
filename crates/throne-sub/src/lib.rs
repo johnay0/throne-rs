@@ -3,7 +3,8 @@
 //!
 //! Not ported yet, and reported instead of silently skipped: the post-update URL test (and the removal of
 //! unavailable profiles and latency sort that follow it), removal of invalid profiles,
-//! the exit-country IP test, imported routing profiles, and keeping a sorted group sorted.
+//! the exit-country IP test, and keeping a sorted group sorted. The subscription's routing profile is
+//! handed back in [`UpdateOutcome::routing`] for the caller to import.
 
 mod device;
 mod fetch;
@@ -19,7 +20,10 @@ use throne_model::subscription::{
 use throne_model::{Profile, Settings, parse_subscription};
 
 pub use device::device_details;
-pub use fetch::{FetchOptions, Fetched, MixedProxy, fetch, http_get, url_host};
+pub use fetch::{
+    FetchOptions, Fetched, MixedProxy, RequestState, fetch, http_get, http_get_via, request_route,
+    url_host,
+};
 
 /// The User-Agent Throne 1.4.5 sends by default (`SettingsRepo::GetUserAgent`): throne-rs 1.0.0 stands
 /// in for 1.4.5, and panels pick their response format by this string.
@@ -54,6 +58,9 @@ pub struct UpdateOutcome {
     pub report: throne_model::diag::report::ImportReport,
     /// Profile types whose import diagnostics throne-rs does not port (the report may lack their issues).
     pub diagnostics_unported: Vec<String>,
+    /// `RouteUpdate::ImportSubscriptionRoute`'s input when the group imports the subscription's routing
+    /// profile and the refresh succeeded: the `routing` header, else the link shipped in the body.
+    pub routing: Option<String>,
 }
 
 impl UpdateOutcome {
@@ -76,8 +83,8 @@ pub struct Context<'a> {
     pub settings: &'a Settings,
     /// Holds the generated device ID where the system has none.
     pub config_dir: &'a Path,
-    /// The running profile's mixed inbound, when one runs.
-    pub mixed_proxy: Option<MixedProxy>,
+    /// Whether downloads go through the running profile.
+    pub request: RequestState,
     /// The id of the running profile, which a refresh never deletes.
     pub running_profile: Option<i64>,
     /// Epoch seconds.
@@ -86,13 +93,7 @@ pub struct Context<'a> {
 
 /// `RequestUsesMixedInbound`: whether downloads go through the running profile, or cannot be made.
 fn route_download(ctx: &Context<'_>) -> Result<Option<MixedProxy>, String> {
-    if !ctx.settings.net_use_proxy {
-        return Ok(None);
-    }
-    match &ctx.mixed_proxy {
-        Some(p) => Ok(Some(p.clone())),
-        None => Err("Request with proxy but no profile started.".into()),
-    }
+    request_route(ctx.settings, false, ctx.request)
 }
 
 /// `GroupService::Add` with a URL, then (when `update`) the first refresh.
@@ -179,15 +180,21 @@ fn refresh_group(db: &mut Database, ctx: &Context<'_>, gid: i64) -> UpdateOutcom
         gid,
         ..Default::default()
     };
-    if group.import_sub_route {
-        outcome.log.push(
-            "Importing the subscription's routing profile is not supported by throne-rs yet."
-                .into(),
-        );
+    // "off" means the header carries nothing; the link may then sit in the body instead.
+    let import_route = group.import_sub_route;
+    let mut routing = fetched.routing.clone();
+    if import_route && (routing.is_empty() || routing.eq_ignore_ascii_case("off")) {
+        let shipped = throne_model::route_remote::shipped_routing_link(&fetched.body);
+        if !shipped.is_empty() {
+            routing = shipped;
+        }
     }
     if let Err(e) = apply_refresh(db, ctx, group, fetched, &mut outcome) {
         outcome.failure = Some(Failure::Database);
         outcome.error = e.to_string();
+    }
+    if import_route && outcome.ok() {
+        outcome.routing = Some(routing);
     }
     outcome
 }

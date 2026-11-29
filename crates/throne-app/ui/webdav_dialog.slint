@@ -1,0 +1,131 @@
+// WebDAV backup (`webdav::gui`, 1.4.5's dialog_basic_settings.cpp) over the Backup dialog: the WebDAV Settings
+// dialog, the chooser of the server's backups, and the busy indicator while a request runs.
+import { Button, CheckBox, LineEdit, StandardTableView, HorizontalBox, VerticalBox, GridBox, ProgressIndicator, Palette } from "std-widgets.slint";
+
+export struct WebDavForm {
+    server: string,
+    user: string,
+    pass: string,
+    folder: string,
+    device: string,
+    device-placeholder: string,
+    use-proxy: bool,
+}
+
+component Dim inherits Rectangle {
+    background: #00000080;
+    TouchArea { }
+}
+
+export component WebDavOverlay inherits Rectangle {
+    // "settings", "list" or "".
+    in property <string> page;
+    // The busy indicator's text; empty when none shows.
+    in property <string> busy;
+    in property <bool> testing;
+    in-out property <WebDavForm> form;
+    in property <[[StandardListViewItem]]> rows;
+    in property <string> note;
+    in-out property <int> current-row: -1;
+    callback action(string);
+
+    if root.page == "settings": Dim {
+        Rectangle {
+            width: min(620px, parent.width - 40px);
+            height: min(settings-box.preferred-height, parent.height - 40px);
+            background: Palette.background;
+            border-radius: 6px;
+            settings-box := VerticalBox {
+                Text { text: @tr("WebDAV Settings"); font-weight: 700; }
+                GridBox {
+                    padding: 0;
+                    Row {
+                        Text { text: @tr("Server URL"); vertical-alignment: center; }
+                        LineEdit { text <=> root.form.server; placeholder-text: "https://cloud.example.com/remote.php/dav/files/me/"; }
+                    }
+                    Row {
+                        Text { text: @tr("Username"); vertical-alignment: center; }
+                        LineEdit { text <=> root.form.user; }
+                    }
+                    Row {
+                        Text { text: @tr("Password"); vertical-alignment: center; }
+                        LineEdit { text <=> root.form.pass; input-type: password; }
+                    }
+                    Row {
+                        Text { text: @tr("Folder"); vertical-alignment: center; }
+                        LineEdit { text <=> root.form.folder; placeholder-text: "Throne"; }
+                    }
+                    Row {
+                        Text { text: @tr("Device name"); vertical-alignment: center; }
+                        LineEdit { text <=> root.form.device; placeholder-text: root.form.device-placeholder; }
+                    }
+                }
+                CheckBox { text: @tr("Connect through the proxy"); checked <=> root.form.use-proxy; }
+                HorizontalBox {
+                    padding: 0;
+                    Button { text: @tr("Test"); enabled: !root.testing; clicked => { root.action("webdav_test"); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: @tr("Save"); primary: true; clicked => { root.action("webdav_save"); } }
+                    Button { text: @tr("Cancel"); clicked => { root.action("webdav_cancel"); } }
+                }
+            }
+        }
+    }
+
+    if root.page == "list": Dim {
+        Rectangle {
+            width: min(1040px, parent.width - 40px);
+            height: min(480px, parent.height - 40px);
+            background: Palette.background;
+            border-radius: 6px;
+            VerticalBox {
+                Text { text: @tr("Restore from WebDAV"); font-weight: 700; }
+                StandardTableView {
+                    vertical-stretch: 1;
+                    width: 100%;
+                    columns: [
+                        { title: @tr("Created"), min-width: 130px },
+                        { title: @tr("Device"), min-width: 200px },
+                        { title: @tr("Platform"), min-width: 80px },
+                        { title: @tr("Version"), min-width: 70px },
+                        { title: @tr("Parts"), min-width: 300px },
+                        { title: @tr("Size"), min-width: 80px },
+                    ];
+                    rows: root.rows;
+                    current-row <=> root.current-row;
+                }
+                if root.note != "": Text { text: root.note; wrap: word-wrap; }
+                HorizontalBox {
+                    alignment: end;
+                    padding: 0;
+                    Button {
+                        text: @tr("Restore");
+                        primary: true;
+                        enabled: root.current-row >= 0;
+                        clicked => { root.action("webdav_chooser_restore"); }
+                    }
+                    Button {
+                        text: @tr("Delete");
+                        enabled: root.current-row >= 0;
+                        clicked => { root.action("webdav_chooser_delete"); }
+                    }
+                    Button { text: @tr("Close"); clicked => { root.action("webdav_close"); } }
+                }
+            }
+        }
+    }
+
+    if root.busy != "": Dim {
+        Rectangle {
+            width: min(360px, parent.width - 40px);
+            height: busy-box.preferred-height;
+            background: Palette.background;
+            border-radius: 6px;
+            busy-box := VerticalBox {
+                Text { text: "WebDAV"; font-weight: 700; }
+                Text { text: root.busy; wrap: word-wrap; }
+                ProgressIndicator { indeterminate: true; }
+            }
+        }
+    }
+}

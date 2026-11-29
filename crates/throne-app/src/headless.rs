@@ -61,8 +61,6 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
     Ok(key)
 }
 
-static GEO_BUSY: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-
 const WARP_TERMS_URL: &str = "https://www.cloudflare.com/application/terms/";
 static WARP_REGISTERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1599,21 +1597,22 @@ impl Router {
             .filter(|(n, ..)| wanted.contains(n))
             .collect();
         {
-            let mut busy = GEO_BUSY.lock().expect("geo");
-            if files.iter().any(|(n, ..)| busy.contains(n)) {
+            if files.iter().any(|(n, ..)| !crate::assets::claim_geo(n)) {
+                for (n, ..) in &files {
+                    crate::assets::release_geo(n);
+                }
                 return Err(Response::error(
                     409,
                     "busy",
                     "One of the files is already downloading",
                 ));
             }
-            busy.extend(files.iter().map(|(n, ..)| *n));
         }
         let names: Vec<&'static str> = files.iter().map(|(n, ..)| *n).collect();
-        let insecure = self
+        let settings = self
             .db()
-            .map(|db| crate::assemble::settings(&db).net_insecure)
-            .unwrap_or(false);
+            .map(|db| crate::assemble::settings(&db))
+            .unwrap_or_default();
         let results = tokio::task::spawn_blocking(move || {
             files
                 .into_iter()
@@ -1621,45 +1620,19 @@ impl Router {
                     if only_missing && path.is_file() {
                         return json!({"name": name, "ok": true, "skipped": true});
                     }
-                    let outcome = throne_sub::http_get(
-                        &url,
-                        &[],
-                        512 * 1024 * 1024,
-                        throne_sub::DEFAULT_USER_AGENT,
-                        insecure,
-                    )
-                    .and_then(|(_, _, body)| {
-                        if body.is_empty() {
-                            return Err("Download failed: the server returned an empty response."
-                                .to_owned());
-                        }
-                        let tmp = path.with_extension("dat.tmp");
-                        std::fs::write(&tmp, &body)
-                            .map_err(|_| "Could not write file.".to_owned())?;
-                        let _ = std::fs::remove_file(&path);
-                        std::fs::rename(&tmp, &path).map_err(|_| {
-                            let _ = std::fs::remove_file(&tmp);
-                            "Could not save downloaded file.".to_owned()
-                        })
-                    });
+                    let outcome = crate::assets::download_geo(name, &url, &path, &settings);
                     match outcome {
-                        Ok(()) => {
-                            crate::logbuf::push(&format!("[Geo assets] Downloaded {name}."));
-                            json!({"name": name, "ok": true})
-                        }
-                        Err(e) => {
-                            crate::logbuf::push(&format!(
-                                "[Geo assets] {name} download failed: {e}"
-                            ));
-                            json!({"name": name, "ok": false, "error": e})
-                        }
+                        Ok(()) => json!({"name": name, "ok": true}),
+                        Err(e) => json!({"name": name, "ok": false, "error": e}),
                     }
                 })
                 .collect::<Vec<Value>>()
         })
         .await
         .map_err(|e| Response::error(500, "internal", e.to_string()));
-        GEO_BUSY.lock().expect("geo").retain(|n| !names.contains(n));
+        for n in &names {
+            crate::assets::release_geo(n);
+        }
         Ok(Response::ok(json!({"files": results?})))
     }
 
@@ -2397,6 +2370,7 @@ impl Router {
                             ..Default::default()
                         },
                         None,
+                        false,
                     );
                 }
             };
@@ -2404,22 +2378,32 @@ impl Router {
             let ctx = throne_sub::Context {
                 settings: &settings,
                 config_dir: &data_dir,
-                mixed_proxy: None,
+                request: crate::net::request_state(),
                 running_profile: running,
                 now: now(),
             };
             let before = crate::autoselector::snapshot_group(&db, gid);
-            let outcome = throne_sub::refresh(&mut db, &ctx, gid);
+            let mut outcome = throne_sub::refresh(&mut db, &ctx, gid);
+            let routing = crate::routes_remote::import_subscription_route(
+                &db,
+                &db_path,
+                &mut outcome,
+                running,
+            );
             let restart = if outcome.ok() {
                 crate::autoselector::after_refresh(&db, gid, &before, running)
             } else {
                 None
             };
-            (outcome, restart)
+            (outcome, restart, routing)
         })
         .await
         .unwrap_or_default();
-        let (outcome, restart) = result;
+        let (outcome, restart, routing) = result;
+        if routing {
+            self.restart_pending
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         if let Some(id) = restart {
             let engine = self.engine.clone();
             tokio::spawn(async move { engine.start(id).await });
@@ -2853,6 +2837,7 @@ pub async fn run(
     let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
     let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path.clone())), boot.resume);
     engine.restore_modes(boot.tun, false);
+    crate::net::register(&engine);
     let last_target = crate::session::persist_starts(&engine, db_path.clone());
     let (router, shutdown_rx) = new_router(
         engine.clone(),
@@ -2886,6 +2871,29 @@ pub async fn run(
                     if !outcome.ok() {
                         crate::logbuf::push(&format!("[ERROR] {}", outcome.error));
                     }
+                }
+                // "routing profiles": the remote ones set to auto update.
+                if router
+                    .db()
+                    .is_ok_and(|db| crate::routes_remote::auto_update_due(&db, now()))
+                {
+                    crate::logbuf::push("Auto-update: running routing profiles");
+                    let running = router.engine.running_profile().await;
+                    let (db_path, pending) =
+                        (router.db_path.clone(), router.restart_pending.clone());
+                    tokio::spawn(async move {
+                        let batch = tokio::task::spawn_blocking(move || {
+                            crate::routes_remote::update_all(&db_path, true, running)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        for line in &batch.log {
+                            crate::logbuf::push(line);
+                        }
+                        if batch.restart {
+                            pending.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    });
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }

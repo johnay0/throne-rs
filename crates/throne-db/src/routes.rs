@@ -44,6 +44,19 @@ impl Database {
             .is_some())
     }
 
+    /// `RoutesRepo::OwnedBy`: the routing profiles group `gid`'s subscription updates, by id.
+    pub fn route_ids_owned_by(&self, gid: i64) -> Result<Vec<i64>> {
+        if gid < 0 {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM route_profiles WHERE source_gid = ? ORDER BY id")?;
+        Ok(stmt
+            .query_map([gid], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?)
+    }
+
     /// `GetAllRouteProfileIds`: display order, then id.
     pub fn route_profile_ids_in_order(&self) -> Result<Vec<i64>> {
         let mut stmt = self

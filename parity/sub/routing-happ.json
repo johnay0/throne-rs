@@ -1,0 +1,54 @@
+{
+ "routes": true,
+ "sql": [
+  "UPDATE groups SET import_sub_route = 1 WHERE id = {gid}"
+ ],
+ "steps": [
+  {
+   "headers": {
+    "routing": "happ://routing/add/eyJOYW1lIjoiSGFwcCBPbmUiLCJHbG9iYWxQcm94eSI6InRydWUiLCJSb3V0ZU9yZGVyIjoiYmxvY2stcHJveHktZGlyZWN0IiwiRGlyZWN0U2l0ZXMiOlsiZ2Vvc2l0ZTpydSIsImRvbWFpbjpZYW5kZXgucnUiLCJmdWxsOkV4YWN0LkV4YW1wbGUiLCJyZWdleHA6XnhcXC55JCIsImtleXdvcmQ6YmFuayIsInBsYWlud29yZCJdLCJEaXJlY3RJcCI6WyJnZW9pcDpwcml2YXRlIiwiMTAuMC4wLjAvOCIsIjE5Mi4xNjgvMTYiLCJmZTgwOjovMTAiLCJiYWQgZW50cnkiLCIxLjIuMy40LzI1NS4yNTUuMC4wIl0sIlByb3h5U2l0ZXMiOiJnZW9zaXRlOmdvb2dsZSwgZG9tYWluOnlvdXR1YmUuY29tLCwiLCJQcm94eUlwIjpbIjguOC44LjgiXSwiQmxvY2tTaXRlcyI6WyJnZW9zaXRlOmNhdGVnb3J5LWFkcy1hbGwiLCIhc2tpcCIsImFAYiIsImdlb3NpdGU6bm9uZXhpc3RlbnQteHl6Il0sIkJsb2NrSXAiOlsiZ2VvaXA6cnUiXX0="
+   },
+   "body": "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=none#one\nvless://11111111-2222-3333-4444-555555555555@1.2.3.5:443?security=none#two\n"
+  },
+  {
+   "sql": [
+    "UPDATE route_rules SET disabled = 1 WHERE route_profile_id = 2 AND name = 'Simple Address Bypass'",
+    "INSERT INTO route_rules (route_profile_id, rule_order, name, type, outbound_id, action, domain_json) VALUES (2, 50, 'mine', 0, -2, 'route', '[\"mine.com\"]')"
+   ],
+   "headers": {
+    "routing": "happ://routing/onadd/eyJuYW1lIjoiVHdvIiwiR2xvYmFsUHJveHkiOmZhbHNlLCJEaXJlY3RTaXRlcyI6WyJnZW9zaXRlOnJ1Il0sIlByb3h5U2l0ZXMiOlsiZG9tYWluOm5ldy5jb20iXSwiQmxvY2tJcCI6WyIxLjEuMS4xIl19"
+   },
+   "body": "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=none#one\nvless://11111111-2222-3333-4444-555555555555@1.2.3.5:443?security=none#two\n"
+  },
+  {
+   "headers": {
+    "routing": "happ://routing/onadd/eyJuYW1lIjoiVHdvIiwiR2xvYmFsUHJveHkiOmZhbHNlLCJEaXJlY3RTaXRlcyI6WyJnZW9zaXRlOnJ1Il0sIlByb3h5U2l0ZXMiOlsiZG9tYWluOm5ldy5jb20iXSwiQmxvY2tJcCI6WyIxLjEuMS4xIl19"
+   },
+   "body": "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=none#one\nvless://11111111-2222-3333-4444-555555555555@1.2.3.5:443?security=none#two\n"
+  },
+  {
+   "headers": {
+    "routing": "off"
+   },
+   "body": "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=none#one\nvless://11111111-2222-3333-4444-555555555555@1.2.3.5:443?security=none#two\nhapp://routing/add/eyJOYW1lIjoiVGhyZWUiLCJEaXJlY3RTaXRlcyI6WyJkb21haW46dGhyZWUub3JnIl0sIlJvdXRlT3JkZXIiOlsiZGlyZWN0IiwicHJveHkiXX0=\n"
+  },
+  {
+   "headers": {
+    "routing": "happ://routing/delete/x"
+   },
+   "body": "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=none#one\nvless://11111111-2222-3333-4444-555555555555@1.2.3.5:443?security=none#two\n"
+  },
+  {
+   "headers": {
+    "routing": "{\"Name\":\"Happ One\",\"GlobalProxy\":\"true\",\"RouteOrder\":\"block-proxy-direct\",\"DirectSites\":[\"geosite:ru\",\"domain:Yandex.ru\",\"full:Exact.Example\",\"regexp:^x\\\\.y$\",\"keyword:bank\",\"plainword\"],\"DirectIp\":[\"geoip:private\",\"10.0.0.0/8\",\"192.168/16\",\"fe80::/10\",\"bad entry\",\"1.2.3.4/255.255.0.0\"],\"ProxySites\":\"geosite:google, domain:youtube.com,,\",\"ProxyIp\":[\"8.8.8.8\"],\"BlockSites\":[\"geosite:category-ads-all\",\"!skip\",\"a@b\",\"geosite:nonexistent-xyz\"],\"BlockIp\":[\"geoip:ru\"]}"
+   },
+   "body": "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=none#one\nvless://11111111-2222-3333-4444-555555555555@1.2.3.5:443?security=none#two\n"
+  },
+  {
+   "headers": {
+    "routing": "happ://routing/add/%%%"
+   },
+   "body": "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=none#one\nvless://11111111-2222-3333-4444-555555555555@1.2.3.5:443?security=none#two\n"
+  }
+ ]
+}

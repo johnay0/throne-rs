@@ -122,6 +122,14 @@ fn set_max_log_lines(db: &Database) {
 /// UI-thread-only view state.
 #[derive(Default)]
 struct View {
+    /// Counts the runs; an exit lookup answers for the run it was started for.
+    run_serial: u64,
+    /// The Runtime Stats tab showed at the last render.
+    stats_shown: bool,
+    /// Its Running Config probe.
+    egress: Arc<std::sync::Mutex<crate::runtime_stats::Egress>>,
+    /// `runningCountryInfo`: the running profile's exit location, once the lookup answers.
+    running_detail: String,
     groups: Vec<Group>,
     profiles: Vec<Profile>,
     log_filter: String,
@@ -168,6 +176,8 @@ struct View {
     test: Option<TestRun>,
     /// The IP Lists and Find resolvers dialogs.
     scangui: crate::scanner_gui::State,
+    /// The Backup dialog's WebDAV part.
+    webdav: crate::webdav::gui::State,
 }
 
 struct TestRun {
@@ -290,6 +300,7 @@ impl App {
                 boot.resume,
             );
             engine.restore_modes(boot.tun, boot.system_proxy);
+            crate::net::register(&engine);
             let last_target = crate::session::persist_starts(&engine, db_path.clone());
             (engine, last_target)
         };
@@ -405,9 +416,20 @@ impl App {
             let mut notices = engine.subscribe();
             let ctx2 = ctx.clone_sendable();
             let graph = ctx.graph.clone();
+            let db_path = ctx.db_path.clone();
             rt.spawn(async move {
                 let mut samples: u64 = 0;
+                let mut runs: u64 = 0;
                 while let Ok(n) = notices.recv().await {
+                    if let Notice::Running(running) = &n {
+                        runs += 1;
+                        let _ = ctx2.ui.upgrade_in_event_loop(move |ui| {
+                            ui.invoke_action(format!("running_detail:{runs}:").into());
+                        });
+                        if let Some(id) = *running {
+                            crate::net::spawn_exit_lookup(&db_path, id, runs, ctx2.ui.clone());
+                        }
+                    }
                     let line = match &n {
                         Notice::CoreLog(l) => Some(l.clone()),
                         Notice::CoreGaveUp(r) => Some(format!("[ERROR] {r}")),
@@ -1229,10 +1251,16 @@ impl Ctx {
                         .flatten()
                         .map(|g| g.name)
                         .unwrap_or_default();
-                    format!(
+                    let mut text = format!(
                         "[{group}] {}",
                         throne_model::subscription::display_name(&p.outbound)
-                    )
+                    );
+                    let detail = &self.view.borrow().running_detail;
+                    if !detail.is_empty() {
+                        text += "\n";
+                        text += detail;
+                    }
+                    text
                 }
                 None => crate::i18n::tr("Not Running"),
             },
@@ -1367,6 +1395,10 @@ impl Ctx {
                 "{}@{group}",
                 throne_model::subscription::display_type_and_name(p)
             ));
+            let detail = &self.view.borrow().running_detail;
+            if !detail.is_empty() {
+                tooltip.push(detail.clone());
+            }
         }
         tray.update(crate::tray::State {
             icon,
@@ -1554,6 +1586,9 @@ impl Ctx {
     }
 
     fn import_text(&self, text: &str) {
+        if self.route_deep_link(text) {
+            return;
+        }
         let Some(mut db) = self.db() else { return };
         let gid = self.current_gid();
         match crate::import::import_text(&mut db, text, gid) {
@@ -1594,12 +1629,18 @@ impl Ctx {
                 let ctx = throne_sub::Context {
                     settings: &settings,
                     config_dir: &data_dir,
-                    mixed_proxy: None,
+                    request: crate::net::request_state(),
                     running_profile: running,
                     now: now(),
                 };
                 let before = crate::autoselector::snapshot_group(&db, gid);
-                let outcome = throne_sub::refresh(&mut db, &ctx, gid);
+                let mut outcome = throne_sub::refresh(&mut db, &ctx, gid);
+                let routing = crate::routes_remote::import_subscription_route(
+                    &db,
+                    &db_path,
+                    &mut outcome,
+                    running,
+                );
                 if outcome.ok()
                     && let Some(id) = crate::autoselector::after_refresh(&db, gid, &before, running)
                 {
@@ -1615,6 +1656,9 @@ impl Ctx {
                         push_log(&ui, l);
                     }
                     ui.invoke_action("reload_groups".into());
+                    if routing {
+                        ui.invoke_action("rshare:restart".into());
+                    }
                 });
             }
         });
@@ -1731,6 +1775,7 @@ impl Ctx {
     fn prompt_accepted(&self, kind: &str, a: &str, _b: &str) {
         match kind {
             "new_profile" => self.import_text(a),
+            "import_route" => self.import_route_text(a),
             // `importFromFiles`: an image is read for QR codes, anything else as text.
             "import_file" => {
                 let path = std::path::Path::new(a.trim());
@@ -2128,11 +2173,22 @@ impl Ctx {
         }
         st.rows = Rc::new(VecModel::from(rows));
         st.row_fields = row_fields;
+        // The Core tab's Download buttons beside the geo URLs.
+        let extra: Vec<SharedString> = match (st.dialog, *name) {
+            (crate::settings_dialog::Dialog::Basic, "Core") => {
+                vec!["Download geoip.dat".into(), "Download geosite.dat".into()]
+            }
+            (crate::settings_dialog::Dialog::Tun, _) => {
+                vec!["Restore default ranges".into(), "Restart core".into()]
+            }
+            _ => Vec::new(),
+        };
         let model = ModelRc::from(st.rows.clone());
         drop(view);
         if let Some(ui) = self.ui.upgrade() {
             ui.set_settings_tab(tab as i32);
             ui.set_settings_rows(model);
+            ui.set_settings_extra_buttons(ModelRc::new(VecModel::from(extra)));
         }
     }
 
@@ -2234,10 +2290,12 @@ impl Ctx {
         }
         set_max_log_lines(&db);
         // `RemoteApi::Server::applyConfig` on any change of the API's settings.
-        if changed
-            .iter()
-            .any(|(k, _)| matches!(*k, "theme" | "font" | "font_size"))
-        {
+        if changed.iter().any(|(k, _)| {
+            matches!(
+                *k,
+                "theme" | "font" | "font_size" | "log_font_family" | "log_font_size"
+            )
+        }) {
             self.apply_theme();
         }
         if changed.iter().any(|(k, _)| k.starts_with("remote_api_")) {
@@ -2740,7 +2798,7 @@ impl Ctx {
                 "New routing profile".into(),
                 &serde_json::json!({"name": "New routing profile", "kind": "rules", "default_outbound": -1, "rules": []}),
             ),
-            _ => {}
+            other => self.routes_share_clicked(other, id),
         }
     }
 
@@ -2821,7 +2879,12 @@ impl Ctx {
         use crate::runtime_stats::{format_cpu, humanize_duration, next_update};
         let Some(ui) = self.ui.upgrade() else { return };
         if ui.get_bottom_tab() != 3 {
+            self.view.borrow_mut().stats_shown = false;
             return;
+        }
+        let egress = self.view.borrow().egress.clone();
+        if !std::mem::replace(&mut self.view.borrow_mut().stats_shown, true) {
+            egress.lock().expect("egress").shown();
         }
         let Some(db) = self.db() else { return };
         let settings = crate::assemble::settings(&db);
@@ -2850,13 +2913,28 @@ impl Ctx {
         let config = running
             .and_then(|id| db.profile(id).ok().flatten())
             .map(|p| throne_model::subscription::display_type_and_name(&p));
-        // The exit lookup after connecting is not ported: "Off" when it is off, else no value yet.
-        let lookup_off =
-            db.setting("exit_country_lookup").ok().flatten().as_deref() == Some("false");
-        let exit = if config.is_some() && lookup_off {
-            "Off"
-        } else {
-            "—"
+        // `runtimeExitLookupProvider`: empty while the lookup is off.
+        let provider =
+            if db.setting("exit_country_lookup").ok().flatten().as_deref() == Some("false") {
+                String::new()
+            } else {
+                db.setting("exit_lookup_provider")
+                    .ok()
+                    .flatten()
+                    .filter(|p| !p.trim().is_empty())
+                    .unwrap_or_else(|| "auto".into())
+            };
+        let probe = egress.lock().expect("egress").tick(
+            &provider,
+            config.as_deref().unwrap_or_default(),
+            now(),
+        );
+        if let Some(probe) = probe {
+            self.probe_egress(probe, settings.clone(), egress.clone());
+        }
+        let (exit_ip, country, ping) = {
+            let e = egress.lock().expect("egress");
+            (e.ip.clone(), e.country.clone(), e.ping.clone())
         };
         let (_, conns) = self.engine.connections();
         let open: Vec<_> = conns.iter().filter(|c| c.closed_at_ms == 0).collect();
@@ -2902,9 +2980,9 @@ impl Ctx {
                 "Config",
                 config.clone().unwrap_or_else(|| "No active config".into()),
             ),
-            row("Exit IP", exit.into()),
-            row("Country", exit.into()),
-            row("Ping", "—".into()),
+            row("Exit IP", exit_ip),
+            row("Country", country),
+            row("Ping", ping),
             section("Network"),
             row(
                 "Connections",
@@ -2949,6 +3027,72 @@ impl Ctx {
         ui.set_stat_rows(ModelRc::new(VecModel::from(rows)));
     }
 
+    /// `probeEgress`: a URL test of the running connection, then the exit lookup through it.
+    fn probe_egress(
+        &self,
+        probe: crate::runtime_stats::Probe,
+        settings: throne_model::Settings,
+        egress: Arc<std::sync::Mutex<crate::runtime_stats::Egress>>,
+    ) {
+        let engine = self.engine.clone();
+        self.rt.spawn(async move {
+            let req = throne_proto::TestReq {
+                test_current: Some(true),
+                url: Some(settings.test_latency_url.clone()),
+                ..Default::default()
+            };
+            let ping = match engine
+                .client(throne_engine::supervisor::CONNECT_TIMEOUT)
+                .await
+            {
+                Some(client) => match client
+                    .call::<_, throne_proto::TestResp>(
+                        "Test",
+                        &req,
+                        std::time::Duration::from_secs(30),
+                    )
+                    .await
+                {
+                    Ok(resp) if !resp.results.is_empty() => match resp.results[0].latency_ms() {
+                        ms if ms > 0 => format!("{ms} ms"),
+                        _ => "Unavailable".to_owned(),
+                    },
+                    _ => "N/A".to_owned(),
+                },
+                None => "N/A".to_owned(),
+            };
+            let provider = probe.provider.clone();
+            let (ip, country, ok) = if provider.is_empty() {
+                ("Off".to_owned(), "Off".to_owned(), true)
+            } else {
+                tokio::task::spawn_blocking(move || {
+                    let info = match crate::net::lookup(&provider, &settings) {
+                        Ok(info) => info,
+                        Err((info, _)) => info,
+                    };
+                    let ok = !info.ip.is_empty() || info.has_country();
+                    let ip = if info.ip.is_empty() {
+                        "N/A".to_owned()
+                    } else {
+                        info.ip.clone()
+                    };
+                    let country = if info.has_country() {
+                        crate::net::location_text(&info)
+                    } else {
+                        "N/A".to_owned()
+                    };
+                    (ip, country, ok)
+                })
+                .await
+                .unwrap_or_else(|_| ("N/A".into(), "N/A".into(), false))
+            };
+            egress
+                .lock()
+                .expect("egress")
+                .finish(&probe, ping, ip, country, ok);
+        });
+    }
+
     /// `RemoteApi::Server::applyConfig`: (re)starts the window's Throne API from the settings.
     fn restart_api(&self) {
         let old = self.api.borrow_mut().take();
@@ -2981,6 +3125,7 @@ impl Ctx {
         if !due.is_empty() {
             self.refresh_groups(due);
         }
+        self.route_share_action("auto_update");
     }
 
     /// `display_qr_link`: the selected profile's link, or its deep link, as a QR code.
@@ -3835,20 +3980,22 @@ impl Ctx {
         if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return self.message("Cannot start\n\nA dashboard download is already running");
         }
-        let insecure = self
+        let settings = self
             .db()
-            .map(|db| crate::assemble::settings(&db).net_insecure)
-            .unwrap_or(false);
+            .map(|db| crate::assemble::settings(&db))
+            .unwrap_or_default();
         let (engine, weak, dir) = (self.engine.clone(), self.ui.clone(), self.data_dir.clone());
         self.rt.spawn(async move {
             let archive = dir.join("throne-dashboard.zip");
             let fetched = tokio::task::spawn_blocking(move || {
-                throne_sub::http_get(
+                // `DownloadAsset(…, useProxy = true)`.
+                throne_sub::http_get_via(
                     crate::dashboard::DOWNLOAD_URL,
                     &[],
                     256 * 1024 * 1024,
                     throne_sub::DEFAULT_USER_AGENT,
-                    insecure,
+                    settings.net_insecure,
+                    crate::net::route(&settings, true),
                 )
             })
             .await
@@ -4220,11 +4367,22 @@ impl Ctx {
             .is_some_and(|v| v == "true");
         let weak = self.ui.clone();
         let data_dir = self.data_dir.clone();
+        let settings = self
+            .db()
+            .map(|db| crate::assemble::settings(&db))
+            .unwrap_or_default();
         self.rt.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
                 let get = |url: &str, headers: &[(&str, String)]| {
                     // Releases carry no checksum or signature, so TLS is all that vouches for them: never insecure.
-                    throne_sub::http_get(url, headers, 16 * 1024 * 1024, throne_sub::DEFAULT_USER_AGENT, false)
+                    throne_sub::http_get_via(
+                        url,
+                        headers,
+                        16 * 1024 * 1024,
+                        throne_sub::DEFAULT_USER_AGENT,
+                        false,
+                        crate::net::route(&settings, false),
+                    )
                 };
                 let (status, _, body) = get(
                     &format!("https://api.github.com/repos/{}/releases", crate::update::REPOSITORY),
@@ -4298,14 +4456,19 @@ impl Ctx {
             return self.message("Cannot start\n\nLast download request has not finished yet");
         }
         let (weak, zip) = (self.ui.clone(), self.data_dir.join("Throne.zip"));
+        let settings = self
+            .db()
+            .map(|db| crate::assemble::settings(&db))
+            .unwrap_or_default();
         self.rt.spawn(async move {
             let error = tokio::task::spawn_blocking(move || {
-                match throne_sub::http_get(
+                match throne_sub::http_get_via(
                     &release.download_url,
                     &[],
                     512 * 1024 * 1024,
                     throne_sub::DEFAULT_USER_AGENT,
                     false,
+                    crate::net::route(&settings, false),
                 ) {
                     Ok((status, _, _)) if !(200..300).contains(&status) => {
                         format!("Download failed: server returned HTTP status {status}.")
@@ -4347,6 +4510,19 @@ impl Ctx {
             .and_then(|v| v.trim().parse::<i32>().ok())
             .unwrap_or(0);
         ui.invoke_apply_font(font.trim().into(), size);
+        let log_family = db
+            .setting("log_font_family")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let log_size = db
+            .setting("log_font_size")
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(size);
+        ui.invoke_apply_log_font(log_family.trim().into(), log_size);
     }
 
     /// `DialogEditGroupAdvanced`'s constructor, on the options the group editor holds.
@@ -5829,6 +6005,24 @@ impl Ctx {
                     }
                 }
             }
+            // The Backup dialog's WebDAV part (`webdav::gui`).
+            n if n.starts_with("webdav_") => {
+                let Some(ui) = self.ui.upgrade() else { return };
+                let state = self.view.borrow().webdav.clone();
+                let running = || self.rt.block_on(self.engine.running_profile()).is_some();
+                let log = |line: String| self.log(line);
+                let env = crate::webdav::gui::Env {
+                    ui: &ui,
+                    db_path: &self.db_path,
+                    data_dir: &self.data_dir,
+                    rt: &self.rt,
+                    running: &running,
+                    system_proxy: self.engine.system_proxy(),
+                    tun: self.engine.tun(),
+                    log: &log,
+                };
+                state.action(&env, n);
+            }
             "menu_qr" => self.render_qr(false),
             // `ExportJsonLink` for each selected profile.
             "menu_copy_links_nkr" => {
@@ -5923,6 +6117,7 @@ impl Ctx {
                 self.render_graph();
             }
             "editor_accept" => self.editor_accepted(),
+            cmd if cmd.starts_with("rshare:") => self.route_share_action(&cmd["rshare:".len()..]),
             cmd if cmd.starts_with("routes_clicked:") => {
                 if let Some((what, id)) = cmd["routes_clicked:".len()..].split_once(':') {
                     self.routes_clicked(what, id.parse().unwrap_or(-1));
@@ -5938,6 +6133,23 @@ impl Ctx {
                 if let (Some(ui), Ok(i)) = (self.ui.upgrade(), row["select_profile_".len()..].parse()) {
                     ui.set_current_profile(i);
                 }
+            }
+            detail if detail.starts_with("running_detail:") => {
+                let (serial, text) = detail["running_detail:".len()..]
+                    .split_once(':')
+                    .unwrap_or_default();
+                let Ok(serial) = serial.parse::<u64>() else { return };
+                {
+                    let mut view = self.view.borrow_mut();
+                    // A clear starts a run; an answer for an earlier run is dropped.
+                    if text.is_empty() {
+                        view.run_serial = serial;
+                    } else if serial != view.run_serial {
+                        return;
+                    }
+                    view.running_detail = text.to_owned();
+                }
+                self.refresh_labels();
             }
             tab if tab.starts_with("bottom_tab_") => {
                 if let (Some(ui), Ok(i)) = (self.ui.upgrade(), tab["bottom_tab_".len()..].parse()) {
@@ -6002,11 +6214,65 @@ impl Ctx {
                     self.set_tun(on);
                 }
             }
+            // `CoreSupervisor::resetCore`: the running profile stops, nothing resumes, a new core starts.
             "actionRestart_Proxy" => {
-                if let Some(id) = self.rt.block_on(self.engine.running_profile()) {
-                    self.start(id);
-                }
+                self.log("[Warn] Restarting the core ...".into());
+                self.rt.block_on(self.engine.stop());
+                self.engine.supervisor().restart(None);
+                self.refresh_labels();
             }
+            b if b.starts_with("settings_extra:") => match &b["settings_extra:".len()..] {
+                "Restart core" => self.action("actionRestart_Proxy"),
+                // `downloadXrayGeoAsset` with the URL as typed (its default when empty).
+                d @ ("Download geoip.dat" | "Download geosite.dat") => {
+                    let (file, key) = if d.ends_with("geoip.dat") {
+                        ("geoip.dat", "xray_geoip_url")
+                    } else {
+                        ("geosite.dat", "xray_geosite_url")
+                    };
+                    let url = {
+                        let view = self.view.borrow();
+                        view.settings.as_ref().and_then(|st| {
+                            let i = st.fields.iter().position(|f| f.key == key)?;
+                            let v = st.values[i].trim();
+                            Some(if v.is_empty() { st.fields[i].default.to_owned() } else { v.to_owned() })
+                        })
+                    };
+                    let Some(url) = url else { return };
+                    if !crate::assets::claim_geo(file) {
+                        return self.message("Download geo asset\n\nA geo asset download is already running.");
+                    }
+                    self.log(format!("Downloading Xray geo asset: {file}"));
+                    let settings = self.db().map(|db| crate::assemble::settings(&db)).unwrap_or_default();
+                    let (path, weak) = (self.assets_dir.join(file), self.ui.clone());
+                    self.rt.spawn(async move {
+                        let result =
+                            tokio::task::spawn_blocking(move || crate::assets::download_geo(file, &url, &path, &settings))
+                                .await
+                                .unwrap_or_else(|e| Err(e.to_string()));
+                        crate::assets::release_geo(file);
+                        let text = match result {
+                            Ok(()) => format!("Download geo asset\n\n{file} was downloaded successfully."),
+                            Err(e) => format!("Download geo asset\n\nFailed to download {file}:\n{e}"),
+                        };
+                        let _ = weak.upgrade_in_event_loop(move |ui| ui.set_message(text.into()));
+                    });
+                }
+                // `on_restore_default_ranges_clicked`.
+                "Restore default ranges" => {
+                    let row = {
+                        let view = self.view.borrow();
+                        view.settings.as_ref().and_then(|st| {
+                            let f = st.fields.iter().position(|f| f.key == "vpn_private_ranges")?;
+                            st.row_fields.iter().position(|r| *r == Some(f))
+                        })
+                    };
+                    if let Some(row) = row {
+                        self.settings_set(row, throne_model::settings::default_tun_private_ranges().join("\n"));
+                    }
+                }
+                _ => {}
+            },
             "actionRestart_Program" => {
                 self.restart.set(true);
                 let _ = slint::quit_event_loop();
@@ -6079,11 +6345,8 @@ fn hop_warning(db: &Database, ids: &std::collections::HashSet<i64>, deleted_grou
 }
 
 /// The window actions throne-rs does not do yet, by what each would do.
-pub(crate) fn unported(action: &str) -> Option<&'static str> {
-    Some(match action {
-        "menu_download_route" => "Downloading routing profiles",
-        _ => return None,
-    })
+pub(crate) fn unported(_action: &str) -> Option<&'static str> {
+    None
 }
 
 /// The group editor's URL rule: http, https or file, required; a local file needs no host.
@@ -6149,6 +6412,8 @@ fn display_time(secs: i64) -> String {
 }
 
 use crate::data_view::readable_size;
+
+mod route_share;
 
 /// The log search, lower-cased, for the log sink (which runs on any thread).
 static LOG_FILTER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());

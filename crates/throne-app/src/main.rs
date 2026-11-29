@@ -19,6 +19,7 @@ mod i18n;
 mod import;
 mod instance;
 mod logbuf;
+mod net;
 mod palette;
 mod paths;
 mod profile_endpoint;
@@ -26,6 +27,7 @@ mod profile_form;
 mod qr_scan;
 mod restart;
 mod route_lookup;
+mod routes_remote;
 mod run;
 mod runtime_stats;
 mod scanner;
@@ -45,6 +47,7 @@ mod traffic_graph;
 mod tray;
 mod update;
 mod validity;
+mod webdav;
 
 use anyhow::{Context, Result};
 
