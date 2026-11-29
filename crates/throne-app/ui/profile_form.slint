@@ -34,6 +34,8 @@ export component ProfileForm inherits Rectangle {
     in property <[ProfileFormSection]> sections;
     // A problem no row owns (a refusal's summary, a save error).
     in property <string> error;
+    // How far the rows are scrolled (tests set it).
+    in-out property <length> scroll;
     // Hide "Edit JSON" for a type the JSON editor cannot take either.
     in property <bool> json-enabled: true;
     callback edited(int, string);
@@ -57,6 +59,7 @@ export component ProfileForm inherits Rectangle {
             Text { text: root.title; font-weight: 700; }
             ScrollView {
                 vertical-stretch: 1;
+                viewport-y <=> root.scroll;
                 VerticalBox {
                     alignment: start;
                     spacing: 0px;

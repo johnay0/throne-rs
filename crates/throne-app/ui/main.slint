@@ -349,6 +349,7 @@ export component MainWindow inherits Window {
     in property <RouteEditorView> route-editor-view;
     in property <[ProfileFormSection]> form-sections;
     in property <string> form-error;
+    in-out property <length> form-scroll;
     callback form-edited(int, string);
     callback form-toggled(int, bool);
     callback form-chosen(int, int);
@@ -1031,6 +1032,7 @@ export component MainWindow inherits Window {
         title: root.form-title;
         sections: root.form-sections;
         error: root.form-error;
+        scroll <=> root.form-scroll;
         edited(r, t) => { root.form-edited(r, t); }
         toggled(r, b) => { root.form-toggled(r, b); }
         chosen(r, i) => { root.form-chosen(r, i); }

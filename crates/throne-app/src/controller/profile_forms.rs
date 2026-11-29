@@ -5,8 +5,13 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use std::rc::Rc;
+
+use slint::{SharedString, VecModel};
+
 use super::Ctx;
 use crate::i18n::tr;
+use crate::profile_form::new;
 use throne_model::Profile;
 
 /// A core call's answer for the form open on a profile: the rows to fill (by key), or the message to show.
@@ -35,6 +40,14 @@ impl Ctx {
             "pf_quic_signature" => self.form_quic_signature(),
             "pf_warp_find" => self.form_warp_find(),
             "pf_done" => self.form_done(),
+            // Debug builds: `pf_json` is the form's Edit JSON button.
+            "pf_json" if cfg!(debug_assertions) => self.form_json(),
+            // Debug builds: `pf_scroll:PX` scrolls the rows, for screenshots.
+            "pf_scroll" if cfg!(debug_assertions) => {
+                if let (Some(ui), Ok(px)) = (self.ui.upgrade(), arg.parse::<f32>()) {
+                    ui.set_form_scroll(-px);
+                }
+            }
             "pf_set" if cfg!(debug_assertions) => {
                 if let Some((key, text)) = arg.split_once(':') {
                     self.form_changed(|f| {
@@ -405,6 +418,7 @@ impl Ctx {
     /// plan summary), brought up to date before each render.
     pub(super) fn form_derived(&self) {
         let Some(db) = self.db() else { return };
+        self.form_retype(&db);
         let mut view = self.view.borrow_mut();
         let Some(f) = view.form.as_mut() else { return };
         if f.form.profile_type == "autoselector" {
@@ -439,5 +453,163 @@ impl Ctx {
             crate::profile_form::autoselector::unpin(&f.form, &mut f.values, &mut f.original)
         });
         self.auto_selector_action("select", String::new());
+    }
+
+    /// `on_menu_add_from_input_triggered`: the editor on a new Auto Selector in the current group, with 1.4.5's
+    /// Type combo box over every type.
+    pub(super) fn open_new_profile(&self) {
+        let Some(db) = self.db() else { return };
+        let Some(state) = self.new_form_state(&db, "autoselector") else {
+            return;
+        };
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_form_error(SharedString::new());
+            ui.set_form_title(tr("New profile").into());
+        }
+        self.view.borrow_mut().form = Some(state);
+        self.render_form(None);
+    }
+
+    fn new_form_state(&self, db: &throne_db::Database, choice: &str) -> Option<super::FormState> {
+        let settings = crate::assemble::settings(db);
+        let gid = self.current_gid()?;
+        let (form, values, original) = new::form_for_new(choice, db, &settings)?;
+        Some(super::FormState {
+            profile_id: -1,
+            form,
+            original,
+            values,
+            endpoint: None,
+            gid,
+            rows: Vec::new(),
+            sections: Rc::new(VecModel::default()),
+        })
+    }
+
+    /// `typeSelected`: another type in the new profile's Type combo box opens that type's form on a fresh bean;
+    /// Proxy Chain opens the chain editor on a new chain.
+    fn form_retype(&self, db: &throne_db::Database) {
+        let (choice, gid) = {
+            let view = self.view.borrow();
+            let Some(f) = view.form.as_ref().filter(|f| f.profile_id < 0) else {
+                return;
+            };
+            let Some(choice) = new::chosen(&f.form, &f.values) else {
+                return;
+            };
+            if choice == new::choice_of(&f.form, &f.original) {
+                return;
+            }
+            (choice, f.gid)
+        };
+        if choice == "chain" {
+            self.view.borrow_mut().form = None;
+            if let Some(ui) = self.ui.upgrade() {
+                ui.set_form_title(SharedString::new());
+            }
+            let mut chain = Profile::new(
+                gid,
+                throne_model::Outbound::from_json(new::fresh_bean("chain")),
+            );
+            chain.id = -1;
+            chain.profile_type = "chain".into();
+            return self.open_chain(&chain);
+        }
+        let state = self.new_form_state(db, choice);
+        self.view.borrow_mut().form = state;
+    }
+
+    /// `DialogEditProfile::accept` on a new profile: `ProfileService::Add` into the group.
+    pub(super) fn form_add(&self, out: serde_json::Map<String, serde_json::Value>) {
+        use throne_model::diag::config::Refusal;
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let Some((gid, kind)) =
+            (self.view.borrow().form.as_ref()).map(|f| (f.gid, f.form.profile_type.clone()))
+        else {
+            return;
+        };
+        let mut profile = Profile::new(gid, throne_model::Outbound::from_json(out.clone()));
+        profile.id = -1;
+        profile.profile_type = kind;
+        let env = throne_model::diag::validate::Env::from_settings(&crate::assemble::settings(&db));
+        let hop = |id: i64| {
+            db.profile(id)
+                .ok()
+                .flatten()
+                .map(|p| p.profile_type.clone())
+        };
+        let result = throne_model::diag::validate::with_env(env, || {
+            throne_model::diag::config::apply_window(&profile, out, &hop)
+        });
+        let (outbound, warnings) = match result {
+            Ok(r) => r,
+            Err(Refusal::Status(_, _, message)) => return self.render_form(Some(&message)),
+            Err(Refusal::NotPorted(what)) => {
+                return ui
+                    .set_form_error(format!("{what} is not supported by throne-rs yet.").into());
+            }
+        };
+        profile.outbound = outbound;
+        let id = match db.insert_profile(&mut profile) {
+            Ok(id) => id,
+            Err(throne_db::DbError::NoSuchGroup(_)) => {
+                return self.message(tr("This group no longer exists."));
+            }
+            Err(e) => return ui.set_form_error(e.to_string().into()),
+        };
+        let _ = db.reposition_profiles(&[id], throne_model::group_order::SortInput::Membership);
+        for w in warnings {
+            self.log(format!("[{}] {w}", profile.name()));
+        }
+        ui.set_form_title(SharedString::new());
+        self.view.borrow_mut().form = None;
+        self.reload_profiles();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply() -> throne_proto::WarpRegisterResponse {
+        throne_proto::WarpRegisterResponse {
+            private_key: Some("priv".into()),
+            peer_public_key: Some("peer".into()),
+            endpoint: Some("[2606:4700:d0::a29f:c001]:2408".into()),
+            ipv4: Some("172.16.0.2".into()),
+            ipv6: Some("2606:4700:110::1".into()),
+            reserved: vec![1, 2, 3],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn warp_identity_fills_the_wireguard_and_masque_fields() {
+        let rows = warp_rows(&reply(), false);
+        let get = |rows: &[(String, String)], k: &str| {
+            rows.iter()
+                .find(|(key, _)| key == k)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(get(&rows, "peers.0.public_key"), "peer");
+        assert_eq!(get(&rows, "address"), "172.16.0.2/32,2606:4700:110::1/128");
+        assert_eq!(get(&rows, "peers.0.reserved"), "1,2,3");
+        assert_eq!(get(&rows, "peers.0.persistent_keepalive_interval"), "30");
+        assert_eq!(get(&rows, "mtu"), "1280");
+        assert_eq!(get(&rows, "server"), "2606:4700:d0::a29f:c001");
+        assert_eq!(get(&rows, "server_port"), "2408");
+        let rows = warp_rows(&reply(), true);
+        assert_eq!(get(&rows, "peer_public_key"), "peer");
+        assert_eq!(get(&rows, "peers.0.reserved"), "");
+        // Every key is a row of its form.
+        for (kind, masque) in [("wireguard", false), ("masque", true)] {
+            let form = crate::profile_form::form_for(kind).unwrap();
+            for (key, _) in warp_rows(&reply(), masque) {
+                assert!(form.index(&key).is_some(), "{kind}: {key}");
+            }
+        }
     }
 }

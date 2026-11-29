@@ -2547,6 +2547,9 @@ impl Ctx {
         if has_error {
             return self.render_form(None);
         }
+        if profile_id < 0 {
+            return self.form_add(out);
+        }
         let Some(mut profile) = db.profile(profile_id).ok().flatten() else {
             ui.set_form_title(SharedString::new());
             self.view.borrow_mut().form = None;
@@ -5338,7 +5341,7 @@ impl Ctx {
             }
 
             "menu_stop" => self.stop(),
-            "menu_add_from_input" => self.prompt("new_profile", "New profile", "Share link or subscription body", ""),
+            "menu_add_from_input" => self.open_new_profile(),
             "actionAdd_profile_from_File" => self.prompt("import_file", "Import from file", "File path", ""),
             "menu_add_from_clipboard" => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
                 Ok(text) => self.import_text(&text),

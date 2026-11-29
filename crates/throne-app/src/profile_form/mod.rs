@@ -11,6 +11,7 @@
 //! keep their stored form, as `fragmentLoadedIndex` does for the fragment combo in 1.4.5.
 
 pub mod autoselector;
+pub mod new;
 mod simple;
 
 use serde_json::{Map, Value};
