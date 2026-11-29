@@ -61,7 +61,6 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
     Ok(key)
 }
 
-static RULE_SETS_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static GEO_BUSY: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
 
 const WARP_TERMS_URL: &str = "https://www.cloudflare.com/application/terms/";
@@ -1465,46 +1464,21 @@ impl Router {
         if self.engine.running_profile().await.is_none() {
             return Err(not_running());
         }
-        if RULE_SETS_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            return Err(Response::error(
-                409,
-                "busy",
-                "A rule-set update is already running",
-            ));
-        }
-        let reply = match self.engine.client(std::time::Duration::from_secs(5)).await {
-            Some(client) => client
-                .call::<_, throne_proto::UpdateRuleSetsResponse>(
-                    "UpdateRuleSets",
-                    &throne_proto::EmptyReq {},
-                    std::time::Duration::from_secs(75),
-                )
-                .await
-                .map_err(|e| e.to_string()),
-            None => Err("IPC error".to_owned()),
+        let failures = match crate::assets::update_rule_sets(&self.engine).await {
+            crate::assets::RuleSets::Busy => {
+                return Err(Response::error(
+                    409,
+                    "busy",
+                    "A rule-set update is already running",
+                ));
+            }
+            crate::assets::RuleSets::Unreachable(e) => {
+                return Err(Response::error(503, "core_unavailable", e));
+            }
+            crate::assets::RuleSets::NotRunning => return Err(not_running()),
+            crate::assets::RuleSets::Done { updated, failures } => (updated, failures),
         };
-        RULE_SETS_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
-        let reply = reply.map_err(|e| Response::error(503, "core_unavailable", e))?;
-        let error = reply.error().trim();
-        if error == "no instance is running" {
-            crate::logbuf::push("[Rule-sets] Not updated: no profile is running.");
-            return Err(not_running());
-        }
-        let failures: Vec<&str> = reply
-            .error()
-            .split('\n')
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect();
-        let mut line = format!(
-            "[Rule-sets] {} refreshed, {} failed",
-            reply.updated(),
-            failures.len()
-        );
-        if !failures.is_empty() {
-            line += &format!("\n{}", failures.join("\n"));
-        }
-        crate::logbuf::push(&line);
+        let (updated, failures) = failures;
         let failures: Vec<Value> = failures
             .iter()
             .map(|l| match l.split_once(": ") {
@@ -1513,7 +1487,7 @@ impl Router {
             })
             .collect();
         Ok(Response::ok(
-            json!({"updated": reply.updated(), "failures": failures}),
+            json!({"updated": updated, "failures": failures}),
         ))
     }
 

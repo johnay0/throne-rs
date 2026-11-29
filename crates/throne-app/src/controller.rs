@@ -117,7 +117,6 @@ fn set_max_log_lines(db: &Database) {
 struct View {
     groups: Vec<Group>,
     profiles: Vec<Profile>,
-    log: Vec<String>,
     log_filter: String,
     /// The connection ids of the Connections tab's rows.
     connection_ids: Vec<String>,
@@ -322,6 +321,15 @@ impl App {
             });
         }
         ui.set_logs(ModelRc::new(VecModel::<SharedString>::default()));
+        {
+            // Lines from anywhere (tests, the auto selector, the API) show in the window.
+            let weak = ui.as_weak();
+            crate::logbuf::set_sink(move |lines| {
+                let lines = lines.to_vec();
+                let filter = LOG_FILTER.lock().map(|f| f.clone()).unwrap_or_default();
+                let _ = weak.upgrade_in_event_loop(move |ui| show_log_lines(&ui, &lines, &filter));
+            });
+        }
         if !core.core_path.exists() {
             ctx.log(format!(
                 "ThroneCore not found at {} (use --core PATH)",
@@ -514,6 +522,9 @@ impl App {
             let ctx = ctx.clone();
             ui.on_log_filter(move |text| {
                 ctx.view.borrow_mut().log_filter = text.to_string();
+                if let Ok(mut f) = LOG_FILTER.lock() {
+                    *f = text.to_lowercase();
+                }
                 ctx.render_log();
             });
         }
@@ -1134,14 +1145,17 @@ impl Ctx {
 
     fn render_log(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let view = self.view.borrow();
-        let filter = view.log_filter.to_lowercase();
-        let lines: Vec<SharedString> = view
-            .log
+        let filter = self.view.borrow().log_filter.to_lowercase();
+        let max = MAX_LOG_LINES.load(std::sync::atomic::Ordering::Relaxed);
+        let held = crate::logbuf::tail(5000).lines;
+        let mut lines: Vec<SharedString> = held
             .iter()
-            .filter(|l| filter.is_empty() || l.to_lowercase().contains(&filter))
-            .map(|l| l.as_str().into())
+            .filter(|l| filter.is_empty() || l.text.to_lowercase().contains(&filter))
+            .map(|l| l.text.as_str().into())
             .collect();
+        if lines.len() > max {
+            lines.drain(..lines.len() - max);
+        }
         ui.set_logs(ModelRc::new(VecModel::from(lines)));
     }
 
@@ -4045,6 +4059,35 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            // `actionUpdate_Rule_Sets`.
+            "actionUpdate_Rule_Sets" => {
+                let (engine, weak) = (self.engine.clone(), self.ui.clone());
+                self.rt.spawn(async move {
+                    use crate::assets::RuleSets;
+                    let result = crate::assets::update_rule_sets(&engine).await;
+                    let text = match result {
+                        RuleSets::Busy => return,
+                        RuleSets::Unreachable(e) => e,
+                        RuleSets::NotRunning | RuleSets::Done { .. } => {
+                            let (updated, mut problems) = match result {
+                                RuleSets::Done { updated, failures } => (updated, failures),
+                                _ => (0, vec!["no instance is running".to_owned()]),
+                            };
+                            let summary = crate::i18n::tr("%n remote rule-set(s) refreshed")
+                                .replace("%n", &updated.to_string());
+                            if problems.is_empty() {
+                                summary
+                            } else {
+                                problems.insert(0, String::new());
+                                format!("{summary}\n{}", problems.join("\n"))
+                            }
+                        }
+                    };
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        ui.set_message(text.into());
+                    });
+                });
+            }
             "menu_resolve_selected" => {
                 if let Some(p) = self.current_profile() {
                     self.resolve_domains(vec![p]);
@@ -4535,7 +4578,6 @@ pub(crate) fn unported(action: &str) -> Option<&'static str> {
         "actionStart_with_system" => "Start with system",
         "actionCheck_For_Update" => "The updater",
         "menu_find_warp_endpoint" => "The WARP endpoint finder",
-        "actionUpdate_Rule_Sets" => "Updating rule-sets from the window",
         "menu_download_route" => "Downloading routing profiles",
         "actionSpeedtest_Current" => "Testing the running connection's speed",
         "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
@@ -4608,15 +4650,28 @@ fn display_time(secs: i64) -> String {
 
 use crate::data_view::readable_size;
 
-fn push_log(ui: &MainWindow, line: String) {
+/// The log search, lower-cased, for the log sink (which runs on any thread).
+static LOG_FILTER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// `MW_show_log`: into the log buffer, whose sink shows it in the window.
+fn push_log(_ui: &MainWindow, line: String) {
     crate::logbuf::push(&line);
+}
+
+/// The window's side of the log sink: lines matching the search, the oldest dropped past the limit.
+fn show_log_lines(ui: &MainWindow, lines: &[String], filter: &str) {
     let model = ui.get_logs();
     if let Some(vec) = model.as_any().downcast_ref::<VecModel<SharedString>>() {
         let max = MAX_LOG_LINES.load(std::sync::atomic::Ordering::Relaxed);
-        while vec.row_count() >= max.max(1) {
-            vec.remove(0);
+        for line in lines {
+            if !filter.is_empty() && !line.to_lowercase().contains(filter) {
+                continue;
+            }
+            while vec.row_count() >= max.max(1) {
+                vec.remove(0);
+            }
+            vec.push(line.as_str().into());
         }
-        vec.push(line.into());
     }
 }
 

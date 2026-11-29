@@ -759,6 +759,9 @@ msgstr "Проверка…"
 msgid "The test failed: %1"
 msgstr "Проверка не удалась: %1"
 
+msgid "%n remote rule-set(s) refreshed"
+msgstr "%n удаленный набор правил был обновлён"
+
 msgid "Replace domain server addresses with their resolved IPs?"
 msgstr "Заменить домены в адресах серверов на их разрешённые IP-адреса?"
 

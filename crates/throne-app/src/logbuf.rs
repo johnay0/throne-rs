@@ -55,6 +55,19 @@ fn clipped(line: &str) -> String {
 }
 
 /// `BufferUserLog`: each non-empty line of `chunk` becomes one numbered line.
+/// Where new lines go besides the buffer: the window's log view.
+type Sink = Box<dyn Fn(&[String]) + Send + Sync>;
+
+fn sink() -> &'static Mutex<Option<Sink>> {
+    static SINK: OnceLock<Mutex<Option<Sink>>> = OnceLock::new();
+    SINK.get_or_init(Mutex::default)
+}
+
+/// `MW_show_log`'s window side: `f` gets every line pushed from now on.
+pub fn set_sink(f: impl Fn(&[String]) + Send + Sync + 'static) {
+    *sink().lock().expect("log sink") = Some(Box::new(f));
+}
+
 pub fn push(chunk: &str) {
     let texts: Vec<String> = chunk
         .split('\n')
@@ -68,6 +81,9 @@ pub fn push(chunk: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
+    if let Some(f) = sink().lock().expect("log sink").as_ref() {
+        f(&texts);
+    }
     let mut ring = ring().lock().expect("log ring");
     for text in texts {
         ring.bytes += text_bytes(&text);
