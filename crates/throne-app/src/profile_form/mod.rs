@@ -59,6 +59,8 @@ pub enum Cond {
     Unset(&'static str),
     All(Vec<Cond>),
     Any(Vec<Cond>),
+    /// A test over the rows that the variants above cannot express.
+    Test(fn(&Ctx) -> bool),
 }
 
 /// The other rows' values while a codec writes.
@@ -90,6 +92,7 @@ impl Ctx<'_> {
             Cond::Unset(k) => !self.set(k),
             Cond::All(cs) => cs.iter().all(|c| self.eval(c)),
             Cond::Any(cs) => cs.iter().any(|c| self.eval(c)),
+            Cond::Test(f) => f(self),
         }
     }
 }
@@ -146,7 +149,11 @@ pub struct Row {
     pub groups: &'static [&'static str],
     pub resets: &'static str,
     /// `Validate` issue fields shown under this row besides `key`.
+    /// `Validate` issue fields shown under this row besides `key`; one ending in `*` takes every field
+    /// starting with what precedes it, shown as "rest: message" as 1.4.5's sub-dialog rules list them.
     pub fields: &'static [&'static str],
+    /// The widget's own check of the shown text (a JSON object field, say), before anything is stored.
+    pub check: Option<fn(&str) -> Option<String>>,
 }
 
 impl Row {
@@ -164,6 +171,7 @@ impl Row {
             groups: &[],
             resets: "",
             fields: &[],
+            check: None,
         }
     }
     fn tip(mut self, tip: &'static str) -> Self {
@@ -660,6 +668,7 @@ pub fn apply_settings(
         set("multiplex.brutal.up_mbps", positive(up));
         set("multiplex.brutal.down_mbps", positive(down));
     }
+    xray::apply_mux_settings(form, values, original, st);
     if new_profile && let Some(i) = form.index("tls.utls.fingerprint") {
         // Only where the row is enabled: a type without uTLS, or with limited TLS, starts with none.
         let usable = form
@@ -777,17 +786,19 @@ impl Checked {
     }
 
     fn place(&mut self, form: &Form, shown: &[RowState], issue: &Issue) {
-        let owner = |r: &Row| r.key == issue.field || r.fields.contains(&issue.field.as_str());
         let row = form
             .rows()
             .enumerate()
-            .find(|(i, r)| shown[*i].visible && owner(r))
-            .map(|(i, _)| i);
+            .find(|(i, r)| shown[*i].visible && owns(r, &issue.field));
         let error = issue.is_error();
         self.has_error |= error;
+        let message = |r: &Row| match prefix_rest(r, &issue.field) {
+            Some(rest) if !rest.is_empty() => format!("{rest}: {}", issue.message),
+            _ => issue.message.clone(),
+        };
         match row {
-            Some(i) if error => join(&mut self.errors[i], &issue.message),
-            Some(i) => join(&mut self.warnings[i], &issue.message),
+            Some((i, r)) if error => join(&mut self.errors[i], &message(r)),
+            Some((i, r)) => join(&mut self.warnings[i], &message(r)),
             None => {
                 let line = issue.line();
                 if !self.general.contains(&line) {
@@ -808,6 +819,9 @@ fn local_issue(row: &Row, value: &str) -> Option<String> {
     }
     if row.kind == Kind::Number && parse_int(t).is_none() {
         return Some("Must be a whole number.".into());
+    }
+    if let Some(check) = row.check {
+        return check(value);
     }
     if row.key == "transport.headers" || row.key == "extra_headers" {
         if t.contains('|') {
@@ -864,7 +878,18 @@ pub fn place_refusal(form: &Form, values: &[String], message: &str) -> Checked {
 }
 
 fn owns(r: &Row, field: &str) -> bool {
-    r.key == field || r.fields.contains(&field)
+    r.key == field || r.fields.contains(&field) || prefix_rest(r, field).is_some()
+}
+
+/// What follows a `prefix*` entry of the row's fields in `field`, when one matches.
+fn prefix_rest<'a>(r: &Row, field: &'a str) -> Option<&'a str> {
+    if r.key == field || r.fields.contains(&field) {
+        return None;
+    }
+    r.fields
+        .iter()
+        .filter_map(|f| f.strip_suffix('*'))
+        .find_map(|p| field.strip_prefix(p))
 }
 
 // ---- The view --------------------------------------------------------------------------------------------
@@ -1916,6 +1941,7 @@ pub fn form_for(profile_type: &str) -> Option<Form> {
         "masque" => masque(),
         "dnstt" => dnstt(),
         "masterdns" => masterdns(),
+        "xrayvless" => xray::form(),
         _ => return None,
     })
 }
@@ -3171,6 +3197,8 @@ fn masterdns() -> Form {
     )
 }
 
+mod xray;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3831,7 +3859,6 @@ mod tests {
         for t in [
             "chain",
             "custom",
-            "xrayvless",
             "tailscale",
             "autoselector",
             "openvpn",
@@ -3863,6 +3890,7 @@ mod tests {
             "masque",
             "dnstt",
             "masterdns",
+            "xrayvless",
         ] {
             let f = form_for(t).unwrap();
             let mut keys: Vec<&str> = f.rows().map(|r| r.key).collect();

@@ -318,7 +318,7 @@ pub fn apply(
 
 /// What the window's editor saves (`DialogEditProfile::accept`, then `ProfileService::Save`): the edited bean
 /// once its `Validate` finds no error. Direct and Extra Core, which `ApplyConfig` takes only from the window, and
-/// OpenVPN/OpenConnect, whose editor may set what only the window can set, are stored as their `ExportToJson`
+/// OpenVPN/OpenConnect and Xray VLESS, whose editors may set what only the window can set, are stored as their `ExportToJson`
 /// writes them; the other types go through [`apply`] as the JSON editor does.
 pub fn apply_window(
     profile: &Profile,
@@ -336,6 +336,9 @@ pub fn apply_window(
             out
         }
         "extracore" => extracore_json(&bean),
+        // Loaded as the database loader reads it: what the window's editor wrote, nothing normalised away, the
+        // download leg's key logs included.
+        "xrayvless" => crate::xray::XrayVless::load(&bean).export(),
         "openvpn" => crate::vpn::OpenVpn::from_json(&bean, false)
             .map(|p| p.to_json())
             .ok_or_else(|| invalid("The outbound is not a valid openvpn outbound".into(), &[]))?,
