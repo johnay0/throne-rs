@@ -945,7 +945,7 @@ fn qt_to_int(text: &str) -> i64 {
 }
 
 /// `Checks::DnsTunnelDomain`.
-fn dns_tunnel_domain_problem(text: &str) -> Option<String> {
+pub fn dns_tunnel_domain_problem(text: &str) -> Option<String> {
     let domain = text.trim();
     if domain.is_empty() {
         return Some("Enter the tunnel domain, for example t.example.com.".into());
@@ -1697,7 +1697,7 @@ fn dnstt_client_id_size_problem(mode: &str, compat: bool, size: i64) -> Option<S
 }
 
 /// `Checks::DnsttMtu`: payload bytes per query as the core computes them.
-fn dnstt_mtu(
+pub fn dnstt_mtu(
     mode: &str,
     compat: bool,
     domain: &str,

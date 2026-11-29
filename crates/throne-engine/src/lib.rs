@@ -1042,11 +1042,14 @@ impl Engine {
 
     /// `requestStop`: stops the running profile; nothing to do when none runs.
     pub async fn stop(&self) {
+        self.stop_checked().await;
+    }
+
+    /// [`Engine::stop`], answering the error the core's Stop returned (`stopFailed`'s "Stop return error").
+    pub async fn stop_checked(&self) -> Option<String> {
         let _op = self.ops.lock().await;
         let mut s = self.shared.lock().await;
-        if s.running.is_none() {
-            return;
-        }
+        s.running?;
         let client = s.client.clone();
         let stopped = s.running.take();
         drop(s);
@@ -1059,13 +1062,20 @@ impl Engine {
         if self.system_proxy() {
             self.apply_system_proxy(false);
         }
-        if let Some(client) = client
-            && let Err(e) = client.stop(&pb::EmptyReq {}).await
-        {
-            tracing::warn!("Stop failed: {e}");
+        let mut refused = None;
+        if let Some(client) = client {
+            match client.stop(&pb::EmptyReq {}).await {
+                Err(e) => tracing::warn!("Stop failed: {e}"),
+                Ok(resp) if !resp.error().is_empty() => {
+                    tracing::warn!("Stop return error: {}", resp.error());
+                    refused = Some(resp.error().to_owned());
+                }
+                Ok(_) => {}
+            }
         }
         self.set_state(ConnectionState::Idle);
         let _ = self.notices.send(Notice::Running(None));
+        refused
     }
 
     /// Stops the running profile, then the core.

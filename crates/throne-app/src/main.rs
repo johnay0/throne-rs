@@ -21,6 +21,7 @@ mod edit_locks;
 mod endpoint_details;
 mod geo_assets;
 mod group_advanced;
+mod group_tabs;
 mod headless;
 mod headless_cli;
 mod headless_instance;
@@ -28,6 +29,7 @@ mod host_presence;
 mod hotkeys;
 mod i18n;
 mod import;
+mod import_files;
 mod instance;
 mod json_edit;
 mod kill_switch;
@@ -76,10 +78,12 @@ mod theme;
 mod traffic_graph;
 mod traffic_view;
 mod tray;
+mod tray_picker;
 mod update;
 mod validity;
 mod vpn_auth;
 mod webdav;
+mod window_state;
 
 use anyhow::{Context, Result};
 
@@ -416,6 +420,8 @@ fn main() -> Result<()> {
             tracing::warn!("Failed to start the instance server {server_name}: {e}");
         }
     }
+    // `GuiStartup::WarnAboutHeadless`.
+    ui.invoke_action(format!("startup_headless:{}", u8::from(args.tray)).into());
     // The launch's own payload, as a hand-off would deliver it.
     for line in &payload {
         ui.invoke_action(format!("launch_line:{line}").into());
@@ -426,6 +432,7 @@ fn main() -> Result<()> {
     }
     // The window may hide to the tray; the loop ends on Exit (or on close when there is no tray).
     slint::run_event_loop_until_quit()?;
+    app.save_window_state();
     let _ = ui.hide();
     rt.block_on(app.shutdown());
     logfile::shutdown();

@@ -17,14 +17,15 @@ export component ChoiceBox inherits Rectangle {
     background: #00000080;
     TouchArea { }
     Rectangle {
-        width: min(520px, parent.width - 40px);
+        // Wide enough for the buttons (the "URL detected" question has four).
+        width: min(max(520px, buttons-row.min-width + 24px), parent.width - 40px);
         height: box.preferred-height;
         background: Palette.background;
         border-radius: 6px;
         box := VerticalBox {
             Text { text: root.title; font-weight: 700; }
             Text { text: root.text; wrap: word-wrap; }
-            HorizontalBox {
+            buttons-row := HorizontalBox {
                 alignment: end;
                 padding: 0;
                 for b in root.buttons: Button {

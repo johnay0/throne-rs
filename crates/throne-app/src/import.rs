@@ -32,11 +32,33 @@ pub fn run(db: &mut Database, file: &Path) -> Result<()> {
 
 /// Imports `text` into `group` (or the current group), answering like `importJson`.
 pub fn import_text(db: &mut Database, text: &str, group: Option<i64>) -> Result<serde_json::Value> {
+    import_documents(db, &[(text, "")], group)
+}
+
+/// `importDocuments`: several documents, each with the file it came from (its lone unnamed profile, or its VPN
+/// profile, takes that name), imported together and reported once.
+pub fn import_documents(
+    db: &mut Database,
+    documents: &[(&str, &str)],
+    group: Option<i64>,
+) -> Result<serde_json::Value> {
     let gid = match group {
         Some(g) => g,
         None => target_group(db)?,
     };
-    let outcome = throne_model::parse_subscription(text);
+    let mut outcome = throne_model::import::ImportOutcome::default();
+    for (text, name) in documents {
+        let one = throne_model::import::parse_document_named(text, name);
+        outcome.outbounds.extend(one.outbounds);
+        outcome.failed.extend(one.failed);
+        outcome.unported.extend(one.unported);
+        outcome.reports.extend(one.reports);
+        for kind in one.diagnostics_unported {
+            if !outcome.diagnostics_unported.contains(&kind) {
+                outcome.diagnostics_unported.push(kind);
+            }
+        }
+    }
     let mut ids = Vec::new();
     for outbound in outcome.outbounds {
         ids.push(db.add_profile(&mut Profile::new(gid, outbound))?);

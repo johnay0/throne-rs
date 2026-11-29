@@ -11,6 +11,7 @@
 //! keep their stored form, as `fragmentLoadedIndex` does for the fragment combo in 1.4.5.
 
 pub mod autoselector;
+pub mod extras;
 pub mod new;
 mod simple;
 
@@ -683,6 +684,7 @@ fn fill_choices(form: &mut Form, db: &throne_db::Database, original: &Obj) {
         }
         form.set_choices(key, labels, stored);
     }
+    extras::fill_bind_choices(form, db);
     // `otp_profile`: None, then the OTP entries by their display names.
     if form.index("otp_profile_id").is_some() {
         let (mut labels, mut stored) = (vec!["None".to_owned()], vec![String::new()]);
@@ -1079,7 +1081,10 @@ pub fn view(form: &Form, values: &[String], checked: &Checked) -> Vec<SectionVie
                         label: r.label.into(),
                         checked: value == "true",
                         text: value,
-                        options: if r.kind == Kind::Choice {
+                        // A text row with suggestions (the bind rows) lists them too.
+                        options: if r.kind == Kind::Choice
+                            || (r.kind == Kind::Text && form.choices(r.key).is_some())
+                        {
                             opts
                         } else {
                             Vec::new()
@@ -3398,6 +3403,8 @@ fn dnstt() -> Form {
                     .show(&native),
                     number("client_id_size", "Client ID Size").show(&native),
                     number("max_qname_len", "Max QNAME Length").show(&vay),
+                    // `updatePayload`, derived from the rows above (`extras::derive`).
+                    Row::new("payload", "Payload per Query", Kind::Note, Bind::Action("")),
                 ],
             },
             Section {

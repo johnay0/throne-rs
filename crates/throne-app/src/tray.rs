@@ -43,9 +43,11 @@ pub struct State {
     pub busy: bool,
     /// The profile Connect starts (`Profile: name`, or "Select profile").
     pub profile: String,
-    /// The current group's profiles: (id, name), and the selected one.
-    pub profiles: Vec<(i64, String)>,
+    /// The groups to pick a profile from (`TrayProfileSelector`'s), and the one Connect starts.
+    pub groups: Vec<crate::tray_picker::Group>,
     pub selected_profile: Option<i64>,
+    /// The running profile: id, group and name ("Stop: name").
+    pub running_profile: Option<(i64, i64, String)>,
     /// Routing profiles: (id, name), and the active one.
     pub routes: Vec<(i64, String)>,
     pub active_route: i64,
@@ -210,6 +212,80 @@ mod imp {
         .into()
     }
 
+    /// Checkable rows, in pages of twelve when there are more.
+    fn paged(rows: &[(i64, String)], checked: Option<i64>, prefix: &str) -> Vec<MenuItem<Tray>> {
+        let pages = crate::tray_picker::tray_pages(rows);
+        let items = |page: &[(i64, String)]| -> Vec<MenuItem<Tray>> {
+            page.iter()
+                .map(|(id, name)| raw_check(name, checked == Some(*id), &format!("{prefix}{id}")))
+                .collect()
+        };
+        match pages.as_slice() {
+            [(_, only)] => items(only),
+            _ => pages
+                .iter()
+                .map(|(label, page)| {
+                    SubMenu {
+                        label: label.clone(),
+                        submenu: items(page),
+                        ..Default::default()
+                    }
+                    .into()
+                })
+                .collect(),
+        }
+    }
+
+    /// `TrayProfileSelector` as submenus: Stop, the groups with their profiles, and the search.
+    fn profile_menu(s: &State) -> Vec<MenuItem<Tray>> {
+        let mut out = Vec::new();
+        if let Some((_, _, name)) = &s.running_profile {
+            out.push(item(
+                crate::i18n::tr("Stop: %1").replace("%1", name),
+                "tray_stop",
+            ));
+            out.push(MenuItem::Separator);
+        }
+        let running_gid = s.running_profile.as_ref().map(|r| r.1);
+        for g in s.groups.iter().filter(|g| !g.profiles.is_empty()) {
+            let mark = if Some(g.id) == running_gid {
+                "✓ "
+            } else {
+                ""
+            };
+            out.push(
+                SubMenu {
+                    label: format!("{mark}{}", g.name),
+                    submenu: paged(&g.profiles, s.selected_profile, "tray_profile:"),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+        out.push(MenuItem::Separator);
+        out.push(item("Search…", "tray_picker:server"));
+        out
+    }
+
+    fn route_menu(s: &State) -> Vec<MenuItem<Tray>> {
+        let mut out = paged(&s.routes, Some(s.active_route), "tray_route:");
+        out.push(MenuItem::Separator);
+        out.push(item("Search…", "tray_picker:routing"));
+        out
+    }
+
+    /// A check item whose label is data (a profile or route name), not translated.
+    fn raw_check(label: &str, checked: bool, action: &str) -> MenuItem<Tray> {
+        let action = action.to_owned();
+        CheckmarkItem {
+            label: label.to_owned(),
+            checked,
+            activate: Box::new(move |t: &mut Tray| (t.dispatch)(action.clone())),
+            ..Default::default()
+        }
+        .into()
+    }
+
     impl ksni::Tray for Tray {
         // A click opens the window (`trayClickEvent`); the menu is on the other button.
         const MENU_ON_ACTIVATE: bool = false;
@@ -269,21 +345,10 @@ mod imp {
                 .into(),
                 MenuItem::Separator,
             ];
-            let profiles = s
-                .profiles
-                .iter()
-                .map(|(id, name)| {
-                    check(
-                        name,
-                        s.selected_profile == Some(*id),
-                        &format!("tray_profile:{id}"),
-                    )
-                })
-                .collect();
             menu.push(
                 SubMenu {
                     label: s.profile.clone(),
-                    submenu: profiles,
+                    submenu: profile_menu(s),
                     ..Default::default()
                 }
                 .into(),
@@ -293,15 +358,10 @@ mod imp {
                 .iter()
                 .find(|(id, _)| *id == s.active_route)
                 .map_or(String::new(), |(_, n)| n.clone());
-            let routes = s
-                .routes
-                .iter()
-                .map(|(id, name)| check(name, *id == s.active_route, &format!("tray_route:{id}")))
-                .collect();
             menu.push(
                 SubMenu {
-                    label: format!("Routing: {active}"),
-                    submenu: routes,
+                    label: format!("{} {active}", crate::i18n::tr("Routing:")),
+                    submenu: route_menu(s),
                     ..Default::default()
                 }
                 .into(),
@@ -421,6 +481,32 @@ mod imp {
         CheckMenuItem::with_id(action, text(label), true, checked, None)
     }
 
+    /// Checkable rows into `menu`, in pages of twelve when there are more.
+    fn paged(menu: &Submenu, rows: &[(i64, String)], checked: Option<i64>, prefix: &str) {
+        let pages = crate::tray_picker::tray_pages(rows);
+        let fill = |into: &Submenu, page: &[(i64, String)]| {
+            for (id, name) in page {
+                let _ = into.append(&CheckMenuItem::with_id(
+                    format!("{prefix}{id}"),
+                    name.replace('&', "&&"),
+                    true,
+                    checked == Some(*id),
+                    None,
+                ));
+            }
+        };
+        match pages.as_slice() {
+            [(_, only)] => fill(menu, only),
+            _ => {
+                for (label, page) in &pages {
+                    let sub = Submenu::new(label, true);
+                    fill(&sub, page);
+                    let _ = menu.append(&sub);
+                }
+            }
+        }
+    }
+
     /// `setupTrayMenu`, as the Linux tray builds it.
     fn menu(s: &State) -> Menu {
         let menu = Menu::new();
@@ -432,30 +518,42 @@ mod imp {
             (false, false) => "Connect",
         };
         let profiles = Submenu::new(s.profile.replace('&', "&&"), true);
-        for (id, name) in &s.profiles {
-            let _ = profiles.append(&CheckMenuItem::with_id(
-                format!("tray_profile:{id}"),
-                name.replace('&', "&&"),
+        if let Some((_, _, name)) = &s.running_profile {
+            let _ = profiles.append(&MenuItem::with_id(
+                "tray_stop",
+                crate::i18n::tr("Stop: %1")
+                    .replace("%1", name)
+                    .replace('&', "&&"),
                 true,
-                s.selected_profile == Some(*id),
                 None,
             ));
+            let _ = profiles.append(&separator());
         }
+        let running_gid = s.running_profile.as_ref().map(|r| r.1);
+        for g in s.groups.iter().filter(|g| !g.profiles.is_empty()) {
+            let mark = if Some(g.id) == running_gid {
+                "✓ "
+            } else {
+                ""
+            };
+            let group = Submenu::new(format!("{mark}{}", g.name).replace('&', "&&"), true);
+            paged(&group, &g.profiles, s.selected_profile, "tray_profile:");
+            let _ = profiles.append(&group);
+        }
+        let _ = profiles.append(&separator());
+        let _ = profiles.append(&item("Search…", "tray_picker:server", true));
         let active = s
             .routes
             .iter()
             .find(|(id, _)| *id == s.active_route)
             .map_or(String::new(), |(_, n)| n.clone());
-        let routes = Submenu::new(format!("Routing: {active}").replace('&', "&&"), true);
-        for (id, name) in &s.routes {
-            let _ = routes.append(&CheckMenuItem::with_id(
-                format!("tray_route:{id}"),
-                name.replace('&', "&&"),
-                true,
-                *id == s.active_route,
-                None,
-            ));
-        }
+        let routes = Submenu::new(
+            format!("{} {active}", crate::i18n::tr("Routing:")).replace('&', "&&"),
+            true,
+        );
+        paged(&routes, &s.routes, Some(s.active_route), "tray_route:");
+        let _ = routes.append(&separator());
+        let _ = routes.append(&item("Search…", "tray_picker:routing", true));
         let program = Submenu::new(text("Program"), true);
         let _ = program.append_items(&[
             &item("Start with system", "actionStart_with_system", true) as &dyn IsMenuItem,

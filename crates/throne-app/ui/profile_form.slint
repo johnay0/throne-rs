@@ -102,6 +102,22 @@ export component ProfileForm inherits Rectangle {
                                             horizontal-stretch: 1;
                                             edited(t) => { root.edited(row.index, t); }
                                         }
+                                        // An editable combo box (`populateBindCombo`): typed, or picked from its list.
+                                        if row.options.length > 0: Button {
+                                            text: "▾";
+                                            enabled: row.enabled;
+                                            clicked => { suggest-menu.show({ x: self.x - suggest-menu.x, y: self.y + self.height - suggest-menu.y }); }
+                                        }
+                                        suggest-menu := ContextMenuArea {
+                                            enabled: false;
+                                            width: 0px;
+                                            Menu {
+                                                for o in row.options: MenuItem {
+                                                    title: o == "" ? " " : o;
+                                                    activated => { root.edited(row.index, o); }
+                                                }
+                                            }
+                                        }
                                     }
                                     if row.kind == 3: HorizontalLayout {
                                         spacing: 8px;

@@ -208,6 +208,8 @@ pub struct App {
     start_hidden: bool,
     has_tray: bool,
     api: Rc<RefCell<Option<crate::headless::GuiApi>>>,
+    /// For `saveWindowState` at exit.
+    ctx: Ctx,
 }
 
 #[derive(Clone)]
@@ -242,6 +244,8 @@ struct Ctx {
     restart: Rc<std::cell::Cell<bool>>,
     /// OpenVPN/OpenConnect sign-in prompts and status.
     vpn: Rc<crate::vpn_auth::gui::Gui>,
+    /// `Configs::FindCoreRealPath()`: About's `--version`.
+    core_path: PathBuf,
 }
 
 /// `Configs::warpProfileID`: the WARP exit's id in traffic stats.
@@ -356,6 +360,7 @@ impl App {
             graph_seconds: Rc::new(std::cell::Cell::new(120)),
             restart: Rc::new(std::cell::Cell::new(false)),
             vpn: crate::vpn_auth::gui::Gui::new(ui, rt.clone(), db_path.clone(), vpn),
+            core_path: core.core_path.clone(),
         };
         {
             // With a tray, closing the window hides it (`closeEvent`); without one it quits.
@@ -381,6 +386,7 @@ impl App {
                 core.core_path.display()
             ));
         }
+        ctx.window_setup(ui);
         ctx.reload_groups();
         ctx.refresh_labels();
 
@@ -485,10 +491,7 @@ impl App {
         }
         {
             let ctx = ctx.clone();
-            ui.on_group_selected(move |_| {
-                ctx.reload_profiles();
-                ctx.render_move_targets();
-            });
+            ui.on_group_selected(move |_| ctx.group_shown());
         }
         {
             let ctx = ctx.clone();
@@ -587,13 +590,7 @@ impl App {
         }
         {
             let ctx = ctx.clone();
-            ui.on_start_stop(move || {
-                if ctx.engine.state() == throne_engine::ConnectionState::Running {
-                    ctx.stop();
-                } else {
-                    ctx.profile_start(ctx.profile_to_start());
-                }
-            });
+            ui.on_start_stop(move || ctx.start_stop_clicked());
         }
         {
             let ctx = ctx.clone();
@@ -811,6 +808,7 @@ impl App {
             let ctx = ctx.clone();
             crate::edit_locks::install_window(move || ctx.edit_snapshot());
         }
+        let has_tray = ctx.tray.borrow().is_some();
         Ok(Self {
             engine,
             db_path,
@@ -818,9 +816,15 @@ impl App {
             _periodic_timer: periodic_timer,
             restart: ctx.restart.clone(),
             start_hidden,
-            has_tray: ctx.tray.borrow().is_some(),
+            has_tray,
             api: ctx.api.clone(),
+            ctx,
         })
+    }
+
+    /// `saveWindowState`, while the window still has its geometry.
+    pub fn save_window_state(&self) {
+        self.ctx.save_window_state();
     }
 
     /// `start_minimal`, when a tray can bring the window back.
@@ -964,20 +968,22 @@ impl Ctx {
             .db()
             .and_then(|db| db.groups().ok())
             .unwrap_or_default();
+        let settings = self
+            .db()
+            .map(|db| crate::assemble::settings(&db))
+            .unwrap_or_default();
         let items: Vec<GroupItem> = groups
             .iter()
             .map(|g| GroupItem {
                 name: g.name.as_str().into(),
                 subscription: !g.url.is_empty(),
+                tip: self.group_tip(g, &settings).into(),
             })
             .collect();
         ui.set_groups(ModelRc::new(VecModel::from(items)));
-        if ui.get_current_group() < 0 || ui.get_current_group() as usize >= groups.len() {
-            ui.set_current_group(0);
-        }
+        ui.set_current_group(self.current_tab_after_reload(&groups));
         self.view.borrow_mut().groups = groups;
-        self.reload_profiles();
-        self.render_move_targets();
+        self.group_shown();
     }
 
     /// `SubscriptionInfoCard::updateData` for the current group.
@@ -1268,6 +1274,7 @@ impl Ctx {
             self.engine.state(),
             throne_engine::ConnectionState::Connecting | throne_engine::ConnectionState::Stopping
         ));
+        self.render_start_stop(&ui);
         ui.set_tun(self.engine.tun());
         ui.set_system_proxy(self.engine.system_proxy());
         ui.set_allow_lan(matches!(
@@ -1318,12 +1325,9 @@ impl Ctx {
             return;
         };
         let Some(db) = db else { return };
-        let state = self.engine.state();
         let (tun, proxy) = (self.engine.tun(), self.engine.system_proxy());
-        let busy = matches!(
-            state,
-            throne_engine::ConnectionState::Connecting | throne_engine::ConnectionState::Stopping
-        );
+        // As the Start/Stop button shows it: a held stop is Disconnecting.
+        let busy = self.ui.upgrade().is_some_and(|ui| ui.get_busy());
         let icon = if busy {
             crate::tray::IconStatus::Connecting
         } else if running.is_none() {
@@ -1400,13 +1404,21 @@ impl Ctx {
                 Some(n) => format!("Profile: {n}"),
                 None => "Select profile".into(),
             },
-            profiles: self
-                .view
-                .borrow()
-                .profiles
-                .iter()
-                .map(|p| (p.id, p.name().to_owned()))
-                .collect(),
+            groups: {
+                let mut source = self.picker_source(db, running);
+                let cap = tray_picker_gui::TRAY_MAX_PAGES * crate::tray_picker::PER_PAGE;
+                for g in &mut source.groups {
+                    g.profiles.truncate(cap);
+                }
+                source.groups
+            },
+            running_profile: running_profile.as_ref().map(|p| {
+                (
+                    p.id,
+                    p.gid,
+                    throne_model::subscription::display_name(&p.outbound),
+                )
+            }),
             selected_profile: shown,
             routes,
             active_route: settings.current_route_id,
@@ -1440,8 +1452,11 @@ impl Ctx {
     fn start(&self, id: i64) {
         self.set_restart_reasons(Vec::new());
         let (engine, weak) = (self.engine.clone(), self.ui.clone());
+        self.note_start_begins();
+        self.slow_operation(std::time::Duration::from_secs(10));
         if let Some(ui) = self.ui.upgrade() {
             ui.set_busy(true);
+            self.render_start_stop(&ui);
         }
         let (db_path, assets_dir) = (self.db_path.clone(), self.assets_dir.clone());
         self.rt.spawn(async move {
@@ -1490,6 +1505,10 @@ impl Ctx {
                     } else {
                         ui.invoke_action("kill_switch_problem".into());
                     }
+                } else if let StartOutcome::TunFailed(e) = &outcome {
+                    // `offerCoreReset`.
+                    push_log(&ui, format!("[ERROR] Start failed: {e}"));
+                    ui.invoke_action(format!("policy:core_reset:{e}").into());
                 } else if outcome != StartOutcome::Started {
                     let why = match &outcome {
                         StartOutcome::BuildFailed(e)
@@ -1502,19 +1521,33 @@ impl Ctx {
                     push_log(&ui, format!("[ERROR] Start failed: {why}"));
                     ui.set_message(format!("Could not start the profile: {why}").into());
                 }
-                ui.invoke_action("refresh_labels".into());
+                let started = u8::from(outcome == StartOutcome::Started);
+                ui.invoke_action(format!("start_done:{started}").into());
             });
         });
     }
 
     fn stop(&self) {
         self.set_restart_reasons(Vec::new());
+        // A start of this window's still running stops once it settles (`stopPending`).
+        if self.hold_stop() {
+            return;
+        }
         let (engine, weak) = (self.engine.clone(), self.ui.clone());
         let db_path = self.db_path.clone();
+        if self.rt.block_on(engine.running_profile()).is_some() {
+            self.slow_operation(std::time::Duration::from_secs(5));
+        }
         self.rt.spawn(async move {
-            engine.stop().await;
+            let refused = engine.stop_checked().await;
             crate::session::forget_resume_target(&db_path);
-            let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_action("refresh_labels".into()));
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.invoke_action("policy:slow_done".into());
+                if let Some(e) = refused {
+                    ui.invoke_action(format!("policy:stop_failed:{e}").into());
+                }
+                ui.invoke_action("refresh_labels".into());
+            });
         });
     }
 
@@ -1545,9 +1578,14 @@ impl Ctx {
     }
 
     fn import_text(&self, text: &str) {
-        if self.route_deep_link(text) {
+        if self.import_intercept(text) {
             return;
         }
+        self.import_parsed(text);
+    }
+
+    /// The text's profiles into the current group, without the deep-link and URL questions.
+    fn import_parsed(&self, text: &str) {
         let Some(mut db) = self.db() else { return };
         let gid = self.current_gid();
         match crate::import::import_text(&mut db, text, gid) {
@@ -1696,9 +1734,23 @@ impl Ctx {
                 }
                 _ => Vec::new(),
             };
+            let inconclusive: Vec<String> = match &result {
+                Ok(results) => results
+                    .iter()
+                    .filter(|(_, r)| *r == crate::testrunner::UrlResult::Inconclusive)
+                    .map(|(id, _)| id.to_string())
+                    .collect(),
+                Err(_) => Vec::new(),
+            };
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 match result {
                     Ok(_) => {
+                        if !inconclusive.is_empty() {
+                            push_log(&ui, policy::inconclusive_text(inconclusive.len()));
+                            ui.invoke_action(
+                                format!("policy:inconclusive:{}", inconclusive.join(",")).into(),
+                            );
+                        }
                         if !clearable.is_empty() {
                             push_log(
                                 &ui,
@@ -1787,31 +1839,15 @@ impl Ctx {
         match kind {
             "new_profile" => self.import_text(a),
             "import_route" => self.import_route_text(a),
-            // `importFromFiles`: an image is read for QR codes, anything else as text.
+            // `importFromFiles`, one path a line.
             "import_file" => {
-                let path = std::path::Path::new(a.trim());
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                match std::fs::read(path) {
-                    Err(e) => self.message(format!("Could not read {}: {e}", a.trim())),
-                    Ok(bytes) => match crate::qr_scan::decode_image(&bytes) {
-                        Some(texts) if texts.is_empty() => {
-                            self.log(format!("{name}: no QR code found"))
-                        }
-                        Some(texts) => {
-                            for text in texts {
-                                self.log(format!("QR Code Result:\n{text}"));
-                                self.import_text(text.trim());
-                            }
-                        }
-                        None => match String::from_utf8(bytes) {
-                            Ok(text) if !text.trim().is_empty() => self.import_text(&text),
-                            _ => self.log(format!("{name}: not a readable config file")),
-                        },
-                    },
-                }
+                let paths: Vec<PathBuf> = a
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(PathBuf::from)
+                    .collect();
+                self.import_from_files(&paths);
             }
             _ => {}
         }
@@ -2514,13 +2550,23 @@ impl Ctx {
         let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
             return;
         };
-        let env = throne_model::diag::validate::Env::from_settings(&crate::assemble::settings(&db));
+        let settings = crate::assemble::settings(&db);
+        let env = throne_model::diag::validate::Env::from_settings(&settings);
         let mut view = self.view.borrow_mut();
         let Some(st) = view.form.as_mut() else { return };
-        let checked = throne_model::diag::validate::with_env(env, || match refusal {
+        let mut checked = throne_model::diag::validate::with_env(env, || match refusal {
             Some(m) => pf::place_refusal(&st.form, &st.values, m),
             None => pf::check(&st.form, &st.values, &st.original),
         });
+        if refusal.is_none() {
+            pf::extras::add_editor_warnings(
+                &st.form,
+                &st.values,
+                &st.original,
+                &settings,
+                &mut checked,
+            );
+        }
         let mut sections = pf::view(&st.form, &st.values, &checked);
         if let Some(e) = &st.endpoint {
             let mut draft = Profile::new(
@@ -2637,18 +2683,25 @@ impl Ctx {
             return;
         };
         let env = throne_model::diag::validate::Env::from_settings(&crate::assemble::settings(&db));
-        let Some((profile_id, out, has_error, endpoint)) =
-            self.view.borrow().form.as_ref().map(|st| {
+        let Some((profile_id, out, has_error, endpoint, moved)) = self
+            .view
+            .borrow()
+            .form
+            .as_ref()
+            .map(|st| {
                 let checked = throne_model::diag::validate::with_env(env.clone(), || {
                     crate::profile_form::check(&st.form, &st.values, &st.original)
                 });
+                let out = crate::profile_form::store(&st.form, &st.values, &st.original);
                 (
                     st.profile_id,
-                    crate::profile_form::store(&st.form, &st.values, &st.original),
+                    crate::profile_form::extras::server_moved(&st.original, &out),
+                    out,
                     checked.has_error,
                     st.endpoint.as_ref().map(|e| e.source()),
                 )
             })
+            .map(|(id, moved, out, err, endpoint)| (id, out, err, endpoint, moved))
         else {
             return;
         };
@@ -2686,6 +2739,13 @@ impl Ctx {
         }
         if let Err(e) = throne_db::health::notify("save_profile", db.save_profile(&profile)) {
             return ui.set_form_error(e.to_string().into());
+        }
+        // The stored test results describe the old server.
+        if moved {
+            let _ = db.clear_test_results(profile_id);
+        }
+        if let Some(st) = self.view.borrow().form.as_ref() {
+            crate::profile_form::extras::remember_bind_history(&st.form, &st.values, &db);
         }
         let _ = db.reposition_profiles(&[profile_id], throne_model::group_order::SortInput::Config);
         for w in warnings {
@@ -2857,12 +2917,16 @@ impl Ctx {
                     .set_editor_error(format!("{what} is not supported by throne-rs yet.").into());
             }
         };
+        let old = profile.outbound.json().clone();
         profile.outbound = outbound;
         let mut warnings = warnings;
         self.vpn
             .editor_accepted(&mut profile.outbound, &mut warnings);
         if let Err(e) = throne_db::health::notify("save_profile", db.save_profile(&profile)) {
             return ui.set_editor_error(e.to_string().into());
+        }
+        if crate::profile_form::extras::server_moved(&old, profile.outbound.json()) {
+            let _ = db.clear_test_results(profile_id);
         }
         // `Configs::RepositionLater(.., SortInput::Config)`: a sorted group moves the edited row.
         let _ = db.reposition_profiles(&[profile_id], throne_model::group_order::SortInput::Config);
@@ -5509,6 +5573,14 @@ impl Ctx {
         if self.profiles_table_action(name) {
             return;
         }
+        if self.window_action(name)
+            || self.group_tab_action(name)
+            || self.import_action(name)
+            || self.policy_action(name)
+            || self.tray_picker_action(name)
+        {
+            return;
+        }
         match name {
             // Internal refreshes posted from background tasks.
             "refresh_labels" => self.refresh_labels(),
@@ -5516,15 +5588,21 @@ impl Ctx {
             "reload_profiles" => self.reload_profiles(),
             "menu_stop" => self.stop(),
             "menu_add_from_input" => self.open_new_profile(),
-            "actionAdd_profile_from_File" => self.prompt("import_file", "Import from file", "File path", ""),
-            "menu_add_from_clipboard" => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
-                Ok(text) => self.import_text(&text),
-                Err(e) => self.message(format!("Could not read the clipboard: {e}")),
-            },
+            "actionAdd_profile_from_File" => {
+                self.prompt("import_file", "Import from file", "File path", "")
+            }
+            "menu_add_from_clipboard" => {
+                match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+                    Ok(text) => self.import_text(&text),
+                    Err(e) => self.message(format!("Could not read the clipboard: {e}")),
+                }
+            }
             "menu_add_subscription" => self.open_group_dialog(Group::default(), true),
             "actionAdd_New_Group" => self.open_group_dialog(Group::default(), false),
             "actionEdit_Group" => {
-                let group = self.current_gid().and_then(|gid| self.db()?.group(gid).ok().flatten());
+                let group = self
+                    .current_gid()
+                    .and_then(|gid| self.db()?.group(gid).ok().flatten());
                 if let Some(g) = group {
                     self.open_group_dialog(g, false);
                 }
@@ -5569,9 +5647,17 @@ impl Ctx {
             }
             // `ProfileService::RemoveUnavailable` after an auto-clearing URL test.
             ids if ids.starts_with("remove_unavailable:") => {
-                let ids: Vec<i64> = ids["remove_unavailable:".len()..].split(',').filter_map(|i| i.parse().ok()).collect();
+                let ids: Vec<i64> = ids["remove_unavailable:".len()..]
+                    .split(',')
+                    .filter_map(|i| i.parse().ok())
+                    .collect();
                 let Some(mut db) = self.db() else { return };
-                let profiles: Vec<Profile> = db.all_profiles().unwrap_or_default().into_iter().filter(|p| ids.contains(&p.id)).collect();
+                let profiles: Vec<Profile> = db
+                    .all_profiles()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|p| ids.contains(&p.id))
+                    .collect();
                 let doomed = self.unavailable(&profiles);
                 if !doomed.is_empty() {
                     self.delete_profiles(&mut db, &doomed);
@@ -5601,14 +5687,19 @@ impl Ctx {
                 self.refresh_groups(gids, crate::subpost::Surface::Log);
             }
             "geo_download" => {
-                let (db_path, assets_dir, weak) =
-                    (self.db_path.clone(), self.assets_dir.clone(), self.ui.clone());
+                let (db_path, assets_dir, weak) = (
+                    self.db_path.clone(),
+                    self.assets_dir.clone(),
+                    self.ui.clone(),
+                );
                 self.rt.spawn_blocking(move || {
                     let done = crate::geo_assets::gui_download(&db_path, &assets_dir);
                     let _ = weak.upgrade_in_event_loop(move |ui| match done {
                         Some((title, text)) => ui.set_message(format!("{title}\n\n{text}").into()),
                         // An API request may have started a download while the question was open.
-                        None => push_log(&ui, "Geo asset files are already being downloaded.".into()),
+                        None => {
+                            push_log(&ui, "Geo asset files are already being downloaded.".into())
+                        }
                     });
                 });
             }
@@ -5681,7 +5772,10 @@ impl Ctx {
                 }
                 let mut preview = String::new();
                 for (i, p) in doomed.iter().take(REMOVE_PREVIEW_LIMIT).enumerate() {
-                    preview += &format!("{} \n ", throne_model::subscription::display_type_and_name(p));
+                    preview += &format!(
+                        "{} \n ",
+                        throne_model::subscription::display_type_and_name(p)
+                    );
                     if i + 1 == REMOVE_PREVIEW_LIMIT {
                         preview += " ... ";
                     }
@@ -5705,14 +5799,18 @@ impl Ctx {
                     } else if i + 1 < REMOVE_PREVIEW_LIMIT
                         && let Some(p) = profiles.iter().find(|p| p.id == *id)
                     {
-                        preview += &format!("{}\n", throne_model::subscription::display_type_and_name(p));
+                        preview +=
+                            &format!("{}\n", throne_model::subscription::display_type_and_name(p));
                     }
                 }
                 let Some(db) = self.db() else { return };
                 let warning = hop_warning(&db, &doomed.iter().copied().collect(), -1);
                 // Never the running profile, which the delete would refuse.
                 self.confirm_delete(
-                    format!("Remove {} Unavailable item(s) ?\n{preview}{warning}", doomed.len()),
+                    format!(
+                        "Remove {} Unavailable item(s) ?\n{preview}{warning}",
+                        doomed.len()
+                    ),
                     &doomed,
                     false,
                 );
@@ -5720,12 +5818,20 @@ impl Ctx {
             "menu_remove_invalid" => self.remove_invalid(),
             // `on_menu_remove_insecure_triggered`.
             "menu_remove_insecure" => {
-                let Some(gid) = self.current_gid() else { return };
+                let Some(gid) = self.current_gid() else {
+                    return;
+                };
                 let Some(db) = self.db() else { return };
-                let Some(group) = db.group(gid).ok().flatten() else { return };
+                let Some(group) = db.group(gid).ok().flatten() else {
+                    return;
+                };
                 let settings = crate::assemble::settings(&db);
-                let rows: std::collections::HashMap<i64, Profile> =
-                    db.profiles_in_group(gid).unwrap_or_default().into_iter().map(|p| (p.id, p)).collect();
+                let rows: std::collections::HashMap<i64, Profile> = db
+                    .profiles_in_group(gid)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| (p.id, p))
+                    .collect();
                 let ids = throne_model::security::insecure_profiles(&group, &rows, &settings);
                 if ids.is_empty() {
                     return self.message("Remove insecure profiles\n\nNo insecure profiles found.");
@@ -5733,7 +5839,8 @@ impl Ctx {
                 let mut preview = String::new();
                 for (i, id) in ids.iter().enumerate().take(REMOVE_PREVIEW_LIMIT) {
                     if let Some(p) = rows.get(id) {
-                        preview += &format!("{}\n", throne_model::subscription::display_type_and_name(p));
+                        preview +=
+                            &format!("{}\n", throne_model::subscription::display_type_and_name(p));
                     }
                     if i + 1 == REMOVE_PREVIEW_LIMIT {
                         preview += "...";
@@ -5741,40 +5848,58 @@ impl Ctx {
                 }
                 let warning = hop_warning(&db, &ids.iter().copied().collect(), -1);
                 self.confirm_delete(
-                    format!("Remove {} insecure profile(s)?\n{preview}{warning}", ids.len()),
+                    format!(
+                        "Remove {} insecure profile(s)?\n{preview}{warning}",
+                        ids.len()
+                    ),
                     &ids,
                     true,
                 );
             }
             "actionRemember_last_proxy" => {
                 if let Some(db) = self.db() {
-                    let on = db.setting("remember_enable").ok().flatten().is_some_and(|v| v == "true");
+                    let on = db
+                        .setting("remember_enable")
+                        .ok()
+                        .flatten()
+                        .is_some_and(|v| v == "true");
                     let _ = db.set_setting("remember_enable", if on { "false" } else { "true" });
                 }
                 self.refresh_labels();
             }
             "actionAllow_LAN" => {
                 if let Some(db) = self.db() {
-                    let lan = matches!(crate::assemble::settings(&db).inbound_address.as_str(), "0.0.0.0" | "::");
-                    let _ = db.set_setting("inbound_address", if lan { "127.0.0.1" } else { "0.0.0.0" });
+                    let lan = matches!(
+                        crate::assemble::settings(&db).inbound_address.as_str(),
+                        "0.0.0.0" | "::"
+                    );
+                    let _ = db
+                        .set_setting("inbound_address", if lan { "127.0.0.1" } else { "0.0.0.0" });
                     self.log("The inbound address changed; it applies on the next start.".into());
                 }
                 self.refresh_labels();
             }
             "menu_open_config_folder" => {
-                let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-                if let Err(e) = std::process::Command::new(opener).arg(&self.data_dir).spawn() {
+                let opener = if cfg!(windows) {
+                    "explorer"
+                } else if cfg!(target_os = "macos") {
+                    "open"
+                } else {
+                    "xdg-open"
+                };
+                if let Err(e) = std::process::Command::new(opener)
+                    .arg(&self.data_dir)
+                    .spawn()
+                {
                     self.message(format!("Could not open {}: {e}", self.data_dir.display()));
                 }
             }
-            "actionAbout" => self.message(format!(
-                "Throne (throne-rs) {}\nA Rust rewrite of Throne 1.4.5.\nhttps://github.com/johnay0/throne-rs",
-                env!("CARGO_PKG_VERSION")
-            )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
             "ga_edited" => self.render_group_advanced(),
-            "group_advanced_debug" if cfg!(debug_assertions) => self.group_dialog_button("advanced"),
+            "group_advanced_debug" if cfg!(debug_assertions) => {
+                self.group_dialog_button("advanced")
+            }
             // Screenshots: `ga_name_filter_debug:<pattern>`.
             f if cfg!(debug_assertions) && f.starts_with("ga_name_filter_debug:") => {
                 if let Some(ui) = self.ui.upgrade() {
@@ -5790,7 +5915,10 @@ impl Ctx {
                 let line = &l["launch_line:".len()..];
                 if line.starts_with("throne://") {
                     self.import_text(line);
-                } else if let Some(path) = url::Url::parse(line).ok().and_then(|u| u.to_file_path().ok()) {
+                } else if let Some(path) = url::Url::parse(line)
+                    .ok()
+                    .and_then(|u| u.to_file_path().ok())
+                {
                     self.prompt_accepted("import_file", &path.to_string_lossy(), "");
                 }
             }
@@ -5841,7 +5969,8 @@ impl Ctx {
                 self.import_text(text.trim());
             }
             offer if offer.starts_with("update_offer:") => {
-                let v: serde_json::Value = serde_json::from_str(&offer["update_offer:".len()..]).unwrap_or_default();
+                let v: serde_json::Value =
+                    serde_json::from_str(&offer["update_offer:".len()..]).unwrap_or_default();
                 self.view.borrow_mut().update = Some(crate::update::Release {
                     tag: v["tag"].as_str().unwrap_or_default().to_owned(),
                     html_url: v["html"].as_str().unwrap_or_default().to_owned(),
@@ -5852,7 +5981,13 @@ impl Ctx {
             "actionCheck_For_Update" => self.check_update(),
             "update_browser" => {
                 if let Some(r) = self.view.borrow().update.clone() {
-                    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                    let opener = if cfg!(windows) {
+                        "explorer"
+                    } else if cfg!(target_os = "macos") {
+                        "open"
+                    } else {
+                        "xdg-open"
+                    };
                     let _ = std::process::Command::new(opener).arg(&r.html_url).spawn();
                 }
             }
@@ -5874,8 +6009,12 @@ impl Ctx {
             }
             // `on_menu_find_warp_endpoint_triggered`.
             "menu_find_warp_endpoint" => {
-                let Some(p) = self.current_profile() else { return };
-                if self.scanner.is_none() || !throne_model::scanner::profiles::is_warp_scan_profile(&p) {
+                let Some(p) = self.current_profile() else {
+                    return;
+                };
+                if self.scanner.is_none()
+                    || !throne_model::scanner::profiles::is_warp_scan_profile(&p)
+                {
                     return;
                 }
                 if let Err(e) = throne_model::scanner::profiles::clone_warp_scan_base(&p) {
@@ -5899,7 +6038,9 @@ impl Ctx {
                 let launch = autorun_launch();
                 let enable = !throne_sys::autorun::is_enabled(&launch);
                 if let Err(e) = throne_sys::autorun::set_enabled(enable, &launch) {
-                    self.message(format!("Start with system\n\nCould not update the autostart entry:\n{e}"));
+                    self.message(format!(
+                        "Start with system\n\nCould not update the autostart entry:\n{e}"
+                    ));
                 }
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_autorun(throne_sys::autorun::is_enabled(&launch));
@@ -5913,9 +6054,11 @@ impl Ctx {
                 if let Some(id) = self.rt.block_on(self.engine.running_profile()) {
                     self.reveal_test_column(crate::data_view::TestKind::Speed, &[id]);
                 }
-                let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
+                let (engine, db_path, weak) =
+                    (self.engine.clone(), self.db_path.clone(), self.ui.clone());
                 self.rt.spawn(async move {
-                    let result = crate::testrunner::speed_test_current(&engine, &db_path, &ctl).await;
+                    let result =
+                        crate::testrunner::speed_test_current(&engine, &db_path, &ctl).await;
                     let _ = weak.upgrade_in_event_loop(move |ui| {
                         match result {
                             Ok(_) => push_log(&ui, "Speed test finished!".into()),
@@ -5973,24 +6116,41 @@ impl Ctx {
             }
             // `on_menu_export_config_triggered`: the selected profile's configs, read-only.
             "menu_export_config" => {
-                let (Some(ui), Some(db), Some(p)) = (self.ui.upgrade(), self.db(), self.current_profile()) else {
+                let (Some(ui), Some(db), Some(p)) =
+                    (self.ui.upgrade(), self.db(), self.current_profile())
+                else {
                     return;
                 };
                 let settings = crate::assemble::settings(&db);
-                let built = match crate::assemble::build_profile(&db, &settings, &p, None, self.engine.tun()) {
+                let built = match crate::assemble::build_profile(
+                    &db,
+                    &settings,
+                    &p,
+                    None,
+                    self.engine.tun(),
+                ) {
                     Ok(b) => b,
                     Err(e) => return self.message(format!("Build config error\n\n{e}")),
                 };
                 // From one build: the bridge ports and credentials are made per build.
-                let mut xray: Vec<String> = built.xray_full_configs.iter().map(|c| c.to_string()).collect();
+                let mut xray: Vec<String> = built
+                    .xray_full_configs
+                    .iter()
+                    .map(|c| c.to_string())
+                    .collect();
                 if let Some(x) = &built.xray {
                     xray.insert(0, x.to_string());
                 }
-                let pretty = |v: &serde_json::Value| serde_json::to_string_pretty(v).unwrap_or_default();
+                let pretty =
+                    |v: &serde_json::Value| serde_json::to_string_pretty(v).unwrap_or_default();
                 let mut tabs = vec![SharedString::from("sing-box")];
                 let mut texts = vec![SharedString::from(pretty(&built.config))];
                 for (i, x) in xray.iter().enumerate() {
-                    tabs.push(if xray.len() == 1 { "Xray".into() } else { format!("Xray {}", i + 1).into() });
+                    tabs.push(if xray.len() == 1 {
+                        "Xray".into()
+                    } else {
+                        format!("Xray {}", i + 1).into()
+                    });
                     let v: serde_json::Value = serde_json::from_str(x).unwrap_or_default();
                     texts.push(pretty(&v).into());
                 }
@@ -6069,7 +6229,11 @@ impl Ctx {
             "as_release" => self.auto_selector_action("select", String::new()),
             "as_pin" => {
                 let tag = self.ui.upgrade().and_then(|ui| {
-                    self.view.borrow().as_tags.get(ui.get_as_row() as usize).cloned()
+                    self.view
+                        .borrow()
+                        .as_tags
+                        .get(ui.get_as_row() as usize)
+                        .cloned()
                 });
                 if let Some(tag) = tag {
                     self.auto_selector_action("select", tag);
@@ -6149,7 +6313,9 @@ impl Ctx {
             }
             // Basic Settings' Backup tab: the parts last used (`backup_parts`), every part at first.
             "menu_backup" => {
-                let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else { return };
+                let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+                    return;
+                };
                 let saved = db
                     .setting("backup_parts")
                     .ok()
@@ -6159,7 +6325,9 @@ impl Ctx {
                     .filter(throne_db::backup::Parts::any)
                     .unwrap_or_else(throne_db::backup::Parts::every);
                 ui.set_backup_create_parts(to_slint_parts(saved));
-                let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+                let home = std::env::var("HOME")
+                    .or_else(|_| std::env::var("USERPROFILE"))
+                    .unwrap_or_default();
                 if ui.get_backup_create_path().is_empty() {
                     ui.set_backup_create_path(format!("{home}/Throne-backup.thrbackup").into());
                 }
@@ -6168,7 +6336,9 @@ impl Ctx {
             }
             // `on_backup_create_clicked`.
             "backup_create" => {
-                let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else { return };
+                let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+                    return;
+                };
                 let parts = from_slint_parts(&ui.get_backup_create_parts());
                 if !parts.any() {
                     return self.message("Select at least one part to include in the backup.");
@@ -6187,7 +6357,11 @@ impl Ctx {
                             (parts.ip_lists, "IP lists and scans"),
                             (parts.icons, "Custom icons"),
                         ];
-                        let included: Vec<&str> = labels.iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
+                        let included: Vec<&str> = labels
+                            .iter()
+                            .filter(|(on, _)| *on)
+                            .map(|(_, l)| *l)
+                            .collect();
                         self.message(format!(
                             "Backup created successfully:\n{}\n\nIncluded: {}",
                             path.display(),
@@ -6214,11 +6388,23 @@ impl Ctx {
                     Ok(info) => {
                         let mut header = String::new();
                         if !info.device_name.trim().is_empty() {
-                            let name: String = info.device_name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+                            let name: String = info
+                                .device_name
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                                .chars()
+                                .take(200)
+                                .collect();
                             header += &format!("Created by: {name}\n");
                         }
-                        let date = if info.created_at.is_empty() { "unknown date".to_owned() } else { info.created_at.clone() };
-                        header += &format!("Backup created on {date}.\nSelect which parts to restore:");
+                        let date = if info.created_at.is_empty() {
+                            "unknown date".to_owned()
+                        } else {
+                            info.created_at.clone()
+                        };
+                        header +=
+                            &format!("Backup created on {date}.\nSelect which parts to restore:");
                         ui.set_backup_restore_header(header.into());
                         ui.set_backup_restore_available(to_slint_parts(info.available));
                         ui.set_backup_restore_parts(to_slint_parts(info.available));
@@ -6249,13 +6435,16 @@ impl Ctx {
                     m.stop_all(false);
                 }
                 match crate::backup::apply(&self.data_dir, &path, parts, &[], false) {
-                    Err(crate::backup::ApplyError::Failed(e) | crate::backup::ApplyError::Refused(e)) => {
-                        self.message(format!("Restore failed: {e}"))
-                    }
+                    Err(
+                        crate::backup::ApplyError::Failed(e)
+                        | crate::backup::ApplyError::Refused(e),
+                    ) => self.message(format!("Restore failed: {e}")),
                     Ok((_, skipped)) => {
                         let mut done = "Backup restored successfully. Throne will now restart for the changes to take effect.".to_owned();
                         if skipped > 0 {
-                            done += &format!("\n\nSkipped {skipped} routing rule(s) that use conditions this version of Throne does not support.");
+                            done += &format!(
+                                "\n\nSkipped {skipped} routing rule(s) that use conditions this version of Throne does not support."
+                            );
                         }
                         ui.set_backup_open(false);
                         self.log(done);
@@ -6327,11 +6516,16 @@ impl Ctx {
                 }
             }
             id if id.starts_with("delete_route:") => {
-                let Ok(id) = id["delete_route:".len()..].parse::<i64>() else { return };
+                let Ok(id) = id["delete_route:".len()..].parse::<i64>() else {
+                    return;
+                };
                 let Some(db) = self.db() else { return };
                 let current = crate::assemble::settings(&db).current_route_id;
                 let running = self.rt.block_on(self.engine.running_profile());
-                if let Err(e) = throne_db::health::notify("delete_route_draft", db.delete_route_draft(id, current)) {
+                if let Err(e) = throne_db::health::notify(
+                    "delete_route_draft",
+                    db.delete_route_draft(id, current),
+                ) {
                     return self.message(e.to_string());
                 }
                 if running.is_some() && current == id {
@@ -6341,7 +6535,7 @@ impl Ctx {
                 self.refresh_labels();
             }
             "menu_vpn_settings" => self.open_settings(crate::settings_dialog::Dialog::Tun),
-                        "menu_preset_settings" => self.open_settings(crate::settings_dialog::Dialog::Preset),
+            "menu_preset_settings" => self.open_settings(crate::settings_dialog::Dialog::Preset),
             "menu_routing_settings" => self.open_settings(crate::settings_dialog::Dialog::Routing),
             "menu_integration_settings" => {
                 self.open_settings(crate::settings_dialog::Dialog::Integration)
@@ -6419,7 +6613,9 @@ impl Ctx {
                 let (serial, text) = detail["running_detail:".len()..]
                     .split_once(':')
                     .unwrap_or_default();
-                let Ok(serial) = serial.parse::<u64>() else { return };
+                let Ok(serial) = serial.parse::<u64>() else {
+                    return;
+                };
                 {
                     let mut view = self.view.borrow_mut();
                     // A clear starts a run; an answer for an earlier run is dropped.
@@ -6445,9 +6641,13 @@ impl Ctx {
                     .db()
                     .map(|db| crate::assemble::settings(&db).test_latency_url)
                     .unwrap_or_default();
-                let (engine, weak, db_path) = (self.engine.clone(), self.ui.clone(), self.db_path.clone());
+                let (engine, weak, db_path) =
+                    (self.engine.clone(), self.ui.clone(), self.db_path.clone());
                 self.rt.spawn(async move {
-                    let Some(client) = engine.client(throne_engine::supervisor::CONNECT_TIMEOUT).await else {
+                    let Some(client) = engine
+                        .client(throne_engine::supervisor::CONNECT_TIMEOUT)
+                        .await
+                    else {
                         return;
                     };
                     let req = throne_proto::TestReq {
@@ -6456,12 +6656,18 @@ impl Ctx {
                         ..Default::default()
                     };
                     let Ok(resp) = client
-                        .call::<_, throne_proto::TestResp>("Test", &req, std::time::Duration::from_secs(30))
+                        .call::<_, throne_proto::TestResp>(
+                            "Test",
+                            &req,
+                            std::time::Duration::from_secs(30),
+                        )
                         .await
                     else {
                         return;
                     };
-                    let Some(r) = resp.results.first() else { return };
+                    let Some(r) = resp.results.first() else {
+                        return;
+                    };
                     if !r.error().is_empty() {
                         crate::logbuf::push(&format!("URL test error: {}", r.error()));
                     }
@@ -6470,7 +6676,11 @@ impl Ctx {
                     } else {
                         // `LiveVpnStateText`: the VPN exit's state says more than "Unavailable".
                         let vpn = crate::vpn_auth::live_state_text(&engine, &db_path, false).await;
-                        if vpn.is_empty() { crate::i18n::tr("Unavailable") } else { vpn }
+                        if vpn.is_empty() {
+                            crate::i18n::tr("Unavailable")
+                        } else {
+                            vpn
+                        }
                     };
                     let _ = weak.upgrade_in_event_loop(move |ui| {
                         ui.invoke_action(format!("running_test_done:{text}").into());
@@ -6481,7 +6691,12 @@ impl Ctx {
                 self.view.borrow_mut().last_test_time = now();
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_running_label(
-                        format!("{}: {}", crate::i18n::tr("Test Result"), &done["running_test_done:".len()..]).into(),
+                        format!(
+                            "{}: {}",
+                            crate::i18n::tr("Test Result"),
+                            &done["running_test_done:".len()..]
+                        )
+                        .into(),
                     );
                 }
             }
@@ -6518,9 +6733,8 @@ impl Ctx {
                     let _ = ui.hide();
                 }
             }
-            "actionHide_window" => {
-                self.message("There is no tray icon to bring the window back from, so it stays open.")
-            }
+            "actionHide_window" => self
+                .message("There is no tray icon to bring the window back from, so it stays open."),
             "settings_closed" => {
                 if self.settings_pop(false) {
                     return;
@@ -6548,7 +6762,11 @@ impl Ctx {
             // `trayClickEvent`.
             "tray_toggle_window" => {
                 if let Some(ui) = self.ui.upgrade() {
-                    let _ = if ui.window().is_visible() { ui.hide() } else { ui.show() };
+                    let _ = if ui.window().is_visible() {
+                        ui.hide()
+                    } else {
+                        ui.show()
+                    };
                 }
             }
             // `toggle_connection`: nothing while picking a hop or stopping; a start in progress is stopped.
@@ -6634,27 +6852,41 @@ impl Ctx {
                         view.settings.as_ref().and_then(|st| {
                             let i = st.fields.iter().position(|f| f.key == key)?;
                             let v = st.values[i].trim();
-                            Some(if v.is_empty() { st.fields[i].default.to_owned() } else { v.to_owned() })
+                            Some(if v.is_empty() {
+                                st.fields[i].default.to_owned()
+                            } else {
+                                v.to_owned()
+                            })
                         })
                     };
                     let Some(url) = url else { return };
                     // `rememberGeoAssetUrl`, saved at once.
                     self.remember_geo_url(&format!("{key}_history"), &url);
                     if !crate::assets::claim_geo(file) {
-                        return self.message("Download geo asset\n\nA geo asset download is already running.");
+                        return self.message(
+                            "Download geo asset\n\nA geo asset download is already running.",
+                        );
                     }
                     self.log(format!("Downloading Xray geo asset: {file}"));
-                    let settings = self.db().map(|db| crate::assemble::settings(&db)).unwrap_or_default();
+                    let settings = self
+                        .db()
+                        .map(|db| crate::assemble::settings(&db))
+                        .unwrap_or_default();
                     let (path, weak) = (self.assets_dir.join(file), self.ui.clone());
                     self.rt.spawn(async move {
-                        let result =
-                            tokio::task::spawn_blocking(move || crate::assets::download_geo(file, &url, &path, &settings))
-                                .await
-                                .unwrap_or_else(|e| Err(e.to_string()));
+                        let result = tokio::task::spawn_blocking(move || {
+                            crate::assets::download_geo(file, &url, &path, &settings)
+                        })
+                        .await
+                        .unwrap_or_else(|e| Err(e.to_string()));
                         crate::assets::release_geo(file);
                         let text = match result {
-                            Ok(()) => format!("Download geo asset\n\n{file} was downloaded successfully."),
-                            Err(e) => format!("Download geo asset\n\nFailed to download {file}:\n{e}"),
+                            Ok(()) => {
+                                format!("Download geo asset\n\n{file} was downloaded successfully.")
+                            }
+                            Err(e) => {
+                                format!("Download geo asset\n\nFailed to download {file}:\n{e}")
+                            }
                         };
                         let _ = weak.upgrade_in_event_loop(move |ui| ui.set_message(text.into()));
                     });
@@ -6682,7 +6914,9 @@ impl Ctx {
                 }
                 "regenerate_key_yes" => {
                     if let Some(row) = self.settings_row_of("remote_api_key") {
-                        let key = throne_api::protocol::key_to_text(&throne_api::protocol::generate_key());
+                        let key = throne_api::protocol::key_to_text(
+                            &throne_api::protocol::generate_key(),
+                        );
                         self.settings_set(row, key);
                     }
                 }
@@ -6714,12 +6948,18 @@ impl Ctx {
                     let row = {
                         let view = self.view.borrow();
                         view.settings.as_ref().and_then(|st| {
-                            let f = st.fields.iter().position(|f| f.key == "vpn_private_ranges")?;
+                            let f = st
+                                .fields
+                                .iter()
+                                .position(|f| f.key == "vpn_private_ranges")?;
                             st.row_fields.iter().position(|r| *r == Some(f))
                         })
                     };
                     if let Some(row) = row {
-                        self.settings_set(row, throne_model::settings::default_tun_private_ranges().join("\n"));
+                        self.settings_set(
+                            row,
+                            throne_model::settings::default_tun_private_ranges().join("\n"),
+                        );
                     }
                 }
                 other => self.settings_more(other),
@@ -6732,9 +6972,12 @@ impl Ctx {
                 self.profile_start(tray["tray_profile:".len()..].parse().ok());
             }
             tray if tray.starts_with("tray_route:") => {
-                let Ok(id) = tray["tray_route:".len()..].parse::<i64>() else { return };
+                let Ok(id) = tray["tray_route:".len()..].parse::<i64>() else {
+                    return;
+                };
                 // `chooseRoute`: the modeless editor writes current_route_id back on OK.
-                if crate::edit_locks::window_is_being_edited(crate::edit_locks::Target::Routes, -1) {
+                if crate::edit_locks::window_is_being_edited(crate::edit_locks::Target::Routes, -1)
+                {
                     self.log("Close Routing Settings before switching the routing profile.".into());
                     return;
                 }
@@ -6744,7 +6987,10 @@ impl Ctx {
                 // A new routing profile applies by restarting the running profile (`put_active_route`), unless its
                 // group keeps its own.
                 if let Some(running) = self.rt.block_on(self.engine.running_profile()) {
-                    match self.rt.block_on(crate::headless::group_keeps_route(&self.engine, &self.db_path)) {
+                    match self.rt.block_on(crate::headless::group_keeps_route(
+                        &self.engine,
+                        &self.db_path,
+                    )) {
                         Some(line) => self.log(line),
                         None => self.start(running),
                     }
@@ -6874,11 +7120,14 @@ use crate::data_view::readable_size;
 mod chain;
 mod connections_pane;
 mod geo_history;
+mod group_tabs;
+mod import_gui;
 mod json_edit_gui;
 mod log_pane;
 mod move_group;
 mod otp_codes;
 mod otp_extras;
+mod policy;
 mod process_picker_gui;
 mod profile_forms;
 mod profiles_table;
@@ -6888,6 +7137,8 @@ mod runtime_extras;
 mod services_gui;
 mod settings_gui;
 mod traffic_graph_gui;
+mod tray_picker_gui;
+mod window;
 
 /// `MW_show_log`: into the log buffer, whose sink shows it in the window.
 fn push_log(_ui: &MainWindow, line: String) {

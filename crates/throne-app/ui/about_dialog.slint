@@ -1,0 +1,82 @@
+// `DialogAbout`: the icon, the name, the description, the versions (sing-box, Xray-core and Go from
+// `ThroneCore --version`, "…" until it answers) and the GitHub, Telegram and Support buttons.
+import { Button, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export struct AboutView {
+    version: string,
+    sing-box: string,
+    xray: string,
+    toolkit: string,
+    go: string,
+}
+
+export component AboutDialog inherits Rectangle {
+    in property <AboutView> view;
+    // "github", "telegram", "support" or "close".
+    callback clicked(string);
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(480px, parent.width - 40px);
+        height: box.preferred-height;
+        background: Palette.background;
+        border-radius: 6px;
+        box := VerticalBox {
+            Text { text: @tr("About Throne"); font-weight: 700; }
+            HorizontalBox {
+                padding: 0;
+                Image {
+                    source: @image-url("../icons/Throne.png");
+                    width: 64px;
+                    height: 64px;
+                    y: 0;
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    horizontal-stretch: 1;
+                    Text { text: "Throne"; font-size: 1.5rem; font-weight: 700; }
+                    Text {
+                        text: @tr("Open-source and cross platform Desktop Proxy management utility developed as a successor to Nekoray.");
+                        wrap: word-wrap;
+                    }
+                    GridLayout {
+                        spacing: 4px;
+                        Row {
+                            Text { text: @tr("Version:"); }
+                            TextInput { text: root.view.version; read-only: true; horizontal-stretch: 1; }
+                        }
+                        Row {
+                            Text { text: "sing-box:"; }
+                            TextInput { text: root.view.sing-box; read-only: true; horizontal-stretch: 1; }
+                        }
+                        Row {
+                            Text { text: "Xray-core:"; }
+                            TextInput { text: root.view.xray; read-only: true; horizontal-stretch: 1; }
+                        }
+                        Row {
+                            Text { text: "Slint:"; }
+                            TextInput { text: root.view.toolkit; read-only: true; horizontal-stretch: 1; }
+                        }
+                        Row {
+                            Text { text: "Go:"; }
+                            TextInput { text: root.view.go; read-only: true; horizontal-stretch: 1; }
+                        }
+                    }
+                }
+            }
+            HorizontalBox {
+                padding: 0;
+                alignment: center;
+                Button { text: "GitHub"; clicked => { root.clicked("github"); } }
+                Button { text: "Telegram"; clicked => { root.clicked("telegram"); } }
+                Button { text: @tr("Support Throne"); clicked => { root.clicked("support"); } }
+            }
+            HorizontalBox {
+                padding: 0;
+                alignment: end;
+                Button { text: @tr("Close"); primary: true; clicked => { root.clicked("close"); } }
+            }
+        }
+    }
+}

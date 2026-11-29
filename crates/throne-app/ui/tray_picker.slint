@@ -1,0 +1,103 @@
+// `TrayProfileSelector`: the tray's profile or routing picker. Profiles: the groups (a click opens one), the
+// running profile's Stop button, a search over every profile, twelve rows a page; routing: the routing
+// profiles, searched and paged the same way. A click (or Enter on the selected row) picks.
+import { Button, LineEdit, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export struct PickerItem {
+    text: string,
+    enabled: bool,
+}
+
+export struct TrayPickerView {
+    title: string,
+    back: bool,
+    stop: string,
+    // "Page 1/3"; empty with one page.
+    page: string,
+    prev: bool,
+    next: bool,
+}
+
+export component TrayPicker inherits Rectangle {
+    in property <TrayPickerView> view;
+    in property <[PickerItem]> items;
+    in-out property <string> query;
+    in-out property <int> current: 0;
+    // "pick:ROW", "back", "stop", "prev", "next", "search", "close".
+    callback action(string);
+
+    background: #00000080;
+    TouchArea { clicked => { root.action("close"); } }
+    Rectangle {
+        width: min(340px, parent.width - 40px);
+        height: min(520px, parent.height - 40px);
+        background: Palette.background;
+        border-radius: 6px;
+        TouchArea { }
+        VerticalBox {
+            HorizontalLayout {
+                spacing: 6px;
+                if root.view.back: Button {
+                    text: "◀";
+                    width: 28px;
+                    clicked => { root.action("back"); }
+                }
+                Text { text: root.view.title; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+            search := LineEdit {
+                text <=> root.query;
+                placeholder-text: @tr("Search");
+                edited(t) => { root.action("search"); }
+                accepted => { root.action("pick:" + root.current); }
+                key-pressed(e) => {
+                    if (e.text == Key.DownArrow) {
+                        root.current = min(root.items.length - 1, root.current + 1);
+                        return accept;
+                    }
+                    if (e.text == Key.UpArrow) {
+                        root.current = max(0, root.current - 1);
+                        return accept;
+                    }
+                    if (e.text == Key.Escape) {
+                        root.action("close");
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            if root.view.stop != "": Button {
+                text: root.view.stop;
+                clicked => { root.action("stop"); }
+            }
+            VerticalLayout {
+                vertical-stretch: 1;
+                alignment: start;
+                for item[i] in root.items: Rectangle {
+                    height: 28px;
+                    background: i == root.current && item.enabled ? Palette.selection-background
+                        : ta.has-hover && item.enabled ? Palette.alternate-background : transparent;
+                    ta := TouchArea {
+                        enabled: item.enabled;
+                        clicked => { root.action("pick:" + i); }
+                    }
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        text: item.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        color: !item.enabled ? Palette.foreground.transparentize(0.5)
+                            : i == root.current ? Palette.selection-foreground : Palette.foreground;
+                    }
+                }
+            }
+            if root.view.page != "": HorizontalLayout {
+                spacing: 6px;
+                Button { text: "◀"; width: 36px; enabled: root.view.prev; clicked => { root.action("prev"); } }
+                Text { text: root.view.page; horizontal-alignment: center; vertical-alignment: center; horizontal-stretch: 1; }
+                Button { text: "▶"; width: 36px; enabled: root.view.next; clicked => { root.action("next"); } }
+            }
+        }
+    }
+    init => { search.focus(); }
+}
