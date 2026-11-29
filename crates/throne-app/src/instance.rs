@@ -60,18 +60,21 @@ pub fn try_acquire(config_dir: &Path, mode: &str) -> Claim {
             path.display()
         ));
     }
-    let file = match std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    // Windows: share reads only, as 1.4.5 does; a second owner gets a sharing violation, a reader still gets in.
+    #[cfg(windows)]
     {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1);
+    }
+    let file = match options.open(&path) {
         Ok(f) => f,
         // Windows: 1.4.5 opens the file sharing reads only.
         Err(e) if e.raw_os_error() == Some(32) => return Claim::Busy(read_owner(config_dir)),
         Err(e) => return Claim::Failed(format!("could not open {}: {e}", path.display())),
     };
+    #[cfg(not(windows))]
     match file.try_lock() {
         Ok(()) => {}
         Err(std::fs::TryLockError::WouldBlock) => return Claim::Busy(read_owner(config_dir)),
