@@ -716,6 +716,28 @@ impl Database {
         Ok(())
     }
 
+    /// The group's `show_services` and `visible_columns`: whether its Exit IP column shows the service
+    /// icons, and the profiles table's shown columns as bits in `ProfilesTableModel` order. `None` for no group.
+    pub fn group_columns(&self, id: i64) -> Result<Option<(bool, i64)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT show_services, visible_columns FROM groups WHERE id = ?",
+                [id],
+                |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, i64>(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// `Group::visible_columns`.
+    pub fn set_visible_columns(&self, id: i64, bits: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE groups SET visible_columns = ? WHERE id = ?",
+            params![bits, id],
+        )?;
+        Ok(())
+    }
+
     /// A speed test result (`dl_speed`, `ul_speed`, e.g. "12.3 Mbps" or "N/A").
     pub fn set_speed(&self, id: i64, dl: &str, ul: &str) -> Result<()> {
         self.conn.execute(
@@ -1325,6 +1347,16 @@ fn id_list_json(ids: &[i64]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn group_columns_default_and_update() {
+        let db = super::Database::open_in_memory().unwrap();
+        let g = db.add_group("G", "").unwrap();
+        assert_eq!(db.group_columns(g).unwrap(), Some((true, 0x4F)));
+        db.set_visible_columns(g, 0x5F).unwrap();
+        assert_eq!(db.group_columns(g).unwrap(), Some((true, 0x5F)));
+        assert_eq!(db.group_columns(g + 1000).unwrap(), None);
+    }
+
     #[test]
     fn deletes_clear_hop_references() {
         let dir = std::env::temp_dir().join(format!("throne-hop-{}", std::process::id()));

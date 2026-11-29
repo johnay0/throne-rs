@@ -1126,9 +1126,7 @@ impl Ctx {
         self.render_sub_card();
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(gid) = self.current_gid() else {
-            ui.set_profiles(ModelRc::new(
-                VecModel::<ModelRc<StandardListViewItem>>::default(),
-            ));
+            ui.set_profiles(ModelRc::new(VecModel::<crate::ProfileRow>::default()));
             return;
         };
         // The selection follows its profile when the rows move.
@@ -1158,7 +1156,8 @@ impl Ctx {
                 (crate::assemble::settings(&db), on)
             })
             .unwrap_or_default();
-        let rows: Vec<ModelRc<StandardListViewItem>> = profiles
+        let table = services_gui::Table::new(self.db().as_ref(), gid);
+        let rows: Vec<crate::ProfileRow> = profiles
             .iter()
             .map(|p| {
                 // `ProfilesTableModel`'s Type column: `DisplayType`, with the security when shown.
@@ -1184,14 +1183,24 @@ impl Ctx {
                 } else {
                     p.name().to_owned()
                 };
-                let cells: Vec<StandardListViewItem> =
-                    [kind, p.outbound.address(), name, latency, traffic]
-                        .into_iter()
-                        .map(|s| StandardListViewItem::from(SharedString::from(s)))
-                        .collect();
-                ModelRc::new(VecModel::from(cells))
+                // The flag and address behind `DisplayExitIP`'s left-to-right override, which Slint draws as a box.
+                let exit_ip = p
+                    .display_exit_ip()
+                    .trim_start_matches('\u{202D}')
+                    .to_owned();
+                let cells = [
+                    kind,
+                    p.outbound.address(),
+                    name,
+                    latency,
+                    exit_ip,
+                    p.display_speed(),
+                    traffic,
+                ];
+                table.row(p, cells)
             })
             .collect();
+        table.apply(&ui, &rows);
         ui.set_profiles(ModelRc::new(VecModel::from(rows)));
         match selected.and_then(|id| profiles.iter().position(|p| p.id == id)) {
             Some(row) => ui.set_current_profile(row as i32),
@@ -1637,6 +1646,7 @@ impl Ctx {
 
     fn url_test(&self, ids: Vec<i64>) {
         let ctl = self.begin_test(crate::data_view::TestKind::Url, ids.len());
+        self.reveal_test_column(crate::data_view::TestKind::Url, &ids);
         let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
         self.rt.spawn(async move {
             let result =
@@ -1692,6 +1702,7 @@ impl Ctx {
     /// `runSpeedTests`: download/upload speed of `ids`.
     fn speed_test(&self, ids: Vec<i64>) {
         let ctl = self.begin_test(crate::data_view::TestKind::Speed, ids.len());
+        self.reveal_test_column(crate::data_view::TestKind::Speed, &ids);
         let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
         self.rt.spawn(async move {
             let result =
@@ -1710,6 +1721,7 @@ impl Ctx {
     /// `runServiceChecks`: which services `ids` reach.
     fn service_check(&self, ids: Vec<i64>) {
         let ctl = self.begin_test(crate::data_view::TestKind::Service, ids.len());
+        self.reveal_test_column(crate::data_view::TestKind::Service, &ids);
         let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
         self.rt.spawn(async move {
             let result =
@@ -1728,6 +1740,7 @@ impl Ctx {
     /// `runIpTests`: exit IP and country of `ids`.
     fn ip_test(&self, ids: Vec<i64>) {
         let ctl = self.begin_test(crate::data_view::TestKind::Ip, ids.len());
+        self.reveal_test_column(crate::data_view::TestKind::Ip, &ids);
         let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
         self.rt.spawn(async move {
             let result =
@@ -2014,6 +2027,9 @@ impl Ctx {
             )));
             ui.set_settings_title(crate::i18n::tr(dialog.title()).into());
         }
+        if dialog == crate::settings_dialog::Dialog::Basic {
+            self.load_service_list();
+        }
         self.settings_tab(0);
     }
 
@@ -2063,6 +2079,7 @@ impl Ctx {
             Kind::Check => (1, Vec::new(), 0),
             Kind::Text(_) => (2, Vec::new(), 0),
             Kind::Lines(_) => (4, Vec::new(), 0),
+            Kind::ServiceChecks => (5, Vec::new(), 0),
             Kind::Choice(shown, stored) => {
                 let index = match stored {
                     Some(stored) => stored.iter().position(|s| *s == value).unwrap_or(0),
@@ -2078,7 +2095,7 @@ impl Ctx {
                 )
             }
         };
-        SettingRow {
+        let mut row = SettingRow {
             kind,
             label: crate::i18n::tr(f.label).into(),
             text: value.into(),
@@ -2088,7 +2105,12 @@ impl Ctx {
             error: error.unwrap_or_default().into(),
             warning: warning.unwrap_or_default().into(),
             tip: crate::i18n::tr(f.tip).into(),
+            ..Default::default()
+        };
+        if matches!(f.kind, Kind::ServiceChecks) {
+            services_gui::fill_selector(&mut row, value);
         }
+        row
     }
 
     /// Shows one tab: its section headers and fields.
@@ -2811,12 +2833,12 @@ impl Ctx {
         let section = |label: &str| StatRow {
             section: true,
             label: label.into(),
-            value: SharedString::new(),
+            ..Default::default()
         };
         let row = |label: &str, value: String| StatRow {
-            section: false,
             label: label.into(),
             value: value.into(),
+            ..Default::default()
         };
         let ram = |s: &crate::runtime_stats::Sample| {
             s.rss_bytes.map_or("—".into(), |b| readable_size(b as i64))
@@ -2903,6 +2925,11 @@ impl Ctx {
             row("Exit IP", exit_ip),
             row("Country", country),
             row("Ping", ping),
+            StatRow {
+                label: "Services".into(),
+                services: true,
+                ..Default::default()
+            },
             section("Network"),
             row(
                 "Connections",
@@ -2944,7 +2971,18 @@ impl Ctx {
                 ),
             ),
         ];
-        ui.set_stat_rows(ModelRc::new(VecModel::from(rows)));
+        // Row by row, so the rows (the Services row's Check and tool tips) are not rebuilt each second.
+        let model = ui.get_stat_rows();
+        if model.row_count() == rows.len() {
+            for (i, row) in rows.into_iter().enumerate() {
+                if model.row_data(i).as_ref() != Some(&row) {
+                    model.set_row_data(i, row);
+                }
+            }
+        } else {
+            ui.set_stat_rows(ModelRc::new(VecModel::from(rows)));
+        }
+        self.render_services_row(&ui, &db, running);
     }
 
     /// `probeEgress`: a URL test of the running connection, then the exit lookup through it.
@@ -3338,13 +3376,13 @@ impl Ctx {
         self.render_otp();
     }
 
-    /// `sectionClicked` → `sortCurrentGroup`; the window's columns are 1.4.5's Type, Address, Name, Latency, Traffic.
+    /// `sectionClicked` → `sortCurrentGroup`; `column` counts the group's shown columns.
     fn sort_column(&self, column: usize) {
-        use throne_model::group_order::{
-            COL_ADDRESS, COL_LATENCY, COL_NAME, COL_TRAFFIC, COL_TYPE,
-        };
-        let column = [COL_TYPE, COL_ADDRESS, COL_NAME, COL_LATENCY, COL_TRAFFIC][column.min(4)];
         let (Some(db), Some(gid)) = (self.db(), self.current_gid()) else {
+            return;
+        };
+        let shown = services_gui::Table::new(Some(&db), gid).shown;
+        let Some(&column) = shown.get(column) else {
             return;
         };
         if let Err(e) = db.sort_group_by_column(gid, column) {
@@ -5103,6 +5141,14 @@ impl Ctx {
                 }
             }
             "ignore_restart" => self.set_restart_reasons(Vec::new()),
+            // Runtime Stats' Check, and Basic Settings' service list loaded or a service toggled.
+            "runtime_service_check" => self.check_current_service(),
+            "settings_service_list" => self.refresh_service_list(),
+            toggle if toggle.starts_with("settings_service:") => {
+                if let Some((on, id)) = toggle["settings_service:".len()..].split_once(':') {
+                    self.service_toggled(id, on == "1");
+                }
+            }
             // `testPanelsCleared`.
             "tests_done" => {
                 self.view.borrow_mut().test = None;
@@ -5498,6 +5544,9 @@ impl Ctx {
             // `runSpeedTests` with `testCurrent`: the running connection.
             "actionSpeedtest_Current" => {
                 let ctl = self.begin_test(crate::data_view::TestKind::Speed, 1);
+                if let Some(id) = self.rt.block_on(self.engine.running_profile()) {
+                    self.reveal_test_column(crate::data_view::TestKind::Speed, &[id]);
+                }
                 let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
                 self.rt.spawn(async move {
                     let result = crate::testrunner::speed_test_current(&engine, &db_path, &ctl).await;
@@ -6276,6 +6325,7 @@ fn display_time(secs: i64) -> String {
 use crate::data_view::readable_size;
 
 mod route_share;
+mod services_gui;
 
 /// The log search, lower-cased, for the log sink (which runs on any thread).
 static LOG_FILTER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
