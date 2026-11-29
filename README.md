@@ -52,6 +52,9 @@ cp target/release/Throne /path/to/throne/       # next to ThroneCore from a Thro
 /path/to/throne/Throne                          # data goes to /path/to/throne/config, as in Throne
 ```
 
+Release archives and packages with Throne 1.4.5's layout: `packaging/build-linux.sh` and
+[docs/RELEASING.md](docs/RELEASING.md).
+
 Flags: `--data-dir DIR` (or `THRONE_DATA_DIR`), `--core PATH`, `--debug`, `--smoke LINK`, `--version`.
 
 ## License
