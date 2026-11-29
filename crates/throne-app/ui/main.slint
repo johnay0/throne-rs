@@ -200,6 +200,14 @@ export component MainWindow inherits Window {
         if (family != "") { root.default-font-family = family; }
         if (points > 0) { root.default-font-size = points * 4px / 3; }
     }
+    // `applyLogBrowserFont`: `log_font_family` (else the system's monospace) and `log_font_size` (points, else
+    // the window's font size).
+    in-out property <string> log-font-family: "monospace";
+    in-out property <length> log-font-size: 12px;
+    public function apply-log-font(family: string, points: int) {
+        root.log-font-family = family != "" ? family : "monospace";
+        root.log-font-size = points > 0 ? points * 4px / 3 : 12px;
+    }
     // A key the window's shortcuts may claim; true when one ran.
     callback key-shortcut(string, bool, bool, bool, bool) -> bool;
     // The command palette.
@@ -656,8 +664,8 @@ export component MainWindow inherits Window {
                             }
                             for line in root.logs: Text {
                                 text: line;
-                                font-family: "monospace";
-                                font-size: 12px;
+                                font-family: root.log-font-family;
+                                font-size: root.log-font-size;
                                 wrap: no-wrap;
                                 overflow: elide;
                             }

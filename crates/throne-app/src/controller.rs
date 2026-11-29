@@ -2197,10 +2197,12 @@ impl Ctx {
         }
         set_max_log_lines(&db);
         // `RemoteApi::Server::applyConfig` on any change of the API's settings.
-        if changed
-            .iter()
-            .any(|(k, _)| matches!(*k, "theme" | "font" | "font_size"))
-        {
+        if changed.iter().any(|(k, _)| {
+            matches!(
+                *k,
+                "theme" | "font" | "font_size" | "log_font_family" | "log_font_size"
+            )
+        }) {
             self.apply_theme();
         }
         if changed.iter().any(|(k, _)| k.starts_with("remote_api_")) {
@@ -4272,6 +4274,19 @@ impl Ctx {
             .and_then(|v| v.trim().parse::<i32>().ok())
             .unwrap_or(0);
         ui.invoke_apply_font(font.trim().into(), size);
+        let log_family = db
+            .setting("log_font_family")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let log_size = db
+            .setting("log_font_size")
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(size);
+        ui.invoke_apply_log_font(log_family.trim().into(), log_size);
     }
 
     /// `DialogEditGroupAdvanced`'s constructor, on the options the group editor holds.
