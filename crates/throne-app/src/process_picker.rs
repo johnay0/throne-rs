@@ -495,6 +495,7 @@ pub fn is_shared_folder(folder: &str) -> bool {
 /// (a script; on macOS an app bundle's main program).
 pub fn typed_program(typed: &str) -> Program {
     let typed = typed.trim().trim_matches('"');
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut note = String::new();
     #[allow(unused_mut)]
     let mut file = typed.to_owned();
