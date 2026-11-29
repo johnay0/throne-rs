@@ -17,6 +17,23 @@ use tokio::runtime::Handle;
 
 use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, RouteRow, SettingRow, StatRow};
 
+/// A QR code (`qrcodegen`, medium error correction) with a two-module quiet zone, one pixel per module.
+fn qr_image(text: &str) -> Result<slint::Image, String> {
+    use qrcodegen::{QrCode, QrCodeEcc};
+    const PADDING: i32 = 2;
+    let qr = QrCode::encode_text(text, QrCodeEcc::Medium).map_err(|e| format!("error: {e:?}"))?;
+    let side = qr.size() + PADDING * 2;
+    let mut buffer = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(side as u32, side as u32);
+    let width = side as usize;
+    for (i, px) in buffer.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i % width) as i32 - PADDING, (i / width) as i32 - PADDING);
+        let dark = x >= 0 && y >= 0 && x < qr.size() && y < qr.size() && qr.get_module(x, y);
+        let v = if dark { 0 } else { 255 };
+        *px = slint::Rgb8Pixel { r: v, g: v, b: v };
+    }
+    Ok(slint::Image::from_rgb8(buffer))
+}
+
 /// `ProfilesFilterProxyModel`'s type, address and name filters (the test-results term is not ported).
 struct ProfileFilter {
     kind: String,
@@ -381,6 +398,10 @@ impl App {
         {
             let ctx = ctx.clone();
             ui.on_filter_changed(move || ctx.reload_profiles());
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_qr_deep_toggled(move |deep| ctx.render_qr(deep));
         }
         {
             let ctx = ctx.clone();
@@ -2093,6 +2114,27 @@ impl Ctx {
         }
     }
 
+    /// `display_qr_link`: the selected profile's link, or its deep link, as a QR code.
+    fn render_qr(&self, deep: bool) {
+        let (Some(ui), Some(p)) = (self.ui.upgrade(), self.current_profile()) else {
+            return;
+        };
+        let link = throne_model::export_link(&p.outbound).unwrap_or_default();
+        let deep = deep || link.is_empty();
+        let text = if deep {
+            throne_model::export_json_link(&p.outbound)
+        } else {
+            link
+        };
+        match qr_image(&text) {
+            Ok(image) => ui.set_qr_code(image),
+            Err(e) => return self.message(e),
+        }
+        ui.set_qr_deep(deep);
+        ui.set_qr_link(text.into());
+        ui.set_qr_title(throne_model::subscription::display_type_and_name(&p).into());
+    }
+
     /// `QMessageBox::question`: Yes runs `action`.
     fn confirm(&self, text: &str, action: &str) {
         if let Some(ui) = self.ui.upgrade() {
@@ -2464,6 +2506,16 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            "menu_qr" => self.render_qr(false),
+            // `ExportJsonLink` for each selected profile.
+            "menu_copy_links_nkr" => {
+                let Some(p) = self.current_profile() else { return };
+                let link = throne_model::export_json_link(&p.outbound);
+                match arboard::Clipboard::new().and_then(|mut c| c.set_text(link)) {
+                    Ok(()) => self.log(format!("Copied the deep link of {}", p.name())),
+                    Err(e) => self.message(format!("Could not set the clipboard: {e}")),
+                }
+            }
             // `Configs::ActiveRouteId()`.
             "menu_edit_route" => {
                 if let Some(db) = self.db() {
@@ -2639,7 +2691,7 @@ impl Ctx {
             }
             other => self.not_ported(match other {
                 "actionHide_window" => "Hiding to the tray",
-                "menu_scan_qr" | "menu_qr" => "QR codes",
+                "menu_scan_qr" => "Scanning QR codes",
                 "actionStart_with_system" => "Start with system",
                 "actionCheck_For_Update" => "The updater",
                                 "menu_integration_settings" => "The settings dialogs",
@@ -2650,7 +2702,6 @@ impl Ctx {
                 "actionSpeedtest_Current" => "Testing the running connection's speed",
                 "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
                 "menu_stop_testing" => "Stopping a test",
-                "menu_copy_links_nkr" => "Deep links",
                 "actionCopy_Test_Result" => "Copying test results",
                 "menu_export_config" => "Exporting a config",
                 "menu_pin" => "Pinning",

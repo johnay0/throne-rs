@@ -9,6 +9,7 @@ import { TrafficGraph, GraphLine } from "traffic_graph.slint";
 import { ProfileEditor } from "profile_editor.slint";
 import { RoutesManager, RouteRow } from "routes_manager.slint";
 import { RuntimeStats, StatRow } from "runtime_stats.slint";
+import { QrDialog } from "qr_dialog.slint";
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
@@ -99,6 +100,12 @@ export component MainWindow inherits Window {
     callback group-dialog-accepted();
     callback group-dialog-button(string);
     callback group-dialog-url-edited(string);
+    // The QR code of a profile; closed when `qr-title` is empty.
+    in-out property <string> qr-title: "";
+    in property <image> qr-code;
+    in property <string> qr-link;
+    in-out property <bool> qr-deep;
+    callback qr-deep-toggled(bool);
     // The profiles filter.
     in-out property <bool> filter-open: false;
     in-out property <string> filter-type;
@@ -531,6 +538,15 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.qr-title != "": QrDialog {
+        title: root.qr-title;
+        code: root.qr-code;
+        link: root.qr-link;
+        deep <=> root.qr-deep;
+        deep-toggled(on) => { root.qr-deep-toggled(on); }
+        closed => { root.qr-title = ""; }
     }
 
     if root.routes-open: RoutesManager {

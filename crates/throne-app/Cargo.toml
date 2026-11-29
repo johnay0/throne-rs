@@ -34,6 +34,7 @@ arboard = { version = "3", default-features = false }
 sha2 = "0.11"
 base64 = "0.23.1"
 png = "0.18"
+qrcodegen = "1.8.0"
 
 [lints]
 workspace = true
