@@ -8,7 +8,7 @@
 pub(crate) mod checks;
 pub(crate) mod clash;
 pub(crate) mod document;
-mod finalmask;
+pub(crate) mod finalmask;
 pub(crate) mod json;
 mod legs;
 mod stream;
