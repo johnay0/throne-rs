@@ -156,6 +156,8 @@ struct View {
     wf_started: Option<std::time::Instant>,
     /// Advanced Group Settings' excluded types throne-rs does not list, kept as they are.
     ga_unknown_types: Vec<String>,
+    /// The Server Address combo boxes' modes and lists.
+    ga_endpoint: crate::group_advanced::EndpointChoices,
     /// The release the update offer is about.
     update: Option<crate::update::Release>,
     /// The routing profiles behind Route Lookup's combo box.
@@ -1895,8 +1897,27 @@ impl Ctx {
         let running_gid = running
             .and_then(|id| db.profile(id).ok().flatten())
             .map(|p| p.gid);
-        let restart =
+        let mut restart =
             g.id >= 0 && running_gid == Some(g.id) && resolve(route_id) != resolve(g.route_id);
+        // `editGroupRunningProfileInherits`: a changed Server Address restarts a running member that inherits it
+        // (the started profile, or a hop of the started chain).
+        if g.id >= 0
+            && let Some(run) = running
+            && db
+                .group(g.id)
+                .ok()
+                .flatten()
+                .is_some_and(|s| s.endpoint != g.endpoint)
+        {
+            let hops = (db.profile(run).ok().flatten())
+                .filter(|p| p.profile_type == "chain")
+                .map(|p| throne_config::chain_list(&p.outbound))
+                .unwrap_or_default();
+            restart |= (g.profile_order.iter())
+                .filter(|id| **id == run || hops.contains(id))
+                .filter_map(|id| db.profile(*id).ok().flatten())
+                .any(|p| p.endpoint.mode == throne_model::endpoint::EndpointMode::Inherit);
+        }
         g.route_id = route_id;
         g.import_sub_route = !g.url.is_empty() && d.import_route;
         g.front_proxy_id = state.proxy_ids.get(d.front as usize).copied().unwrap_or(-1);
@@ -4293,16 +4314,31 @@ impl Ctx {
     /// `DialogEditGroupAdvanced`'s constructor, on the options the group editor holds.
     fn open_group_advanced(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let Some(options) = self
+        let Some((options, endpoint)) = self
             .view
             .borrow()
             .group_dialog
             .as_ref()
-            .map(|s| s.group.sub_options.clone())
+            .map(|s| (s.group.sub_options.clone(), s.group.endpoint.clone()))
         else {
             return;
         };
-        ui.set_ga_form(crate::group_advanced::load(&options));
+        // `loadEndpoint`.
+        let lists: Vec<(i64, String)> = (self.db())
+            .and_then(|db| db.ip_lists(false).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|l| (l.id, l.name))
+            .collect();
+        let (choices, mode, list) = crate::group_advanced::endpoint_choices(&endpoint, &lists);
+        let mut form = crate::group_advanced::load(&options);
+        form.endpoint_mode = mode;
+        form.endpoint_list = list;
+        if endpoint.mode == throne_model::endpoint::EndpointMode::Address {
+            form.endpoint_address = endpoint.address.into();
+        }
+        self.view.borrow_mut().ga_endpoint = choices;
+        ui.set_ga_form(form);
         let known: Vec<&str> = crate::group_advanced::PROTOCOLS
             .iter()
             .map(|(id, _)| *id)
@@ -4428,21 +4464,47 @@ impl Ctx {
                 .map(|k| error(k))
                 .collect(),
             ),
+            ..Default::default()
         };
-        ui.set_ga_view(view);
+        // `syncEndpoint`: an IP list's hint, and the fixed address's rule.
+        let choices = self.view.borrow().ga_endpoint.clone();
+        let source = crate::group_advanced::endpoint_source(&form, &choices);
+        let hint = if source.mode == throne_model::endpoint::EndpointMode::IpList {
+            crate::group_advanced::endpoint_hint(&db.with_endpoints(|e| e.resolve(&source)))
+        } else {
+            String::new()
+        };
+        let tr_all = |v: Vec<String>| strings(v.iter().map(|s| crate::i18n::tr(s)).collect());
+        ui.set_ga_view(crate::GroupAdvancedView {
+            endpoint_modes: tr_all(
+                (choices.modes.iter())
+                    .map(|m| crate::group_advanced::endpoint_mode_label(*m).to_owned())
+                    .collect(),
+            ),
+            endpoint_lists: tr_all(choices.list_names.clone()),
+            endpoint_hint: hint.into(),
+            endpoint_error: crate::group_advanced::endpoint_address_problem(&form, &choices)
+                .unwrap_or_default()
+                .into(),
+            ..view
+        });
     }
 
     /// `accept`: the options back into the group editor; saved with the group.
     fn group_advanced_accepted(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let form = ui.get_ga_form();
-        if !crate::group_advanced::problems(&form).is_empty() {
+        let choices = self.view.borrow().ga_endpoint.clone();
+        if !crate::group_advanced::problems(&form).is_empty()
+            || crate::group_advanced::endpoint_address_problem(&form, &choices).is_some()
+        {
             return self.render_group_advanced();
         }
         let types: Vec<bool> = ui.get_ga_types().iter().map(|t| t.checked).collect();
         let unknown = self.view.borrow().ga_unknown_types.clone();
         if let Some(state) = self.view.borrow_mut().group_dialog.as_mut() {
             crate::group_advanced::store(&form, &types, &unknown, &mut state.group.sub_options);
+            state.group.endpoint = crate::group_advanced::endpoint_source(&form, &choices);
         }
         ui.set_ga_open(false);
     }
