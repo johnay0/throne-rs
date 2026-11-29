@@ -29,6 +29,8 @@ pub enum Dialog {
     Preset,
     /// `DialogManageRoutes`' Routing and DNS settings.
     Routing,
+    /// `DialogIntegration`'s Throne API and Core APIs tabs.
+    Integration,
 }
 
 impl Dialog {
@@ -38,6 +40,7 @@ impl Dialog {
             Dialog::Tun => "Tun Settings",
             Dialog::Preset => "Preset Settings",
             Dialog::Routing => "Routing Settings",
+            Dialog::Integration => "Integration Settings",
         }
     }
 
@@ -47,6 +50,7 @@ impl Dialog {
             Dialog::Tun => &["Tun"],
             Dialog::Preset => &["Multiplex", "TLS", "HTTP/2 & QUIC"],
             Dialog::Routing => &["Routing", "DNS"],
+            Dialog::Integration => &["Throne API", "Core APIs"],
         }
     }
 
@@ -56,6 +60,7 @@ impl Dialog {
             Dialog::Tun => tun_fields(),
             Dialog::Preset => preset_fields(),
             Dialog::Routing => routing_fields(),
+            Dialog::Integration => integration_fields(),
         }
     }
 }
@@ -102,6 +107,10 @@ pub enum Rule {
     DnsList,
     /// `manageRoutesLocalDnsProblem`: the resolver for DNS server names must be an IP.
     LocalDns,
+    /// `Rules::Port(Empty::Allowed)`.
+    PortOptional,
+    /// `integrationAllowEntryError` for each address or range.
+    AllowList,
 }
 
 pub struct Field {
@@ -1493,6 +1502,140 @@ pub fn routing_fields() -> Vec<Field> {
     ]
 }
 
+/// `DialogIntegration`: the Throne API the window serves, and the core's Clash and sing-box APIs.
+pub fn integration_fields() -> Vec<Field> {
+    use Kind::*;
+    use Rule::*;
+    let f = |tab, section, label, key, kind, default, restart, tip| Field {
+        tab,
+        section,
+        label,
+        key,
+        kind,
+        default,
+        restart,
+        tip,
+    };
+    vec![
+        f(
+            "Throne API",
+            "Throne API",
+            "Enable the Throne API",
+            "remote_api_enable",
+            Check,
+            "false",
+            false,
+            "Scripts connect with thronectl or the Throne API library.",
+        ),
+        f(
+            "Throne API",
+            "Throne API",
+            "Listen on",
+            "remote_api_lan",
+            Choice(
+                &["This computer only", "Local network"],
+                Some(&["false", "true"]),
+            ),
+            "false",
+            false,
+            "",
+        ),
+        f(
+            "Throne API",
+            "Throne API",
+            "Port",
+            "remote_api_port",
+            Text(Port),
+            "9095",
+            false,
+            "",
+        ),
+        f(
+            "Throne API",
+            "Throne API",
+            "Allowed addresses",
+            "remote_api_allow",
+            Text(AllowList),
+            "",
+            false,
+            "Local network only: addresses or ranges such as 192.168.1.0/24; empty allows every address.",
+        ),
+        f(
+            "Throne API",
+            "Throne API",
+            "Allow management from the local network",
+            "remote_api_admin_lan",
+            Check,
+            "false",
+            false,
+            "Let local devices import, delete, change settings, back up and restore.",
+        ),
+        f(
+            "Throne API",
+            "Throne API",
+            "Key",
+            "remote_api_key",
+            Text(Any),
+            "",
+            false,
+            "Generated when the API is turned on. Devices on your network can control Throne with this key.",
+        ),
+        f(
+            "Core APIs",
+            "Clash API",
+            "Listen Address",
+            "core_box_clash_listen_addr",
+            Text(Host),
+            "127.0.0.1",
+            true,
+            "Empty: 127.0.0.1 (default).",
+        ),
+        f(
+            "Core APIs",
+            "Clash API",
+            "Listen Port",
+            "core_box_clash_api",
+            Text(PortOptional),
+            "-9090",
+            true,
+            "Empty: off.",
+        ),
+        f(
+            "Core APIs",
+            "Clash API",
+            "Secret",
+            "core_box_clash_api_secret",
+            Text(Any),
+            "",
+            true,
+            "",
+        ),
+        f(
+            "Core APIs",
+            "sing-box API / Dashboard",
+            "Listen Port",
+            "core_box_api_port",
+            Text(PortOptional),
+            "-9091",
+            true,
+            "Loopback only. Leave the port empty to keep the web dashboard off.",
+        ),
+        f(
+            "Core APIs",
+            "sing-box API / Dashboard",
+            "Secret",
+            "core_box_api_secret",
+            Text(Any),
+            "",
+            true,
+            "Empty keeps the current secret.",
+        ),
+    ]
+}
+
+/// Ports stored negative while off (`portOrOff`): shown blank, and a blank field keeps an off port as stored.
+const PORT_OR_OFF: &[&str] = &["core_box_clash_api", "core_box_api_port"];
+
 /// Intervals stored as minutes, negative while off (`S_LOAD_INT_ENABLE`): (switch, interval, stored default).
 const SIGNED_INTERVALS: &[(&str, &str, &str)] = &[
     ("sub_auto_update_enable", "sub_auto_update", "-30"),
@@ -1566,6 +1709,10 @@ pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
                 .map(|r| with_prefix_length(r))
                 .collect::<Vec<_>>()
                 .join("\n"),
+            key if PORT_OR_OFF.contains(&key) => {
+                let v = stored(key, f.default).trim().parse::<i64>().unwrap_or(0);
+                if v > 0 { v.to_string() } else { String::new() }
+            }
             key if POSITIVE_TEXT.contains(&key) => {
                 let v = stored(key, f.default).trim().parse::<i64>().unwrap_or(0);
                 if v > 0 { v.to_string() } else { String::new() }
@@ -1605,6 +1752,8 @@ pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)
         .zip(values)
         .filter(|(f, _)| !SIGNED_INTERVALS.iter().any(|(sw, _, _)| *sw == f.key))
         .filter(|(f, _)| !(bypass_off && f.key == "vpn_private_ranges"))
+        // A blank sing-box API secret means no authentication, so the field never clears it.
+        .filter(|(f, v)| !(f.key == "core_box_api_secret" && v.trim().is_empty()))
         .map(|(f, v)| {
             let v = v.trim();
             let text = match f.key {
@@ -1616,6 +1765,12 @@ pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)
                     let n: i64 = v.parse().unwrap_or(30);
                     let on = value(fields, values, switch) == "true";
                     (if on { n } else { -n }).to_string()
+                }
+                // Turning the API on without a key makes one.
+                "remote_api_key"
+                    if v.is_empty() && value(fields, values, "remote_api_enable") == "true" =>
+                {
+                    throne_api::protocol::key_to_text(&throne_api::protocol::generate_key())
                 }
                 // `cache_capacity`: empty and 0 mean the default.
                 "dns_cache_capacity" => match v.parse::<i64>().unwrap_or(0) {
@@ -1909,6 +2064,26 @@ fn rule_problem(rule: Rule, text: &str) -> Option<String> {
                 "Use an IP address, for example 223.5.5.5 or tls://1.1.1.1: this server resolves the names of the others.".into(),
             ),
         },
+                Rule::PortOptional => port_problem(t, false),
+        Rule::AllowList => text
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|e| !e.is_empty())
+            .find_map(|entry| {
+                let host = entry.split('/').next().unwrap_or(entry);
+                if host.contains(':') || host.matches('.').count() == 3 {
+                    let ok = match entry.split_once('/') {
+                        None => validation::is_ipv4(host) || (validation::is_ipv6(host) && !host.contains('%')),
+                        Some(_) => cidr_problem(entry, 0).is_none(),
+                    };
+                    if ok {
+                        return None;
+                    }
+                }
+                Some(match cidr_problem(entry, 0) {
+                    Some(m) if entry.contains('/') => m,
+                    _ => "Enter an IP address or a range such as 192.168.1.0/24 or fd00::/8.".into(),
+                })
+            }),
         Rule::Cidr(_) if t.is_empty() => Some(validation::REQUIRED.into()),
         Rule::Cidr(family) => cidr_problem(t, family),
         Rule::PrivateRange => cidr_problem(t, 0).or_else(|| {
@@ -1934,6 +2109,13 @@ pub fn problems(
             ("simple_dl_url", _) if v("speed_test_mode") != "3" => None,
             ("sub_auto_update", _) if v("sub_auto_update_enable") != "true" => None,
             ("route_auto_update", _) if v("route_auto_update_enable") != "true" => None,
+            // `updateApiControls`: the LAN fields only matter while the API listens on the network.
+            ("remote_api_allow", _)
+                if v("remote_api_enable") != "true" || v("remote_api_lan") != "true" =>
+            {
+                None
+            }
+            ("remote_api_port", _) if v("remote_api_enable") != "true" => None,
             ("vpn_private_ranges", _) if v("private_range_bypass") == "false" => None,
             // Hidden or disabled widgets are not checked (`updateControls`, `syncFragParams`).
             ("mux_concurrency", _) if v("mux_mode") == "max_connections" => None,
@@ -1953,9 +2135,13 @@ pub fn problems(
         .collect();
     // The mixed inbound and the DNS server, and the API ports saved in Integration Settings.
     let mixed_used = v("disable_mixed_inbound") != "true" && v("random_inbound_port") != "true";
+    let api_on = v("remote_api_enable") == "true";
     let ports = [
         ("inbound_socks_port", "Mixed inbound", mixed_used),
         ("core_dns_in_port", "DNS server", true),
+        ("core_box_clash_api", "Clash API", true),
+        ("core_box_api_port", "sing-box API", true),
+        ("remote_api_port", "Throne API", api_on),
     ];
     let index = |key: &str| fields.iter().position(|f| f.key == key);
     for (i, (key, _, used)) in ports.iter().enumerate() {
@@ -2127,6 +2313,49 @@ mod tests {
         let s = stored(&fields, &values);
         assert!(s.contains(&("dns_cache_capacity", "65536".into())));
         assert!(s.contains(&("route_auto_update", "60".into())));
+    }
+
+    #[test]
+    fn integration_rules() {
+        let fields = integration_fields();
+        let mut values = load_defaults(&fields);
+        let at = |k: &str| fields.iter().position(|f| f.key == k).unwrap();
+        // Off ports show blank and stay as stored; turning the API on makes a key.
+        assert_eq!(values[at("core_box_clash_api")], "");
+        let before: std::collections::HashMap<_, _> =
+            stored(&fields, &values).into_iter().collect();
+        values[at("remote_api_enable")] = "true".into();
+        let after: std::collections::HashMap<_, _> = stored(&fields, &values).into_iter().collect();
+        assert_eq!(before["core_box_clash_api"], after["core_box_clash_api"]);
+        assert!(throne_api::protocol::key_from_text(&after["remote_api_key"]).is_some());
+        assert!(!after.contains_key("core_box_api_secret"));
+        // The allow list only counts on the local network.
+        values[at("remote_api_allow")] = "nonsense".into();
+        assert!(problems(&fields, &values, &[])[at("remote_api_allow")].is_none());
+        values[at("remote_api_lan")] = "true".into();
+        assert_eq!(
+            problems(&fields, &values, &[])[at("remote_api_allow")].as_deref(),
+            Some("Enter an IP address or a range such as 192.168.1.0/24 or fd00::/8.")
+        );
+        values[at("remote_api_allow")] = "192.168.1.0/24, 10.0.0.5 fd00::/8".into();
+        assert!(problems(&fields, &values, &[])[at("remote_api_allow")].is_none());
+        // The Throne API's port against the saved mixed inbound.
+        values[at("remote_api_port")] = "2080".into();
+        assert_eq!(
+            problems(&fields, &values, &[(2080, "Mixed inbound")])[at("remote_api_port")]
+                .as_deref(),
+            Some("Port 2080 is already used by: Mixed inbound. Choose a different port.")
+        );
+    }
+
+    /// The values `load` gives an empty settings table.
+    fn load_defaults(fields: &[Field]) -> Vec<String> {
+        let dir = std::env::temp_dir().join(format!("throne-settings-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let db = throne_db::Database::open(&dir.join("t.db")).unwrap();
+        let v = load(&db, fields);
+        let _ = std::fs::remove_dir_all(&dir);
+        v
     }
 
     #[test]

@@ -2731,6 +2731,87 @@ pub fn parse_listen(text: &str) -> Result<Option<SocketAddr>> {
         .with_context(|| format!("not a listen address: {t}"))
 }
 
+/// The API's request handler over an engine (`RemoteApi::Router`): headless mode's, or the window's.
+fn new_router(
+    engine: Engine,
+    db_path: PathBuf,
+    data_dir: PathBuf,
+    assets_dir: PathBuf,
+    api_port: Option<u16>,
+    resume: bool,
+    last_target: crate::session::LastTarget,
+) -> (Arc<Router>, watch::Receiver<bool>) {
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let router = Arc::new(Router {
+        engine: engine.clone(),
+        db_path,
+        data_dir: data_dir.clone(),
+        shutdown,
+        jobs: Arc::default(),
+        db_lock: Mutex::new(()),
+        restart: std::sync::atomic::AtomicBool::new(false),
+        resume,
+        api_port,
+        restart_pending: Arc::default(),
+        feeds: Arc::default(),
+        transfers: Mutex::default(),
+        assets_dir,
+        last_target,
+    });
+    (router, shutdown_rx)
+}
+
+/// `pollStatus` / `pollRepos`: what changed in the status and the stored data becomes an event.
+fn spawn_status_poll(router: Arc<Router>) {
+    tokio::spawn(async move {
+        let mut last: Option<[u64; 5]> = None;
+        loop {
+            let now = router.fingerprints().await;
+            if let Some(prev) = last {
+                let mut topics = 0;
+                if now[0] != prev[0] {
+                    topics |= T_STATUS;
+                }
+                if now[1] != prev[1] {
+                    topics |= T_GROUPS | T_PROFILES;
+                }
+                if now[2] != prev[2] {
+                    topics |= T_PROFILES;
+                }
+                if now[3] != prev[3] {
+                    topics |= T_STATUS;
+                }
+                if now[4] != prev[4] {
+                    topics |= T_SETTINGS | T_STATUS;
+                }
+                router.note_changed(topics);
+            }
+            last = Some(now);
+            tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+        }
+    });
+}
+
+/// Binds the listener and serves the Throne API until `shutdown`.
+async fn spawn_server(
+    router: Arc<Router>,
+    addr: SocketAddr,
+    config: ServerConfig,
+    shutdown: watch::Receiver<bool>,
+) -> Result<tokio::task::JoinHandle<()>> {
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("listen on {addr}"))?;
+    tracing::info!("[API] Listening on {addr}");
+    crate::logbuf::push(&format!("[API] Listening on {addr}"));
+    Ok(tokio::spawn(throne_api::serve(
+        listener,
+        config,
+        Arc::new(Api(router)),
+        shutdown,
+    )))
+}
+
 /// Runs headless until `POST /v1/shutdown`, `POST /v1/restart` or Ctrl-C; true when a restart was asked for.
 pub async fn run(
     core: CoreLaunch,
@@ -2749,23 +2830,15 @@ pub async fn run(
     let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path.clone())), boot.resume);
     engine.restore_modes(boot.tun, false);
     let last_target = crate::session::persist_starts(&engine, db_path.clone());
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let router = Arc::new(Router {
-        engine: engine.clone(),
+    let (router, shutdown_rx) = new_router(
+        engine.clone(),
         db_path,
-        data_dir: data_dir.clone(),
-        shutdown,
-        jobs: Arc::default(),
-        db_lock: Mutex::new(()),
-        restart: std::sync::atomic::AtomicBool::new(false),
-        resume,
-        api_port: listen.map(|a| a.port()),
-        restart_pending: Arc::default(),
-        feeds: Arc::default(),
-        transfers: Mutex::default(),
+        data_dir.clone(),
         assets_dir,
+        listen.map(|a| a.port()),
+        resume,
         last_target,
-    });
+    );
     // `PeriodicRunner`: subscriptions update by themselves, checked every minute (first after 10 s).
     {
         let router = router.clone();
@@ -2794,37 +2867,7 @@ pub async fn run(
             }
         });
     }
-    // `pollStatus` / `pollRepos`: what changed in the status and the stored data becomes an event.
-    {
-        let router = router.clone();
-        tokio::spawn(async move {
-            let mut last: Option<[u64; 5]> = None;
-            loop {
-                let now = router.fingerprints().await;
-                if let Some(prev) = last {
-                    let mut topics = 0;
-                    if now[0] != prev[0] {
-                        topics |= T_STATUS;
-                    }
-                    if now[1] != prev[1] {
-                        topics |= T_GROUPS | T_PROFILES;
-                    }
-                    if now[2] != prev[2] {
-                        topics |= T_PROFILES;
-                    }
-                    if now[3] != prev[3] {
-                        topics |= T_STATUS;
-                    }
-                    if now[4] != prev[4] {
-                        topics |= T_SETTINGS | T_STATUS;
-                    }
-                    router.note_changed(topics);
-                }
-                last = Some(now);
-                tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
-            }
-        });
-    }
+    spawn_status_poll(router.clone());
     let mut log = engine.subscribe();
     let pending = router.restart_pending.clone();
     tokio::spawn(async move {
@@ -2849,23 +2892,19 @@ pub async fn run(
         }
     });
     let server = match listen {
-        Some(addr) => {
-            let listener = tokio::net::TcpListener::bind(addr)
-                .await
-                .with_context(|| format!("listen on {addr}"))?;
-            tracing::info!("[API] Listening on {addr}");
-            let config = ServerConfig {
-                key,
-                admin_lan,
-                allow: Vec::new(),
-            };
-            Some(tokio::spawn(throne_api::serve(
-                listener,
-                config,
-                Arc::new(Api(router.clone())),
+        Some(addr) => Some(
+            spawn_server(
+                router.clone(),
+                addr,
+                ServerConfig {
+                    key,
+                    admin_lan,
+                    allow: Vec::new(),
+                },
                 shutdown_rx.clone(),
-            )))
-        }
+            )
+            .await?,
+        ),
         None => None,
     };
     let mut stop = shutdown_rx.clone();
@@ -2897,4 +2936,134 @@ pub async fn run(
         let _ = s.await;
     }
     Ok(restart)
+}
+
+/// `RemoteApi::ParseAllowList`: addresses or subnets split by commas or spaces; bare IPv4 needs all four parts.
+fn parse_allow_list(text: &str) -> Vec<(std::net::IpAddr, u8)> {
+    let mut allow = Vec::new();
+    for entry in text
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|e| !e.is_empty())
+    {
+        let (host, bits) = entry
+            .split_once('/')
+            .map_or((entry, None), |(h, b)| (h, Some(b)));
+        if !host.contains(':') && host.matches('.').count() != 3 {
+            continue;
+        }
+        let Ok(ip) = host.parse::<std::net::IpAddr>() else {
+            continue;
+        };
+        let max = if ip.is_ipv4() { 32 } else { 128 };
+        let bits = match bits {
+            None => max,
+            Some(b) => match b.parse::<u8>() {
+                Ok(b) if b <= max => b,
+                _ => continue,
+            },
+        };
+        allow.push((ip, bits));
+    }
+    allow
+}
+
+/// The Throne API served from the window (`RemoteApi::Config` from the settings: `remote_api_*`).
+pub struct GuiApi {
+    router: Arc<Router>,
+    server: tokio::task::JoinHandle<()>,
+    shutdown_rx: watch::Receiver<bool>,
+}
+
+impl GuiApi {
+    /// Starts it when `remote_api_enable` is on; `Err` explains why it could not.
+    pub async fn start(
+        engine: Engine,
+        data_dir: PathBuf,
+        assets_dir: PathBuf,
+        last_target: crate::session::LastTarget,
+    ) -> std::result::Result<Option<Self>, String> {
+        let db_path = data_dir.join("throne.db");
+        let (enabled, lan, admin_lan, port, key, allow) = {
+            let db = throne_db::Database::open(&db_path).map_err(|e| e.to_string())?;
+            let get = |k: &str| db.setting(k).ok().flatten().unwrap_or_default();
+            (
+                get("remote_api_enable") == "true",
+                get("remote_api_lan") == "true",
+                get("remote_api_admin_lan") == "true",
+                get("remote_api_port")
+                    .trim()
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|p| *p >= 1)
+                    .unwrap_or(9095),
+                get("remote_api_key"),
+                get("remote_api_allow"),
+            )
+        };
+        if !enabled {
+            return Ok(None);
+        }
+        let Some(key) = throne_api::protocol::key_from_text(&key) else {
+            return Err("The Throne API is on, but remote_api_key is missing or invalid; set a key in Integration Settings.".into());
+        };
+        let addr = if lan {
+            SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port))
+        } else {
+            SocketAddr::from(([127, 0, 0, 1], port))
+        };
+        let (router, shutdown_rx) = new_router(
+            engine,
+            db_path,
+            data_dir,
+            assets_dir,
+            Some(port),
+            true,
+            last_target,
+        );
+        spawn_status_poll(router.clone());
+        let config = ServerConfig {
+            key,
+            admin_lan,
+            allow: parse_allow_list(&allow),
+        };
+        let server = spawn_server(router.clone(), addr, config, shutdown_rx.clone())
+            .await
+            .map_err(|e| format!("[API] {e:#}"))?;
+        Ok(Some(Self {
+            router,
+            server,
+            shutdown_rx,
+        }))
+    }
+
+    /// `POST /v1/shutdown` or `/v1/restart` asked the program to exit: whether to restart.
+    pub fn exit_requested(&self) -> Option<bool> {
+        (*self.shutdown_rx.borrow()).then(|| {
+            self.router
+                .restart
+                .load(std::sync::atomic::Ordering::SeqCst)
+        })
+    }
+
+    /// Stops serving (settings changed, or the window exits).
+    pub async fn stop(self) {
+        let _ = self.router.shutdown.send(true);
+        let _ = self.server.await;
+    }
+}
+
+#[cfg(test)]
+mod gui_api_tests {
+    #[test]
+    fn allow_list() {
+        let a = super::parse_allow_list("192.168.1.0/24, 10.1.2.3 10 fd00::/8,bad");
+        assert_eq!(
+            a,
+            vec![
+                ("192.168.1.0".parse().unwrap(), 24),
+                ("10.1.2.3".parse().unwrap(), 32),
+                ("fd00::".parse().unwrap(), 8)
+            ]
+        );
+    }
 }

@@ -174,6 +174,7 @@ pub struct App {
     _periodic_timer: slint::Timer,
     restart: Rc<std::cell::Cell<bool>>,
     start_hidden: bool,
+    api: Rc<RefCell<Option<crate::headless::GuiApi>>>,
 }
 
 #[derive(Clone)]
@@ -195,6 +196,10 @@ struct Ctx {
     /// When Throne started, for Runtime Stats' uptime.
     started_at: i64,
     metrics: Rc<RefCell<crate::runtime_stats::ProcessMetrics>>,
+    /// The Throne API served from the window, while `remote_api_enable` is on.
+    api: Rc<RefCell<Option<crate::headless::GuiApi>>>,
+    /// Where the core reads its assets (the API's geo downloads).
+    assets_dir: PathBuf,
     /// "Restart Program": main restarts once the event loop ends.
     restart: Rc<std::cell::Cell<bool>>,
 }
@@ -244,6 +249,10 @@ impl App {
             .flatten()
         };
         let start_hidden = tray.is_some() && setting_on("start_minimal");
+        let assets_dir = core
+            .core_path
+            .parent()
+            .map_or_else(|| data_dir.clone(), std::path::Path::to_path_buf);
         let ctx = Ctx {
             engine: engine.clone(),
             rt: rt.clone(),
@@ -257,6 +266,8 @@ impl App {
             auto_updates: Rc::default(),
             started_at: now(),
             metrics: Rc::default(),
+            api: Rc::default(),
+            assets_dir,
             graph_seconds: Rc::new(std::cell::Cell::new(120)),
             restart: Rc::new(std::cell::Cell::new(false)),
         };
@@ -455,6 +466,7 @@ impl App {
             let ctx = ctx.clone();
             ui.on_settings_accepted(move || ctx.settings_accepted());
         }
+        ctx.restart_api();
         if let Some(db) = ctx.db() {
             set_max_log_lines(&db);
             let seconds = db
@@ -502,6 +514,12 @@ impl App {
                     ctx.render_connections();
                     ctx.render_graph();
                     ctx.render_runtime_stats();
+                    // `POST /v1/shutdown` / `/v1/restart` through the window's API.
+                    let exit = ctx.api.borrow().as_ref().and_then(|a| a.exit_requested());
+                    if let Some(restart) = exit {
+                        ctx.restart.set(restart);
+                        let _ = slint::quit_event_loop();
+                    }
                 },
             );
         }
@@ -528,6 +546,7 @@ impl App {
             _periodic_timer: periodic_timer,
             restart: ctx.restart.clone(),
             start_hidden,
+            api: ctx.api.clone(),
         })
     }
 
@@ -543,6 +562,10 @@ impl App {
 
     /// `persistSessionState`, then stops the profile and the core before the runtime goes away.
     pub async fn shutdown(&self) {
+        let api = self.api.borrow_mut().take();
+        if let Some(api) = api {
+            api.stop().await;
+        }
         crate::session::persist_modes(&self.db_path, self.engine.tun(), self.engine.system_proxy());
         self.engine.shutdown().await;
     }
@@ -1479,14 +1502,25 @@ impl Ctx {
                 .flatten()
                 .and_then(|v| v.trim().parse::<i64>().ok())
         };
+        let on = |k: &str| db.setting(k).ok().flatten().as_deref() == Some("true");
         let mut taken = Vec::new();
+        let integration = self.view.borrow().settings.as_ref().map(|s| s.dialog)
+            == Some(crate::settings_dialog::Dialog::Integration);
+        if integration {
+            // Integration Settings checks against the ports Basic Settings owns.
+            if !on("disable_mixed_inbound") && !on("random_inbound_port") {
+                taken.push((int("inbound_socks_port").unwrap_or(2080), "Mixed inbound"));
+            }
+            taken.push((int("core_dns_in_port").unwrap_or(5533), "DNS server"));
+            return taken;
+        }
         if let Some(p) = int("core_box_clash_api").filter(|p| *p > 0) {
             taken.push((p, "Clash API"));
         }
         if let Some(p) = int("core_box_api_port").filter(|p| *p > 0) {
             taken.push((p, "sing-box API"));
         }
-        if db.setting("remote_api_enable").ok().flatten().as_deref() == Some("true") {
+        if on("remote_api_enable") {
             taken.push((int("remote_api_port").unwrap_or(9095), "Throne API"));
         }
         taken
@@ -1667,6 +1701,10 @@ impl Ctx {
             }
         }
         set_max_log_lines(&db);
+        // `RemoteApi::Server::applyConfig` on any change of the API's settings.
+        if changed.iter().any(|(k, _)| k.starts_with("remote_api_")) {
+            self.restart_api();
+        }
         if restart && self.rt.block_on(self.engine.running_profile()).is_some() {
             self.set_restart_reasons(vec!["Settings"]);
         }
@@ -2123,6 +2161,24 @@ impl Ctx {
             ),
         ];
         ui.set_stat_rows(ModelRc::new(VecModel::from(rows)));
+    }
+
+    /// `RemoteApi::Server::applyConfig`: (re)starts the window's Throne API from the settings.
+    fn restart_api(&self) {
+        let old = self.api.borrow_mut().take();
+        if let Some(api) = old {
+            self.rt.block_on(api.stop());
+        }
+        let start = crate::headless::GuiApi::start(
+            self.engine.clone(),
+            self.data_dir.clone(),
+            self.assets_dir.clone(),
+            self.last_target.clone(),
+        );
+        match self.rt.block_on(start) {
+            Ok(api) => *self.api.borrow_mut() = api,
+            Err(e) => self.log(format!("[ERROR] {e}")),
+        }
     }
 
     /// `CheckAutoUpdate`: subscriptions whose interval has passed update in the background.
@@ -2719,6 +2775,9 @@ impl Ctx {
             "menu_vpn_settings" => self.open_settings(crate::settings_dialog::Dialog::Tun),
                         "menu_preset_settings" => self.open_settings(crate::settings_dialog::Dialog::Preset),
             "menu_routing_settings" => self.open_settings(crate::settings_dialog::Dialog::Routing),
+            "menu_integration_settings" => {
+                self.open_settings(crate::settings_dialog::Dialog::Integration)
+            }
             "settings_accept" => self.settings_accepted(),
             // "Graph options" > Time range: 1, 2, 5 or 10 minutes.
             range if range.starts_with("graph_range:") => {
@@ -2833,8 +2892,7 @@ impl Ctx {
                 "menu_scan_qr" => "Scanning QR codes",
                 "actionStart_with_system" => "Start with system",
                 "actionCheck_For_Update" => "The updater",
-                                "menu_integration_settings" => "The settings dialogs",
-                "menu_find_warp_endpoint" => "The WARP endpoint finder",
+                                "menu_find_warp_endpoint" => "The WARP endpoint finder",
                 "actionRule_Tester" => "Route lookup",
                 "actionUpdate_Rule_Sets" => "Updating rule-sets from the window",
                 "menu_download_route" => "Downloading routing profiles",
