@@ -15,7 +15,8 @@ export component RoutesManager inherits Rectangle {
     in property <[RouteRow]> routes;
     // The Update buttons' text while an update runs (clicking one then cancels it).
     in property <string> update-text;
-    // "edit" / "delete" / "use" / "clone" / "export" / "update" a profile, or "new" / "import" / "update_all".
+    // "edit" / "delete" / "use" / "clone" / "export" / "update" a profile, or "new" / "new_raw" / "new_remote" /
+    // "import" / "update_all".
     callback clicked(string, int);
     callback manage-ip-lists();
     callback closed();
@@ -78,7 +79,17 @@ export component RoutesManager inherits Rectangle {
             }
             HorizontalBox {
                 padding: 0;
-                Button { text: @tr("New"); clicked => { root.clicked("new", -1); } }
+                new-area := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: @tr("Structured profile"); activated => { root.clicked("new", -1); } }
+                        MenuItem { title: @tr("Raw profile"); activated => { root.clicked("new_raw", -1); } }
+                        MenuItem { title: @tr("Remote profile"); activated => { root.clicked("new_remote", -1); } }
+                    }
+                    new-button := Button {
+                        text: @tr("New");
+                        clicked => { new-area.show({ x: 0, y: new-button.height }); }
+                    }
+                }
                 Button { text: @tr("Import"); clicked => { root.clicked("import", -1); } }
                 Button {
                     text: root.update-text != "" ? root.update-text : @tr("Update all");

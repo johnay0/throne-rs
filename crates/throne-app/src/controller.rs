@@ -2079,6 +2079,10 @@ impl Ctx {
             (crate::settings_dialog::Dialog::Tun, _) => {
                 vec!["Restore default ranges".into(), "Restart core".into()]
             }
+            // The DNS Object editor's Format and Document.
+            (crate::settings_dialog::Dialog::Routing, "DNS") => {
+                vec!["Format".into(), "Document".into()]
+            }
             // `api_key_copy`, `api_key_regenerate`, `api_copy_env`.
             (crate::settings_dialog::Dialog::Integration, "Throne API") => vec![
                 "Copy key".into(),
@@ -2740,24 +2744,47 @@ impl Ctx {
             "use" => self.action(&format!("tray_route:{id}")),
             "delete" => {
                 let Some(db) = self.db() else { return };
-                if db.route_profile_ids_in_order().map(|v| v.len()).unwrap_or(0) <= 1 {
+                if db
+                    .route_profile_ids_in_order()
+                    .map(|v| v.len())
+                    .unwrap_or(0)
+                    <= 1
+                {
                     return self.message(
                         "Throne needs at least one routing profile; add another one before deleting this one",
                     );
                 }
-                let name = db.route_draft(id).ok().flatten().map(|r| r.name).unwrap_or_default();
+                let name = db
+                    .route_draft(id)
+                    .ok()
+                    .flatten()
+                    .map(|r| r.name)
+                    .unwrap_or_default();
                 self.confirm(&format!("Remove {name}?"), &format!("delete_route:{id}"));
             }
             "edit" => {
                 let Some(db) = self.db() else { return };
-                let Some(route) = db.route_draft(id).ok().flatten() else { return };
+                let Some(route) = db.route_draft(id).ok().flatten() else {
+                    return;
+                };
+                // `RouteItem` for a structured or remote profile; a raw one stays JSON (`RawRouteItem`).
+                if !route.is_raw {
+                    return self.open_route_editor(&route, true);
+                }
                 let env = crate::headless::RouteEnv::new(&db, &self.db_path);
                 let detail = throne_model::route_edit::detail_json(&env, &route);
                 // The fields `update` reads for this kind.
                 let keys: &[&str] = match throne_model::route_edit::kind_of(&route) {
                     "raw" => &["raw_route", "prevent_modifications", "custom_dns", "dns"],
                     "remote" => &["remote_url", "auto_update", "custom_dns", "dns"],
-                    _ => &["default_outbound", "rules", "endpoints", "inner_hop_endpoints", "custom_dns", "dns"],
+                    _ => &[
+                        "default_outbound",
+                        "rules",
+                        "endpoints",
+                        "inner_hop_endpoints",
+                        "custom_dns",
+                        "dns",
+                    ],
                 };
                 let mut body = serde_json::Map::new();
                 body.insert("name".into(), route.name.clone().into());
@@ -2772,10 +2799,19 @@ impl Ctx {
                     &serde_json::Value::Object(body),
                 );
             }
-            "new" => self.open_json_editor(
+            // `on_new_route_clicked`: Structured, Raw or Remote profile.
+            "new" => self.open_route_editor(&Default::default(), false),
+            "new_remote" => self.open_route_editor(
+                &throne_model::route_edit::RouteDraft {
+                    is_remote: true,
+                    ..Default::default()
+                },
+                false,
+            ),
+            "new_raw" => self.open_json_editor(
                 EditTarget::NewRoute,
                 "New routing profile".into(),
-                &serde_json::json!({"name": "New routing profile", "kind": "rules", "default_outbound": -1, "rules": []}),
+                &serde_json::json!({"name": "New routing profile", "kind": "raw"}),
             ),
             other => self.routes_share_clicked(other, id),
         }
@@ -6075,6 +6111,7 @@ impl Ctx {
             "editor_accept" => self.editor_accepted(),
             cmd if cmd.starts_with("rshare:") => self.route_share_action(&cmd["rshare:".len()..]),
             cmd if cmd.starts_with("chain:") => self.chain_action(&cmd["chain:".len()..]),
+            cmd if cmd.starts_with("redit:") => self.route_editor_action(&cmd["redit:".len()..]),
             cmd if cmd.starts_with("routes_clicked:") => {
                 if let Some((what, id)) = cmd["routes_clicked:".len()..].split_once(':') {
                     self.routes_clicked(what, id.parse().unwrap_or(-1));
@@ -6351,6 +6388,7 @@ impl Ctx {
                     let key = self.settings_value("remote_api_key").unwrap_or_default();
                     self.copy_text(&format!("THRONE_ADDR={host}:{port}\nTHRONE_KEY={key}"));
                 }
+                "Format" | "Document" => self.dns_object_button(&b["settings_extra:".len()..]),
                 "Restore default ranges" => {
                     let row = {
                         let view = self.view.borrow();
@@ -6505,6 +6543,7 @@ use crate::data_view::readable_size;
 
 mod chain;
 mod profiles_table;
+mod route_editor;
 mod route_share;
 mod services_gui;
 

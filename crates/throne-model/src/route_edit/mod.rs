@@ -3,6 +3,7 @@
 //! reading and writing, validation). The database and the profiles it looks at come in through [`RouteEnv`].
 
 pub(crate) mod checks;
+pub mod editor;
 pub(crate) mod regex;
 
 use serde_json::{Map, Value, json};
@@ -1178,8 +1179,8 @@ pub(crate) fn validate_rule(env: &dyn RouteEnv, rule: &RouteRule) -> Vec<Issue> 
 // ---- simple rules and endpoint rules ----------------------------------------------------------------
 
 /// `simpleAction`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SimpleAction {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SimpleAction {
     Bypass,
     Block,
     Proxy,
@@ -1187,7 +1188,7 @@ pub(crate) enum SimpleAction {
 }
 
 impl SimpleAction {
-    pub(crate) fn types(self) -> [i64; 3] {
+    pub fn types(self) -> [i64; 3] {
         match self {
             Self::Proxy => [
                 rt::SIMPLE_ADDRESS_PROXY,
@@ -1213,7 +1214,7 @@ impl SimpleAction {
     }
 
     /// `simpleActionToString`.
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Bypass => "direct",
             Self::Block => "block",
