@@ -61,7 +61,10 @@ jobs:
           echo "$THRONE_REF_SHA256  ref/$THRONE_REF_ZIP" | sha256sum -c
           unzip -q "ref/$THRONE_REF_ZIP" -d ref
       - name: Build
-        run: cargo build --workspace
+        run: |
+          cargo build --workspace
+          # Release cores only accept a parent named Throne in their own directory; the sub and API runs start it.
+          cp ref/Throne/ThroneCore target/debug/
       - name: Config parity (ratchet against parity/baseline.json)
         run: target/debug/throne-parity run --reference ref/Throne/Throne --candidate target/debug/Throne
       - name: Import parity (headless 1.4.5 + thronectl, ratchet against parity/import-baseline.json)
@@ -69,10 +72,7 @@ jobs:
       - name: Subscription parity (scripted server, ratchet against parity/sub-baseline.json)
         run: target/debug/throne-parity sub --reference ref/Throne --candidate target/debug/Throne
       - name: Throne API parity (headless 1.4.5 and throne-rs, ratchet against parity/api-baseline.json)
-        run: |
-          # Release cores only accept a parent named Throne in their own directory.
-          cp ref/Throne/ThroneCore target/debug/
-          target/debug/throne-parity api --reference ref/Throne --candidate target/debug/Throne
+        run: target/debug/throne-parity api --reference ref/Throne --candidate target/debug/Throne
       - name: Parity reports
         if: always()
         uses: actions/upload-artifact@v4

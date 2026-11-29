@@ -390,12 +390,11 @@ fn data_dir(report: &mut Report, wd: &Path, source: &str) {
                 "{shown}: does not exist yet; the first start creates it"
             ));
         } else {
-            let mut fixes = Vec::new();
             #[cfg(unix)]
-            fixes.push(format!("sudo install -d -m 700 -o {user} {}", quote(wd)));
+            let first = format!("sudo install -d -m 700 -o {user} {}", quote(wd));
             #[cfg(not(unix))]
-            fixes.push("create it with write access for this user".to_owned());
-            fixes.push("or pass another --data-dir".to_owned());
+            let first = "create it with write access for this user".to_owned();
+            let fixes = vec![first, "or pass another --data-dir".to_owned()];
             report.fail(
                 format!(
                     "{shown}: does not exist, and this user cannot create it in {}",
@@ -408,6 +407,7 @@ fn data_dir(report: &mut Report, wd: &Path, source: &str) {
         }
     } else {
         let mut fails: Vec<String> = Vec::new();
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut warns: Vec<String> = Vec::new();
         let mut fixes: Vec<String> = Vec::new();
         let mut vet = |path: &Path| {
