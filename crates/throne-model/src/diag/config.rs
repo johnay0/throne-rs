@@ -56,6 +56,9 @@ pub fn exported_outbound(profile: &Profile) -> Map<String, Value> {
                 config: String::new(),
             })
             .to_json(),
+        "tailscale" => crate::tailscale::Tailscale::from_json(bean)
+            .unwrap_or_default()
+            .to_json(),
         _ => bean.clone(),
     }
 }
@@ -176,13 +179,16 @@ pub fn apply(
             &[],
         ));
     }
+    if matches!(
+        kind.as_str(),
+        "xrayvless" | "custom" | "tailscale" | "autoselector"
+    ) {
+        return apply_own(profile, input, &kind);
+    }
     if !super::validate::ported(&kind) {
         return Err(Refusal::NotPorted(format!(
             "Editing {kind} profiles through the API"
         )));
-    }
-    if kind == "xrayvless" || kind == "custom" {
-        return apply_own(profile, input, &kind);
     }
     let scope = Scope::new();
     let parsed: Option<Map<String, Value>> = match input {
@@ -360,7 +366,44 @@ impl OwnShape for crate::custom::Custom {
     }
 }
 
-/// `ApplyConfig` for the Xray VLESS and custom types, step by step as 1.4.5 runs it.
+impl OwnShape for crate::tailscale::Tailscale {
+    fn foreign(&mut self) -> Vec<Issue> {
+        Vec::new()
+    }
+    fn issues(&self) -> Vec<Issue> {
+        crate::tailscale::Tailscale::issues(self)
+    }
+    fn bean(&self) -> Map<String, Value> {
+        self.to_json()
+    }
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+    fn set_name(&mut self, name: &str) {
+        self.name = name.to_owned();
+    }
+}
+
+impl OwnShape for crate::autoselector::AutoSelector {
+    fn foreign(&mut self) -> Vec<Issue> {
+        Vec::new()
+    }
+    fn issues(&self) -> Vec<Issue> {
+        crate::autoselector::AutoSelector::issues(self)
+    }
+    fn bean(&self) -> Map<String, Value> {
+        self.export()
+    }
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+    fn set_name(&mut self, name: &str) {
+        self.name = name.to_owned();
+    }
+}
+
+/// `ApplyConfig` for the types that keep their own shape (Xray VLESS, custom, Tailscale, auto selector), step
+/// by step as 1.4.5 runs it.
 fn apply_own(
     profile: &Profile,
     input: &ConfigInput,
@@ -376,7 +419,17 @@ fn apply_own(
         ("xrayvless", ConfigInput::Outbound(o)) => {
             crate::xray::XrayVless::parse_import(o).map(|v| Box::new(v) as Box<dyn OwnShape>)
         }
-        (_, ConfigInput::Outbound(o)) => {
+        ("tailscale", ConfigInput::Link(link)) => {
+            crate::tailscale::Tailscale::from_link(link.trim())
+                .map(|t| Box::new(t) as Box<dyn OwnShape>)
+        }
+        ("tailscale", ConfigInput::Outbound(o)) => {
+            crate::tailscale::Tailscale::from_json(o).map(|t| Box::new(t) as Box<dyn OwnShape>)
+        }
+        ("autoselector", ConfigInput::Outbound(o)) => {
+            crate::autoselector::AutoSelector::parse(o).map(|s| Box::new(s) as Box<dyn OwnShape>)
+        }
+        ("custom", ConfigInput::Outbound(o)) => {
             crate::custom::Custom::from_json(o).map(|c| Box::new(c) as Box<dyn OwnShape>)
         }
         _ => None,

@@ -3,7 +3,7 @@
 //! reading and writing, validation). The database and the profiles it looks at come in through [`RouteEnv`].
 
 pub(crate) mod checks;
-mod regex;
+pub(crate) mod regex;
 
 use serde_json::{Map, Value, json};
 

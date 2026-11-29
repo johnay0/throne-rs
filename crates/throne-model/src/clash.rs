@@ -270,25 +270,279 @@ fn header_lists(h: &Hash, key: &str) -> Result<Vec<(String, Vec<String>)>, Unrea
     }
 }
 
-/// Every field `from_node(Proxies)` reads with a throwing conversion, checked up front.
-fn check_readable(h: &Hash) -> Result<(), Unreadable> {
-    str_list(h, "alpn")?;
-    str_list(h, "host-key")?;
-    str_list(h, "host-key-algorithms")?;
-    let ws = sub(h, "ws-opts");
-    str_map(&ws, "headers")?;
-    str_map(h, "ws-headers")?;
-    str_list(&sub(h, "h2-opts"), "host")?;
-    let http = sub(h, "http-opts");
-    header_lists(&http, "headers")?;
-    strict_list(&http, "path")?;
-    str_map(&sub(h, "xhttp-opts"), "headers")?;
-    if let Some(peers) = get(h, "peers")
-        && !matches!(peers, Yaml::Array(_))
-    {
-        return Err(Unreadable("peers: expected a list".into()));
+/// fkYAML's name of a node type in its `type_error` texts.
+fn yaml_type(y: &Yaml) -> &'static str {
+    match y {
+        Yaml::Null | Yaml::BadValue => "NULL_OBJECT",
+        Yaml::Array(_) => "SEQUENCE",
+        Yaml::Hash(_) => "MAPPING",
+        Yaml::Boolean(_) => "BOOLEAN",
+        Yaml::Integer(_) => "INTEGER",
+        Yaml::Real(_) => "FLOAT",
+        _ => "STRING",
     }
-    Ok(())
+}
+
+fn not_string(y: &Yaml) -> Unreadable {
+    Unreadable(format!(
+        "type_error: The target node value type is not string type. type={}",
+        yaml_type(y)
+    ))
+}
+
+fn not_mapping(y: &Yaml) -> Unreadable {
+    Unreadable(format!(
+        "type_error: The target node value type is not mapping type. type={}",
+        yaml_type(y)
+    ))
+}
+
+fn not_sequence(y: &Yaml) -> Unreadable {
+    Unreadable(format!(
+        "type_error: The target node value is not sequence type. type={}",
+        yaml_type(y)
+    ))
+}
+
+/// `QString::number(d, 'g', 15)`.
+fn qt_g15(f: f64) -> String {
+    if !f.is_finite() {
+        return if f.is_nan() {
+            "nan".into()
+        } else if f > 0.0 {
+            "inf".into()
+        } else {
+            "-inf".into()
+        };
+    }
+    if f == 0.0 {
+        return "0".into();
+    }
+    let sci = format!("{f:.14e}");
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let trim = |t: &str| -> String {
+        if t.contains('.') {
+            t.trim_end_matches('0').trim_end_matches('.').to_owned()
+        } else {
+            t.to_owned()
+        }
+    };
+    if !(-4..15).contains(&exp) {
+        let sign = if exp < 0 { '-' } else { '+' };
+        return format!("{}e{sign}{:02}", trim(mantissa), exp.abs());
+    }
+    trim(&format!("{f:.*}", (14 - exp).max(0) as usize))
+}
+
+/// `clashNodeText`: a value as the conversion notes show it.
+fn node_text(y: &Yaml) -> String {
+    match y {
+        Yaml::String(s) => s.clone(),
+        Yaml::Integer(i) => i.to_string(),
+        Yaml::Real(r) => r.parse::<f64>().map(qt_g15).unwrap_or_else(|_| r.clone()),
+        Yaml::Boolean(b) => b.to_string(),
+        Yaml::Array(_) => "[\u{2026}]".into(),
+        Yaml::Hash(_) => "{\u{2026}}".into(),
+        _ => String::new(),
+    }
+}
+
+/// `clashReadInt`: a whole decimal number in int range.
+fn read_int(y: &Yaml) -> Option<i64> {
+    let range = |v: i64| (i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&v);
+    match y {
+        Yaml::Integer(v) if range(*v) => Some(*v),
+        Yaml::Real(r) => match r.parse::<f64>() {
+            Ok(f) if f.is_finite() && f.fract() == 0.0 && range(f as i64) => Some(f as i64),
+            _ => None,
+        },
+        Yaml::String(s) => s.trim().parse::<i32>().ok().map(i64::from),
+        _ => None,
+    }
+}
+
+/// `clashReadBool`: true/false/1/0 only.
+fn read_bool(y: &Yaml) -> Option<bool> {
+    match y {
+        Yaml::Boolean(b) => Some(*b),
+        Yaml::Integer(0) => Some(false),
+        Yaml::Integer(1) => Some(true),
+        Yaml::String(s) => match s.trim().to_lowercase().as_str() {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `get_value<clash::Proxies>()`: the conversion notes `load_opt` leaves for whole numbers and switches of the
+/// wrong type, in `from_node` order, or what fkYAML throws for a value of the wrong type.
+struct Decode {
+    notes: Vec<crate::diag::Issue>,
+}
+
+impl Decode {
+    fn int(&mut self, h: &Hash, key: &str) {
+        if let Some(y) = get(h, key)
+            && !matches!(y, Yaml::Null)
+            && read_int(y).is_none()
+        {
+            self.notes.push(crate::diag::Issue::new(
+                crate::diag::Severity::Warning,
+                key,
+                "Expected a whole number; ignored.",
+                &node_text(y),
+            ));
+        }
+    }
+
+    fn flag(&mut self, h: &Hash, key: &str) {
+        if let Some(y) = get(h, key)
+            && !matches!(y, Yaml::Null)
+            && read_bool(y).is_none()
+        {
+            self.notes.push(crate::diag::Issue::new(
+                crate::diag::Severity::Warning,
+                key,
+                "Expected true or false; ignored.",
+                &node_text(y),
+            ));
+        }
+    }
+}
+
+fn string_item(y: &Yaml) -> Result<(), Unreadable> {
+    match y {
+        Yaml::String(_) => Ok(()),
+        other => Err(not_string(other)),
+    }
+}
+
+/// `get_value<std::vector<std::string>>`.
+fn string_vector(y: &Yaml) -> Result<(), Unreadable> {
+    match y {
+        Yaml::Array(items) => items.iter().try_for_each(string_item),
+        other => Err(not_sequence(other)),
+    }
+}
+
+/// `get_value<std::map<std::string, V>>` with `value` checking each value.
+fn mapping_of(y: &Yaml, value: fn(&Yaml) -> Result<(), Unreadable>) -> Result<(), Unreadable> {
+    match y {
+        Yaml::Hash(m) => m.iter().try_for_each(|(k, v)| {
+            string_item(k)?;
+            value(v)
+        }),
+        other => Err(not_mapping(other)),
+    }
+}
+
+/// A string or a list of strings read in place (`alpn`, `host-key`, `h2-opts.host`).
+fn string_or_list(h: &Hash, key: &str) -> Result<(), Unreadable> {
+    match get(h, key) {
+        Some(y @ Yaml::Array(_)) => string_vector(y),
+        _ => Ok(()),
+    }
+}
+
+fn decode(h: &Hash) -> Result<Vec<crate::diag::Issue>, Unreadable> {
+    let mut d = Decode { notes: Vec::new() };
+    d.int(h, "port");
+    d.int(h, "alterId");
+    d.flag(h, "udp");
+    d.flag(h, "tls");
+    d.flag(h, "skip-cert-verify");
+    if let Some(Yaml::Hash(ws)) = get(h, "ws-opts") {
+        if let Some(y) = get(ws, "headers") {
+            mapping_of(y, string_item)?;
+        }
+        d.int(ws, "max-early-data");
+        d.flag(ws, "v2ray-http-upgrade");
+    }
+    if let Some(y) = get(h, "ws-headers") {
+        mapping_of(y, string_item)?;
+    }
+    if let Some(Yaml::Hash(x)) = get(h, "xhttp-opts") {
+        if let Some(y) = get(x, "headers") {
+            mapping_of(y, string_item)?;
+        }
+        d.flag(x, "no-grpc-header");
+        d.flag(x, "x-padding-obfs-mode");
+        if let Some(Yaml::Hash(ds)) = get(x, "download-settings") {
+            if let Some(y) = get(ds, "headers").filter(|y| !matches!(y, Yaml::Null)) {
+                mapping_of(y, string_item)?;
+            }
+            d.int(ds, "port");
+            d.flag(ds, "tls");
+            string_or_list(ds, "alpn")?;
+            d.flag(ds, "x-padding-obfs-mode");
+        }
+    }
+    if let Some(Yaml::Hash(h2)) = get(h, "h2-opts") {
+        string_or_list(h2, "host")?;
+    }
+    if let Some(Yaml::Hash(http)) = get(h, "http-opts") {
+        if let Some(y) = get(http, "headers") {
+            mapping_of(y, string_vector)?;
+        }
+        if let Some(y) = get(http, "path") {
+            string_vector(y)?;
+        }
+    }
+    string_or_list(h, "alpn")?;
+    if string(h, "type") == "ss"
+        && string(h, "plugin") == "v2ray-plugin"
+        && let Some(Yaml::Hash(opts)) = get(h, "plugin-opts")
+    {
+        d.flag(opts, "tls");
+        d.flag(opts, "mux");
+    }
+    d.flag(h, "disable_mtu_discovery");
+    d.flag(h, "fast-open");
+    d.int(h, "recv-window");
+    d.int(h, "recv-window-conn");
+    d.int(h, "recv_window");
+    d.int(h, "recv_window_conn");
+    if let Some(Yaml::Hash(smux)) = get(h, "smux") {
+        d.flag(smux, "enabled");
+        d.int(smux, "max-connections");
+        d.int(smux, "max-streams");
+        d.int(smux, "min-streams");
+        d.flag(smux, "padding");
+    }
+    d.flag(h, "udp-over-tcp");
+    d.int(h, "udp-over-tcp-version");
+    string_or_list(h, "host-key")?;
+    string_or_list(h, "host-key-algorithms")?;
+    match get(h, "peers") {
+        None => {}
+        Some(Yaml::Array(peers)) => {
+            for peer in peers {
+                if let Yaml::Hash(peer) = peer {
+                    d.int(peer, "port");
+                }
+            }
+        }
+        Some(other) => return Err(not_sequence(other)),
+    }
+    d.int(h, "workers");
+    if let Some(Yaml::Hash(awg)) = get(h, "amnezia-wg-option") {
+        d.flag(awg, "random-trailers");
+        d.flag(awg, "disable-cookies");
+    }
+    d.int(h, "mtu");
+    d.flag(h, "disable-sni");
+    d.flag(h, "reduce-rtt");
+    d.int(h, "heartbeat-interval");
+    d.flag(h, "tfo");
+    d.flag(h, "mptcp");
+    d.int(h, "idle-session-check-interval");
+    d.int(h, "idle-session-timeout");
+    d.int(h, "min-idle-session");
+    d.int(h, "version");
+    Ok(d.notes)
 }
 
 /// `isClashInfraType`.
@@ -316,12 +570,17 @@ fn proxy(node: &Yaml) -> Entry {
         Yaml::Hash(h) => h,
         _ => &empty,
     };
-    if let Err(Unreadable(reason)) = check_readable(h) {
-        return Entry::Refused(format!("Could not be read: {reason}"));
-    }
+    let notes = match decode(h) {
+        Ok(notes) => notes,
+        Err(Unreadable(reason)) => return Entry::Refused(format!("Could not be read: {reason}")),
+    };
     let kind = string(h, "type");
-    // `ParseFromClash`'s own reports (smux, client-fingerprint, reality-opts, …) are not ported.
-    crate::diag::note_type("clash");
+    if is_infra(&kind) {
+        return Entry::Skip;
+    }
+    for note in notes {
+        crate::diag::report(note);
+    }
     let parsed = match kind.as_str() {
         "socks5" => socks(h),
         "http" => http(h),
@@ -329,7 +588,6 @@ fn proxy(node: &Yaml) -> Entry {
         "trojan" => trojan(h),
         "vmess" => vmess(h),
         "vless" if uses_xray_vless(h) => {
-            crate::diag::note_type("xrayvless");
             return match crate::xray::clash::Proxy::read(h) {
                 Ok(p) => crate::xray::clash::proxy(&p),
                 Err(Unreadable(reason)) => Entry::Refused(format!("Could not be read: {reason}")),
@@ -415,9 +673,12 @@ fn tls(h: &Hash, read_pin: bool, forced: bool, utls_supported: bool) -> Result<O
         for value in pin_text.split(',').map(str::trim).filter(|v| !v.is_empty()) {
             let hex: String = value.chars().filter(|&c| c != ':').collect();
             if hex.len() != 64 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
-                return Err(refuse(
+                crate::diag::error(
+                    "fingerprint",
                     "Each pin must be a SHA-256 in hexadecimal (64 characters, colons allowed).",
-                ));
+                    value,
+                );
+                continue;
             }
             let bytes: Vec<u8> = (0..32)
                 .map(|k| u8::from_str_radix(&hex[2 * k..2 * k + 2], 16).unwrap_or(0))
@@ -436,6 +697,7 @@ fn tls(h: &Hash, read_pin: bool, forced: bool, utls_supported: bool) -> Result<O
             String::new()
         }
     } else if utls_supported {
+        crate::diag::parse::tls_fingerprint(&fingerprint_raw, "client-fingerprint");
         import_fingerprint(&fingerprint_raw)
     } else {
         fingerprint_raw
@@ -538,11 +800,17 @@ fn multiplex(h: &Hash) -> Obj {
     let mut out = Obj::new();
     let enabled = my_bool(&smux, "enabled");
     out.insert("enabled".into(), enabled.into());
+    let protocol = string(&smux, "protocol").trim().to_owned();
+    let protocol_ok = !protocol.is_empty()
+        && crate::diag::accept_optional(
+            "smux.protocol",
+            crate::diag::rules::one_of(&protocol, crate::diag::validate::MUX_PROTOCOLS),
+            &protocol,
+        );
     if !enabled {
         return out;
     }
-    let protocol = string(&smux, "protocol").trim().to_owned();
-    if !protocol.is_empty() && one_of(&protocol, &["smux", "yamux", "h2mux"]) {
+    if protocol_ok && one_of(&protocol, &["smux", "yamux", "h2mux"]) {
         out.insert("protocol".into(), protocol.into());
     }
     let max_streams = my_int(&smux, "max-streams");
@@ -628,11 +896,11 @@ fn shadowsocks(h: &Hash) -> Parsed {
             out.insert("plugin".into(), "obfs-local".into());
             put_str(&mut out, "plugin_opts", &parts.join(";"));
         }
-        _ => {
-            return Err(refuse(
-                "Unsupported plugin; only obfs and v2ray-plugin work.",
-            ));
-        }
+        _ => crate::diag::error(
+            "plugin",
+            "Unsupported plugin; only obfs and v2ray-plugin work.",
+            &plugin,
+        ),
     }
     put_true(&mut out, "udp_over_tcp", my_bool(h, "udp-over-tcp"));
     out.insert("multiplex".into(), multiplex(h).into());
@@ -651,14 +919,17 @@ fn trojan(h: &Hash) -> Parsed {
 fn vless(h: &Hash) -> Parsed {
     let mut out = base(h, "vless");
     put_str(&mut out, "uuid", &string(h, "uuid"));
-    let on = my_bool(h, "tls");
-    let tls = tls(h, on, false, true)?;
-    let (transport_type, transport) = transport(h);
     let mut flow = string(h, "flow").trim().to_lowercase();
     if flow == "none" {
         flow.clear();
     }
+    crate::diag::parse::packet_encoding(&string(h, "packet-encoding"));
+    let on = my_bool(h, "tls");
+    let tls = tls(h, on, false, true)?;
+    let (transport_type, transport) = transport(h);
+    let mux = multiplex(h);
     // dropUnusableVlessFlow.
+    crate::diag::parse::vless_flow_drop(&flow, !tls.is_empty(), &transport_type);
     if flow != "xtls-rprx-vision-udp443"
         && vless_flow_problem(&flow, !tls.is_empty(), &transport_type).is_some()
     {
@@ -668,7 +939,7 @@ fn vless(h: &Hash) -> Parsed {
     out.insert("packet_encoding".into(), packet_encoding(h).into());
     put_obj(&mut out, "tls", tls);
     put_obj(&mut out, "transport", transport);
-    out.insert("multiplex".into(), multiplex(h).into());
+    out.insert("multiplex".into(), mux.into());
     Ok(out)
 }
 
@@ -677,6 +948,7 @@ fn vmess(h: &Hash) -> Parsed {
     put_str(&mut out, "uuid", &string(h, "uuid"));
     let cipher = string(h, "cipher");
     if !cipher.is_empty() {
+        crate::diag::parse::vmess_security(&cipher);
         let security = cipher.trim().to_lowercase();
         if matches!(
             security.as_str(),
@@ -686,6 +958,7 @@ fn vmess(h: &Hash) -> Parsed {
         }
     }
     put_positive(&mut out, "alter_id", my_int(h, "alterId"));
+    crate::diag::parse::packet_encoding(&string(h, "packet-encoding"));
     out.insert("packet_encoding".into(), packet_encoding(h).into());
     let on = my_bool(h, "tls");
     put_obj(&mut out, "tls", tls(h, on, false, true)?);
@@ -749,12 +1022,6 @@ pub(crate) fn bandwidth_mbps(text: &str) -> i64 {
 /// `hysteria::ParseFromClash` for version 1.
 fn hysteria1(h: &Hash) -> Parsed {
     let mut out = base(h, "hysteria");
-    let protocol = string(h, "protocol");
-    if !protocol.trim().is_empty() && !protocol.trim().eq_ignore_ascii_case("udp") {
-        return Err(refuse(
-            "Only the udp protocol is supported, so this server cannot be reached.",
-        ));
-    }
     let ports: Vec<String> = string(h, "ports")
         .split([',', '/'])
         .filter(|p| !p.is_empty())
@@ -764,8 +1031,18 @@ fn hysteria1(h: &Hash) -> Parsed {
     for (key, field) in [("up", "up_mbps"), ("down", "down_mbps")] {
         let text = string(h, key);
         if !text.is_empty() {
+            crate::diag::parse_ext::hysteria_bandwidth(key, &text);
             put_positive(&mut out, field, bandwidth_mbps(&text));
         }
+    }
+    // hysteriaRejectTransport.
+    let protocol = string(h, "protocol");
+    if !protocol.trim().is_empty() && !protocol.trim().eq_ignore_ascii_case("udp") {
+        crate::diag::error(
+            "protocol",
+            "Only the udp protocol is supported, so this server cannot be reached.",
+            &protocol,
+        );
     }
     let auth = [string(h, "auth-str"), string(h, "auth_str")]
         .into_iter()
@@ -805,6 +1082,7 @@ fn hysteria2(h: &Hash) -> Parsed {
     for (key, field) in [("up", "up_mbps"), ("down", "down_mbps")] {
         let text = string(h, key);
         if !text.is_empty() {
+            crate::diag::parse_ext::hysteria_bandwidth(key, &text);
             put_positive(&mut out, field, bandwidth_mbps(&text));
         }
     }
@@ -830,20 +1108,25 @@ fn tuic(h: &Hash) -> Parsed {
     let mut out = base(h, "tuic");
     let uuid = string(h, "uuid");
     if uuid.trim().is_empty() {
-        return Err(refuse(
-            "Missing UUID. TUIC v4 (token authentication) is not supported; only TUIC v5 servers work.",
-        ));
+        const MISSING: &str = "Missing UUID. TUIC v4 (token authentication) is not supported; only TUIC v5 servers work.";
+        crate::diag::error("uuid", MISSING, "");
+        return Err(refuse(MISSING));
     }
     put_str(&mut out, "uuid", &uuid);
     put_str(&mut out, "password", &string(h, "password"));
     let cc_raw = string(h, "congestion-controller");
     if !cc_raw.is_empty() {
+        crate::diag::parse::tuic_congestion(&cc_raw);
         let cc = legacy_combo_value(&cc_raw, CC);
         if one_of(&cc, CC) {
             put_str(&mut out, "congestion_control", &cc);
         }
     }
-    let relay = legacy_combo_value(&string(h, "udp-relay-mode"), &["native", "quic"]);
+    let relay_raw = string(h, "udp-relay-mode");
+    if !relay_raw.is_empty() {
+        crate::diag::parse::tuic_relay_mode(&relay_raw);
+    }
+    let relay = legacy_combo_value(&relay_raw, &["native", "quic"]);
     if relay == "native" || relay == "quic" {
         out.insert("udp_relay_mode".into(), relay.into());
     }
@@ -939,14 +1222,17 @@ fn snell(h: &Hash) -> Parsed {
         _ => 4,
     };
     if let Some(p) = snell_version_problem(version) {
+        if let Problem::Refused(message) = &p {
+            crate::diag::error("version", message.clone(), &version.to_string());
+        }
         return Err(p);
     }
     let opts = sub(h, "obfs-opts");
     let obfs_mode = string(&opts, "mode").trim().to_lowercase();
     if !obfs_mode.is_empty() && !SNELL_OBFS_MODES.contains(&obfs_mode.as_str()) {
-        return Err(refuse(
-            "Unsupported obfuscation; Snell can use only none, http or tls.",
-        ));
+        const UNSUPPORTED: &str = "Unsupported obfuscation; Snell can use only none, http or tls.";
+        crate::diag::error("obfs", UNSUPPORTED, &obfs_mode);
+        return Err(refuse(UNSUPPORTED));
     }
     let network = if my_bool(h, "udp") { "" } else { "tcp" };
     snell_fields(
@@ -1019,7 +1305,73 @@ fn reserved(v: Option<&Yaml>) -> Option<Vec<i64>> {
     wireguard_reserved(&text)
 }
 
+/// `wireguard::ParseFromClash`'s notes about the peers, in its order.
+fn wireguard_peer_notes(h: &Hash) {
+    let Some(Yaml::Array(peers)) = get(h, "peers") else {
+        return;
+    };
+    let Some(first) = peers.first() else { return };
+    let mut allowed: Vec<String> = Vec::new();
+    if let Yaml::Hash(first) = first {
+        // mihomo folds '_' into '-' when matching keys.
+        for key in ["allowed-ips", "allowed_ips"] {
+            let Some(ips) = get(first, key) else { continue };
+            let items: Vec<String> = match ips {
+                Yaml::String(s) => vec![s.clone()],
+                Yaml::Array(a) => a
+                    .iter()
+                    .filter_map(|i| i.as_str().map(str::to_owned))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for ip in items {
+                allowed.extend(
+                    ip.replace(' ', "")
+                        .split(',')
+                        .filter(|a| !a.is_empty())
+                        .map(str::to_owned),
+                );
+            }
+            break;
+        }
+    }
+    if !allowed.is_empty() && !crate::diag::parse_ext::full_tunnel(&allowed) {
+        crate::diag::warn(
+            "peers[0].allowed-ips",
+            "Ignored; Throne sends all traffic of this profile through the tunnel.",
+            &allowed.join(", "),
+        );
+    }
+    if peers.len() > 1 {
+        crate::diag::warn(
+            "peers",
+            format!("Only the first of the {} peers is used.", peers.len()),
+            "",
+        );
+    }
+}
+
 fn wireguard(h: &Hash) -> Parsed {
+    wireguard_peer_notes(h);
+    let persistent = string(h, "persistent-keepalive");
+    let keepalive_field = if persistent.is_empty() {
+        "keepalive"
+    } else {
+        "persistent-keepalive"
+    };
+    let keepalive = if persistent.is_empty() {
+        string(h, "keepalive")
+    } else {
+        persistent
+    }
+    .trim()
+    .to_owned();
+    let keepalive_ok = keepalive.is_empty()
+        || crate::diag::accept_optional(
+            keepalive_field,
+            crate::diag::validate_ext::wireguard_keepalive(&keepalive),
+            &keepalive,
+        );
     let mut amnezia: Option<crate::wireguard::Amnezia> = None;
     let awg = match get(h, "amnezia-wg-option") {
         Some(Yaml::Hash(m)) => Some(m.clone()),
@@ -1027,15 +1379,34 @@ fn wireguard(h: &Hash) -> Parsed {
     };
     if let Some(awg) = &awg {
         let a = amnezia.get_or_insert_with(Default::default);
-        for key in [
-            "jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4", "i1", "i2", "i3",
-            "i4", "i5",
+        for (key, max, must) in [
+            ("jc", i64::from(i32::MAX), false),
+            ("jmin", i64::from(i32::MAX), false),
+            ("jmax", i64::from(i32::MAX), false),
+            ("s1", 65535, true),
+            ("s2", 65535, true),
+            ("s3", 65535, true),
+            ("s4", 65535, true),
         ] {
             let text = string(awg, key);
-            if !text.is_empty()
-                && let Some(Err(e)) = a.set_text(key, text.trim())
+            if text.is_empty() {
+                continue;
+            }
+            crate::diag::parse_ext::amnezia_int(
+                &format!("amnezia-wg-option.{key}"),
+                &text,
+                max,
+                must,
+            );
+            if crate::diag::rules::int(&text, 0, max, crate::diag::rules::Empty::Allowed).is_none()
             {
-                return Err(refuse(&e));
+                a.set_text(key, text.trim());
+            }
+        }
+        for key in ["h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5"] {
+            let text = string(awg, key);
+            if !text.is_empty() {
+                a.set_text(key, text.trim());
             }
         }
         for (yaml, key) in [
@@ -1120,15 +1491,6 @@ fn wireguard(h: &Hash) -> Parsed {
             )
         }
     };
-    let persistent = string(h, "persistent-keepalive");
-    let keepalive = if persistent.is_empty() {
-        string(h, "keepalive")
-    } else {
-        persistent
-    }
-    .trim()
-    .to_owned();
-
     // FixAddress, then wireguardDropBadAddresses.
     let addresses: Vec<String> = [string(h, "ip"), string(h, "ipv6")]
         .iter()
@@ -1148,7 +1510,10 @@ fn wireguard(h: &Hash) -> Parsed {
                 format!("{a}/32")
             }
         })
-        .filter(|a| cidr_ok(a))
+        .filter(|a| {
+            crate::diag::accept_optional("address", crate::diag::parse_ext::cidr(a), a)
+                && cidr_ok(a)
+        })
         .collect();
     put_list(&mut out, "address", &addresses);
     let mtu = match my_int(h, "mtu") {
@@ -1158,6 +1523,24 @@ fn wireguard(h: &Hash) -> Parsed {
     out.insert("mtu".into(), mtu.into());
     put_positive(&mut out, "worker_count", my_int(h, "workers"));
 
+    let peer_field = if peers.is_empty() { "" } else { "peers[0]." };
+    if private_key.is_empty() {
+        crate::diag::error("private-key", "This field is required.", "");
+    }
+    if public_key.is_empty() {
+        crate::diag::error(
+            &format!("{peer_field}public-key"),
+            "This field is required.",
+            "",
+        );
+    }
+    if address.is_empty() {
+        crate::diag::error(
+            &format!("{peer_field}server"),
+            "The server address is missing.",
+            "",
+        );
+    }
     if private_key.is_empty() || public_key.is_empty() || address.is_empty() {
         return Err(refuse(
             "The private key, the peer's public key and the server are required.",
@@ -1171,7 +1554,7 @@ fn wireguard(h: &Hash) -> Parsed {
     if let Some(bytes) = reserved_bytes {
         peer.insert("reserved".into(), json!(bytes));
     }
-    if !keepalive.is_empty() && int_or_range_ok(&keepalive, i64::from(i32::MAX)) {
+    if !keepalive.is_empty() && keepalive_ok && int_or_range_ok(&keepalive, i64::from(i32::MAX)) {
         // Peer::WriteKeepalive: a positive number as a number, a range as text.
         if let Ok(seconds) = keepalive.parse::<i32>() {
             put_positive(

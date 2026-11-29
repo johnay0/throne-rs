@@ -16,6 +16,7 @@ pub mod links;
 mod links2;
 pub mod qtjson;
 mod singbox;
+pub(crate) mod tailscale;
 mod tls;
 pub mod vpn;
 mod wireguard;

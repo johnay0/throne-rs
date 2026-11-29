@@ -31,14 +31,14 @@ fn url_valid(link: &str, allow_bad_port: bool) -> bool {
 }
 
 /// `Validation::Cidr` with the defaults.
-fn cidr(text: &str) -> Check {
+pub(crate) fn cidr(text: &str) -> Check {
     v::cidr(text, Family::Any, false, Empty::Required)
 }
 
 // ---- Hysteria ---------------------------------------------------------------------------------------
 
 /// `hysteriaBandwidth`: what `clashBandwidthToMbps` cannot read is reported unless it is 0.
-fn hysteria_bandwidth(field: &str, text: &str) {
+pub(crate) fn hysteria_bandwidth(field: &str, text: &str) {
     if crate::clash::bandwidth_mbps(text) == 0 && v::to_int(text) != Some(0) {
         warn(
             field,
@@ -239,7 +239,7 @@ fn hysteria_json(kind: &str, o: &Obj) {
 // ---- WireGuard --------------------------------------------------------------------------------------
 
 /// `wireguardAmneziaInt`: S1-S4 must match the server, so a bad one is an Error.
-fn amnezia_int(field: &str, value: &str, max: i64, must_match_server: bool) {
+pub(crate) fn amnezia_int(field: &str, value: &str, max: i64, must_match_server: bool) {
     let message = v::int(value, 0, max, Empty::Allowed);
     if message.is_none() {
         return;
@@ -388,7 +388,7 @@ fn parse_subnet(subnet: &str) -> Option<(bool, u32)> {
 }
 
 /// `wireguardFullTunnel`.
-fn full_tunnel(allowed: &[String]) -> bool {
+pub(crate) fn full_tunnel(allowed: &[String]) -> bool {
     let (mut v4, mut v6) = (0.0f64, 0.0f64);
     for cidr in allowed {
         if let Some((six, prefix)) = parse_subnet(cidr) {

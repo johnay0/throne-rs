@@ -757,7 +757,7 @@ fn pcre_prepare(t: &str) -> Result<String, String> {
 }
 
 /// `Validation::Regex`.
-fn regex(pattern: &str) -> Option<String> {
+pub(crate) fn regex(pattern: &str) -> Option<String> {
     let t = pattern.trim();
     if t.is_empty() {
         return None;

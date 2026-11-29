@@ -330,6 +330,79 @@ impl AutoSelector {
         }
     }
 
+    /// `autoSelector::Validate` (`outbound::Validate` checks nothing: no server endpoint, no dial fields).
+    pub(crate) fn issues(&self) -> Vec<crate::diag::Issue> {
+        use crate::diag::rules::{self as v, Empty, Split};
+        let mut out = Vec::new();
+        let mut report = |field: &str, message: Option<String>, value: &str| {
+            if let Some(m) = message {
+                out.push(crate::diag::Issue::new(
+                    crate::diag::Severity::Error,
+                    field,
+                    m,
+                    value,
+                ));
+            }
+        };
+        let regex = crate::route_edit::regex::regex;
+        report("name_filter", regex(&self.name_filter), &self.name_filter);
+        // Checks::AutoSelectorCountries: two-letter codes, "!XX" excluding one.
+        let country = |item: &str| {
+            let code: Vec<char> = match item.strip_prefix('!') {
+                Some(rest) => rest.trim().chars().collect(),
+                None => item.chars().collect(),
+            };
+            if code.len() == 2 && code.iter().all(|c| c.is_ascii_alphabetic()) {
+                None
+            } else {
+                Some("Use two-letter country codes separated by commas, for example DE,NL,FR; put ! before a code to exclude that country, for example !RU.".to_owned())
+            }
+        };
+        report(
+            "country_filter",
+            v::each_item(
+                &self.country_filter,
+                Split::Comma,
+                country,
+                Empty::Allowed,
+                true,
+            ),
+            &self.country_filter,
+        );
+        for (field, url) in [
+            ("test_url", &self.test_url),
+            ("connectivity_url", &self.connectivity_url),
+        ] {
+            report(field, v::url(url, &["http", "https"], Empty::Allowed), url);
+        }
+        if !self.prioritized() {
+            return out;
+        }
+        if self.tiers.is_empty() {
+            report(
+                "tiers",
+                Some("Add at least one tier to choose in priority order.".into()),
+                "",
+            );
+        }
+        for (i, tier) in self.tiers.iter().enumerate() {
+            let field = format!("tiers[{i}]");
+            if tier.gid < 0 && tier.name_filter.trim().is_empty() {
+                report(
+                    &field,
+                    Some("Pick a group or enter a name pattern for this tier.".into()),
+                    "",
+                );
+            }
+            report(
+                &format!("{field}.name_filter"),
+                regex(&tier.name_filter),
+                &tier.name_filter,
+            );
+        }
+        out
+    }
+
     /// `ActiveSize`: members the core re-checks every interval.
     pub fn active_size(&self) -> i64 {
         (self.expected + CLOSE_MARGIN).min(self.build_limit)
