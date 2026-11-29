@@ -12,7 +12,7 @@ use throne_db::Database;
 use throne_model::route_edit::RouteDraft;
 use throne_model::route_share::{self, ShareImport};
 
-use super::{Ctx, EditTarget, push_log};
+use super::{Ctx, push_log};
 use crate::routes_remote::{self, ShareDb};
 
 /// What a question waits on until it is answered.
@@ -393,19 +393,11 @@ impl Ctx {
     /// editor; a profile is added and chosen.
     fn apply_imported(&self, db: &Database, profile: RouteDraft, was_old_array: bool) {
         if was_old_array {
-            let env = crate::headless::RouteEnv::new(db, &self.db_path);
-            let detail = throne_model::route_edit::detail_json(&env, &profile);
-            let body = serde_json::json!({
-                "name": "",
-                "kind": "rules",
-                "default_outbound": -1,
-                "rules": detail.get("rules").cloned().unwrap_or_default(),
-            });
-            return self.open_json_editor(
-                EditTarget::NewRoute,
-                "New routing profile".into(),
-                &body,
-            );
+            let shell = RouteDraft {
+                rules: profile.rules,
+                ..RouteDraft::default()
+            };
+            return self.open_route_editor(&shell, false);
         }
         let mut profile = profile;
         if let Err(e) = db.add_route_draft(&mut profile) {
