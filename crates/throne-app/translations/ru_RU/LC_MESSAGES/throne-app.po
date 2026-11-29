@@ -570,15 +570,6 @@ msgstr "По приложениям"
 msgid "App"
 msgstr "Приложение"
 
-msgid "Connect OK"
-msgstr "Подключено"
-
-msgid "Unknown"
-msgstr "Неизвестно"
-
-msgid "Unavailable"
-msgstr "Недоступен"
-
 msgid "Not Running"
 msgstr "Не запущен"
 
@@ -761,6 +752,12 @@ msgstr "ядро не ответило"
 
 msgid "The test failed: %1"
 msgstr "Проверка не удалась: %1"
+
+msgid "Export Config"
+msgstr "Экспортировать конфиг"
+
+msgid " Test result(s) copied to clipboard!"
+msgstr " результаты тестов скопированы в буфер обмена!"
 
 msgid "process"
 msgstr "процесс"

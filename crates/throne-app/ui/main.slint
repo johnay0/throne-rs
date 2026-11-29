@@ -15,6 +15,7 @@ import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
 import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
+import { TextViewer } from "text_viewer.slint";
 import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
@@ -114,6 +115,12 @@ export component MainWindow inherits Window {
     in property <string> qr-link;
     in-out property <bool> qr-deep;
     callback qr-deep-toggled(bool);
+    // A read-only text viewer (Export Config).
+    in-out property <string> viewer-title: "";
+    in property <[string]> viewer-tabs;
+    in property <[string]> viewer-texts;
+    in-out property <int> viewer-current: 0;
+    callback viewer-copy(string);
     // The command palette.
     in-out property <bool> palette-open: false;
     in property <[PaletteRow]> palette-rows;
@@ -633,6 +640,15 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.viewer-title != "": TextViewer {
+        title: root.viewer-title;
+        tabs: root.viewer-tabs;
+        texts: root.viewer-texts;
+        current <=> root.viewer-current;
+        copy(t) => { root.viewer-copy(t); }
+        closed => { root.viewer-title = ""; }
     }
 
     if root.palette-open: CommandPaletteDialog {

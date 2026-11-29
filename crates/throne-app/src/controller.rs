@@ -444,6 +444,16 @@ impl App {
         }
         {
             let ctx = ctx.clone();
+            ui.on_viewer_copy(move |t| {
+                if let Err(e) =
+                    arboard::Clipboard::new().and_then(|mut c| c.set_text(t.to_string()))
+                {
+                    ctx.message(format!("Could not set the clipboard: {e}"));
+                }
+            });
+        }
+        {
+            let ctx = ctx.clone();
             ui.on_palette_edited(move |q| ctx.palette_render(q.as_str()));
         }
         {
@@ -815,13 +825,7 @@ impl Ctx {
         let rows: Vec<ModelRc<StandardListViewItem>> = profiles
             .iter()
             .map(|p| {
-                let latency = match p.latency {
-                    0 => String::new(),
-                    -2 => "Connect OK".into(),
-                    -3 => "Unknown".into(),
-                    l if l < 0 => "Unavailable".into(),
-                    l => format!("{l} ms"),
-                };
+                let latency = crate::i18n::tr(&p.display_latency());
                 let traffic = if p.traffic_dl + p.traffic_up == 0 {
                     String::new()
                 } else {
@@ -3943,6 +3947,52 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            // `on_menu_export_config_triggered`: the selected profile's configs, read-only.
+            "menu_export_config" => {
+                let (Some(ui), Some(db), Some(p)) = (self.ui.upgrade(), self.db(), self.current_profile()) else {
+                    return;
+                };
+                let settings = crate::assemble::settings(&db);
+                let built = match crate::assemble::build_profile(&db, &settings, &p, None, self.engine.tun()) {
+                    Ok(b) => b,
+                    Err(e) => return self.message(format!("Build config error\n\n{e}")),
+                };
+                // From one build: the bridge ports and credentials are made per build.
+                let mut xray: Vec<String> = built.xray_full_configs.iter().map(|c| c.to_string()).collect();
+                if let Some(x) = &built.xray {
+                    xray.insert(0, x.to_string());
+                }
+                let pretty = |v: &serde_json::Value| serde_json::to_string_pretty(v).unwrap_or_default();
+                let mut tabs = vec![SharedString::from("sing-box")];
+                let mut texts = vec![SharedString::from(pretty(&built.config))];
+                for (i, x) in xray.iter().enumerate() {
+                    tabs.push(if xray.len() == 1 { "Xray".into() } else { format!("Xray {}", i + 1).into() });
+                    let v: serde_json::Value = serde_json::from_str(x).unwrap_or_default();
+                    texts.push(pretty(&v).into());
+                }
+                ui.set_viewer_tabs(ModelRc::new(VecModel::from(tabs)));
+                ui.set_viewer_texts(ModelRc::new(VecModel::from(texts)));
+                ui.set_viewer_current(0);
+                ui.set_viewer_title(crate::i18n::tr("Export Config").into());
+            }
+            // `actionCopy_Test_Result`: the selected profiles' results, one a line.
+            "actionCopy_Test_Result" => {
+                let Some(p) = self.current_profile() else { return };
+                let text: Vec<String> = [p]
+                    .iter()
+                    .map(|p| p.display_test_result().trim().to_owned())
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                let joined = text.iter().map(|t| format!("{t}\n")).collect::<String>();
+                match arboard::Clipboard::new().and_then(|mut c| c.set_text(joined)) {
+                    Ok(()) => self.log(format!(
+                        "{}{}",
+                        text.len(),
+                        crate::i18n::tr(" Test result(s) copied to clipboard!")
+                    )),
+                    Err(e) => self.message(format!("Could not set the clipboard: {e}")),
+                }
+            }
             "palette_enter" if cfg!(debug_assertions) => {
                 if let Some(ui) = self.ui.upgrade() {
                     self.palette_activate(ui.get_palette_current());
@@ -4298,6 +4348,9 @@ impl Ctx {
                     let _ = ui.hide();
                 }
             }
+            "actionHide_window" => {
+                self.message("There is no tray icon to bring the window back from, so it stays open.")
+            }
             // `trayClickEvent`.
             "tray_toggle_window" => {
                 if let Some(ui) = self.ui.upgrade() {
@@ -4359,7 +4412,6 @@ impl Ctx {
 /// The window actions throne-rs does not do yet, by what each would do.
 pub(crate) fn unported(action: &str) -> Option<&'static str> {
     Some(match action {
-        "actionHide_window" => "Hiding to the tray",
         "menu_scan_qr" => "Scanning QR codes",
         "actionStart_with_system" => "Start with system",
         "actionCheck_For_Update" => "The updater",
@@ -4368,8 +4420,6 @@ pub(crate) fn unported(action: &str) -> Option<&'static str> {
         "menu_download_route" => "Downloading routing profiles",
         "actionSpeedtest_Current" => "Testing the running connection's speed",
         "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
-        "actionCopy_Test_Result" => "Copying test results",
-        "menu_export_config" => "Exporting a config",
         "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
         "menu_open_dashboard" => "The web dashboard",
         _ => return None,

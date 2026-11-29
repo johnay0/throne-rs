@@ -351,6 +351,63 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// `DisplayLatency` (English; the window translates it).
+    pub fn display_latency(&self) -> String {
+        match self.latency {
+            -2 => "Connect OK".into(),
+            l if l < 0 => "Unavailable".into(),
+            0 => String::new(),
+            l => format!("{l} ms"),
+        }
+    }
+
+    /// `DisplayExitIP`: flag, then address, behind a left-to-right override.
+    pub fn display_exit_ip(&self) -> String {
+        let mut out = String::new();
+        if !self.test_country.is_empty() {
+            out = country::code_to_flag(&self.test_country);
+        }
+        if !self.ip_out.is_empty() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out += &self.ip_out;
+        }
+        if out.is_empty() {
+            out
+        } else {
+            format!("\u{202D}{out}")
+        }
+    }
+
+    /// `DisplaySpeed`: "↓dl ↑ul".
+    pub fn display_speed(&self) -> String {
+        let mut out = String::new();
+        if !self.dl_speed.is_empty() {
+            out = format!("↓{}", self.dl_speed);
+        }
+        if !self.ul_speed.is_empty() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out += &format!("↑{}", self.ul_speed);
+        }
+        out
+    }
+
+    /// `DisplayTestResult`: latency, exit IP and speed, space-separated.
+    pub fn display_test_result(&self) -> String {
+        [
+            self.display_latency(),
+            self.display_exit_ip(),
+            self.display_speed(),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+    }
+
     pub fn new(gid: i64, outbound: Outbound) -> Self {
         Self {
             id: -1,
@@ -471,5 +528,26 @@ impl Default for Group {
 impl Group {
     pub fn is_subscription(&self) -> bool {
         !self.url.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod display_tests {
+    #[test]
+    fn test_results() {
+        let mut p = super::Profile::new(1, super::Outbound::new("socks"));
+        assert_eq!(p.display_test_result(), "");
+        p.latency = 120;
+        p.test_country = "DE".into();
+        p.ip_out = "203.0.113.5".into();
+        p.dl_speed = "12 Mbps".into();
+        assert_eq!(
+            p.display_test_result(),
+            "120 ms \u{202D}\u{1F1E9}\u{1F1EA} 203.0.113.5 ↓12 Mbps"
+        );
+        p.latency = -2;
+        assert_eq!(p.display_latency(), "Connect OK");
+        p.latency = -3;
+        assert_eq!(p.display_latency(), "Unavailable");
     }
 }

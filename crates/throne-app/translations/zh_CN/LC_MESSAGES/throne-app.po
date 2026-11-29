@@ -570,15 +570,6 @@ msgstr "按应用"
 msgid "App"
 msgstr "应用"
 
-msgid "Connect OK"
-msgstr "连接通过"
-
-msgid "Unknown"
-msgstr "未知"
-
-msgid "Unavailable"
-msgstr "不可用"
-
 msgid "Not Running"
 msgstr "未在运行"
 
@@ -761,6 +752,12 @@ msgstr "核心不应答"
 
 msgid "The test failed: %1"
 msgstr "该测试失败: %1"
+
+msgid "Export Config"
+msgstr "导出配置"
+
+msgid " Test result(s) copied to clipboard!"
+msgstr " 测试结果已被复制到剪贴板!"
 
 msgid "process"
 msgstr "进程"
