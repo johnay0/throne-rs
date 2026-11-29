@@ -121,6 +121,10 @@ pub enum Rule {
     WarpEndpoint,
     /// `manageRoutesWarpField(List(Comma, Cidr(Any, bare IP allowed)))`.
     WarpAddresses,
+    /// `C_EDIT_JSON_ALLOW_EMPTY`: a JSON object, or nothing.
+    JsonObjectOptional,
+    /// `manageRoutesPredefinedError`: one hosts-file line of the predefined answers.
+    Predefined,
 }
 
 pub struct Field {
@@ -397,6 +401,16 @@ pub fn fields() -> Vec<Field> {
             "false",
             true,
             "",
+        ),
+        f(
+            "Connection",
+            "Local Proxy",
+            "Custom Inbound",
+            "custom_inbound",
+            Lines(JsonObjectOptional),
+            "{\"inbounds\": []}",
+            true,
+            "A sing-box config whose \"inbounds\" are added to the core's own.",
         ),
         f(
             "Connection",
@@ -1580,6 +1594,48 @@ pub fn routing_fields() -> Vec<Field> {
             true,
             "",
         ),
+        // `show_predefined_dns_editor`.
+        f(
+            "DNS",
+            "Predefined Answers",
+            "Enable predefined answers",
+            "dns_predefined_enable",
+            Check,
+            "true",
+            true,
+            "",
+        ),
+        f(
+            "DNS",
+            "Predefined Answers",
+            "Predefined Answers",
+            "dns_predefined_rules",
+            Lines(Predefined),
+            "127.0.0.1 localhost",
+            true,
+            "One entry per line, hosts-file syntax:\n\n127.0.0.1 localhost\n10.0.0.5 nas.lan files.lan\n::1 localhost6\n\nA domain listed with only one address family is answered NXDOMAIN for the other, so the override cannot be bypassed.",
+        ),
+        // `use_dns_object` with `show_dns_object_editor`.
+        f(
+            "DNS",
+            "DNS Object",
+            "Use custom DNS object",
+            "use_dns_object",
+            Check,
+            "false",
+            true,
+            "",
+        ),
+        f(
+            "DNS",
+            "DNS Object",
+            "Edit DNS Object",
+            "dns_object",
+            Lines(JsonObjectOptional),
+            "",
+            true,
+            "https://sing-box.sagernet.org/configuration/dns/",
+        ),
         f(
             "Exit",
             "Exit Through",
@@ -1954,6 +2010,11 @@ pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
             "private_range_bypass" => {
                 (stored("disable_private_range_bypass", "false") != "true").to_string()
             }
+            "dns_predefined_rules" => {
+                serde_json::from_str::<Vec<String>>(&stored(f.key, r#"["127.0.0.1 localhost"]"#))
+                    .map(|l| l.join("\n"))
+                    .unwrap_or_else(|_| f.default.to_owned())
+            }
             "vpn_private_ranges" => serde_json::from_str::<Vec<String>>(&stored(f.key, f.default))
                 .unwrap_or_default()
                 .iter()
@@ -2031,9 +2092,19 @@ pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)
         .filter(|(f, _)| !(bypass_off && f.key == "vpn_private_ranges"))
         // A blank sing-box API secret means no authentication, so the field never clears it.
         .filter(|(f, v)| !(f.key == "core_box_api_secret" && v.trim().is_empty()))
-        .map(|(f, v)| {
-            let v = v.trim();
+        .map(|(f, raw)| {
+            let v = raw.trim();
             let text = match f.key {
+                // `proposed.dns_object = dns_object_text`: as typed.
+                "dns_object" => raw.clone(),
+                // Each non-blank line, trimmed.
+                "dns_predefined_rules" => serde_json::to_string(
+                    &v.lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap_or_default(),
                 key if SIGNED_INTERVALS.iter().any(|(_, iv, _)| *iv == key) => {
                     let switch = SIGNED_INTERVALS
                         .iter()
@@ -2146,6 +2217,12 @@ fn elide(text: &str, max: usize) -> String {
 
 /// `linesMessage`: the first bad line, and how many more there are.
 fn lines_problem(rule: Rule, text: &str) -> Option<String> {
+    // The whole text is one document.
+    if let Rule::JsonObjectOptional = rule {
+        return (!text.trim().is_empty())
+            .then(|| throne_model::qtjson::object_problem(text))
+            .flatten();
+    }
     let mut first = None;
     let mut count = 0;
     for (n, line) in text.split('\n').enumerate() {
@@ -2194,6 +2271,11 @@ pub fn warnings(fields: &[Field], values: &[String]) -> Vec<Option<String>> {
                 .map(|_| "The core raises values below 1024 to 1024.".into()),
             // `Rules::Host(Empty::Allowed)` as a warning.
             "tls_spoof" => host_problem(v("tls_spoof")),
+            "dns_predefined_rules"
+                if v("dns_predefined_enable") == "true" && v("use_dns_object") != "true" =>
+            {
+                predefined_warning(v("dns_predefined_rules"))
+            }
             _ => None,
         })
         .collect()
@@ -2261,16 +2343,88 @@ fn header_value_problem(text: &str) -> Option<String> {
         .then(|| "Must be shorter than 1000 characters, on a single line.".into())
 }
 
+/// The fields of a predefined-answers line, its comment cut off.
+fn predefined_fields(line: &str) -> Vec<&str> {
+    line.split('#')
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect()
+}
+
+/// `manageRoutesPredefinedError`: `ParsePredefinedDNS`'s grammar, an address and one or more host names.
+fn predefined_problem(line: &str) -> Option<String> {
+    let fields = predefined_fields(line);
+    let first = fields.first()?;
+    let bare = first.split('%').next().unwrap_or_default();
+    if bare.parse::<std::net::IpAddr>().is_err() {
+        return Some(
+            rule_problem(Rule::Ip, first)
+                .unwrap_or_else(|| format!("\"{first}\" is not an IP address.")),
+        );
+    }
+    if fields.len() < 2 {
+        return Some(
+            "Add at least one host name after the address, for example 10.0.0.5 nas.lan.".into(),
+        );
+    }
+    fields
+        .iter()
+        .skip(1)
+        .find(|d| d.trim_end_matches('.').is_empty())
+        .map(|d| format!("\"{d}\" is not a host name."))
+}
+
+/// `manageRoutesPredefinedWarning`: the first host name of a valid line that never matches.
+fn predefined_warning(text: &str) -> Option<String> {
+    for (n, line) in text.split('\n').enumerate() {
+        if predefined_problem(line).is_some() {
+            continue;
+        }
+        for field in predefined_fields(line).iter().skip(1) {
+            let domain = field.trim_end_matches('.');
+            if let Some(problem) = host_problem(domain) {
+                return Some(format!(
+                    "Line {}: \"{domain}\" never matches: {problem}",
+                    n + 1
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// The DNS object's rule: on, it must be a JSON object with something in it.
+fn dns_object_problem(on: &str, object: &str) -> Option<String> {
+    if on != "true" {
+        return None;
+    }
+    if object.trim().is_empty() {
+        return Some(
+            "It is on but empty: click Edit DNS Object to write one, or turn it off.".into(),
+        );
+    }
+    if let Some(problem) = throne_model::qtjson::object_problem(object) {
+        return Some(problem);
+    }
+    match throne_model::qtjson::parse(object) {
+        Ok(serde_json::Value::Object(o)) if !o.is_empty() => None,
+        _ => Some("The object is empty: add at least its \"servers\", or turn it off.".into()),
+    }
+}
+
 fn rule_problem(rule: Rule, text: &str) -> Option<String> {
     let t = text.trim();
     match rule {
         Rule::Any => None,
+        Rule::JsonObjectOptional => lines_problem(rule, text),
         Rule::Ip if t.is_empty() => Some(validation::REQUIRED.into()),
         Rule::Ip if t.contains('%') && validation::is_ipv6(t) => {
             Some("An IPv6 zone (the part starting with %) is not allowed here.".into())
         }
         Rule::Ip if validation::is_ipv4(t) || validation::is_ipv6(t) => None,
         Rule::Ip => Some("Not a valid IP address.".into()),
+        Rule::Predefined => predefined_problem(text),
         Rule::Port => port_problem(t, true),
         Rule::Int(min, max) => int_problem(t, min, max),
         Rule::Url { required } => validation::url(t, &["http", "https"], required),
@@ -2447,6 +2601,24 @@ pub fn problems(
             ("fragment_size" | "fragment_sleep", _) if v("fragment_implementation") != "custom" => {
                 None
             }
+            // `use_dns_object` disables the boxes of the simple DNS settings.
+            (
+                "remote_dns"
+                | "direct_dns"
+                | "core_box_underlying_dns"
+                | "dns_cache_capacity"
+                | "dns_query_timeout"
+                | "dns_optimistic_timeout",
+                _,
+            ) if v("use_dns_object") == "true" => None,
+            ("dns_predefined_rules", _)
+                if v("dns_predefined_enable") != "true" || v("use_dns_object") == "true" =>
+            {
+                None
+            }
+            ("dns_object", _) if v("use_dns_object") != "true" => None,
+            // buildDNSSection would emit an unparsable object as "dns": {}, dropping every DNS setting.
+            ("use_dns_object", _) => dns_object_problem(v("use_dns_object"), v("dns_object")),
             (_, Kind::Text(rule)) => rule_problem(rule, text),
             (_, Kind::Lines(rule)) => lines_problem(rule, text),
             (_, Kind::KeySeq { global: true }) => global_hotkey_problem(text.trim()),
@@ -2658,6 +2830,69 @@ mod tests {
     }
 
     #[test]
+    fn dns_object_and_predefined_answers() {
+        let fields = routing_fields();
+        let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();
+        let at = |k: &str| fields.iter().position(|f| f.key == k).unwrap();
+        let problem = |values: &[String], k: &str| problems(&fields, values, &[])[at(k)].clone();
+        let warning = |values: &[String], k: &str| warnings(&fields, values)[at(k)].clone();
+        // `manageRoutesPredefinedError`, line by line, and the warning for a name that never matches.
+        values[at("dns_predefined_rules")] =
+            "127.0.0.1 localhost # loopback\n10.0.0.5\nnope nas.lan\n::1 a.lan ..".into();
+        assert_eq!(
+            problem(&values, "dns_predefined_rules").as_deref(),
+            Some(
+                "Line 2 (\"10.0.0.5\"): Add at least one host name after the address, for example 10.0.0.5 nas.lan. 2 more line(s) have problems."
+            )
+        );
+        values[at("dns_predefined_rules")] = "10.0.0.5 nas.lan\n10.0.0.6 bad_name!".into();
+        assert!(problem(&values, "dns_predefined_rules").is_none());
+        assert!(
+            warning(&values, "dns_predefined_rules")
+                .unwrap()
+                .starts_with("Line 2: \"bad_name!\" never matches: ")
+        );
+        values[at("dns_predefined_rules")] = "nope".into();
+        values[at("dns_predefined_enable")] = "false".into();
+        assert!(
+            problem(&values, "dns_predefined_rules").is_none(),
+            "off: not checked"
+        );
+        values[at("dns_predefined_enable")] = "true".into();
+        values[at("dns_predefined_rules")] = " 10.0.0.5 nas.lan \n\n::1 v6.lan".into();
+        let s = stored(&fields, &values);
+        assert!(s.contains(&(
+            "dns_predefined_rules",
+            r#"["10.0.0.5 nas.lan","::1 v6.lan"]"#.into()
+        )));
+        // The DNS object: required while on, a non-empty object, kept as typed.
+        values[at("use_dns_object")] = "true".into();
+        assert_eq!(
+            problem(&values, "use_dns_object").as_deref(),
+            Some("It is on but empty: click Edit DNS Object to write one, or turn it off.")
+        );
+        values[at("dns_object")] = "{}".into();
+        assert_eq!(
+            problem(&values, "use_dns_object").as_deref(),
+            Some("The object is empty: add at least its \"servers\", or turn it off.")
+        );
+        values[at("dns_object")] = "[1]".into();
+        assert_eq!(
+            problem(&values, "dns_object").as_deref(),
+            Some("Must be a JSON object.")
+        );
+        values[at("dns_object")] = "{\"servers\": []}\n".into();
+        values[at("remote_dns")] = "".into();
+        assert!(
+            problems(&fields, &values, &[]).iter().all(Option::is_none),
+            "the simple DNS boxes are off"
+        );
+        let s = stored(&fields, &values);
+        assert!(s.contains(&("dns_object", "{\"servers\": []}\n".into())));
+        assert!(s.contains(&("use_dns_object", "true".into())));
+    }
+
+    #[test]
     fn integration_rules() {
         let fields = integration_fields();
         let mut values = load_defaults(&fields);
@@ -2791,5 +3026,29 @@ mod tests {
                 .any(|(k, v)| *k == "hk_startstop" && v == "Ctrl+Alt+T")
         );
         assert!(!saved.iter().any(|(k, _)| k.starts_with("shortcut:")));
+    }
+
+    #[test]
+    fn custom_inbound() {
+        let fields = fields();
+        let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();
+        let at = fields
+            .iter()
+            .position(|f| f.key == "custom_inbound")
+            .unwrap();
+        assert_eq!(problems(&fields, &values, &[])[at], None);
+        values[at] = String::new();
+        assert_eq!(problems(&fields, &values, &[])[at], None);
+        values[at] = "{\n  \"inbounds\": [1,]\n}".into();
+        assert!(
+            problems(&fields, &values, &[])[at]
+                .as_deref()
+                .is_some_and(|p| p.starts_with("Not valid JSON:") && p.contains("(line 2,"))
+        );
+        values[at] = "[]".into();
+        assert_eq!(
+            problems(&fields, &values, &[])[at].as_deref(),
+            Some("Must be a JSON object.")
+        );
     }
 }

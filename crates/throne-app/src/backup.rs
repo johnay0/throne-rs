@@ -375,7 +375,7 @@ fn http_url(url: &str) -> bool {
 }
 
 /// `BackupUntrustedRefusal`: rows Throne does not take from a remote client. `Ok(Some)` names them;
-/// `Err` when this build cannot check a profile type yet.
+/// `Err` when the database cannot be read.
 fn untrusted_refusal(db_path: &Path, parts: Parts) -> Result<Option<String>, String> {
     let c =
         rusqlite::Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -410,7 +410,7 @@ fn untrusted_refusal(db_path: &Path, parts: Parts) -> Result<Option<String>, Str
         )
         .is_ok()
     };
-    let mut check = || -> rusqlite::Result<Result<(), String>> {
+    let mut check = || -> rusqlite::Result<()> {
         if parts.profiles && has_table("profiles") {
             let mut stmt = c.prepare(
                 "SELECT id, type, COALESCE(name, ''), COALESCE(outbound_json, '') FROM profiles",
@@ -424,31 +424,21 @@ fn untrusted_refusal(db_path: &Path, parts: Parts) -> Result<Option<String>, Str
                     .ok()
                     .and_then(|v| v.as_object().cloned())
                     .unwrap_or_default();
-                let name = bean
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .filter(|n| !n.is_empty())
-                    .map_or(name, str::to_owned);
-                let shown = shown_name(&name, format!("profile {id}"));
-                let foreign = match kind.as_str() {
-                    "extracore" => {
-                        offend(format!("Extra Core profile {shown}"));
-                        continue;
-                    }
-                    "openvpn" => throne_model::vpn::OpenVpn::from_json(&bean, false)
-                        .and_then(|p| p.foreign_state_field()),
-                    "openconnect" => throne_model::vpn::OpenConnect::from_json(&bean, false)
-                        .and_then(|p| p.foreign_state_field()),
-                    // StripForeignState is not ported for these yet.
-                    "custom" | "xrayvless" => {
-                        return Ok(Err(format!(
-                            "checking {kind} profiles of an uploaded archive"
-                        )));
-                    }
-                    _ => None,
+                let own = throne_model::Outbound::from_json(bean.clone());
+                let name = if own.name().is_empty() {
+                    name
+                } else {
+                    own.name().to_owned()
                 };
-                if let Some(field) = foreign {
-                    offend(format!("profile {shown} (it sets {field})"));
+                let shown = shown_name(&name, format!("profile {id}"));
+                if kind == "extracore" {
+                    offend(format!("Extra Core profile {shown}"));
+                    continue;
+                }
+                match throne_model::diag::config::foreign_field(&kind, &bean) {
+                    None => {}
+                    Some(field) if field.is_empty() => offend(format!("profile {shown}")),
+                    Some(field) => offend(format!("profile {shown} (it sets {field})")),
                 }
             }
         }
@@ -487,15 +477,14 @@ fn untrusted_refusal(db_path: &Path, parts: Parts) -> Result<Option<String>, Str
                 }
             }
         }
-        Ok(Ok(()))
+        Ok(())
     };
     match check() {
         Err(e) => Err(format!(
             "The archive's database could not be checked ({e}); restore this archive from Throne's window instead"
         )),
-        Ok(Err(not_ported)) => Err(format!("NOT_PORTED:{not_ported}")),
-        Ok(Ok(())) if count == 0 => Ok(None),
-        Ok(Ok(())) => {
+        Ok(()) if count == 0 => Ok(None),
+        Ok(()) => {
             let mut list = shown.join(", ");
             if count > shown.len() {
                 list += &format!(" and {} more", count - shown.len());
@@ -528,9 +517,6 @@ pub fn check_untrusted(config_dir: &Path, archive: &Path, parts: Parts) -> Resul
         }
         match untrusted_refusal(&temp, parts) {
             Ok(Some(refusal)) => Err(ApplyError::Refused(refusal)),
-            Err(e) if e.starts_with("NOT_PORTED:") => {
-                Err(ApplyError::NotPorted(e["NOT_PORTED:".len()..].to_owned()))
-            }
             Err(e) => Err(ApplyError::Failed(e)),
             Ok(None) => Ok(()),
         }
@@ -544,8 +530,6 @@ pub fn check_untrusted(config_dir: &Path, archive: &Path, parts: Parts) -> Resul
 pub enum ApplyError {
     /// `result.refused`: the archive holds untrusted content.
     Refused(String),
-    /// A check this build has not ported.
-    NotPorted(String),
     Failed(String),
 }
 
@@ -609,9 +593,6 @@ pub fn apply(
                 Ok(None)
             } {
                 Ok(Some(refusal)) => return Err(ApplyError::Refused(refusal)),
-                Err(e) if e.starts_with("NOT_PORTED:") => {
-                    return Err(ApplyError::NotPorted(e["NOT_PORTED:".len()..].to_owned()));
-                }
                 Err(e) => return Err(ApplyError::Failed(e)),
                 Ok(None) => {}
             }
@@ -712,6 +693,52 @@ mod tests {
         assert_eq!(n, 0);
         let date = text_date();
         assert_eq!(date.split(' ').count(), 5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untrusted_custom_and_xray_profiles() {
+        let dir = std::env::temp_dir().join(format!("throne-backup-strip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("bak.db");
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch(
+            "CREATE TABLE profiles (id INTEGER PRIMARY KEY, type TEXT, name TEXT, outbound_json TEXT)",
+        )
+        .unwrap();
+        let rows = [
+            (
+                "custom",
+                serde_json::json!({"type": "custom", "name": "box", "subtype": "fullconfig",
+                    "config": r#"{"experimental": {"clash_api": {"external_controller": "0.0.0.0:9090"}}}"#}),
+            ),
+            (
+                "custom",
+                serde_json::json!({"type": "custom", "name": "plain", "subtype": "outbound",
+                    "config": r#"{"type": "socks", "server": "s", "server_port": 1}"#}),
+            ),
+            (
+                "xrayvless",
+                serde_json::json!({"tag": "xv", "protocol": "vless",
+                    "settings": {"address": "a", "port": 1, "id": "i", "encryption": "none"},
+                    "streamSettings": {"network": "xhttp", "xhttpSettings": {"extra": {"downloadSettings":
+                        {"address": "d", "sockopt": {"dialerProxy": "other"}, "tlsSettings": {"masterKeyLog": "/k"}}}}}}),
+            ),
+        ];
+        for (kind, bean) in rows {
+            c.execute(
+                "INSERT INTO profiles (type, name, outbound_json) VALUES (?, '', ?)",
+                rusqlite::params![kind, bean.to_string()],
+            )
+            .unwrap();
+        }
+        drop(c);
+        let refusal = untrusted_refusal(&db, Parts::every()).unwrap().unwrap();
+        assert_eq!(
+            refusal,
+            "The archive holds what Throne does not accept from a remote client: profile \"box\" (it sets experimental.clash_api), profile \"xv\" (it sets streamSettings.xhttpSettings.extra.downloadSettings.tlsSettings.masterKeyLog); restore this archive from Throne's window instead"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
