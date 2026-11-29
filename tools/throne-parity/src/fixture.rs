@@ -9,7 +9,8 @@
 //! }
 //! ```
 //! Routes get ids from 2 on (1 is the default "Default" profile every database starts with); a route may list
-//! `endpoint_profile_ids` and `inner_hop_endpoint_ids`, and endpoint rules are `"type": 13`.
+//! `endpoint_profile_ids` and `inner_hop_endpoint_ids`, and endpoint rules are `"type": 13`; a raw routing profile
+//! gives `raw_route` (an object, or the stored text as a string) and `prevent_modifications`.
 //! A group may also set `front_proxy_id` / `landing_proxy_id`.
 //! `"sql": ["statement", …]` runs on the finished database, for state the format has no key for (test results
 //! and their times, pins, a group's custom order).
@@ -71,6 +72,22 @@ pub fn build(fixture: &Path, appdata: &Path) -> Result<()> {
                 .filter_map(Value::as_i64)
                 .collect()
         };
+        // A raw routing profile: its route as JSON (an object, or the stored text as a string).
+        match route.get("raw_route") {
+            Some(Value::String(text)) => {
+                r.is_raw = true;
+                r.raw_route = text.clone();
+            }
+            Some(other @ Value::Object(_)) => {
+                r.is_raw = true;
+                r.raw_route = other.to_string();
+            }
+            _ => {}
+        }
+        r.prevent_modifications = route
+            .get("prevent_modifications")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         r.endpoint_profile_ids = ids("endpoint_profile_ids");
         r.inner_hop_endpoint_ids = ids("inner_hop_endpoint_ids");
         for rule in route

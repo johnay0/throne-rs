@@ -2993,19 +2993,40 @@ async fn spawn_server(
 }
 
 /// Runs headless until `POST /v1/shutdown`, `POST /v1/restart` or Ctrl-C; true when a restart was asked for.
+/// The Throne API's options from the flags and the environment (`RemoteApi::Overlay`).
+pub struct ApiOptions {
+    /// `None`: off.
+    pub listen: Option<SocketAddr>,
+    pub admin_lan: bool,
+    /// The key read from `--api-key-file`, with the file; `None` for `<config>/api.key`.
+    pub key_file: Option<([u8; 32], PathBuf)>,
+    pub allow: Vec<(std::net::IpAddr, u8)>,
+    /// "flags", "env" or "default".
+    pub source: &'static str,
+}
+
 pub async fn run(
     core: CoreLaunch,
     data_dir: PathBuf,
-    listen: Option<SocketAddr>,
-    admin_lan: bool,
+    api: ApiOptions,
     resume: bool,
 ) -> Result<bool> {
+    let ApiOptions {
+        listen,
+        admin_lan,
+        key_file,
+        allow,
+        source,
+    } = api;
     let db_path = data_dir.join("throne.db");
     let assets_dir = core
         .core_path
         .parent()
         .map_or_else(|| data_dir.clone(), Path::to_path_buf);
-    let key = load_or_create_key(&data_dir)?;
+    let (key, key_path) = match key_file {
+        Some((key, path)) => (key, path),
+        None => (load_or_create_key(&data_dir)?, data_dir.join("api.key")),
+    };
     crate::stats_guard::startup(&data_dir);
     let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
     let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path.clone())), boot.resume);
@@ -3102,7 +3123,7 @@ pub async fn run(
                 ServerConfig {
                     key,
                     admin_lan,
-                    allow: Vec::new(),
+                    allow,
                 },
                 shutdown_rx.clone(),
             )
@@ -3119,7 +3140,7 @@ pub async fn run(
         let health = Arc::new(HealthWatch::start(
             &engine,
             ready_rx.clone(),
-            crate::headless_instance::api_block(listen, &data_dir.join("api.key")),
+            crate::headless_instance::api_block(listen, &key_path, source),
         ));
         let router = router.clone();
         crate::headless_instance::serve(&tokio::runtime::Handle::current(), &wd, move || {
@@ -3185,7 +3206,7 @@ pub async fn run(
 }
 
 /// `RemoteApi::ParseAllowList`: addresses or subnets split by commas or spaces; bare IPv4 needs all four parts.
-fn parse_allow_list(text: &str) -> Vec<(std::net::IpAddr, u8)> {
+pub(crate) fn parse_allow_list(text: &str) -> Vec<(std::net::IpAddr, u8)> {
     let mut allow = Vec::new();
     for entry in text
         .split(|c: char| c == ',' || c.is_whitespace())

@@ -35,8 +35,14 @@ pub struct Args {
     pub headless: bool,
     /// `--api-listen ADDR` (headless).
     pub api_listen: Option<String>,
-    /// `--api-admin-lan`: LAN clients may use the management endpoints.
+    /// `--api-admin-lan` or `THRONE_API_ADMIN_LAN`: LAN clients may use the management endpoints.
     pub api_admin_lan: bool,
+    /// `--api-key-file FILE` or `THRONE_API_KEY_FILE`: the API key from this file, which must hold one.
+    pub api_key_file: Option<PathBuf>,
+    /// `--api-allow LIST` or `THRONE_API_ALLOW`: the addresses and subnets LAN clients may come from.
+    pub api_allow: Option<String>,
+    /// Where the API listener came from (`ConfigSource`): "flags", "env" or "default".
+    pub api_source: &'static str,
     /// `--print-connection`: print THRONE_ADDR and THRONE_KEY_FILE for thronectl.
     pub print_connection: bool,
     /// `--health`: ask the running headless Throne for its health (exit 0 healthy, 1 not, 2 none answered).
@@ -92,6 +98,18 @@ impl Args {
                 "--headless" => a.headless = true,
                 "--api-listen" => a.api_listen = Some(value("--api-listen")?),
                 "--api-admin-lan" => a.api_admin_lan = true,
+                "--api-key-file" => {
+                    let v = value("--api-key-file")?;
+                    if v.trim().is_empty() {
+                        bail!("--api-key-file needs a file path");
+                    }
+                    a.api_key_file = Some(PathBuf::from(v));
+                }
+                "--api-allow" => {
+                    let v = value("--api-allow")?;
+                    check_allow("--api-allow", &v)?;
+                    a.api_allow = Some(v);
+                }
                 "--print-connection" => a.print_connection = true,
                 "--health" => a.health = true,
                 "--no-resume" => a.no_resume = true,
@@ -161,6 +179,52 @@ impl Args {
                 anyhow::anyhow!("THRONE_RESTART_MODE must be auto, exit or exec, not \"{v}\"")
             })?;
         }
+        // `HeadlessApi::ParseOverlay`: a flag wins over its variable.
+        a.api_source = if a.api_listen.is_some() {
+            "flags"
+        } else {
+            "default"
+        };
+        if a.api_listen.is_none()
+            && let Ok(v) = std::env::var("THRONE_API_LISTEN")
+            && !v.is_empty()
+        {
+            a.api_listen = Some(v);
+            a.api_source = "env";
+        }
+        if a.api_key_file.is_none()
+            && let Ok(v) = std::env::var("THRONE_API_KEY_FILE")
+            && !v.is_empty()
+        {
+            if v.trim().is_empty() {
+                bail!("THRONE_API_KEY_FILE needs a file path");
+            }
+            a.api_key_file = Some(PathBuf::from(v));
+        }
+        if !a.api_admin_lan
+            && let Ok(v) = std::env::var("THRONE_API_ADMIN_LAN")
+            && !v.is_empty()
+        {
+            a.api_admin_lan = parse_bool(&v).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "THRONE_API_ADMIN_LAN: \"{v}\" is not 1/true/yes/on or 0/false/no/off"
+                )
+            })?;
+        }
+        // An empty value (an unset shell or compose variable) must not widen the list to every address.
+        if a.api_allow.is_none()
+            && let Some(v) = std::env::var_os("THRONE_API_ALLOW")
+        {
+            let v = v.to_string_lossy().into_owned();
+            check_allow("THRONE_API_ALLOW", &v)?;
+            a.api_allow = Some(v);
+        }
+        if !a.headless
+            && let Ok(v) = std::env::var("THRONE_HEADLESS")
+            && parse_bool(&v) == Some(true)
+        {
+            a.headless = true;
+        }
         if let Ok(v) = std::env::var("THRONE_RESUME")
             && !v.is_empty()
         {
@@ -187,8 +251,9 @@ impl Args {
         if let Some(d) = &self.appdata {
             return Ok(d.join("config"));
         }
-        if let Some(d) = std::env::var_os("THRONE_DATA_DIR").filter(|d| !d.is_empty()) {
-            return Ok(d.into());
+        // Headless and its clients (`HeadlessCli::ResolveDataDir`): the directory holding config/.
+        if self.headless || self.health || self.print_connection {
+            return headless_data_dir().map(|d| d.join("config"));
         }
         if self.use_appdata || cfg!(target_os = "macos") {
             return Ok(app_config_location().join("config"));
@@ -213,6 +278,46 @@ impl Args {
 }
 
 /// `QStandardPaths::AppConfigLocation` for an application named Throne.
+/// `ResolveDataDir` without `--data-dir`: `THRONE_DATA_DIR`, then systemd's `STATE_DIRECTORY`, then the root
+/// default, then the per-user location (which needs a home).
+fn headless_data_dir() -> Result<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+    let absolute = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
+    if let Some(d) = env("THRONE_DATA_DIR") {
+        return Ok(absolute(d.into()));
+    }
+    #[cfg(unix)]
+    {
+        if let Some(d) = env("STATE_DIRECTORY")
+            && let Some(first) = d
+                .to_string_lossy()
+                .split(':')
+                .next()
+                .filter(|f| !f.is_empty())
+        {
+            return Ok(absolute(first.into()));
+        }
+        // `headlessCliRootDefault`.
+        if rustix::process::geteuid().is_root() {
+            if cfg!(target_os = "linux") {
+                return Ok("/var/lib/throne".into());
+            }
+            if cfg!(target_os = "macos") {
+                return Ok("/Library/Application Support/Throne".into());
+            }
+        }
+        let home = env("HOME").map(PathBuf::from).unwrap_or_default();
+        let xdg = cfg!(target_os = "linux")
+            && env("XDG_CONFIG_HOME").is_some_and(|x| std::path::Path::new(&x).is_absolute());
+        if !xdg && (home.as_os_str().is_empty() || home == std::path::Path::new("/")) {
+            bail!(
+                "HOME is not set (or is /), so there is no per-user data directory; pass --data-dir DIR or set THRONE_DATA_DIR"
+            );
+        }
+    }
+    Ok(app_config_location())
+}
+
 pub fn app_config_location() -> PathBuf {
     let env = |k: &str| {
         std::env::var_os(k)
@@ -285,6 +390,35 @@ fn adopt_user_config_dir(install: &std::path::Path) -> Option<PathBuf> {
 
 /// `flag_use_appdata`: started with `-appdata`, so an autostart entry passes it on.
 pub static USE_APPDATA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `headlessApiParseBool`.
+fn parse_bool(text: &str) -> Option<bool> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// `headlessApiValidAllow`: stricter than `remote_api_allow`, which drops bad entries.
+fn check_allow(origin: &str, text: &str) -> Result<()> {
+    let entries: Vec<&str> = text
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|e| !e.is_empty())
+        .collect();
+    let why = if entries.is_empty() {
+        Some("it is empty; give at least one IPv4/IPv6 address or subnet".to_owned())
+    } else {
+        entries
+            .iter()
+            .find(|e| crate::headless::parse_allow_list(e).len() != 1)
+            .map(|e| format!("\"{e}\" is not an IPv4/IPv6 address or subnet"))
+    };
+    match why {
+        Some(why) => bail!("{origin}: {why}"),
+        None => Ok(()),
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -6,7 +6,7 @@ use throne_db::Database;
 use throne_model::{Profile, Settings};
 
 /// The `LoadConfigReq` a start sends for a built config (`StartCoordinator`'s stage 2): the sing-box config,
-/// and the Xray sidecar's config with its domain strategy when a hop runs on Xray.
+/// the Xray sidecar's config with its domain strategy when a hop runs on Xray, and the extra core.
 pub fn load_request(out: &BuildOutput) -> throne_proto::LoadConfigReq {
     let mut req = throne_proto::LoadConfigReq {
         core_config: Some(out.config.to_string()),
@@ -17,6 +17,14 @@ pub fn load_request(out: &BuildOutput) -> throne_proto::LoadConfigReq {
         req.xray_config = Some(xray.to_string());
     }
     req.xray_full_configs = out.xray_full_configs.iter().map(Value::to_string).collect();
+    // The extra core runs beside the core (the kill switch's permit is not ported).
+    if let Some(extra) = &out.extra_core {
+        req.need_extra_process = Some(true);
+        req.extra_process_path = Some(extra.path.clone());
+        req.extra_process_args = Some(extra.args.clone());
+        req.extra_process_conf = Some(extra.config.clone());
+        req.extra_no_out = Some(extra.no_log);
+    }
     if out.xray.is_some() || !out.xray_full_configs.is_empty() {
         req.xray_outbound_dns_strategy = Some(out.xray_dns_strategy.clone());
         // An auto selector's pool can hold Xray members probed only once a bench cycle: the core starts

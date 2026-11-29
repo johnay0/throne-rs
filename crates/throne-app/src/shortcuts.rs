@@ -16,6 +16,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("menu_scan_qr", "Ctrl+Shift+Q"),
     ("menu_copy_links_nkr", "Ctrl+Alt+C"),
     ("menu_copy_links", "Ctrl+C"),
+    ("menu_select_all", "Ctrl+A"),
     ("menu_clone", "Ctrl+D"),
     ("menu_update_subscription", "Ctrl+U"),
     ("menu_resolve_domain", "Ctrl+Shift+I"),
