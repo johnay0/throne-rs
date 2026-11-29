@@ -25,7 +25,6 @@ mod i18n;
 mod import;
 mod instance;
 mod lan;
-#[allow(dead_code)] // The Traffic Graph uses the rest.
 mod live_chart;
 mod logbuf;
 mod logging;

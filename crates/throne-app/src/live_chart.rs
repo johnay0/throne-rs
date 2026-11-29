@@ -242,13 +242,15 @@ struct Point {
     /// Wall-clock milliseconds.
     t: i64,
     running: bool,
-    /// Registry slot × column, NaN where a line has no value; shorter than the registry for rows added later.
+    /// Value column × chart column, NaN where a line has no value; shorter for rows added later.
     values: Vec<f32>,
 }
 
 struct Entry {
     row: Row,
     current: bool,
+    /// Its column of values in the points (by key, so a row that comes back finds its history).
+    col: usize,
 }
 
 /// One drawn line.
@@ -350,6 +352,8 @@ pub struct Chart {
     pub options: Options,
     pub state: State,
     registry: Vec<Entry>,
+    /// The key behind each column of values.
+    cols: Vec<String>,
     points: VecDeque<Point>,
 }
 
@@ -427,6 +431,7 @@ impl Chart {
             options,
             state: State::default(),
             registry: Vec::new(),
+            cols: Vec::new(),
             points: VecDeque::new(),
         }
     }
@@ -435,23 +440,44 @@ impl Chart {
         self.options.columns.len()
     }
 
-    /// `setRows`: the rows of the current source; earlier non-minor rows stay while they have data in the window.
+    /// `setRows`: the rows of the current source first, then earlier non-minor rows, which stay in the legend
+    /// while they have data in the window. A key keeps its column of values across calls.
     pub fn set_rows(&mut self, rows: Vec<Row>) {
-        for e in &mut self.registry {
-            e.current = false;
-        }
+        let mut next: Vec<Entry> = Vec::with_capacity(rows.len() + self.registry.len());
         for row in rows {
-            match self.registry.iter_mut().find(|e| e.row.key == row.key) {
-                Some(e) => {
-                    e.row = row;
-                    e.current = true;
+            let col = match self.cols.iter().position(|k| *k == row.key) {
+                Some(c) => c,
+                None => {
+                    self.cols.push(row.key.clone());
+                    self.cols.len() - 1
                 }
-                None => self.registry.push(Entry { row, current: true }),
-            }
+            };
+            next.push(Entry {
+                row,
+                current: true,
+                col,
+            });
         }
+        for mut old in std::mem::take(&mut self.registry) {
+            if old.row.minor || next.iter().any(|e| e.row.key == old.row.key) {
+                continue;
+            }
+            old.current = false;
+            next.push(old);
+        }
+        // `releaseDeadColumns`: rows with no value left in the buffer go.
+        let nc = self.columns();
+        next.retain(|e| {
+            e.current
+                || self.points.iter().any(|p| {
+                    (0..nc).any(|k| p.values.get(e.col * nc + k).is_some_and(|v| !v.is_nan()))
+                })
+        });
+        self.registry = next;
     }
 
     /// The current rows' keys, in order.
+    #[cfg(test)]
     pub fn current_keys(&self) -> Vec<String> {
         self.registry
             .iter()
@@ -464,13 +490,13 @@ impl Chart {
     /// `running` false breaks the lines.
     pub fn add_point(&mut self, t: i64, running: bool, values: &[f64]) {
         let nc = self.columns();
-        let mut out = vec![f32::NAN; self.registry.len() * nc];
+        let mut out = vec![f32::NAN; self.cols.len() * nc];
         if running {
-            let current = self.registry.iter().enumerate().filter(|(_, e)| e.current);
-            for (i, (slot, _)) in current.enumerate() {
+            let current = self.registry.iter().filter(|e| e.current);
+            for (i, e) in current.enumerate() {
                 for k in 0..nc {
                     if let Some(v) = values.get(i * nc + k) {
-                        out[slot * nc + k] = *v as f32;
+                        out[e.col * nc + k] = *v as f32;
                     }
                 }
             }
@@ -483,27 +509,6 @@ impl Chart {
             running,
             values: out,
         });
-        // Rows that left the source and have no point left in the buffer go (a minor one at once).
-        let nc = self.columns();
-        let mut slot = 0;
-        while slot < self.registry.len() {
-            let e = &self.registry[slot];
-            let has = !e.row.minor
-                && self.points.iter().any(|p| {
-                    (0..nc).any(|k| p.values.get(slot * nc + k).is_some_and(|v| !v.is_nan()))
-                });
-            if e.current || has {
-                slot += 1;
-                continue;
-            }
-            self.registry.remove(slot);
-            for p in &mut self.points {
-                if p.values.len() > slot * nc {
-                    let end = ((slot + 1) * nc).min(p.values.len());
-                    p.values.drain(slot * nc..end);
-                }
-            }
-        }
     }
 
     /// `clearHistory`.
@@ -571,7 +576,7 @@ impl Chart {
     fn value(&self, i: usize, slot: usize, k: usize) -> f32 {
         self.points[i]
             .values
-            .get(slot * self.columns() + k)
+            .get(self.registry[slot].col * self.columns() + k)
             .copied()
             .unwrap_or(f32::NAN)
     }
@@ -1095,14 +1100,14 @@ mod tests {
         c.add_point(0, true, &[10.0, 3.0]);
         c.set_rows(vec![row("b", false)]);
         c.add_point(1000, true, &[20.0]);
-        // "a" keeps its data in the window; the minor "m" goes at once.
+        // The current row first; "a" keeps its data in the window; the minor "m" goes at once.
         let keys: Vec<_> = c
             .layout(60_000, 200.0, 50.0)
             .legend
             .into_iter()
             .map(|r| r.key)
             .collect();
-        assert_eq!(keys, ["a", "b"]);
+        assert_eq!(keys, ["b", "a"]);
         assert_eq!(c.current_keys(), ["b"]);
     }
 

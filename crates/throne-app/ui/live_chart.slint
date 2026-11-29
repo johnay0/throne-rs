@@ -74,6 +74,8 @@ export component ChartPlot inherits Rectangle {
     out property <float> plot-height: self.height / 1px;
     // The pointer in plot pixels; -1, -1 once it leaves.
     callback hovered(float, float);
+    // A right click, in plot pixels.
+    callback context(float, float);
 
     for l in root.lines: Path {
         width: root.width;
@@ -206,6 +208,11 @@ export component ChartPlot inherits Rectangle {
 
     TouchArea {
         moved => { root.hovered(self.mouse-x / 1px, self.mouse-y / 1px); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                root.context(self.mouse-x / 1px, self.mouse-y / 1px);
+            }
+        }
         changed has-hover => {
             if (self.has-hover) {
                 root.hovered(self.mouse-x / 1px, self.mouse-y / 1px);

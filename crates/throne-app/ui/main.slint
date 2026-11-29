@@ -6,7 +6,7 @@ import { TipText } from "tip_text.slint";
 import { GroupDialog, GroupDialogData } from "group_dialog.slint";
 import { SettingsDialog, SettingRow } from "settings_dialog.slint";
 import { ManageGroups, ManagedGroup } from "manage_groups.slint";
-import { TrafficGraph, GraphLine } from "traffic_graph.slint";
+import { TrafficGraph, GraphLine, GraphLegendRow } from "traffic_graph.slint";
 import { ProfileEditor } from "profile_editor.slint";
 import { RoutesManager, RouteRow } from "routes_manager.slint";
 import { RuntimeStats, StatRow, StatServices, Spark, EndpointRow, EndpointDetailRow, EndpointDetailsDialog } from "runtime_stats.slint";
@@ -35,7 +35,7 @@ import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt }
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
-export { Spark, EndpointRow, EndpointDetailRow, ChartLine, ChartHover, ChartDot, ChartCardLine }
+export { GraphLegendRow, Spark, EndpointRow, EndpointDetailRow, ChartLine, ChartHover, ChartDot, ChartCardLine }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -343,10 +343,17 @@ export component MainWindow inherits Window {
     in-out property <string> ed-title;
     in property <[EndpointDetailRow]> ed-rows;
     // The Traffic Graph tab.
-    in property <[string]> graph-paths: ["", "", "", ""];
+    in property <[ChartLine]> graph-lines;
+    in property <ChartHover> graph-hover;
     in property <[GraphLine]> graph-grid;
-    in property <[string]> graph-current: ["", "", "", ""];
+    in property <[GraphLegendRow]> graph-legend;
+    in property <[bool]> graph-columns-on: [true, true];
     in property <bool> graph-empty: true;
+    in property <bool> graph-all-hidden;
+    in property <bool> graph-smooth: true;
+    in property <bool> graph-extras;
+    in property <bool> graph-stats-action: true;
+    callback graph-hovered(float, float);
     in-out property <int> graph-range: 1;
     out property <float> graph-plot-width: graph.plot-width;
     out property <float> graph-plot-height: graph.plot-height;
@@ -788,10 +795,18 @@ export component MainWindow inherits Window {
                 Tab {
                     title: @tr("Traffic Graph");
                     graph := TrafficGraph {
-                        paths: root.graph-paths;
+                        lines: root.graph-lines;
+                        hover: root.graph-hover;
                         grid: root.graph-grid;
-                        current: root.graph-current;
+                        legend: root.graph-legend;
+                        columns-on: root.graph-columns-on;
                         empty: root.graph-empty;
+                        all-hidden: root.graph-all-hidden;
+                        smooth: root.graph-smooth;
+                        extras: root.graph-extras;
+                        stats-action: root.graph-stats-action;
+                        hovered(x, y) => { root.graph-hovered(x, y); }
+                        graph-action(a) => { root.action("graph:" + a); }
                         range-index <=> root.graph-range;
                         range-chosen(i) => { root.action("graph_range:" + i); }
                         

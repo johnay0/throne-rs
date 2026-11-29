@@ -156,12 +156,6 @@ pub(super) fn chart_hover(h: Option<Hover>) -> ChartHover {
     }
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
-
 fn render_sparks(ui: &MainWindow) {
     let (w, h) = (
         f64::from(ui.get_stat_spark_width()),
@@ -269,7 +263,7 @@ impl Ctx {
     pub(super) fn runtime_extras(&self, ui: &MainWindow, own: &Sample, core: &Sample) -> bool {
         let cpu = |s: &Sample| s.cpu_percent.unwrap_or(f64::NAN);
         let ram = |s: &Sample| s.rss_bytes.map_or(f64::NAN, |b| b as f64);
-        let t = now_ms();
+        let t = super::now_ms();
         SPARKS.with_borrow_mut(|s| {
             s.cpu.add_point(t, true, &[cpu(own), cpu(core)]);
             s.ram.add_point(t, true, &[ram(own), ram(core)]);

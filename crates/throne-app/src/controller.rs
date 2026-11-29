@@ -254,6 +254,12 @@ fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+pub(super) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
 impl App {
     pub fn new(data_dir: PathBuf, core: CoreLaunch, rt: Handle, ui: &MainWindow) -> Result<Self> {
         let db_path = data_dir.join("throne.db");
@@ -395,8 +401,10 @@ impl App {
             rt.spawn(async move {
                 let mut samples: u64 = 0;
                 let mut runs: u64 = 0;
+                let mut is_running = false;
                 while let Ok(n) = notices.recv().await {
                     if let Notice::Running(running) = &n {
+                        is_running = running.is_some();
                         runs += 1;
                         let _ = ctx2.ui.upgrade_in_event_loop(move |ui| {
                             ui.invoke_action(format!("running_detail:{runs}:").into());
@@ -416,8 +424,15 @@ impl App {
                     let speed = match &n {
                         Notice::Traffic(r) => {
                             samples += 1;
-                            if let Ok(mut g) = graph.lock() {
-                                g.push([r.proxy_down, r.proxy_up, r.direct_down, r.direct_up]);
+                            if is_running && let Ok(mut g) = graph.lock() {
+                                let extras = g.extras();
+                                g.sync(crate::traffic_graph::lines(), extras);
+                                g.push(&crate::traffic_graph::Sample {
+                                    t: now_ms(),
+                                    lines: r.lines.clone(),
+                                    direct: [r.direct_down, r.direct_up],
+                                    totals: [r.proxy_down, r.proxy_up, r.direct_down, r.direct_up],
+                                });
                             }
                             Some(format!(
                                 "Proxy: {}↑ {}↓\nDirect: {}↑ {}↓",
@@ -451,6 +466,10 @@ impl App {
         {
             let ctx = ctx.clone();
             ui.on_stat_spark_hovered(move |i, x, y| ctx.spark_hovered(i, x, y));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_graph_hovered(move |x, y| ctx.graph_hovered(x, y));
         }
         {
             let ctx = ctx.clone();
@@ -686,6 +705,16 @@ impl App {
                 .unwrap_or(120);
             ctx.graph_seconds.set(seconds);
             ui.set_graph_range(GRAPH_RANGES.iter().position(|r| *r == seconds).unwrap_or(1) as i32);
+            if let Ok(mut g) = ctx.graph.lock() {
+                traffic_graph_gui::load_state(&db, &mut g);
+            }
+            ui.set_graph_stats_action(
+                db.setting("disable_traffic_aggregation")
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    != Some("true"),
+            );
         }
         // Debug builds: run window actions once the event loop runs (`THRONE_GUI_ACTION=a,b`), for tests.
         if cfg!(debug_assertions)
@@ -2341,30 +2370,15 @@ impl Ctx {
     /// The Traffic Graph tab, while it shows.
     fn render_graph(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if ui.get_bottom_tab() != 2 {
-            return;
+        // `onTrafficSample` without a running core: the lines break.
+        if self.rt.block_on(self.engine.running_profile()).is_none()
+            && let Ok(mut g) = self.graph.lock()
+        {
+            g.push_stopped(now_ms());
         }
-        let Ok(graph) = self.graph.lock() else { return };
-        let view = graph.view(
-            self.graph_seconds.get(),
-            f64::from(ui.get_graph_plot_width()),
-            f64::from(ui.get_graph_plot_height()),
-        );
-        drop(graph);
-        let strings =
-            |v: [String; 4]| ModelRc::new(VecModel::from(v.map(SharedString::from).to_vec()));
-        ui.set_graph_paths(strings(view.paths));
-        ui.set_graph_current(strings(view.current));
-        ui.set_graph_grid(ModelRc::new(VecModel::from(
-            view.grid
-                .into_iter()
-                .map(|(y, text)| crate::GraphLine {
-                    y,
-                    text: text.into(),
-                })
-                .collect::<Vec<_>>(),
-        )));
-        ui.set_graph_empty(view.empty);
+        if ui.get_bottom_tab() == 2 {
+            self.draw_graph(&ui);
+        }
     }
 
     /// The profile editor, on the link when the type has one.
@@ -6181,6 +6195,7 @@ impl Ctx {
             cmd if cmd.starts_with("rshare:") => self.route_share_action(&cmd["rshare:".len()..]),
             cmd if cmd.starts_with("chain:") => self.chain_action(&cmd["chain:".len()..]),
             cmd if cmd.starts_with("rts:") => self.runtime_extras_action(&cmd["rts:".len()..]),
+            cmd if cmd.starts_with("graph:") => self.graph_action(&cmd["graph:".len()..]),
             cmd if cmd.starts_with("redit:") => self.route_editor_action(&cmd["redit:".len()..]),
             cmd if cmd.starts_with("routes_clicked:") => {
                 if let Some((what, id)) = cmd["routes_clicked:".len()..].split_once(':') {
@@ -6619,6 +6634,7 @@ mod route_editor;
 mod route_share;
 mod runtime_extras;
 mod services_gui;
+mod traffic_graph_gui;
 
 /// The log search, lower-cased, for the log sink (which runs on any thread).
 static LOG_FILTER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
