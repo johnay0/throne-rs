@@ -1,0 +1,202 @@
+// Advanced Group Settings (`DialogEditGroupAdvanced`): request identity, filters and updates of a subscription.
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export struct GroupAdvancedForm {
+    user-agent: string,
+    tls-version: int,
+    http-version: int,
+    send-hwid: int,
+    hwid: string,
+    hwid-os: string,
+    hwid-os-version: string,
+    hwid-model: string,
+    update-interval: string,
+    server-interval: int,
+    keep-working: bool,
+    remove-duplicates: bool,
+    remove-insecure: bool,
+    remove-invalid: bool,
+    url-test: bool,
+    remove-unavailable: bool,
+    sort-by-latency: bool,
+    name-filter: string,
+    name-exclude: string,
+    country-filter: string,
+}
+
+export struct GroupAdvancedType {
+    label: string,
+    checked: bool,
+}
+
+// The texts the dialog shows that depend on the global settings and the current values.
+export struct GroupAdvancedView {
+    subscription: bool,
+    ua-placeholder: string,
+    tls-items: [string],
+    http-items: [string],
+    hwid-items: [string],
+    server-items: [string],
+    interval-placeholder: string,
+    hwid-placeholders: [string],
+    hwid-enabled: bool,
+    country-hint: string,
+    // Each field's problem: user agent, HWID, OS, OS version, model, keep, remove, countries, interval.
+    errors: [string],
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    in property <string> tip;
+    spacing: 2px;
+    HorizontalLayout {
+        spacing: 8px;
+        Text { text: root.label; min-width: 140px; vertical-alignment: center; }
+        @children
+    }
+    if root.error != "": Text { text: root.error; color: #e5484d; font-size: 11px; wrap: word-wrap; }
+    if root.tip != "" && root.error == "": Text { text: root.tip; font-size: 11px; wrap: word-wrap; color: Palette.foreground.transparentize(0.4); }
+}
+
+export component GroupAdvancedDialog inherits Rectangle {
+    in-out property <GroupAdvancedForm> form;
+    in property <GroupAdvancedView> view;
+    in-out property <[GroupAdvancedType]> types;
+    callback edited();
+    callback accepted();
+    callback cancelled();
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(640px, parent.width - 40px);
+        height: parent.height - 40px;
+        background: Palette.background;
+        border-radius: 6px;
+        VerticalBox {
+            Text { text: @tr("Advanced Group Settings"); font-weight: 700; }
+            Text {
+                text: @tr("Server Address: throne-rs does not support fixed addresses or IP lists for a group yet.");
+                font-size: 11px;
+                wrap: word-wrap;
+                color: Palette.foreground.transparentize(0.4);
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 6px;
+                    padding-right: 12px;
+                    if root.view.subscription: VerticalLayout {
+                        spacing: 6px;
+                        Text { text: @tr("Request"); font-weight: 700; }
+                        Field {
+                            label: @tr("User Agent");
+                            error: root.view.errors[0];
+                            tip: @tr("Empty uses the User Agent from the Subscription settings.");
+                            LineEdit { text <=> root.form.user-agent; placeholder-text: root.view.ua-placeholder; edited => { root.edited(); } }
+                        }
+                        Field {
+                            label: @tr("TLS Version");
+                            tip: @tr("TLS versions offered when fetching; TLS 1.2 often gets past blocks.");
+                            ComboBox { model: root.view.tls-items; current-index <=> root.form.tls-version; selected => { root.edited(); } }
+                        }
+                        Field {
+                            label: @tr("HTTP Version");
+                            tip: @tr("HTTP version used to fetch this subscription; Auto prefers HTTP/2.");
+                            ComboBox { model: root.view.http-items; current-index <=> root.form.http-version; selected => { root.edited(); } }
+                        }
+                        Field {
+                            label: @tr("Send HWID");
+                            tip: @tr("Send HWID, OS and device model headers when fetching this subscription.");
+                            ComboBox { model: root.view.hwid-items; current-index <=> root.form.send-hwid; selected => { root.edited(); } }
+                        }
+                        Field {
+                            label: @tr("HWID");
+                            error: root.view.errors[1];
+                            LineEdit { enabled: root.view.hwid-enabled; text <=> root.form.hwid; placeholder-text: root.view.hwid-placeholders[0]; edited => { root.edited(); } }
+                        }
+                        Field {
+                            label: @tr("OS");
+                            error: root.view.errors[2];
+                            LineEdit { enabled: root.view.hwid-enabled; text <=> root.form.hwid-os; placeholder-text: root.view.hwid-placeholders[1]; edited => { root.edited(); } }
+                        }
+                        Field {
+                            label: @tr("OS Version");
+                            error: root.view.errors[3];
+                            LineEdit { enabled: root.view.hwid-enabled; text <=> root.form.hwid-os-version; placeholder-text: root.view.hwid-placeholders[2]; edited => { root.edited(); } }
+                        }
+                        Field {
+                            label: @tr("Device Model");
+                            error: root.view.errors[4];
+                            LineEdit { enabled: root.view.hwid-enabled; text <=> root.form.hwid-model; placeholder-text: root.view.hwid-placeholders[3]; edited => { root.edited(); } }
+                        }
+
+                        Text { text: @tr("Filter"); font-weight: 700; }
+                        Field {
+                            label: @tr("Keep only matching");
+                            error: root.view.errors[5];
+                            tip: @tr("Keep only profiles whose name matches this regex (any case). Empty: keep all.");
+                            LineEdit { text <=> root.form.name-filter; placeholder-text: @tr("e.g. HK|Hong Kong"); edited => { root.edited(); } }
+                        }
+                        Field {
+                            label: @tr("Remove matching");
+                            error: root.view.errors[6];
+                            tip: @tr("Remove profiles whose name matches this regex (any case).");
+                            LineEdit { text <=> root.form.name-exclude; placeholder-text: @tr("e.g. expire|traffic"); edited => { root.edited(); } }
+                        }
+                        Text { text: @tr("Remove types"); }
+                        Text { text: @tr("Remove every profile of the ticked protocols."); font-size: 11px; color: Palette.foreground.transparentize(0.4); }
+                        for t[i] in root.types: CheckBox {
+                            text: t.label;
+                            checked: t.checked;
+                            toggled => { root.types[i].checked = self.checked; }
+                        }
+                        Field {
+                            label: @tr("Countries");
+                            error: root.view.errors[7];
+                            tip: root.view.country-hint != "" ? root.view.country-hint : @tr("Exit countries to keep, e.g. HK,JP, or to remove, e.g. !RU.");
+                            LineEdit { text <=> root.form.country-filter; placeholder-text: @tr("e.g. HK,JP or !RU"); edited => { root.edited(); } }
+                        }
+
+                        Text { text: @tr("Update"); font-weight: 700; }
+                        Field {
+                            label: @tr("Update Interval");
+                            error: root.view.errors[8];
+                            tip: root.view.interval-placeholder;
+                            LineEdit { text <=> root.form.update-interval; input-type: number; edited => { root.edited(); } }
+                        }
+                        Field {
+                            label: @tr("Server Interval");
+                            tip: @tr("Use the update interval the subscription server sends, if any.");
+                            ComboBox { model: root.view.server-items; current-index <=> root.form.server-interval; selected => { root.edited(); } }
+                        }
+                        CheckBox { text: @tr("Keep working profiles"); checked <=> root.form.keep-working; }
+                        Text { text: @tr("After each update:"); }
+                        CheckBox { text: @tr("Remove duplicate profiles"); checked <=> root.form.remove-duplicates; }
+                        CheckBox { text: @tr("Remove insecure profiles"); checked <=> root.form.remove-insecure; }
+                        CheckBox { text: @tr("Remove invalid profiles"); checked <=> root.form.remove-invalid; }
+                        CheckBox { text: @tr("Run URL test"); checked <=> root.form.url-test; }
+                        HorizontalLayout {
+                            padding-left: 28px;
+                            VerticalLayout {
+                                CheckBox { text: @tr("Remove unavailable profiles"); enabled: root.form.url-test; checked <=> root.form.remove-unavailable; }
+                                CheckBox { text: @tr("Sort by latency"); enabled: root.form.url-test; checked <=> root.form.sort-by-latency; }
+                            }
+                        }
+                    }
+                    if !root.view.subscription: Text {
+                        text: @tr("A local group has no subscription options.");
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            HorizontalBox {
+                padding: 0;
+                alignment: end;
+                Button { text: @tr("Cancel"); clicked => { root.cancelled(); } }
+                Button { text: @tr("OK"); primary: true; clicked => { root.accepted(); } }
+            }
+        }
+    }
+}

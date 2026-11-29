@@ -16,6 +16,7 @@ import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
 import { TextViewer } from "text_viewer.slint";
+import { GroupAdvancedDialog, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType } from "group_advanced.slint";
 import { SubscriptionCard, SubscriptionDetails, SubCard, SubDetailRow } from "sub_card.slint";
 import { UpdateDialog } from "update_dialog.slint";
 import { WarpFinderDialog } from "warp_finder.slint";
@@ -24,7 +25,7 @@ import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow }
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -161,6 +162,12 @@ export component MainWindow inherits Window {
     in property <string> sub-details-announcement;
     in property <bool> sub-details-website;
     in property <bool> sub-details-support;
+    // Advanced Group Settings.
+    in-out property <bool> ga-open: false;
+    in-out property <GroupAdvancedForm> ga-form;
+    in property <GroupAdvancedView> ga-view;
+    in-out property <[GroupAdvancedType]> ga-types;
+    in property <[string]> settings-extra-buttons;
     // The update offer.
     in-out property <string> update-title: "";
     in property <string> update-heading;
@@ -193,6 +200,16 @@ export component MainWindow inherits Window {
         if (family != "") { root.default-font-family = family; }
         if (points > 0) { root.default-font-size = points * 4px / 3; }
     }
+    // `applyLogBrowserFont`: `log_font_family` (else the system's monospace) and `log_font_size` (points, else
+    // the window's font size).
+    in-out property <string> log-font-family: "monospace";
+    in-out property <length> log-font-size: 12px;
+    public function apply-log-font(family: string, points: int) {
+        root.log-font-family = family != "" ? family : "monospace";
+        root.log-font-size = points > 0 ? points * 4px / 3 : 12px;
+    }
+    // A key the window's shortcuts may claim; true when one ran.
+    callback key-shortcut(string, bool, bool, bool, bool) -> bool;
     // The command palette.
     in-out property <bool> palette-open: false;
     in property <[PaletteRow]> palette-rows;
@@ -362,11 +379,11 @@ export component MainWindow inherits Window {
     callback prompt-accepted(string, string, string);
     callback log-filter(string);
 
-    // Ctrl+K: Search Settings (`commandPaletteAction`), from wherever the focus is.
-    FocusScope {
+    // The window's shortcuts (`loadShortcuts`), for keys the focused widget leaves alone.
+    shortcut-scope := FocusScope {
+        init => { self.focus(); }
         key-pressed(e) => {
-            if (e.modifiers.control && (e.text == "k" || e.text == "K")) {
-                root.action("palette_open");
+            if (root.key-shortcut(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta)) {
                 return accept;
             }
             reject
@@ -657,8 +674,8 @@ export component MainWindow inherits Window {
                             }
                             for line in root.logs: Text {
                                 text: line;
-                                font-family: "monospace";
-                                font-size: 12px;
+                                font-family: root.log-font-family;
+                                font-size: root.log-font-size;
                                 wrap: no-wrap;
                                 overflow: elide;
                             }
@@ -938,6 +955,8 @@ export component MainWindow inherits Window {
         chosen(i, c) => { root.settings-chosen(i, c); }
         accepted => { root.settings-accepted(); }
         cancelled => { root.settings-title = ""; }
+        extra-buttons: root.settings-extra-buttons;
+        extra(b) => { root.action("settings_extra:" + b); }
     }
 
     if root.group-dialog-open: GroupDialog {
@@ -946,6 +965,15 @@ export component MainWindow inherits Window {
         cancelled => { root.group-dialog-open = false; }
         button(b) => { root.group-dialog-button(b); }
         url-edited(t) => { root.group-dialog-url-edited(t); }
+    }
+
+    if root.ga-open: GroupAdvancedDialog {
+        form <=> root.ga-form;
+        view: root.ga-view;
+        types <=> root.ga-types;
+        edited => { root.action("ga_edited"); }
+        accepted => { root.action("ga_ok"); }
+        cancelled => { root.ga-open = false; }
     }
 
     if root.si-open: ScanInstanceDialog {
