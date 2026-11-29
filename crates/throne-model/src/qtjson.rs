@@ -331,6 +331,16 @@ pub fn parse(text: &str) -> Result<Value, QtJsonError> {
     })
 }
 
+/// `QJsonDocument(document).toJson(QJsonDocument::Indented)`: four spaces, keys in order.
+pub fn indented(document: &Value) -> String {
+    crate::xray::json::qt_indented_value(document)
+}
+
+/// `QJsonDocument(document).toJson(QJsonDocument::Compact)`.
+pub fn compact(document: &Value) -> String {
+    crate::xray::json::qt_compact_value(document)
+}
+
 /// `Validation::JsonObject`: "Not valid JSON: … (line L, column C)." or "Must be a JSON object.".
 pub fn object_problem(text: &str) -> Option<String> {
     match parse(text) {

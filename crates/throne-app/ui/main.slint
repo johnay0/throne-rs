@@ -8,6 +8,7 @@ import { SettingsDialog, SettingRow } from "settings_dialog.slint";
 import { ManageGroups, ManagedGroup } from "manage_groups.slint";
 import { TrafficGraph, GraphLine, GraphLegendRow } from "traffic_graph.slint";
 import { ProfileEditor } from "profile_editor.slint";
+import { JsonEditorDialog, JsonPaneView, JsonProblem, JsonOutlineRow, JsonCompletionItem } from "json_edit.slint";
 import { RoutesManager, RouteRow } from "routes_manager.slint";
 import { RuntimeStats, StatRow, StatServices, Spark, EndpointRow, EndpointDetailRow, EndpointDetailsDialog } from "runtime_stats.slint";
 import { ChartLine, ChartHover, ChartDot, ChartCardLine } from "live_chart.slint";
@@ -36,6 +37,7 @@ import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt }
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
+export { JsonPaneView, JsonProblem, JsonOutlineRow, JsonCompletionItem }
 export { PickerRow, GraphLegendRow, Spark, EndpointRow, EndpointDetailRow, ChartLine, ChartHover, ChartDot, ChartCardLine }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
@@ -399,6 +401,10 @@ export component MainWindow inherits Window {
     in property <string> editor-error;
     in property <[string]> editor-otp-entries;
     in-out property <int> editor-otp-index;
+    // The JSON editor (`JsonEditorDialog`, closed when `je-title` is empty) and the profile editor's JSON pane.
+    in-out property <string> je-title;
+    in-out property <string> je-text;
+    in property <JsonPaneView> je-view;
     callback editor-mode-chosen(int);
     callback editor-accepted();
     // The Routing menu's checks.
@@ -1141,6 +1147,8 @@ export component MainWindow inherits Window {
         otp-index <=> root.editor-otp-index;
         text <=> root.editor-text;
         error: root.editor-error;
+        pane: root.je-view;
+        pane-action(a) => { root.action("je:" + a); }
         mode-chosen(m) => { root.editor-mode-chosen(m); }
         accepted => { root.editor-accepted(); }
         cancelled => { root.editor-title = ""; }
@@ -1171,6 +1179,13 @@ export component MainWindow inherits Window {
         extra(b) => { root.action("settings_extra:" + b); }
         service-toggled(id, on) => { root.action("settings_service:" + (on ? "1:" : "0:") + id); }
         picked(i, text) => { root.action("settings_pick:" + i + ":" + text); }
+    }
+
+    if root.je-title != "": JsonEditorDialog {
+        title: root.je-title;
+        view: root.je-view;
+        text <=> root.je-text;
+        action(a) => { root.action("je:" + a); }
     }
 
     if root.group-dialog-open: GroupDialog {

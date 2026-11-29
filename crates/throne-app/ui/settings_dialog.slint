@@ -6,7 +6,7 @@ import { ServiceCheckLine, ServiceCheckSelector } from "service_icons.slint";
 
 export struct SettingRow {
     // 0 section header, 1 check box, 2 text, 3 choice, 4 several lines, 5 the service-check list,
-    // (`services`, with `text` saying why it is empty), 6 a key sequence.
+    // (`services`, with `text` saying why it is empty), 6 a key sequence, 8 a JSON object's Edit button.
     kind: int,
     label: string,
     text: string,
@@ -146,6 +146,13 @@ export component SettingsDialog inherits Rectangle {
                                 TouchArea { clicked => { recorder.focus(); } }
                             }
                             Button { text: @tr("Clear"); clicked => { root.text-edited(i, ""); } }
+                        }
+                        // A JSON object edited in the JSON editor (`custom_inbound_edit`).
+                        if row.kind == 8: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; }
+                            Button { text: @tr("Edit"); clicked => { root.extra("json:" + i); } }
+                            Rectangle { horizontal-stretch: 1; }
                         }
                         if row.kind == 4: TextEdit {
                             text: row.text;

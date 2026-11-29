@@ -122,6 +122,7 @@ impl ProfileEndpoint {
             error: String::new(),
             warning: String::new(),
             tip: String::new(),
+            json: String::new(),
         };
         let mode_names = (self.modes.iter())
             .map(|m| {

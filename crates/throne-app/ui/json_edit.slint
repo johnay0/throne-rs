@@ -1,0 +1,411 @@
+// 1.4.5's JSON editor (`JsonCodeEdit`, `JsonIssueList`, `JsonEditorDialog`) as Slint can draw it: a monospace
+// text with line numbers and a gutter dot on each line holding a problem, the problems list (a click selects
+// the place), the status line and Format; Enter keeps the indentation, braces, brackets and quotes close as
+// they are typed. Additions in place of Qt's richer widget: the outline beside the text (a click jumps there)
+// and completion (Ctrl+Space or Complete) listing the keys and values the schema allows at the cursor, or the
+// raw routing profile's outbounds as 1.4.5 offers them. Every event is an action string for
+// `controller::json_edit_gui`.
+import { Button, ListView, ScrollView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export struct JsonProblem {
+    text: string,
+    error: bool,
+}
+
+export struct JsonOutlineRow {
+    depth: int,
+    label: string,
+    detail: string,
+    // 0 none, 1 a warning, 2 an error inside.
+    problem: int,
+}
+
+export struct JsonCompletionItem {
+    label: string,
+    detail: string,
+}
+
+export struct JsonPaneView {
+    // The profile editor shows the pane in its JSON modes only.
+    enabled: bool,
+    read-only: bool,
+    placeholder: string,
+    // Line numbers ("1\n2\n3"), and a dot on the lines holding an error or a warning ("●\n\n●").
+    lines: string,
+    error-marks: string,
+    warning-marks: string,
+    // Digits of the last line number, for the gutter's width.
+    digits: int,
+    problems: [JsonProblem],
+    status: string,
+    // 0 neutral, 1 valid, 2 warnings, 3 errors.
+    status-tone: int,
+    outline: [JsonOutlineRow],
+    outline-note: string,
+    can-complete: bool,
+    completion-open: bool,
+    completion: [JsonCompletionItem],
+    completion-note: string,
+    // Bumped when the list opens anew, which selects its first entry.
+    completion-serial: int,
+    // Bumped to put the cursor (or a selection) at these byte offsets.
+    jump-start: int,
+    jump-end: int,
+    jump-serial: int,
+}
+
+component MarkText inherits Text {
+    font-family: "monospace";
+    vertical-alignment: top;
+    wrap: no-wrap;
+}
+
+// A plain text editor with a line-number gutter that follows its scrolling, exposing the cursor.
+component CodeText inherits Rectangle {
+    in-out property <string> text;
+    in property <string> lines;
+    in property <string> error-marks;
+    in property <string> warning-marks;
+    in property <int> digits: 2;
+    in property <string> placeholder;
+    in property <bool> read-only;
+    in property <length> font-size: 12px;
+    out property <int> cursor: input.cursor-position-byte-offset;
+    out property <int> anchor: input.anchor-position-byte-offset;
+    // Where the cursor is drawn, relative to this element (the completion list opens below it).
+    out property <length> caret-x: gutter.width + input.x + caret.x + scroll.viewport-x;
+    out property <length> caret-y: input.y + caret.y + scroll.viewport-y;
+    property <Point> caret;
+    callback edited();
+    callback key(KeyEvent) -> EventResult;
+
+    public function select(start: int, end: int) {
+        input.set-selection-offsets(start, end);
+        input.focus();
+    }
+
+    background: Palette.control-background;
+    border-width: 1px;
+    border-color: input.has-focus ? Palette.accent-background : Palette.border;
+    border-radius: 4px;
+    forward-focus: input;
+
+    HorizontalLayout {
+        padding: 1px;
+        gutter := Rectangle {
+            width: 18px + root.font-size * 0.62 * max(2, root.digits);
+            background: Palette.alternate-background;
+            clip: true;
+            MarkText {
+                x: 4px;
+                y: scroll.viewport-y + 4px;
+                text: root.error-marks;
+                color: #c62828;
+                font-size: root.font-size;
+            }
+            MarkText {
+                x: 4px;
+                y: scroll.viewport-y + 4px;
+                text: root.warning-marks;
+                color: #e08600;
+                font-size: root.font-size;
+            }
+            MarkText {
+                x: 14px;
+                y: scroll.viewport-y + 4px;
+                width: parent.width - 18px;
+                horizontal-alignment: right;
+                text: root.lines;
+                color: Palette.foreground.transparentize(0.55);
+                font-size: root.font-size;
+            }
+        }
+        scroll := ScrollView {
+            viewport-width: max(self.visible-width, input.preferred-width + 12px);
+            viewport-height: max(self.visible-height, input.preferred-height + 8px);
+            input := TextInput {
+                x: 6px;
+                y: 4px;
+                width: max(scroll.visible-width - 12px, self.preferred-width);
+                height: max(scroll.visible-height - 8px, self.preferred-height);
+                single-line: false;
+                wrap: no-wrap;
+                read-only: root.read-only;
+                font-family: "monospace";
+                font-size: root.font-size;
+                color: Palette.foreground;
+                text <=> root.text;
+                edited => { root.edited(); }
+                key-pressed(e) => { return root.key(e); }
+                cursor-position-changed(cpos) => {
+                    root.caret = cpos;
+                    if (cpos.x + self.x + scroll.viewport-x < 12px) {
+                        scroll.viewport-x = min(0px, max(scroll.visible-width - scroll.viewport-width, - cpos.x - self.x + 12px));
+                    } else if (cpos.x + self.x + scroll.viewport-x > scroll.visible-width - 12px) {
+                        scroll.viewport-x = min(0px, max(scroll.visible-width - scroll.viewport-width, scroll.visible-width - cpos.x - self.x - 12px));
+                    }
+                    if (cpos.y + self.y + scroll.viewport-y < 12px) {
+                        scroll.viewport-y = min(0px, max(scroll.visible-height - scroll.viewport-height, - cpos.y - self.y + 12px));
+                    } else if (cpos.y + self.y + scroll.viewport-y > scroll.visible-height - 12px - 2 * root.font-size) {
+                        scroll.viewport-y = min(0px, max(scroll.visible-height - scroll.viewport-height, scroll.visible-height - cpos.y - self.y - 12px - 2 * root.font-size));
+                    }
+                }
+            }
+        }
+    }
+    if root.text == "" && root.placeholder != "": Text {
+        x: gutter.width + 8px;
+        y: 5px;
+        width: parent.width - self.x - 8px;
+        text: root.placeholder;
+        wrap: word-wrap;
+        font-size: root.font-size;
+        color: Palette.foreground.transparentize(0.5);
+    }
+}
+
+component SmallButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    height: 24px;
+    min-width: label.preferred-width + 16px;
+    border-radius: 4px;
+    background: touch.has-hover || root.active ? Palette.foreground.transparentize(0.9) : transparent;
+    label := Text { text: root.text; vertical-alignment: center; horizontal-alignment: center; }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// The editor with its outline, completion list, problems and status line.
+export component JsonPane inherits VerticalLayout {
+    in property <JsonPaneView> view;
+    in-out property <string> text;
+    // "edited:<cursor>", "key:<cursor>:<text>", "complete:<cursor>", "pick:<i>", "close", "problem:<i>",
+    // "outline:<i>", "format".
+    callback action(string);
+    in-out property <bool> show-outline: true;
+    property <int> selected: 0;
+    property <int> jump-serial: root.view.jump-serial;
+    property <int> completion-serial: root.view.completion-serial;
+    changed jump-serial => {
+        code.select(root.view.jump-start, root.view.jump-end);
+    }
+    changed completion-serial => {
+        root.selected = 0;
+    }
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        vertical-stretch: 1;
+        Rectangle {
+            horizontal-stretch: 1;
+            code := CodeText {
+                width: parent.width;
+                height: parent.height;
+                text <=> root.text;
+                lines: root.view.lines;
+                error-marks: root.view.error-marks;
+                warning-marks: root.view.warning-marks;
+                digits: root.view.digits;
+                placeholder: root.view.placeholder;
+                read-only: root.view.read-only;
+                edited => { root.action("edited:" + self.cursor); }
+                key(e) => {
+                    if (root.view.completion-open) {
+                        if (e.text == Key.UpArrow) {
+                            root.selected = max(0, root.selected - 1);
+                            return accept;
+                        }
+                        if (e.text == Key.DownArrow) {
+                            root.selected = min(root.view.completion.length - 1, root.selected + 1);
+                            return accept;
+                        }
+                        if ((e.text == Key.Return || e.text == Key.Tab) && root.view.completion.length > 0) {
+                            root.action("pick:" + root.selected);
+                            return accept;
+                        }
+                        if (e.text == Key.Escape) {
+                            root.action("close");
+                            return accept;
+                        }
+                    }
+                    if (e.modifiers.control && e.text == " ") {
+                        root.action("complete:" + self.cursor);
+                        return accept;
+                    }
+                    if (root.view.read-only || self.cursor != self.anchor || e.modifiers.control || e.modifiers.alt || e.modifiers.meta) {
+                        return reject;
+                    }
+                    if (e.text == Key.Return || e.text == "{" || e.text == "[" || e.text == "\"" || e.text == "}" || e.text == "]" || (e.text == Key.Backspace && !e.modifiers.shift)) {
+                        root.action("key:" + self.cursor + ":" + e.text);
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            // The completion list, under the cursor.
+            if root.view.completion-open: Rectangle {
+                x: max(0px, min(code.caret-x, parent.width - self.width - 4px));
+                y: code.caret-y + 18px + self.height > parent.height ? max(0px, code.caret-y - self.height - 2px) : code.caret-y + 18px;
+                width: min(parent.width - 8px, 380px);
+                height: root.view.completion.length == 0 ? 30px : min(8, root.view.completion.length) * 24px + 6px;
+                background: Palette.background;
+                border-width: 1px;
+                border-color: Palette.border;
+                border-radius: 4px;
+                drop-shadow-blur: 6px;
+                drop-shadow-color: #00000040;
+                if root.view.completion.length == 0: Text {
+                    x: 8px;
+                    text: root.view.completion-note;
+                    vertical-alignment: center;
+                    height: parent.height;
+                    color: Palette.foreground.transparentize(0.4);
+                }
+                list := ListView {
+                    y: 3px;
+                    height: parent.height - 6px;
+                    for item[i] in root.view.completion: Rectangle {
+                        height: 24px;
+                        background: i == root.selected ? Palette.accent-background : (touch.has-hover ? Palette.foreground.transparentize(0.92) : transparent);
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 10px;
+                            Text {
+                                text: item.label;
+                                vertical-alignment: center;
+                                font-family: "monospace";
+                                color: i == root.selected ? Palette.accent-foreground : Palette.foreground;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: item.detail;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                                font-size: 11px;
+                                color: i == root.selected ? Palette.accent-foreground.transparentize(0.2) : Palette.foreground.transparentize(0.45);
+                            }
+                        }
+                        touch := TouchArea { clicked => { root.action("pick:" + i); } }
+                    }
+                }
+            }
+        }
+        if root.show-outline: Rectangle {
+            width: 220px;
+            border-width: 1px;
+            border-color: Palette.border;
+            border-radius: 4px;
+            VerticalLayout {
+                padding: 4px;
+                Text { text: @tr("Outline"); font-weight: 700; height: 22px; vertical-alignment: center; }
+                if root.view.outline.length == 0: Text {
+                    text: root.view.outline-note;
+                    wrap: word-wrap;
+                    font-size: 11px;
+                    color: Palette.foreground.transparentize(0.45);
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for row[i] in root.view.outline: Rectangle {
+                        height: 22px;
+                        background: otouch.has-hover ? Palette.foreground.transparentize(0.92) : transparent;
+                        HorizontalLayout {
+                            padding-left: 4px + row.depth * 12px;
+                            padding-right: 4px;
+                            spacing: 6px;
+                            Text {
+                                text: row.label;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                color: row.problem == 2 ? #d32f2f : row.problem == 1 ? #e08600 : Palette.foreground;
+                            }
+                            Text {
+                                text: row.detail;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                                font-size: 11px;
+                                color: Palette.foreground.transparentize(0.5);
+                            }
+                        }
+                        otouch := TouchArea { clicked => { root.action("outline:" + i); } }
+                    }
+                }
+            }
+        }
+    }
+    // `JsonIssueList`: shown while there are problems, a click goes to the place.
+    if root.view.problems.length > 0: ListView {
+        height: min(110px, root.view.problems.length * 22px + 4px);
+        for p[i] in root.view.problems: Rectangle {
+            height: 22px;
+            background: ptouch.has-hover ? Palette.foreground.transparentize(0.92) : (mod(i, 2) == 1 ? Palette.alternate-background : transparent);
+            HorizontalLayout {
+                padding-left: 6px;
+                spacing: 6px;
+                Text { text: "●"; color: p.error ? #c62828 : #e08600; vertical-alignment: center; }
+                Text { text: p.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+            ptouch := TouchArea { clicked => { root.action("problem:" + i); } }
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        Text {
+            text: root.view.status;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            color: root.view.status-tone == 3 ? #d32f2f : root.view.status-tone == 2 ? #e08600 : root.view.status-tone == 1 ? #30a46c : Palette.foreground.transparentize(0.4);
+        }
+        if root.view.can-complete && !root.view.read-only: SmallButton {
+            text: @tr("Complete (Ctrl+Space)");
+            clicked => { root.action("complete:" + code.cursor); }
+        }
+        SmallButton {
+            text: @tr("Outline");
+            active: root.show-outline;
+            clicked => { root.show-outline = !root.show-outline; }
+        }
+        if !root.view.read-only: SmallButton {
+            text: @tr("Format");
+            clicked => { root.action("format"); }
+        }
+    }
+}
+
+// `JsonEditorDialog`: the editor on a JSON object, with OK and Cancel; closed when `title` is empty.
+export component JsonEditorDialog inherits Rectangle {
+    in property <string> title;
+    in property <JsonPaneView> view;
+    in-out property <string> text;
+    callback action(string);
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(900px, parent.width - 40px);
+        height: min(600px, parent.height - 40px);
+        background: Palette.background;
+        border-radius: 6px;
+        VerticalBox {
+            Text { text: root.title; font-weight: 700; }
+            JsonPane {
+                vertical-stretch: 1;
+                view: root.view;
+                text <=> root.text;
+                action(a) => { root.action(a); }
+            }
+            HorizontalBox {
+                padding: 0;
+                alignment: end;
+                Button { text: @tr("Cancel"); clicked => { root.action("cancel"); } }
+                Button { text: @tr("OK"); primary: true; clicked => { root.action("ok"); } }
+            }
+        }
+    }
+}

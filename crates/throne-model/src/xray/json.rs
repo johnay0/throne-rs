@@ -245,6 +245,21 @@ fn write(v: &Value, indent: usize, compact: bool, out: &mut String) {
     }
 }
 
+/// `QJsonDocument(value).toJson(Indented)` of an object or an array.
+pub(crate) fn qt_indented_value(v: &Value) -> String {
+    let mut out = String::new();
+    write(v, 0, false, &mut out);
+    out.push('\n');
+    out
+}
+
+/// `QJsonDocument(value).toJson(Compact)` of an object or an array.
+pub(crate) fn qt_compact_value(v: &Value) -> String {
+    let mut out = String::new();
+    write(v, 0, true, &mut out);
+    out
+}
+
 /// `QJsonDocument(object).toJson(Indented)`.
 pub(crate) fn qt_indented(o: &Obj) -> String {
     let mut out = String::new();

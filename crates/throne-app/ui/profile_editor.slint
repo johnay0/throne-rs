@@ -1,6 +1,7 @@
 // The profile editor: the profile as its share link or as its outbound JSON, applied the way
 // `ProfileService::ApplyConfig` checks it (1.4.5's per-type forms are not ported yet).
 import { Button, ComboBox, TextEdit, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+import { JsonPane, JsonPaneView } from "json_edit.slint";
 
 export component ProfileEditor inherits Rectangle {
     in property <string> title;
@@ -12,6 +13,9 @@ export component ProfileEditor inherits Rectangle {
     // OpenVPN/OpenConnect: "None" and the OTP entries, the one bound chosen; empty hides the row.
     in property <[string]> otp-entries;
     in-out property <int> otp-index;
+    // The JSON editor's pane, shown in place of the plain text while `pane.enabled` (the JSON modes).
+    in property <JsonPaneView> pane;
+    callback pane-action(string);
     callback mode-chosen(int);
     callback accepted();
     callback cancelled();
@@ -19,7 +23,7 @@ export component ProfileEditor inherits Rectangle {
     background: #00000080;
     TouchArea { }
     Rectangle {
-        width: min(760px, parent.width - 40px);
+        width: min(root.pane.enabled ? 960px : 760px, parent.width - 40px);
         height: parent.height - 40px;
         background: Palette.background;
         border-radius: 6px;
@@ -48,7 +52,13 @@ export component ProfileEditor inherits Rectangle {
                     color: Palette.foreground.transparentize(0.4);
                 }
             }
-            TextEdit {
+            if root.pane.enabled: JsonPane {
+                vertical-stretch: 1;
+                view: root.pane;
+                text <=> root.text;
+                action(a) => { root.pane-action(a); }
+            }
+            if !root.pane.enabled: TextEdit {
                 vertical-stretch: 1;
                 text <=> root.text;
                 font-size: 12px;

@@ -161,9 +161,11 @@ enum EditTarget {
 /// The profile being edited, as a link and as JSON.
 struct EditorState {
     target: EditTarget,
-    /// Empty for a type without a share link.
+    /// Empty for a type without a share link; a raw routing profile's route (`json_edit_gui`).
     link: String,
     json: String,
+    /// A raw routing profile: Route (`link`) and Settings (`json`).
+    raw: bool,
 }
 
 /// The open per-type profile form.
@@ -2109,6 +2111,10 @@ impl Ctx {
         if matches!(f.kind, Kind::ServiceChecks) {
             services_gui::fill_selector(&mut row, value);
         }
+        // `custom_inbound_edit`: an Edit button opening the JSON editor.
+        if f.key == "custom_inbound" {
+            row.kind = 8;
+        }
         row
     }
 
@@ -2469,6 +2475,7 @@ impl Ctx {
             error: r.error.clone().into(),
             warning: r.warning.clone().into(),
             tip: crate::i18n::tr(&r.tip).into(),
+            json: crate::i18n::tr(&r.json).into(),
         };
         let same_shape = st.rows.len() == sections.len()
             && st
@@ -2634,6 +2641,7 @@ impl Ctx {
         ui.set_editor_mode(modes as i32 - 1);
         let json = (self.view.borrow().editor.as_ref()).map(|e| e.json.clone());
         ui.set_editor_text(json.unwrap_or_default().into());
+        self.je_sync_editor();
     }
 
     /// The started profile, or a hop of the started chain, runs the old config until restarted.
@@ -2689,7 +2697,9 @@ impl Ctx {
             target: EditTarget::Profile(p.id),
             link,
             json,
+            raw: false,
         });
+        self.je_sync_editor();
     }
 
     /// Switching between the link and the JSON keeps what was typed in the other.
@@ -2700,7 +2710,7 @@ impl Ctx {
             return;
         };
         let text = ui.get_editor_text().to_string();
-        let has_link = !st.link.is_empty();
+        let has_link = !st.link.is_empty() || st.raw;
         let showing_json = mode == 1 || !has_link;
         if showing_json {
             st.link = text;
@@ -2710,6 +2720,8 @@ impl Ctx {
             ui.set_editor_text(st.link.as_str().into());
         }
         ui.set_editor_error("".into());
+        drop(view);
+        self.je_sync_editor();
     }
 
     /// `ApplyConfig`: parsed, checked and saved; refusals stay in the editor.
@@ -2722,7 +2734,10 @@ impl Ctx {
         let profile_id = match target {
             EditTarget::Profile(id) => id,
             EditTarget::Route(_) | EditTarget::NewRoute => {
-                return self.route_editor_accepted(target);
+                if self.view.borrow().editor.as_ref().is_some_and(|e| e.raw) {
+                    return self.je_raw_route_accepted(false);
+                }
+                return self.route_editor_accepted(target, &ui.get_editor_text());
             }
         };
         let Some(db) = self.db() else { return };
@@ -2862,6 +2877,10 @@ impl Ctx {
                         body.insert((*k).into(), v.clone());
                     }
                 }
+                let title = format!("Edit routing profile: {}", route.name);
+                if route.is_raw {
+                    return self.je_open_raw_route(EditTarget::Route(id), title, body);
+                }
                 self.open_json_editor(
                     EditTarget::Route(id),
                     format!("Edit routing profile: {}", route.name),
@@ -2877,11 +2896,11 @@ impl Ctx {
                 },
                 false,
             ),
-            "new_raw" => self.open_json_editor(
-                EditTarget::NewRoute,
-                "New routing profile".into(),
-                &serde_json::json!({"name": "New routing profile", "kind": "raw"}),
-            ),
+            "new_raw" => {
+                let body = serde_json::json!({"name": "New routing profile", "kind": "raw"});
+                let body = body.as_object().cloned().unwrap_or_default();
+                self.je_open_raw_route(EditTarget::NewRoute, "New routing profile".into(), body)
+            }
             other => self.routes_share_clicked(other, id),
         }
     }
@@ -2902,14 +2921,16 @@ impl Ctx {
             target,
             link: String::new(),
             json,
+            raw: false,
         });
+        self.je_sync_editor();
     }
 
     /// `RouteService` create or update, with its 400/422 texts kept in the editor.
-    fn route_editor_accepted(&self, target: EditTarget) {
+    fn route_editor_accepted(&self, target: EditTarget, text: &str) {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(db) = self.db() else { return };
-        let body = match serde_json::from_str::<serde_json::Value>(&ui.get_editor_text()) {
+        let body = match serde_json::from_str::<serde_json::Value>(text) {
             Ok(serde_json::Value::Object(o)) => o,
             Ok(_) => {
                 return ui.set_editor_error("The routing profile must be a JSON object.".into());
@@ -6206,6 +6227,7 @@ impl Ctx {
             cmd if cmd.starts_with("rts:") => self.runtime_extras_action(&cmd["rts:".len()..]),
             cmd if cmd.starts_with("graph:") => self.graph_action(&cmd["graph:".len()..]),
             cmd if cmd.starts_with("pp:") => self.process_picker_action(&cmd["pp:".len()..]),
+            cmd if cmd.starts_with("je:") => self.json_edit_action(&cmd["je:".len()..]),
             pick if pick.starts_with("settings_pick:") => {
                 if let Some((row, text)) = pick["settings_pick:".len()..].split_once(':') {
                     self.settings_pick(row.parse().unwrap_or(usize::MAX), text);
@@ -6509,6 +6531,16 @@ impl Ctx {
                     self.copy_text(&format!("THRONE_ADDR={host}:{port}\nTHRONE_KEY={key}"));
                 }
                 "Format" | "Document" => self.dns_object_button(&b["settings_extra:".len()..]),
+                // Custom Inbound's Edit: the JSON editor (`C_EDIT_JSON_ALLOW_EMPTY`).
+                json if json.starts_with("json:") => {
+                    let key = (self.view.borrow().settings.as_ref()).and_then(|st| {
+                        let f = (*st.row_fields.get(json[5..].parse::<usize>().ok()?)?)?;
+                        Some(st.fields[f].key)
+                    });
+                    if let Some(key) = key {
+                        self.json_edit_action(&format!("settings:{key}"));
+                    }
+                }
                 "Restore default ranges" => {
                     let row = {
                         let view = self.view.borrow();
@@ -6663,6 +6695,7 @@ use crate::data_view::readable_size;
 
 mod chain;
 mod geo_history;
+mod json_edit_gui;
 mod move_group;
 mod otp_extras;
 mod process_picker_gui;

@@ -161,6 +161,31 @@ pub struct Row {
     pub fields: &'static [&'static str],
     /// The widget's own check of the shown text (a JSON object field, say), before anything is stored.
     pub check: Option<fn(&str) -> Option<String>>,
+    /// A JSON row 1.4.5 edits in its JSON editor (`JsonEditorDialog`), with the checks it runs there.
+    pub json: Option<JsonRow>,
+}
+
+/// What 1.4.5's JSON editor checks a JSON row against (`controller::json_edit_gui` opens it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonRow {
+    /// `EditCustom`'s config: sing-box's outbound or endpoint schema, or its whole config, by the subtype.
+    CustomConfig,
+    /// An Xray object (finalmask, the XDRIVE template): syntax only.
+    Xray,
+    /// XHTTP extra settings, with the keys as the empty editor's placeholder.
+    XhttpExtra,
+    /// OpenVPN Advanced: `AdvancedValidator` and `advancedShapeProblems`.
+    OpenVpnAdvanced,
+}
+
+impl JsonRow {
+    /// The row's button (1.4.5's "JSON Editor" beside the custom config, "Edit" elsewhere).
+    pub fn button(self) -> &'static str {
+        match self {
+            JsonRow::CustomConfig => "JSON Editor",
+            _ => "Edit",
+        }
+    }
 }
 
 impl Row {
@@ -179,6 +204,7 @@ impl Row {
             resets: "",
             fields: &[],
             check: None,
+            json: None,
         }
     }
     fn tip(mut self, tip: &'static str) -> Self {
@@ -207,6 +233,10 @@ impl Row {
     }
     fn default(mut self, d: &'static str) -> Self {
         self.default = d;
+        self
+    }
+    fn json(mut self, j: JsonRow) -> Self {
+        self.json = Some(j);
         self
     }
 }
@@ -1013,6 +1043,8 @@ pub struct RowView {
     pub error: String,
     pub warning: String,
     pub tip: String,
+    /// The JSON editor button's text; empty for a row without one.
+    pub json: String,
 }
 
 /// One section as the Slint `ProfileFormSection` takes it.
@@ -1058,6 +1090,7 @@ pub fn view(form: &Form, values: &[String], checked: &Checked) -> Vec<SectionVie
                         error: checked.errors.get(i).cloned().unwrap_or_default(),
                         warning: checked.warnings.get(i).cloned().unwrap_or_default(),
                         tip: r.tip.into(),
+                        json: r.json.map(|j| j.button().to_owned()).unwrap_or_default(),
                     }
                 })
                 .collect();

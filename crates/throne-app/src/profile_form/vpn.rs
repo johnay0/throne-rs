@@ -272,6 +272,7 @@ fn openvpn() -> Form {
                 only_advertised_routes(),
                 tunnel_dns(),
                 custom("advanced", "Advanced", Kind::Lines, advanced_get, advanced_set)
+                    .json(JsonRow::OpenVpnAdvanced)
                     .tip("OpenVPN options not on this page, edited as JSON. Keys: mode, topology, auth_retry, remote_random, address, peer_address, peer_address_ipv6, servers: [{server, server_port, network}], static_key, static_key_path, key_direction, cipher, tls: {server_name, server_name_type, certificate_path, client_certificate_path, client_key_path, control_wrap: {key_path}, peer_fingerprint, crl_path, remote_certificate_ku, remote_certificate_eku, remote_certificate_tls, certificate_profile, ns_certificate_type, version_min, version_max, cipher, groups}, data_ciphers, data_ciphers_fallback, auth, mss_fix, mss_fix_disabled, mss_fix_mode, fragment, replay_window, replay_window_time, compression, compression_lzo, allow_compression, route_no_pull, routes, route_gateway, route_metric, redirect_gateway, redirect_gateway_flags, redirect_private, block_ipv6, pull_filters: [{action, text}], ping_interval, ping_restart, ping_restart_disabled, renegotiate_interval, renegotiate_disabled, renegotiate_bytes, renegotiate_packets, tls_timeout, handshake_window, explicit_exit_notify.")
                     .fields(ed::ADVANCED_PATHS),
             ],
