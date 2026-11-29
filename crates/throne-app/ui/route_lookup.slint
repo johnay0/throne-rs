@@ -21,6 +21,8 @@ export component RouteLookupDialog inherits Rectangle {
     in property <[[StandardListViewItem]]> steps;
     callback test();
     callback closed();
+    // `pickProcess`: the process picker, choosing one program.
+    callback pick();
 
     background: #00000080;
     TouchArea { }
@@ -46,7 +48,11 @@ export component RouteLookupDialog inherits Rectangle {
                 padding: 0;
                 Row {
                     Text { text: @tr("Process"); vertical-alignment: center; }
-                    LineEdit { text <=> root.process; placeholder-text: @tr("chrome.exe or full path"); }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        LineEdit { text <=> root.process; placeholder-text: @tr("chrome.exe or full path"); horizontal-stretch: 1; }
+                        Button { text: @tr("Pick"); clicked => { root.pick(); } }
+                    }
                 }
                 Row {
                     Text { text: @tr("Domain"); vertical-alignment: center; }

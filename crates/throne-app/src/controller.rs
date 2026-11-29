@@ -6205,6 +6205,7 @@ impl Ctx {
             cmd if cmd.starts_with("chain:") => self.chain_action(&cmd["chain:".len()..]),
             cmd if cmd.starts_with("rts:") => self.runtime_extras_action(&cmd["rts:".len()..]),
             cmd if cmd.starts_with("graph:") => self.graph_action(&cmd["graph:".len()..]),
+            cmd if cmd.starts_with("pp:") => self.process_picker_action(&cmd["pp:".len()..]),
             pick if pick.starts_with("settings_pick:") => {
                 if let Some((row, text)) = pick["settings_pick:".len()..].split_once(':') {
                     self.settings_pick(row.parse().unwrap_or(usize::MAX), text);
@@ -6664,6 +6665,7 @@ mod chain;
 mod geo_history;
 mod move_group;
 mod otp_extras;
+mod process_picker_gui;
 mod profile_forms;
 mod profiles_table;
 mod route_editor;

@@ -845,6 +845,14 @@ impl Ctx {
                         s.pending.retain(|a| a != attr);
                     }
                 }
+                // The process picker's programs for a process condition (`chooseApps`).
+                "pick_values" => {
+                    let (attr, text) = rest.split_once(':').unwrap_or((rest, ""));
+                    if let Some(r) = s.current_rule() {
+                        ed::commit_values(env, r, attr, text, None);
+                        s.pending.retain(|a| a != attr);
+                    }
+                }
                 "select_value" => {
                     let (attr, value) = rest.split_once(':').unwrap_or((rest, ""));
                     if let Some(r) = s.current_rule() {

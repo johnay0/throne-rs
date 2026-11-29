@@ -33,6 +33,7 @@ mod otp_view;
 mod palette;
 mod paths;
 mod preflight;
+mod process_picker;
 mod profile_columns;
 mod profile_endpoint;
 mod profile_filter;

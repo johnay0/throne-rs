@@ -21,6 +21,7 @@ import { VpnAuthDialog, VpnAuthView, VpnAuthField } from "vpn_auth_dialog.slint"
 import { TrafficStats, TrafficBar } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
+import { ProcessPickerDialog, PickerRow } from "process_picker.slint";
 import { TextViewer } from "text_viewer.slint";
 import { GroupAdvancedDialog, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType } from "group_advanced.slint";
 import { SubscriptionCard, SubscriptionDetails, SubCard, SubDetailRow } from "sub_card.slint";
@@ -35,7 +36,7 @@ import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt }
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
-export { GraphLegendRow, Spark, EndpointRow, EndpointDetailRow, ChartLine, ChartHover, ChartDot, ChartCardLine }
+export { PickerRow, GraphLegendRow, Spark, EndpointRow, EndpointDetailRow, ChartLine, ChartHover, ChartDot, ChartCardLine }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -345,6 +346,17 @@ export component MainWindow inherits Window {
     out property <float> stat-spark-width: runtime-stats.spark-width;
     out property <float> stat-spark-height: runtime-stats.spark-height;
     callback stat-spark-hovered(int, float, float);
+    // The process picker (`ProcessPicker`); closed when `pp-title` is empty.
+    in-out property <string> pp-title;
+    in property <[PickerRow]> pp-rows;
+    in property <string> pp-status;
+    in property <string> pp-summary;
+    in property <string> pp-ok-text;
+    in property <bool> pp-ok-enabled;
+    in property <bool> pp-loading;
+    in-out property <string> pp-search;
+    in-out property <int> pp-scope;
+    in-out property <string> pp-typed;
     // The endpoint details dialog (`DialogEndpointDetails`); closed when `ed-title` is empty.
     in-out property <string> ed-title;
     in property <[EndpointDetailRow]> ed-rows;
@@ -988,6 +1000,7 @@ export component MainWindow inherits Window {
         summary: root.rt-summary;
         skipped: root.rt-skipped;
         steps: root.rt-steps;
+        pick => { root.action("pp:open_lookup"); }
         test => { root.action("rt_test"); }
         closed => { root.rt-open = false; }
     }
@@ -1104,6 +1117,20 @@ export component MainWindow inherits Window {
     if root.route-editor-open: RouteEditorDialog {
         view: root.route-editor-view;
         action(a) => { root.action(a); }
+    }
+
+    if root.pp-title != "": ProcessPickerDialog {
+        title: root.pp-title;
+        rows: root.pp-rows;
+        status: root.pp-status;
+        summary: root.pp-summary;
+        ok-text: root.pp-ok-text;
+        ok-enabled: root.pp-ok-enabled;
+        loading: root.pp-loading;
+        search <=> root.pp-search;
+        scope <=> root.pp-scope;
+        typed <=> root.pp-typed;
+        action(a) => { root.action("pp:" + a); }
     }
 
     if root.editor-title != "": ProfileEditor {
