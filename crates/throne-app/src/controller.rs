@@ -649,6 +649,9 @@ impl Ctx {
                 .is_some_and(|v| v == "true"),
         );
         self.reload_profiles();
+        ui.set_adblock(settings.adblock_enable);
+        ui.set_exit_warp(settings.exit_through == "warp");
+        self.render_routes();
         self.refresh_tray(db.as_ref(), &settings, running);
     }
 
@@ -1860,6 +1863,13 @@ impl Ctx {
         self.refresh_labels();
     }
 
+    /// `applyPendingRestart`: the running profile starts again with the changed settings.
+    fn restart_running(&self) {
+        if let Some(id) = self.rt.block_on(self.engine.running_profile()) {
+            self.start(id);
+        }
+    }
+
     /// `QMessageBox::question`: Yes runs `action`.
     fn confirm(&self, text: &str, action: &str) {
         if let Some(ui) = self.ui.upgrade() {
@@ -2231,6 +2241,42 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            // `Configs::ActiveRouteId()`.
+            "menu_edit_route" => {
+                if let Some(db) = self.db() {
+                    self.routes_clicked("edit", crate::assemble::settings(&db).current_route_id);
+                }
+            }
+            // `actionAdblock`: toggled, then `applyPendingRestart`.
+            "actionAdblock" => {
+                let Some(db) = self.db() else { return };
+                let on = !crate::assemble::settings(&db).adblock_enable;
+                let _ = db.set_setting("adblock_enable", if on { "true" } else { "false" });
+                self.restart_running();
+                self.refresh_labels();
+            }
+            // `WarpService::Apply`: WARP needs a registered device first.
+            "menu_exit_server" | "menu_exit_warp" | "actionWarp" => {
+                let Some(db) = self.db() else { return };
+                let settings = crate::assemble::settings(&db);
+                let was = settings.exit_through == "warp";
+                let warp = match name {
+                    "menu_exit_warp" => true,
+                    "menu_exit_server" => false,
+                    _ => !was,
+                };
+                if warp == was {
+                    return;
+                }
+                if warp && !throne_config::warp_configured(&settings) {
+                    return self.message(
+                        "WARP has no config yet: click Generate WARP config in Routing Settings > Exit.",
+                    );
+                }
+                let _ = db.set_setting("exit_through", if warp { "warp" } else { "server" });
+                self.restart_running();
+                self.refresh_labels();
+            }
             "menu_routing_profiles" => {
                 self.render_routes();
                 if let Some(ui) = self.ui.upgrade() {
@@ -2375,6 +2421,9 @@ impl Ctx {
                 "actionCheck_For_Update" => "The updater",
                                 "menu_integration_settings" => "The settings dialogs",
                 "menu_find_warp_endpoint" => "The WARP endpoint finder",
+                "actionRule_Tester" => "Route lookup",
+                "actionUpdate_Rule_Sets" => "Updating rule-sets from the window",
+                "menu_download_route" => "Downloading routing profiles",
                 "actionSpeedtest_Current" => "Testing the running connection's speed",
                 "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
                 "menu_stop_testing" => "Stopping a test",

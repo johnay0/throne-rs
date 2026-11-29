@@ -114,6 +114,9 @@ export component MainWindow inherits Window {
     in property <string> editor-error;
     callback editor-mode-chosen(int);
     callback editor-accepted();
+    // The Routing menu's checks.
+    in property <bool> adblock;
+    in property <bool> exit-warp;
     // Routing Settings' profile list.
     in-out property <bool> routes-open: false;
     in property <[RouteRow]> route-rows;
@@ -233,6 +236,23 @@ export component MainWindow inherits Window {
                 routing-menu := ContextMenuArea {
                     Menu {
                         MenuItem { title: "Routing Settings"; activated => { root.action("menu_routing_settings"); } }
+                        MenuItem { title: "Edit"; activated => { root.action("menu_edit_route"); } }
+                        Menu {
+                            title: "Exit through";
+                            MenuItem { title: (root.exit-warp ? "" : "✓ ") + "Selected profile"; activated => { root.action("menu_exit_server"); } }
+                            MenuItem { title: (root.exit-warp ? "✓ " : "") + "WARP"; activated => { root.action("menu_exit_warp"); } }
+                        }
+                        MenuItem { title: (root.adblock ? "✓ " : "") + "Block ads"; activated => { root.action("actionAdblock"); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Choose profile:"; enabled: false; }
+                        for r in root.route-rows: MenuItem {
+                            title: (r.active ? "✓ " : "") + r.name;
+                            activated => { root.action("tray_route:" + r.id); }
+                        }
+                        MenuSeparator { }
+                        MenuItem { title: "Route lookup"; activated => { root.action("actionRule_Tester"); } }
+                        MenuItem { title: "Update rule-sets"; activated => { root.action("actionUpdate_Rule_Sets"); } }
+                        MenuItem { title: "Download routing profile"; activated => { root.action("menu_download_route"); } }
                         MenuItem { title: "Routing Profiles"; activated => { root.action("menu_routing_profiles"); } }
                     }
                 }
