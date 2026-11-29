@@ -313,8 +313,8 @@ mod imp {
                 SubMenu {
                     label: "Restart".into(),
                     submenu: vec![
-                        item("Restart Proxy", "actionRestart_Proxy"),
-                        item("Restart Program", "actionRestart_Program"),
+                        item("Restart core", "actionRestart_Proxy"),
+                        item("Restart program", "actionRestart_Program"),
                     ],
                     ..Default::default()
                 }

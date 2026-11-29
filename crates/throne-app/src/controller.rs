@@ -145,6 +145,8 @@ struct View {
     wf_hits: Vec<throne_model::scanner::IpListEntry>,
     wf_error: String,
     wf_started: Option<std::time::Instant>,
+    /// Advanced Group Settings' excluded types throne-rs does not list, kept as they are.
+    ga_unknown_types: Vec<String>,
     /// The release the update offer is about.
     update: Option<crate::update::Release>,
     /// The routing profiles behind Route Lookup's combo box.
@@ -507,6 +509,26 @@ impl App {
                     arboard::Clipboard::new().and_then(|mut c| c.set_text(t.to_string()))
                 {
                     ctx.message(format!("Could not set the clipboard: {e}"));
+                }
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_key_shortcut(move |text, ctrl, alt, shift, meta| {
+                let Some(seq) = crate::shortcuts::from_event(&text, ctrl, alt, shift, meta) else {
+                    return false;
+                };
+                let table = ctx
+                    .db()
+                    .and_then(|db| db.setting("shortcuts").ok().flatten())
+                    .map(|j| crate::shortcuts::table(&j))
+                    .unwrap_or_else(|| crate::shortcuts::table("{}"));
+                match table.get(&seq) {
+                    Some(action) => {
+                        ctx.action(action);
+                        true
+                    }
+                    None => false,
                 }
             });
         }
@@ -1891,7 +1913,7 @@ impl Ctx {
             };
             if which == "advanced" {
                 drop(view);
-                return self.not_ported("The advanced group options (filters, HWID, user agent, update interval, endpoint)");
+                return self.open_group_advanced();
             }
             let gid = state.group.id;
             drop(view);
@@ -2060,11 +2082,22 @@ impl Ctx {
         }
         st.rows = Rc::new(VecModel::from(rows));
         st.row_fields = row_fields;
+        // The Core tab's Download buttons beside the geo URLs.
+        let extra: Vec<SharedString> = match (st.dialog, *name) {
+            (crate::settings_dialog::Dialog::Basic, "Core") => {
+                vec!["Download geoip.dat".into(), "Download geosite.dat".into()]
+            }
+            (crate::settings_dialog::Dialog::Tun, _) => {
+                vec!["Restore default ranges".into(), "Restart core".into()]
+            }
+            _ => Vec::new(),
+        };
         let model = ModelRc::from(st.rows.clone());
         drop(view);
         if let Some(ui) = self.ui.upgrade() {
             ui.set_settings_tab(tab as i32);
             ui.set_settings_rows(model);
+            ui.set_settings_extra_buttons(ModelRc::new(VecModel::from(extra)));
         }
     }
 
@@ -2166,10 +2199,12 @@ impl Ctx {
         }
         set_max_log_lines(&db);
         // `RemoteApi::Server::applyConfig` on any change of the API's settings.
-        if changed
-            .iter()
-            .any(|(k, _)| matches!(*k, "theme" | "font" | "font_size"))
-        {
+        if changed.iter().any(|(k, _)| {
+            matches!(
+                *k,
+                "theme" | "font" | "font_size" | "log_font_family" | "log_font_size"
+            )
+        }) {
             self.apply_theme();
         }
         if changed.iter().any(|(k, _)| k.starts_with("remote_api_")) {
@@ -4241,6 +4276,176 @@ impl Ctx {
             .and_then(|v| v.trim().parse::<i32>().ok())
             .unwrap_or(0);
         ui.invoke_apply_font(font.trim().into(), size);
+        let log_family = db
+            .setting("log_font_family")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let log_size = db
+            .setting("log_font_size")
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(size);
+        ui.invoke_apply_log_font(log_family.trim().into(), log_size);
+    }
+
+    /// `DialogEditGroupAdvanced`'s constructor, on the options the group editor holds.
+    fn open_group_advanced(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some(options) = self
+            .view
+            .borrow()
+            .group_dialog
+            .as_ref()
+            .map(|s| s.group.sub_options.clone())
+        else {
+            return;
+        };
+        ui.set_ga_form(crate::group_advanced::load(&options));
+        let known: Vec<&str> = crate::group_advanced::PROTOCOLS
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        let types: Vec<crate::GroupAdvancedType> = crate::group_advanced::PROTOCOLS
+            .iter()
+            .map(|(id, label)| crate::GroupAdvancedType {
+                label: crate::i18n::tr(label).into(),
+                checked: options.type_exclude.iter().any(|t| t == id),
+            })
+            .collect();
+        ui.set_ga_types(ModelRc::new(VecModel::from(types)));
+        self.view.borrow_mut().ga_unknown_types = options
+            .type_exclude
+            .iter()
+            .filter(|t| !known.contains(&t.as_str()))
+            .cloned()
+            .collect();
+        self.render_group_advanced();
+        ui.set_ga_open(true);
+    }
+
+    /// The texts that follow the settings and the values: Keep default (…) items, HWID fields, hints, problems.
+    fn render_group_advanced(&self) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let settings = crate::assemble::settings(&db);
+        let form = ui.get_ga_form();
+        let d = throne_model::subscription::resolve_identity(
+            &settings,
+            throne_sub::DEFAULT_USER_AGENT,
+            throne_sub::device_details(&self.data_dir),
+            None,
+        );
+        let keep = |what: &str| format!("Keep default ({what})");
+        let strings = |v: Vec<String>| {
+            ModelRc::new(VecModel::from(
+                v.into_iter().map(SharedString::from).collect::<Vec<_>>(),
+            ))
+        };
+        let tls = ["Auto", "TLS 1.2", "TLS 1.3"];
+        let http = ["Auto", "HTTP/1.1"];
+        let sent = match form.send_hwid {
+            1 => true,
+            2 => false,
+            _ => d.send_hwid,
+        };
+        let problems = crate::group_advanced::problems(&form);
+        let error = |key: &str| {
+            problems
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, p)| p.clone())
+                .unwrap_or_default()
+        };
+        let (subscription, profiles) = {
+            let view = self.view.borrow();
+            let gid = view.group_dialog.as_ref().map_or(-1, |s| s.group.id);
+            (
+                ui.get_group_dialog().r#type == 1,
+                db.profiles_in_group(gid).map(|p| p.len()).unwrap_or(0),
+            )
+        };
+        let view = crate::GroupAdvancedView {
+            subscription,
+            ua_placeholder: d.user_agent.clone().into(),
+            tls_items: strings(
+                std::iter::once(keep(tls[d.tls_version.clamp(0, 2) as usize]))
+                    .chain(tls.iter().map(|s| s.to_string()))
+                    .collect(),
+            ),
+            http_items: strings(
+                std::iter::once(keep(http[d.http_version.clamp(0, 1) as usize]))
+                    .chain(http.iter().map(|s| s.to_string()))
+                    .collect(),
+            ),
+            hwid_items: strings(vec![
+                keep(if d.send_hwid { "On" } else { "Off" }),
+                "On".into(),
+                "Off".into(),
+            ]),
+            server_items: strings(vec![
+                keep(if settings.sub_respect_server_interval {
+                    "Use"
+                } else {
+                    "Ignore"
+                }),
+                "Use".into(),
+                "Ignore".into(),
+            ]),
+            interval_placeholder: format!(
+                "Minutes between automatic updates of this subscription; 0: {}",
+                keep(&if settings.sub_auto_update >= 30 {
+                    format!("{} min", settings.sub_auto_update)
+                } else {
+                    "Off".to_owned()
+                })
+            )
+            .into(),
+            hwid_placeholders: strings(vec![
+                d.device.hwid.clone(),
+                d.device.os.clone(),
+                d.device.os_version.clone(),
+                d.device.model.clone(),
+            ]),
+            hwid_enabled: sent,
+            country_hint: crate::group_advanced::country_hint(&form.country_filter, profiles)
+                .into(),
+            errors: strings(
+                [
+                    "user_agent",
+                    "hwid",
+                    "hwid_os",
+                    "hwid_os_version",
+                    "hwid_model",
+                    "name_filter",
+                    "name_exclude",
+                    "country_filter",
+                    "update_interval",
+                ]
+                .iter()
+                .map(|k| error(k))
+                .collect(),
+            ),
+        };
+        ui.set_ga_view(view);
+    }
+
+    /// `accept`: the options back into the group editor; saved with the group.
+    fn group_advanced_accepted(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let form = ui.get_ga_form();
+        if !crate::group_advanced::problems(&form).is_empty() {
+            return self.render_group_advanced();
+        }
+        let types: Vec<bool> = ui.get_ga_types().iter().map(|t| t.checked).collect();
+        let unknown = self.view.borrow().ga_unknown_types.clone();
+        if let Some(state) = self.view.borrow_mut().group_dialog.as_mut() {
+            crate::group_advanced::store(&form, &types, &unknown, &mut state.group.sub_options);
+        }
+        ui.set_ga_open(false);
     }
 
     /// `showCommandPalette`: an empty query, the commands by menu.
@@ -5025,6 +5230,9 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            "ga_edited" => self.render_group_advanced(),
+            "group_advanced_debug" if cfg!(debug_assertions) => self.group_dialog_button("advanced"),
+            "ga_ok" => self.group_advanced_accepted(),
             // `HandleLaunchLine`: a `throne://` link, or a file to import.
             l if l.starts_with("launch_line:") => {
                 let line = &l["launch_line:".len()..];
@@ -5702,11 +5910,65 @@ impl Ctx {
                     self.set_tun(on);
                 }
             }
+            // `CoreSupervisor::resetCore`: the running profile stops, nothing resumes, a new core starts.
             "actionRestart_Proxy" => {
-                if let Some(id) = self.rt.block_on(self.engine.running_profile()) {
-                    self.start(id);
-                }
+                self.log("[Warn] Restarting the core ...".into());
+                self.rt.block_on(self.engine.stop());
+                self.engine.supervisor().restart(None);
+                self.refresh_labels();
             }
+            b if b.starts_with("settings_extra:") => match &b["settings_extra:".len()..] {
+                "Restart core" => self.action("actionRestart_Proxy"),
+                // `downloadXrayGeoAsset` with the URL as typed (its default when empty).
+                d @ ("Download geoip.dat" | "Download geosite.dat") => {
+                    let (file, key) = if d.ends_with("geoip.dat") {
+                        ("geoip.dat", "xray_geoip_url")
+                    } else {
+                        ("geosite.dat", "xray_geosite_url")
+                    };
+                    let url = {
+                        let view = self.view.borrow();
+                        view.settings.as_ref().and_then(|st| {
+                            let i = st.fields.iter().position(|f| f.key == key)?;
+                            let v = st.values[i].trim();
+                            Some(if v.is_empty() { st.fields[i].default.to_owned() } else { v.to_owned() })
+                        })
+                    };
+                    let Some(url) = url else { return };
+                    if !crate::assets::claim_geo(file) {
+                        return self.message("Download geo asset\n\nA geo asset download is already running.");
+                    }
+                    self.log(format!("Downloading Xray geo asset: {file}"));
+                    let insecure = self.db().map(|db| crate::assemble::settings(&db).net_insecure).unwrap_or(false);
+                    let (path, weak) = (self.assets_dir.join(file), self.ui.clone());
+                    self.rt.spawn(async move {
+                        let result =
+                            tokio::task::spawn_blocking(move || crate::assets::download_geo(file, &url, &path, insecure))
+                                .await
+                                .unwrap_or_else(|e| Err(e.to_string()));
+                        crate::assets::release_geo(file);
+                        let text = match result {
+                            Ok(()) => format!("Download geo asset\n\n{file} was downloaded successfully."),
+                            Err(e) => format!("Download geo asset\n\nFailed to download {file}:\n{e}"),
+                        };
+                        let _ = weak.upgrade_in_event_loop(move |ui| ui.set_message(text.into()));
+                    });
+                }
+                // `on_restore_default_ranges_clicked`.
+                "Restore default ranges" => {
+                    let row = {
+                        let view = self.view.borrow();
+                        view.settings.as_ref().and_then(|st| {
+                            let f = st.fields.iter().position(|f| f.key == "vpn_private_ranges")?;
+                            st.row_fields.iter().position(|r| *r == Some(f))
+                        })
+                    };
+                    if let Some(row) = row {
+                        self.settings_set(row, throne_model::settings::default_tun_private_ranges().join("\n"));
+                    }
+                }
+                _ => {}
+            },
             "actionRestart_Program" => {
                 self.restart.set(true);
                 let _ = slint::quit_event_loop();

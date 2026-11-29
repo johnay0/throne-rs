@@ -26,6 +26,11 @@ pub use singbox::to_ace_host;
 
 /// `Validation` rules other crates need (`src/global/Validation.cpp`).
 pub mod validation {
+    /// `Validation::Regex`: why a pattern is not a valid (Qt PCRE) regular expression.
+    pub fn regex(pattern: &str) -> Option<String> {
+        crate::route_edit::regex::regex(pattern)
+    }
+
     /// `Validation::Host` on a non-empty value: the problem, if any.
     pub fn host_problem(text: &str) -> Option<&'static str> {
         crate::singbox::host_problem(text)

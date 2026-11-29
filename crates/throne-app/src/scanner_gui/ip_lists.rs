@@ -1253,6 +1253,8 @@ mod tests {
             .collect();
         assert!(names.contains(&"mine".to_owned()));
         assert!(names.contains(&"mine (2)".to_owned()));
-        std::fs::remove_dir_all(&dir).unwrap();
+        // Windows keeps an open database file from being removed.
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

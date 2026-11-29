@@ -1,0 +1,259 @@
+//! Advanced Group Settings (`DialogEditGroupAdvanced`): a subscription's request identity, filters and
+//! update rules (`SubscriptionOptions`). The Server Address box (endpoint sources) is not ported.
+
+use throne_model::subscription::SubscriptionOptions;
+
+/// `FilterProtocols()` in `filterRank` order: the protocol id and its label.
+pub const PROTOCOLS: &[(&str, &str)] = &[
+    ("shadowsocks", "Shadowsocks"),
+    ("vmess", "VMess"),
+    ("vless", "VLESS"),
+    ("trojan", "Trojan"),
+    ("hysteria", "Hysteria / Hysteria2"),
+    ("tuic", "TUIC"),
+    ("anytls", "AnyTLS"),
+    ("shadowtls", "ShadowTLS"),
+    ("wireguard", "WireGuard / AmneziaWG"),
+    ("socks", "SOCKS"),
+    ("http", "HTTP"),
+    ("ssh", "SSH"),
+    ("snell", "Snell"),
+    ("mieru", "Mieru"),
+    ("naive", "NaiveProxy"),
+    ("trusttunnel", "TrustTunnel"),
+    ("masque", "MASQUE"),
+    ("dnstt", "DNSTT"),
+    ("masterdns", "MasterDNS"),
+    ("openvpn", "OpenVPN"),
+    ("openconnect", "OpenConnect"),
+    ("custom", "Custom (JSON)"),
+];
+
+/// `groupAdvancedHeaderValueError`.
+pub fn header_value_problem(text: &str) -> Option<String> {
+    (text.chars().count() >= 1000 || text.contains('\n') || text.contains('\r'))
+        .then(|| "Must be shorter than 1000 characters, on a single line.".to_owned())
+}
+
+/// `NamePatternProblem` (the error's character offset is not reported).
+pub fn name_pattern_problem(pattern: &str) -> Option<String> {
+    throne_model::validation::regex(pattern).map(|m| {
+        let detail = m
+            .trim_start_matches("Invalid regular expression: ")
+            .trim_end_matches('.');
+        format!("Not a valid regular expression: {detail}.")
+    })
+}
+
+/// `CountryRulesProblem`.
+pub fn country_rules_problem(text: &str) -> Option<String> {
+    let mut problems = Vec::new();
+    throne_model::subscription::parse_country_rules(text, &mut problems);
+    (!problems.is_empty()).then(|| {
+        format!(
+            "Not a two-letter country code: {}. Use codes such as HK,JP to keep only those countries, or !RU to remove one.",
+            problems.join(", ")
+        )
+    })
+}
+
+/// `NormalizeCountryRules`: kept codes, then `!` dropped ones, each once.
+pub fn normalize_country_rules(text: &str) -> String {
+    let (mut keep, mut drop): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for raw in text.split(',') {
+        let item = raw.trim();
+        let (dropped, code) = match item.strip_prefix('!') {
+            Some(rest) => (true, rest.trim()),
+            None => (false, item),
+        };
+        let code = code.to_uppercase();
+        if code.chars().count() != 2 || !code.chars().all(|c| c.is_ascii_uppercase()) {
+            continue;
+        }
+        let code = if code == "UK" { "GB".to_owned() } else { code };
+        let list = if dropped { &mut drop } else { &mut keep };
+        if !list.contains(&code) {
+            list.push(code);
+        }
+    }
+    keep.extend(drop.into_iter().map(|c| format!("!{c}")));
+    keep.join(",")
+}
+
+/// `syncCountryHint`.
+pub fn country_hint(text: &str, profile_count: usize) -> String {
+    let mut problems = Vec::new();
+    let rules = throne_model::subscription::parse_country_rules(text, &mut problems);
+    if !problems.is_empty() || !rules.active() {
+        return String::new();
+    }
+    let names = |codes: &std::collections::HashSet<String>| {
+        let mut sorted: Vec<&String> = codes.iter().collect();
+        sorted.sort();
+        sorted
+            .iter()
+            .map(|c| {
+                let n = throne_model::country::code_to_name(c);
+                if n.is_empty() {
+                    c.to_string()
+                } else {
+                    n.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut summary = Vec::new();
+    if !rules.keep.is_empty() {
+        summary.push(format!("Keeps {}.", names(&rules.keep)));
+    }
+    if !rules.drop.is_empty() {
+        summary.push(format!("Removes {}.", names(&rules.drop)));
+    }
+    let warning = if profile_count > 0 {
+        format!(
+            "After each update, profiles whose exit country is unknown get an exit IP test, so the next update can test up to {profile_count} profile(s). On a large group this takes a while."
+        )
+    } else {
+        "After each update, profiles whose exit country is unknown get an exit IP test. On a large subscription this takes a while.".to_owned()
+    };
+    format!("{}\n{warning}", summary.join(" "))
+}
+
+/// The dialog's values: combo indexes as 1.4.5's (0 is Keep default).
+pub fn load(o: &SubscriptionOptions) -> crate::GroupAdvancedForm {
+    crate::GroupAdvancedForm {
+        user_agent: o.user_agent.clone().into(),
+        tls_version: o.tls_version.map_or(0, |v| v as i32 + 1),
+        http_version: o.http_version.map_or(0, |v| v as i32 + 1),
+        send_hwid: o.send_hwid as i32,
+        hwid: o.hwid.clone().into(),
+        hwid_os: o.hwid_os.clone().into(),
+        hwid_os_version: o.hwid_os_version.clone().into(),
+        hwid_model: o.hwid_model.clone().into(),
+        update_interval: o.update_interval.to_string().into(),
+        server_interval: match o.respect_server_interval {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        },
+        keep_working: o.keep_working,
+        remove_duplicates: o.remove_duplicates,
+        remove_insecure: o.remove_insecure,
+        remove_invalid: o.remove_invalid,
+        url_test: o.url_test,
+        remove_unavailable: o.remove_unavailable,
+        sort_by_latency: o.sort_by_latency,
+        name_filter: o.name_filter.clone().into(),
+        name_exclude: o.name_exclude.clone().into(),
+        country_filter: o.country_filter.clone().into(),
+    }
+}
+
+/// Each field's problem, in the form's order; empty when the form can be saved.
+pub fn problems(f: &crate::GroupAdvancedForm) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for (key, text) in [
+        ("user_agent", &f.user_agent),
+        ("hwid", &f.hwid),
+        ("hwid_os", &f.hwid_os),
+        ("hwid_os_version", &f.hwid_os_version),
+        ("hwid_model", &f.hwid_model),
+    ] {
+        if let Some(p) = header_value_problem(text) {
+            out.push((key, p));
+        }
+    }
+    if let Some(p) = name_pattern_problem(&f.name_filter) {
+        out.push(("name_filter", p));
+    }
+    if let Some(p) = name_pattern_problem(&f.name_exclude) {
+        out.push(("name_exclude", p));
+    }
+    if let Some(p) = country_rules_problem(&f.country_filter) {
+        out.push(("country_filter", p));
+    }
+    match f.update_interval.trim().parse::<i64>() {
+        Ok(m) if m == 0 || (30..=10_000_000).contains(&m) => {}
+        _ => out.push((
+            "update_interval",
+            "Must be at least 30 minutes, or 0 to keep the default.".to_owned(),
+        )),
+    }
+    out
+}
+
+/// `accept`: the form into the options; unknown excluded types are kept.
+pub fn store(
+    f: &crate::GroupAdvancedForm,
+    types: &[bool],
+    unknown_types: &[String],
+    o: &mut SubscriptionOptions,
+) {
+    o.user_agent = f.user_agent.trim().to_owned();
+    o.tls_version = (f.tls_version > 0).then(|| i64::from(f.tls_version - 1));
+    o.http_version = (f.http_version > 0).then(|| i64::from(f.http_version - 1));
+    o.send_hwid = i64::from(f.send_hwid);
+    o.hwid = f.hwid.trim().to_owned();
+    o.hwid_os = f.hwid_os.trim().to_owned();
+    o.hwid_os_version = f.hwid_os_version.trim().to_owned();
+    o.hwid_model = f.hwid_model.trim().to_owned();
+    o.update_interval = f.update_interval.trim().parse().unwrap_or(0);
+    o.respect_server_interval = match f.server_interval {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    };
+    o.keep_working = f.keep_working;
+    o.remove_duplicates = f.remove_duplicates;
+    o.remove_insecure = f.remove_insecure;
+    o.remove_invalid = f.remove_invalid;
+    o.url_test = f.url_test;
+    o.remove_unavailable = f.remove_unavailable;
+    o.sort_by_latency = f.sort_by_latency;
+    o.name_filter = f.name_filter.trim().to_owned();
+    o.name_exclude = f.name_exclude.trim().to_owned();
+    o.type_exclude = PROTOCOLS
+        .iter()
+        .zip(types)
+        .filter(|(_, on)| **on)
+        .map(|((id, _), _)| (*id).to_owned())
+        .chain(unknown_types.iter().cloned())
+        .collect();
+    o.country_filter = normalize_country_rules(&f.country_filter);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules_and_round_trip() {
+        assert_eq!(normalize_country_rules("hk, jp ,!ru,HK,uk"), "HK,JP,GB,!RU");
+        assert!(
+            country_rules_problem("HKG")
+                .unwrap()
+                .starts_with("Not a two-letter country code: HKG.")
+        );
+        assert!(
+            country_hint("HK,!RU", 3).starts_with("Keeps Hong Kong. Removes Russian Federation.")
+        );
+        assert!(header_value_problem("a\nb").is_some());
+        assert!(name_pattern_problem("(").is_some());
+        assert!(name_pattern_problem("HK|Hong Kong").is_none());
+        let mut o = SubscriptionOptions {
+            tls_version: Some(1),
+            respect_server_interval: Some(false),
+            type_exclude: vec!["vless".into(), "future".into()],
+            update_interval: 60,
+            ..Default::default()
+        };
+        let f = load(&o);
+        assert_eq!((f.tls_version, f.server_interval), (2, 2));
+        assert!(problems(&f).is_empty());
+        let types: Vec<bool> = PROTOCOLS.iter().map(|(id, _)| *id == "vless").collect();
+        store(&f, &types, &["future".into()], &mut o);
+        assert_eq!(o.type_exclude, ["vless", "future"]);
+        assert_eq!(o.tls_version, Some(1));
+    }
+}
