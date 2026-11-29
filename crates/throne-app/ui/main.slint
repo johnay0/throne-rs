@@ -14,7 +14,8 @@ import { BackupDialog, BackupParts } from "backup_dialog.slint";
 import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
 import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm }
+import { DataView, DataLine, DataSpan } from "data_view.slint";
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -194,7 +195,11 @@ export component MainWindow inherits Window {
     callback settings-chosen(int, int);
     callback settings-accepted();
     // Why the running profile needs a restart ("Group", …); empty when none.
-    in property <string> restart-reasons: "";
+    // The data view (`DataViewHtmlGenerator::build`).
+    in property <[DataLine]> data-lines;
+    in property <string> data-tip;
+    // `actionAuto_Selector` shows while a selector runs.
+    in property <bool> as-available;
     // A message box; empty when none is open.
     in-out property <string> message: "";
 
@@ -318,7 +323,7 @@ export component MainWindow inherits Window {
                 open(p) => { tools-menu.show(p); }
                 tools-menu := ContextMenuArea {
                     Menu {
-                        MenuItem { title: @tr("Auto Selector Stats"); activated => { root.action("actionAuto_Selector"); } }
+                        if root.as-available: MenuItem { title: @tr("Auto Selector Stats"); activated => { root.action("actionAuto_Selector"); } }
                         MenuItem { title: @tr("Open web dashboard"); activated => { root.action("menu_open_dashboard"); } }
                         MenuItem { title: @tr("Speed test current connection"); activated => { root.action("actionSpeedtest_Current"); } }
                         MenuSeparator { }
@@ -328,7 +333,12 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-            Rectangle { horizontal-stretch: 1; }
+            DataView {
+                horizontal-stretch: 1;
+                lines: root.data-lines;
+                tool-tip: root.data-tip;
+                activated(what) => { root.action(what); }
+            }
             CheckBox {
                 text: @tr("Tun Mode");
                 checked <=> root.tun;
@@ -530,15 +540,6 @@ export component MainWindow inherits Window {
                 title: @tr("Runtime Stats");
                 RuntimeStats { rows: root.stat-rows; }
             }
-        }
-
-        // The data view's pending-restart section: "Settings changed, restart to apply · Restart · Ignore".
-        if root.restart-reasons != "": HorizontalBox {
-            padding: 0;
-            alignment: center;
-            Text { text: @tr("Settings changed, restart to apply"); vertical-alignment: center; }
-            Button { text: @tr("Restart"); clicked => { root.action("restart_pending"); } }
-            Button { text: @tr("Ignore"); clicked => { root.action("ignore_restart"); } }
         }
 
         // label_running, label_inbound, label_speed.

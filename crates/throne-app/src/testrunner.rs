@@ -12,6 +12,34 @@ use throne_engine::Engine;
 use throne_proto as pb;
 
 const BATCH_SIZE: usize = 100;
+
+/// What a running test shares with whoever started it: the stop request (`stopRequested_`), the profiles done
+/// so far (`testProgressed`) and the speed test's live result (`speedTestProgress`). Clones share all three.
+#[derive(Default, Clone)]
+pub struct Control {
+    pub stop: Arc<std::sync::atomic::AtomicBool>,
+    pub done: Arc<std::sync::atomic::AtomicUsize>,
+    /// The profile under a speed test and the core's latest reading for it.
+    pub speed: Arc<Mutex<Option<(i64, pb::SpeedTestResult)>>>,
+}
+
+impl Control {
+    pub fn stopped(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn request_stop(&self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn progressed(&self) {
+        self.done.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn done(&self) -> usize {
+        self.done.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 const CORE_DEFAULT_TIMEOUT_MS: i64 = 3000;
 const TUNNEL_STARTUP_MS: i64 = 5000;
@@ -78,13 +106,7 @@ pub async fn url_test(
     db_path: &Path,
     ids: &[i64],
 ) -> Result<Vec<(i64, UrlResult)>> {
-    url_test_cancellable(
-        engine,
-        db_path,
-        ids,
-        &std::sync::atomic::AtomicBool::new(false),
-    )
-    .await
+    url_test_cancellable(engine, db_path, ids, &Control::default()).await
 }
 
 /// `url_test` that stops before the next batch once `stop` is set (`stopRequested_`).
@@ -92,7 +114,7 @@ pub async fn url_test_cancellable(
     engine: &Engine,
     db_path: &Path,
     ids: &[i64],
-    stop: &std::sync::atomic::AtomicBool,
+    ctl: &Control,
 ) -> Result<Vec<(i64, UrlResult)>> {
     let db = throne_db::Database::open(db_path)?;
     let settings = crate::assemble::settings(&db);
@@ -112,7 +134,7 @@ pub async fn url_test_cancellable(
     let mut out = Vec::new();
     let mut tested = Vec::new();
     for batch in profiles.chunks(BATCH_SIZE) {
-        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+        if ctl.stopped() {
             break;
         }
         batch.iter().for_each(|p| note_tested(&mut tested, p));
@@ -129,6 +151,7 @@ pub async fn url_test_cancellable(
         }
         for (id, why) in &built.skipped {
             db.set_latency(*id, -1, now())?;
+            ctl.progressed();
             out.push((*id, UrlResult::Failed(why.clone())));
         }
         // Each custom full config is tested on its own through its default outbound (`fullConfigs`).
@@ -168,8 +191,8 @@ pub async fn url_test_cancellable(
             }
             targets.push((req, built.tag_profiles.clone().into_iter().collect(), None));
         }
-        for (req, tags, fallback) in targets {
-            run_url_target(&client, db_path, &settings, req, tags, fallback, &mut out).await?;
+        for target in targets {
+            run_url_target(&client, db_path, &settings, target, ctl, &mut out).await?;
         }
     }
     reposition_tested(
@@ -185,21 +208,23 @@ async fn run_url_target(
     client: &throne_ipc::CoreClient,
     db_path: &Path,
     settings: &throne_model::Settings,
-    req: pb::TestReq,
-    tags: HashMap<String, i64>,
-    fallback: Option<i64>,
+    (req, tags, fallback): (pb::TestReq, HashMap<String, i64>, Option<i64>),
+    ctl: &Control,
     out: &mut Vec<(i64, UrlResult)>,
 ) -> Result<()> {
     {
         // Partial results while the test runs; each tag is claimed once.
         let claimed: Arc<Mutex<HashSet<String>>> = Arc::default();
+        let counted: Arc<Mutex<HashSet<String>>> = Arc::default();
         let tags: Arc<HashMap<String, i64>> = Arc::new(tags);
         let poller = {
-            let (client, claimed, tags, path) = (
+            let (client, claimed, counted, tags, path, ctl) = (
                 client.clone(),
                 claimed.clone(),
+                counted.clone(),
                 tags.clone(),
                 db_path.to_owned(),
+                ctl.clone(),
             );
             tokio::spawn(async move {
                 let Ok(db) = throne_db::Database::open(&path) else {
@@ -211,6 +236,7 @@ async fn run_url_target(
                         continue;
                     };
                     for r in &resp.results {
+                        count(&ctl, &counted, r.outbound_tag());
                         // Only the final reply tells a failed profile from a failed local network.
                         if !r.error().is_empty() {
                             continue;
@@ -254,6 +280,7 @@ async fn run_url_target(
             if error.contains("test aborted") || error.contains("context canceled") {
                 continue;
             }
+            count(ctl, &counted, r.outbound_tag());
             let fresh = claimed
                 .lock()
                 .map(|mut c| c.insert(r.outbound_tag().to_owned()))
@@ -283,7 +310,7 @@ pub async fn ip_test_cancellable(
     engine: &Engine,
     db_path: &Path,
     ids: &[i64],
-    stop: &std::sync::atomic::AtomicBool,
+    ctl: &Control,
 ) -> Result<usize> {
     let db = throne_db::Database::open(db_path)?;
     let settings = crate::assemble::settings(&db);
@@ -306,7 +333,7 @@ pub async fn ip_test_cancellable(
     let mut tested = 0;
     let mut tested_ids = Vec::new();
     for batch in profiles.chunks(BATCH_SIZE) {
-        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+        if ctl.stopped() {
             break;
         }
         batch.iter().for_each(|p| note_tested(&mut tested_ids, p));
@@ -339,6 +366,7 @@ pub async fn ip_test_cancellable(
                             db.set_exit_ip(*id, "", "")?;
                         }
                         tested += 1;
+                        ctl.progressed();
                     }
                 }
                 Err(e) => tracing::warn!("Exit IP test failed: {e}"),
@@ -368,6 +396,7 @@ pub async fn ip_test_cancellable(
             req.xray_outbound_dns_strategy = Some(built.xray_dns_strategy.clone());
         }
         let claimed: Arc<Mutex<HashSet<String>>> = Arc::default();
+        let counted: Arc<Mutex<HashSet<String>>> = Arc::default();
         let tags: Arc<HashMap<String, i64>> =
             Arc::new(built.tag_profiles.clone().into_iter().collect());
         let apply = |db: &throne_db::Database, r: &pb::IpTestRes, id: i64| {
@@ -379,11 +408,13 @@ pub async fn ip_test_cancellable(
             }
         };
         let poller = {
-            let (client, claimed, tags, path) = (
+            let (client, claimed, counted, tags, path, ctl) = (
                 client.clone(),
                 claimed.clone(),
+                counted.clone(),
                 tags.clone(),
                 db_path.to_owned(),
+                ctl.clone(),
             );
             tokio::spawn(async move {
                 let Ok(db) = throne_db::Database::open(&path) else {
@@ -395,6 +426,7 @@ pub async fn ip_test_cancellable(
                         continue;
                     };
                     for r in &resp.results {
+                        count(&ctl, &counted, r.outbound_tag());
                         if is_aborted(r.error()) {
                             continue;
                         }
@@ -435,6 +467,7 @@ pub async fn ip_test_cancellable(
             if is_aborted(r.error()) {
                 continue;
             }
+            count(ctl, &counted, r.outbound_tag());
             if claimed
                 .lock()
                 .map(|mut c| c.insert(r.outbound_tag().to_owned()))
@@ -451,6 +484,17 @@ pub async fn ip_test_cancellable(
         &[throne_model::group_order::SortInput::TestResult],
     );
     Ok(tested)
+}
+
+/// `testProgressed`, once per tag of a batch: a polled failure counts as soon as it shows.
+fn count(ctl: &Control, counted: &Mutex<HashSet<String>>, tag: &str) {
+    if counted
+        .lock()
+        .map(|mut c| c.insert(tag.to_owned()))
+        .unwrap_or(false)
+    {
+        ctl.progressed();
+    }
 }
 
 /// `testRunnerIsTestAborted`.
@@ -489,7 +533,7 @@ pub async fn speed_test_cancellable(
     engine: &Engine,
     db_path: &Path,
     ids: &[i64],
-    stop: &std::sync::atomic::AtomicBool,
+    ctl: &Control,
 ) -> Result<usize> {
     let mut db = throne_db::Database::open(db_path)?;
     let settings = crate::assemble::settings(&db);
@@ -519,7 +563,7 @@ pub async fn speed_test_cancellable(
     let mut tested = 0;
     let mut tested_ids = Vec::new();
     for &id in ids {
-        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+        if ctl.stopped() {
             break;
         }
         let Some(profile) = db.profile(id)? else {
@@ -529,6 +573,7 @@ pub async fn speed_test_cancellable(
             continue;
         }
         note_tested(&mut tested_ids, &profile);
+        ctl.progressed();
         let built =
             match crate::assemble::build_test(&db, &settings, std::slice::from_ref(&profile)) {
                 Ok(b) => b,
@@ -567,10 +612,27 @@ pub async fn speed_test_cancellable(
             req.xray_outbound_dns_strategy = Some(built.xray_dns_strategy.clone());
         }
         let timeout = speed_timeout(&req);
-        let resp = match client
+        // `pollSpeedTest`: the reading so far, for the data view.
+        let poller = {
+            let (client, ctl) = (client.clone(), ctl.clone());
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(POLL_INTERVAL).await;
+                    if let Ok(r) = client.query_speed_test(&pb::EmptyReq {}).await
+                        && r.is_running()
+                        && let Some(result) = r.result
+                        && let Ok(mut s) = ctl.speed.lock()
+                    {
+                        *s = Some((id, result));
+                    }
+                }
+            })
+        };
+        let result = client
             .call::<_, pb::SpeedTestResponse>("SpeedTest", &req, timeout)
-            .await
-        {
+            .await;
+        poller.abort();
+        let resp = match result {
             Ok(r) => r,
             Err(e) => {
                 let _ = client.stop_test(&pb::EmptyReq {}).await;

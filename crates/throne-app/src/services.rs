@@ -238,7 +238,7 @@ pub async fn service_test_cancellable(
     engine: &Engine,
     db_path: &Path,
     ids: &[i64],
-    stop: &std::sync::atomic::AtomicBool,
+    ctl: &crate::testrunner::Control,
 ) -> Result<usize> {
     let db = throne_db::Database::open(db_path)?;
     let settings = crate::assemble::settings(&db);
@@ -281,7 +281,7 @@ pub async fn service_test_cancellable(
     }
     let mut tested = 0;
     for batch in profiles.chunks(BATCH_SIZE) {
-        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+        if ctl.stopped() {
             break;
         }
         let built = match crate::assemble::build_test(&db, &settings, batch) {
@@ -313,6 +313,7 @@ pub async fn service_test_cancellable(
                     }
                     db.set_service_checks(*id, &result_json(r, &defs.categories, now()))?;
                     tested += 1;
+                    ctl.progressed();
                 }
             }
         }
@@ -369,6 +370,7 @@ pub async fn service_test_cancellable(
             }
             db.set_service_checks(id, &result_json(r, &defs.categories, now()))?;
             tested += 1;
+            ctl.progressed();
         }
     }
     Ok(tested)

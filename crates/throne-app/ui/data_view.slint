@@ -1,0 +1,70 @@
+// The data view beside the top bar's switches (`ui->data_view`): two centred lines of the most urgent panel,
+// links that run window actions, and a tool tip for what does not fit.
+import { Palette } from "std-widgets.slint";
+
+export struct DataSpan {
+    text: string,
+    // 0 normal, 1 info, 2 muted, 3 danger, 4 success, 5 accent.
+    tone: int,
+    action: string,
+}
+
+export struct DataLine {
+    spans: [DataSpan],
+    dim: bool,
+}
+
+export component DataView inherits Rectangle {
+    in property <[DataLine]> lines;
+    in property <string> tool-tip;
+    callback activated(string);
+
+    min-height: 30px;
+    hover := TouchArea {
+        changed has-hover => {
+            if (self.has-hover && root.tool-tip != "") {
+                tip.show();
+            } else {
+                tip.close();
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        for l in root.lines: HorizontalLayout {
+            alignment: center;
+            for s in l.spans: Text {
+                text: s.text;
+                font-size: 12px;
+                overflow: elide;
+                opacity: l.dim ? 0.75 : 1;
+                font-weight: s.action != "" ? 600 : 400;
+                color: s.tone == 1 ? #3d8bfd
+                    : s.tone == 2 ? Palette.foreground.transparentize(0.45)
+                    : s.tone == 3 ? #e5484d
+                    : s.tone == 4 ? #30a46c
+                    : s.tone == 5 ? Palette.accent-background
+                    : Palette.foreground;
+                if s.action != "": TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.activated(s.action); }
+                }
+            }
+        }
+    }
+    tip := PopupWindow {
+        x: 0;
+        y: root.height;
+        close-policy: no-auto-close;
+        Rectangle {
+            background: Palette.alternate-background;
+            border-color: Palette.border;
+            border-width: 1px;
+            border-radius: 4px;
+            VerticalLayout {
+                padding: 6px;
+                Text { text: root.tool-tip; font-size: 12px; }
+            }
+        }
+    }
+}

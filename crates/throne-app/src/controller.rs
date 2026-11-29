@@ -16,8 +16,8 @@ use throne_model::{Group, Profile};
 use tokio::runtime::Handle;
 
 use crate::{
-    GroupDialogData, GroupItem, MainWindow, ManagedGroup, OtpForm, OtpRow, RouteRow, SettingRow,
-    StatRow,
+    DataLine, DataSpan, GroupDialogData, GroupItem, MainWindow, ManagedGroup, OtpForm, OtpRow,
+    RouteRow, SettingRow, StatRow,
 };
 
 fn to_slint_parts(p: throne_db::backup::Parts) -> crate::BackupParts {
@@ -135,6 +135,15 @@ struct View {
     otp_editing: Option<i64>,
     /// The member tag behind each Auto Selector Stats row.
     as_tags: Vec<String>,
+    /// The test the data view follows (`testPanelSeeded` until `testPanelsCleared`).
+    test: Option<TestRun>,
+}
+
+struct TestRun {
+    kind: crate::data_view::TestKind,
+    total: usize,
+    ctl: crate::testrunner::Control,
+    stopping: bool,
 }
 
 /// What the editor edits.
@@ -552,6 +561,7 @@ impl App {
                     ctx.render_runtime_stats();
                     ctx.render_otp();
                     ctx.render_auto_selector();
+                    ctx.render_data_view();
                     // `POST /v1/shutdown` / `/v1/restart` through the window's API.
                     let exit = ctx.api.borrow().as_ref().and_then(|a| a.exit_requested());
                     if let Some(restart) = exit {
@@ -1191,9 +1201,11 @@ impl Ctx {
     }
 
     fn url_test(&self, ids: Vec<i64>) {
+        let ctl = self.begin_test(crate::data_view::TestKind::Url, ids.len());
         let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
         self.rt.spawn(async move {
-            let result = crate::testrunner::url_test(&engine, &db_path, &ids).await;
+            let result =
+                crate::testrunner::url_test_cancellable(&engine, &db_path, &ids, &ctl).await;
             // Groups with "Auto clear unavailable profiles" lose the ones the test found unavailable.
             let clearable: Vec<i64> = match (&result, Database::open(&db_path)) {
                 (Ok(_), Ok(db)) => {
@@ -1236,6 +1248,7 @@ impl Ctx {
                     }
                     Err(e) => push_log(&ui, format!("[ERROR] URL test failed: {e}")),
                 }
+                ui.invoke_action("tests_done".into());
                 ui.invoke_action("reload_profiles".into());
             });
         });
@@ -1243,16 +1256,17 @@ impl Ctx {
 
     /// `runSpeedTests`: download/upload speed of `ids`.
     fn speed_test(&self, ids: Vec<i64>) {
+        let ctl = self.begin_test(crate::data_view::TestKind::Speed, ids.len());
         let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
         self.rt.spawn(async move {
-            let stop = std::sync::atomic::AtomicBool::new(false);
             let result =
-                crate::testrunner::speed_test_cancellable(&engine, &db_path, &ids, &stop).await;
+                crate::testrunner::speed_test_cancellable(&engine, &db_path, &ids, &ctl).await;
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 match result {
                     Ok(_) => push_log(&ui, "Speed test finished!".into()),
                     Err(e) => push_log(&ui, format!("[ERROR] Speed test failed: {e}")),
                 }
+                ui.invoke_action("tests_done".into());
                 ui.invoke_action("reload_profiles".into());
             });
         });
@@ -1260,16 +1274,17 @@ impl Ctx {
 
     /// `runServiceChecks`: which services `ids` reach.
     fn service_check(&self, ids: Vec<i64>) {
+        let ctl = self.begin_test(crate::data_view::TestKind::Service, ids.len());
         let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
         self.rt.spawn(async move {
-            let stop = std::sync::atomic::AtomicBool::new(false);
             let result =
-                crate::services::service_test_cancellable(&engine, &db_path, &ids, &stop).await;
+                crate::services::service_test_cancellable(&engine, &db_path, &ids, &ctl).await;
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 match result {
                     Ok(_) => push_log(&ui, "Service check finished!".into()),
                     Err(e) => push_log(&ui, format!("[ERROR] {e}")),
                 }
+                ui.invoke_action("tests_done".into());
                 ui.invoke_action("reload_profiles".into());
             });
         });
@@ -1277,16 +1292,17 @@ impl Ctx {
 
     /// `runIpTests`: exit IP and country of `ids`.
     fn ip_test(&self, ids: Vec<i64>) {
+        let ctl = self.begin_test(crate::data_view::TestKind::Ip, ids.len());
         let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
         self.rt.spawn(async move {
-            let stop = std::sync::atomic::AtomicBool::new(false);
             let result =
-                crate::testrunner::ip_test_cancellable(&engine, &db_path, &ids, &stop).await;
+                crate::testrunner::ip_test_cancellable(&engine, &db_path, &ids, &ctl).await;
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 match result {
                     Ok(_) => push_log(&ui, "Exit IP test finished!".into()),
                     Err(e) => push_log(&ui, format!("[ERROR] Exit IP test failed: {e}")),
                 }
+                ui.invoke_action("tests_done".into());
                 ui.invoke_action("reload_profiles".into());
             });
         });
@@ -2926,12 +2942,120 @@ impl Ctx {
         }
     }
 
-    /// `showRestartReasons`: the "Settings changed, restart to apply" banner.
+    /// `showRestartReasons`: an empty list clears the pending restart; a reason joins the others once.
     fn set_restart_reasons(&self, reasons: Vec<&'static str>) {
-        if let Some(ui) = self.ui.upgrade() {
-            ui.set_restart_reasons(reasons.join(", ").into());
+        {
+            let mut view = self.view.borrow_mut();
+            if reasons.is_empty() {
+                view.restart_reasons.clear();
+            }
+            for r in reasons {
+                if !view.restart_reasons.contains(&r) {
+                    view.restart_reasons.push(r);
+                }
+            }
         }
-        self.view.borrow_mut().restart_reasons = reasons;
+        self.render_data_view();
+    }
+
+    /// `testPanelSeeded`: the data view follows a new test of `total` profiles.
+    fn begin_test(
+        &self,
+        kind: crate::data_view::TestKind,
+        total: usize,
+    ) -> crate::testrunner::Control {
+        let ctl = crate::testrunner::Control::default();
+        self.view.borrow_mut().test = Some(TestRun {
+            kind,
+            total,
+            ctl: ctl.clone(),
+            stopping: false,
+        });
+        self.render_data_view();
+        ctl
+    }
+
+    /// `UpdateDataView`: the most urgent panel's lines.
+    fn render_data_view(&self) {
+        use crate::data_view as dv;
+        let Some(ui) = self.ui.upgrade() else { return };
+        let mut state = dv::State::default();
+        let selector = self.engine.selector_view();
+        ui.set_as_available(selector.is_some());
+        {
+            let view = self.view.borrow();
+            state.restart_reasons = view
+                .restart_reasons
+                .iter()
+                .map(|r| crate::i18n::tr(r))
+                .collect();
+            if let Some(t) = &view.test {
+                let speed = t
+                    .ctl
+                    .speed
+                    .lock()
+                    .ok()
+                    .and_then(|s| s.clone())
+                    .map(|(id, r)| dv::SpeedReading {
+                        profile: self
+                            .db()
+                            .and_then(|db| db.profile(id).ok().flatten())
+                            .map(|p| p.name().to_owned())
+                            .unwrap_or_default(),
+                        dl: r.dl_speed().to_owned(),
+                        ul: r.ul_speed().to_owned(),
+                        server_country: r.server_country().to_owned(),
+                        server_name: r.server_name().to_owned(),
+                    });
+                state.test = Some(dv::Test {
+                    kind: t.kind,
+                    total: t.total,
+                    done: t.ctl.done(),
+                    stopping: t.stopping,
+                    speed,
+                });
+            }
+        }
+        // `refresh_auto_selector_view`.
+        if let Some(view) = selector
+            && let Some(status) = &view.status
+        {
+            let db = self.db();
+            let name = view
+                .info
+                .members
+                .iter()
+                .find(|(t, _)| t == status.selected())
+                .and_then(|(_, id)| db.as_ref()?.profile(*id).ok().flatten())
+                .map_or_else(|| status.selected().to_owned(), |p| p.name().to_owned());
+            let t = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as i64);
+            state.auto_selector = Some((
+                crate::auto_selector_view::summary(status, view.info.upstream, &name, t),
+                crate::auto_selector_view::detail(status),
+            ));
+        }
+        let content = dv::build(&state);
+        let lines: Vec<DataLine> = content
+            .lines
+            .into_iter()
+            .map(|l| DataLine {
+                dim: l.dim,
+                spans: ModelRc::new(VecModel::from(
+                    l.spans
+                        .into_iter()
+                        .map(|s| DataSpan {
+                            text: s.text.into(),
+                            tone: s.tone as i32,
+                            action: s.action.into(),
+                        })
+                        .collect::<Vec<_>>(),
+                )),
+            })
+            .collect();
+        ui.set_data_lines(ModelRc::new(VecModel::from(lines)));
+        ui.set_data_tip(content.tool_tip.into());
     }
 
     fn action(&self, name: &str) {
@@ -2983,6 +3107,28 @@ impl Ctx {
                 }
             }
             "ignore_restart" => self.set_restart_reasons(Vec::new()),
+            // `testPanelsCleared`.
+            "tests_done" => {
+                self.view.borrow_mut().test = None;
+                self.render_data_view();
+            }
+            // `menu_stop_testing`: the Stop link goes; StopTests ends the batch running in the core.
+            "menu_stop_testing" => {
+                let ctl = {
+                    let mut view = self.view.borrow_mut();
+                    let Some(t) = view.test.as_mut() else { return };
+                    t.stopping = true;
+                    t.ctl.clone()
+                };
+                ctl.request_stop();
+                self.render_data_view();
+                let engine = self.engine.clone();
+                self.rt.spawn(async move {
+                    if let Some(client) = engine.client(std::time::Duration::from_secs(1)).await {
+                        let _ = client.stop_test(&throne_proto::EmptyReq {}).await;
+                    }
+                });
+            }
             // `ProfileService::RemoveUnavailable` after an auto-clearing URL test.
             ids if ids.starts_with("remove_unavailable:") => {
                 let ids: Vec<i64> = ids["remove_unavailable:".len()..].split(',').filter_map(|i| i.parse().ok()).collect();
@@ -3535,7 +3681,6 @@ impl Ctx {
                 "menu_download_route" => "Downloading routing profiles",
                 "actionSpeedtest_Current" => "Testing the running connection's speed",
                 "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
-                "menu_stop_testing" => "Stopping a test",
                 "actionCopy_Test_Result" => "Copying test results",
                 "menu_export_config" => "Exporting a config",
                 "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
@@ -3608,17 +3753,7 @@ fn display_time(secs: i64) -> String {
     )
 }
 
-/// `ReadableSize`: binary units, always two decimals ("0.00 B").
-fn readable_size(bytes: i64) -> String {
-    const UNITS: [&str; 9] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"];
-    let mut v = bytes as f64;
-    let mut u = 0;
-    while v >= 1024.0 && u < UNITS.len() - 1 {
-        v /= 1024.0;
-        u += 1;
-    }
-    format!("{v:.2} {}", UNITS[u])
-}
+use crate::data_view::readable_size;
 
 fn push_log(ui: &MainWindow, line: String) {
     crate::logbuf::push(&line);

@@ -145,7 +145,7 @@ struct Job {
     started_at: i64,
     finished_at: i64,
     /// `cancelRequested`: DELETE /v1/tests/{id} stops it; it ends "cancelled".
-    cancel: Arc<std::sync::atomic::AtomicBool>,
+    cancel: crate::testrunner::Control,
 }
 
 struct Router {
@@ -844,7 +844,7 @@ impl Router {
                 "[API] Testing {} profile(s) to find the lowest latency",
                 untested.len()
             ));
-            let stop = std::sync::atomic::AtomicBool::new(false);
+            let stop = crate::testrunner::Control::default();
             if let Err(e) = crate::testrunner::url_test_cancellable(
                 &self.engine,
                 &self.db_path,
@@ -1034,7 +1034,7 @@ impl Router {
             profile_ids: ids.clone(),
             started_at: now(),
             finished_at: 0,
-            cancel: Arc::default(),
+            cancel: crate::testrunner::Control::default(),
         };
         jobs.insert(0, job.clone());
         self.note_changed(T_TESTS);
@@ -1072,7 +1072,7 @@ impl Router {
                 }
                 let mut jobs = jobs.lock().await;
                 if let Some(j) = jobs.iter_mut().find(|j| j.id == id) {
-                    j.state = if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    j.state = if cancel.stopped() {
                         "cancelled".into()
                     } else {
                         "done".into()
@@ -1117,7 +1117,7 @@ impl Router {
         if job.state != "running" {
             return Ok(Response::ok(self.job_json(&job, true).await));
         }
-        job.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        job.cancel.request_stop();
         if let Some(client) = self.engine.client(std::time::Duration::from_secs(1)).await
             && let Err(e) = client.stop_test(&throne_proto::EmptyReq {}).await
         {

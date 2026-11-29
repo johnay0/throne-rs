@@ -9,6 +9,7 @@ mod autoselector;
 mod backup;
 mod backup_api;
 mod controller;
+mod data_view;
 mod dump;
 mod headless;
 mod i18n;
