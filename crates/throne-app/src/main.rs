@@ -24,6 +24,7 @@ mod hotkeys;
 mod i18n;
 mod import;
 mod instance;
+mod json_edit;
 mod kill_switch;
 mod lan;
 mod live_chart;

@@ -21,6 +21,8 @@ export struct ProfileFormRow {
     // A problem that does not stop OK.
     warning: string,
     tip: string,
+    // A JSON row's JSON editor button (`JsonEditorDialog`); empty for none.
+    json: string,
 }
 
 export struct ProfileFormSection {
@@ -130,6 +132,14 @@ export component ProfileForm inherits Rectangle {
                                             min-height: 90px;
                                             font-size: 12px;
                                             edited(t) => { root.edited(row.index, t); }
+                                        }
+                                        if row.json != "": HorizontalLayout {
+                                            alignment: end;
+                                            Button {
+                                                text: row.json;
+                                                enabled: row.enabled;
+                                                clicked => { root.button("je:form:" + row.index); }
+                                            }
                                         }
                                     }
                                     if row.kind == 7: HorizontalLayout {

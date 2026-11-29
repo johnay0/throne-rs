@@ -127,6 +127,7 @@ pub(super) fn custom_config() -> Form {
                 rows: vec![
                     custom("core_note", "Core", Kind::Note, custom_note, |_, _, _| {}),
                     Row::new("config", "Config", Kind::Lines, Bind::Text("config"))
+                        .json(JsonRow::CustomConfig)
                         .fields(&["subtype"]),
                 ],
             },

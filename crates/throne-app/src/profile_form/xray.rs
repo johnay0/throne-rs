@@ -9,8 +9,8 @@ use serde_json::Value;
 use throne_model::xray::XrayVless;
 
 use super::{
-    Bind, Cond, Ctx, FINGERPRINTS, Form, HEADER_PAIRS, Kind, NONE, Obj, Section, common, custom,
-    parse_header_pairs, parse_int,
+    Bind, Cond, Ctx, FINGERPRINTS, Form, HEADER_PAIRS, JsonRow, Kind, NONE, Obj, Section, common,
+    custom, parse_header_pairs, parse_int,
 };
 
 /// A row whose codec works on the loaded `XrayVless`: `get` reads it, `set` changes it before it is exported
@@ -334,6 +334,7 @@ pub(super) fn form() -> Form {
     .tip("finalmask: Xray's finalmask object, as JSON.")
     .fields(&["streamSettings.finalmask.*"]);
     finalmask.check = Some(json_object_check);
+    finalmask.json = Some(JsonRow::Xray);
     let mut mux = xr!(
         "mux",
         "Multiplex",
@@ -640,6 +641,7 @@ pub(super) fn form() -> Form {
     .groups(XNET)
     .fields(&["streamSettings.xhttpSettings.extra.*"]);
     extra.check = Some(json_object_check);
+    extra.json = Some(JsonRow::XhttpExtra);
     let resolvers = xr!(
         "streamSettings.xdnsResolvers",
         "Resolvers",
@@ -847,6 +849,7 @@ pub(super) fn form() -> Form {
     .show(&template)
     .groups(XNET);
     template_row.check = Some(json_object_check);
+    template_row.json = Some(JsonRow::Xray);
     let not_local = Cond::All(vec![xdrive.clone(), Cond::Not(SERVICE, &["local"])]);
     let storage = Section {
         title: "Storage",
