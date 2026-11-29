@@ -227,7 +227,10 @@ pub(crate) struct Runtime {
     watchdog: Mutex<Watchdog>,
     shutting_down: AtomicBool,
     retry_timer: AtomicBool,
+    #[cfg_attr(not(unix), allow(dead_code))]
     hangup: Hangup,
+    /// `SupervisorLink::m_lastStatus`: the STATUS systemd last got.
+    last_status: Mutex<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,15 +249,18 @@ struct BootTrack {
     geo_retried: i64,
 }
 
-/// How SIGHUP is judged (`setHadTty`, `setParentRelaysHangup`).
+/// How SIGHUP is judged (`setHadTty`, `setParentRelaysHangup`); no SIGHUP elsewhere.
 #[derive(Debug, Clone, Copy, Default)]
+#[cfg_attr(not(unix), allow(dead_code))]
 struct Hangup {
     had_tty: bool,
     parent_relays: bool,
 }
 
 /// `kSignalFromParent`, `kSignalFromSession`.
+#[cfg(unix)]
 const FROM_PARENT: u8 = 1;
+#[cfg(unix)]
 const FROM_SESSION: u8 = 2;
 
 impl Runtime {
@@ -327,6 +333,7 @@ impl Runtime {
     }
 
     /// `onSignal(SIGHUP)`: a hang-up of the boot's terminal stops; anyone else's SIGHUP restarts.
+    #[cfg(unix)]
     fn on_hangup(&self, from: u8) {
         let judged = self.exit.lock().expect("exit").hangup_judged();
         let from_parent = from & FROM_PARENT != 0;
@@ -354,6 +361,7 @@ impl Runtime {
                 self.booted.elapsed().as_millis()
             );
             crate::sd_notify::ready(&summary);
+            *self.last_status.lock().expect("status") = summary;
             let _ = self.ready.send(true);
         }
     }
@@ -758,11 +766,6 @@ fn tty_gone() -> bool {
     }
 }
 
-#[cfg(not(unix))]
-fn tty_gone() -> bool {
-    false
-}
-
 /// SIGHUP with its sender (`Bootstrap::InstallTerminationHandlers` with `hangup`): a SA_SIGINFO handler writes
 /// the sender's kind to a pipe, read on a thread.
 #[cfg(unix)]
@@ -1155,6 +1158,7 @@ pub async fn run(
         shutting_down: AtomicBool::new(false),
         retry_timer: AtomicBool::new(false),
         hangup,
+        last_status: Mutex::default(),
     });
     let _ = rt.router.set(router.clone());
     // `m_apiReady`.
@@ -1421,9 +1425,14 @@ pub async fn run(
                     return;
                 }
                 let now = rt.summary_blocking();
-                if now != last {
+                if now == last {
+                    continue;
+                }
+                last = now.clone();
+                let mut sent = rt.last_status.lock().expect("status");
+                if *sent != now {
                     crate::sd_notify::status(&now);
-                    last = now;
+                    *sent = now;
                 }
             }
         });

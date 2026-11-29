@@ -1,11 +1,8 @@
 {
- "description": "An Xray full config whose routing needs geosite.dat, which is not beside either core: the start answers 422 geo_assets_missing (the core's message names the path, so it is masked), and the unattended download (from a served 404, so nothing is installed) leaves the profile stopped. Needs no geoip.dat or geosite.dat beside either core.",
+ "description": "An Xray full config whose routing needs geosite.dat, which is not beside either core: the start answers 422 geo_assets_missing (the core's message names the path, which reads <data>), and the unattended download (from a served 404, so nothing is installed) leaves the profile stopped. Needs no geoip.dat or geosite.dat beside either core.",
  "serve": {
   "/": "x"
  },
- "mask": [
-  "message"
- ],
  "sql": [
   "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (1, 'custom', 'xg', 1, '{\"type\": \"custom\", \"name\": \"xg\", \"subtype\": \"xrayfullconfig\", \"config\": \"{\\n    \\\"routing\\\": {\\n        \\\"rules\\\": [\\n            {\\n                \\\"type\\\": \\\"field\\\",\\n                \\\"domain\\\": [\\n                    \\\"geosite:category-xyz-throne\\\"\\n                ],\\n                \\\"outboundTag\\\": \\\"direct\\\"\\n            }\\n        ]\\n    },\\n    \\\"outbounds\\\": [\\n        {\\n            \\\"protocol\\\": \\\"freedom\\\",\\n            \\\"tag\\\": \\\"direct\\\"\\n        }\\n    ]\\n}\"}')",
   "UPDATE entity_ids SET profile_last_id = 1",

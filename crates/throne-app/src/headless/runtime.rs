@@ -93,6 +93,7 @@ impl ExitState {
 
     /// `onSignal(SIGHUP)`: whether a hang-up is judged at all (while exiting only one that can turn a restart
     /// into a stop counts).
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn hangup_judged(&self) -> bool {
         !self.exiting() || (self.code == Some(exit_code::RESTART) && !self.stop_override)
     }

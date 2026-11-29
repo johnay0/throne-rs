@@ -23,6 +23,8 @@
 //!   a served path while an exit-IP lookup through it reaches nothing. `"serve_delay_ms": N` holds every
 //!   answer back N ms, so a latency through it is never 0 (which reads as untested). A `remote_last_update` set within the last day reads `<recent>` in
 //!   the `db:*` items.
+//!
+//! Each side's data directory reads `<data>` in the answers.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -287,7 +289,7 @@ fn run_side(
             continue;
         }
         match server.call(ctl, call) {
-            Ok(v) => out.push(v),
+            Ok(v) => out.push(own_paths(v, &dir.join("data"))),
             Err(e) => {
                 server.stop(ctl);
                 return Err(e);
@@ -296,6 +298,19 @@ fn run_side(
     }
     server.stop(ctl);
     Ok(out)
+}
+
+/// Each side's data directory reads `<data>`: an answer that names a file in it (a core error) differs by it
+/// alone.
+fn own_paths(v: Value, data: &Path) -> Value {
+    let text = v.to_string();
+    let path = data.to_string_lossy();
+    if path.is_empty() || !text.contains(path.as_ref()) {
+        return v;
+    }
+    let path = serde_json::to_string(path.as_ref()).unwrap_or_default();
+    let path = path.trim_matches('"');
+    serde_json::from_str(&text.replace(path, "<data>")).unwrap_or(v)
 }
 
 pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
