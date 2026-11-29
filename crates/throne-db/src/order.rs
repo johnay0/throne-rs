@@ -7,16 +7,10 @@
 use std::collections::HashMap;
 
 use rusqlite::params;
-use throne_model::group_order::{self as order, SortContext, SortError, SortInput, SortMethod};
+use throne_model::group_order::{self as order, SortContext, SortInput, SortMethod};
 use throne_model::{Group, Outbound, Profile};
 
 use crate::{Database, DbError, PROFILE_SELECT, Result, id_list_json, profile_row};
-
-impl From<SortError> for DbError {
-    fn from(e: SortError) -> Self {
-        DbError::Unported(e.to_string())
-    }
-}
 
 impl Database {
     /// The group as `GroupsRepo::GetGroup` hands it out: members listed once, pins and arrangement pruned
@@ -78,7 +72,8 @@ impl Database {
         Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
     }
 
-    /// Runs `f` with the sort context of `group` (its members' profiles, `show_config_security`, addresses).
+    /// Runs `f` with the sort context of `group` (its members' profiles, `show_config_security`, `skip_cert`,
+    /// addresses).
     fn with_sort_context<T>(
         &self,
         group: &Group,
@@ -88,6 +83,9 @@ impl Database {
         let show_config_security = self
             .setting("show_config_security")?
             .is_some_and(|v| v == "true" || v == "1");
+        let skip_cert = self
+            .setting("skip_cert")?
+            .is_some_and(|v| v == "true" || v == "1");
         let names: HashMap<i64, String> =
             self.groups()?.into_iter().map(|g| (g.id, g.name)).collect();
         let group_name = |gid: i64| names.get(&gid).cloned();
@@ -95,19 +93,19 @@ impl Database {
         Ok(f(&SortContext {
             profiles: &profiles,
             show_config_security,
+            skip_cert,
             address_of: &address,
         }))
     }
 
     /// `ResortLater` (run now): re-applies the group's kept sort to every member and saves a changed order.
-    /// True when the order moved. A sort throne-rs cannot run yet ([`DbError::Unported`]) changes nothing.
+    /// True when the order moved.
     pub fn resort_group(&self, gid: i64) -> Result<bool> {
         let mut group = self.ordered_group(gid)?;
         if !order::keeps_sorted(&group) {
             return Ok(false);
         }
-        let moved =
-            self.with_sort_context(&group.clone(), |ctx| order::resort(&mut group, ctx))??;
+        let moved = self.with_sort_context(&group.clone(), |ctx| order::resort(&mut group, ctx))?;
         if moved {
             self.save_group_sort(&group)?;
         }
@@ -115,11 +113,9 @@ impl Database {
     }
 
     /// `RepositionLater` (run now): moves the changed profiles of each group into place when the group's kept
-    /// sort reads `input`. Returns the groups whose order moved. Errors are per group: the first one is
-    /// returned after every group was tried.
+    /// sort reads `input`. Returns the groups whose order moved.
     pub fn reposition(&self, changed: &[(i64, Vec<i64>)], input: SortInput) -> Result<Vec<i64>> {
         let mut moved = Vec::new();
-        let mut first_error = None;
         for (gid, ids) in changed {
             let Some(mut group) = self.group(*gid)? else {
                 continue;
@@ -127,24 +123,15 @@ impl Database {
             if !order::group_sort_reads(&group, input) {
                 continue;
             }
-            let result = self.with_sort_context(&group.clone(), |ctx| {
+            let changed = self.with_sort_context(&group.clone(), |ctx| {
                 order::reposition(&mut group, ids, ctx)
             })?;
-            match result {
-                Ok(true) => {
-                    self.save_group_sort(&group)?;
-                    moved.push(*gid);
-                }
-                Ok(false) => {}
-                Err(e) => {
-                    first_error.get_or_insert(e);
-                }
+            if changed {
+                self.save_group_sort(&group)?;
+                moved.push(*gid);
             }
         }
-        match first_error {
-            Some(e) => Err(e.into()),
-            None => Ok(moved),
-        }
+        Ok(moved)
     }
 
     /// [`Self::reposition`] of stored profiles, grouped by the group each belongs to (`profile->gid`).
@@ -342,16 +329,31 @@ mod tests {
     }
 
     #[test]
-    fn security_sort_is_reported() {
-        let (db, gid, _) = setup(&["a", "b"]);
-        db.set_setting("show_config_security", "true").unwrap();
+    fn security_sort() {
+        let (mut db, gid, _) = setup(&["private"]);
+        for link in [
+            "trojan://pw@t.example.com:443?security=tls#tls",
+            "socks5://203.0.113.200:1080#raw-doc",
+            "socks5://8.8.8.8:1080#raw",
+            "ss://YWVzLTI1Ni1nY206cHc@198.51.100.2:8388#ss",
+        ] {
+            let mut p = Profile::new(gid, throne_model::parse_link(link).unwrap());
+            db.add_profile(&mut p).unwrap();
+        }
+        // Without show_config_security the Type column sorts by type.
         db.conn
             .execute("UPDATE groups SET type_sort_by = 1 WHERE id = ?", [gid])
             .unwrap();
-        assert!(matches!(
-            db.sort_group(gid, SortMethod::ByType, false),
-            Err(DbError::Unported(_))
-        ));
+        db.sort_group(gid, SortMethod::ByType, false).unwrap();
+        assert_eq!(shown(&db, gid), ["ss", "private", "raw-doc", "raw", "tls"]);
+        db.set_setting("show_config_security", "true").unwrap();
+        // Worst first: Raw, then Secure by transport+label ("Encrypted" < "Private" < "TLS").
+        db.sort_group(gid, SortMethod::ByType, false).unwrap();
+        assert_eq!(shown(&db, gid), ["raw", "ss", "private", "raw-doc", "tls"]);
+        // skip_cert makes the CA-verified TLS profile Weak.
+        db.set_setting("skip_cert", "true").unwrap();
+        db.resort_group(gid).unwrap();
+        assert_eq!(shown(&db, gid), ["raw", "tls", "ss", "private", "raw-doc"]);
     }
 
     #[test]

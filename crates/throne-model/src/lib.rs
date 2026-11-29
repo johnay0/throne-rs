@@ -178,6 +178,7 @@ pub mod otp;
 pub mod route;
 pub mod route_edit;
 pub mod scanner;
+pub mod security;
 pub mod setting_scopes;
 pub mod settings;
 pub mod subscription;
@@ -353,6 +354,23 @@ impl Outbound {
                 None => "https://controlplane.tailscale.com".to_owned(),
             },
             "chain" => String::new(),
+            // `direct::DisplayAddress`: the bound interface or address, else "Empty".
+            "direct" => {
+                let (nic, addr4, addr6) = (
+                    self.str("bind_interface"),
+                    self.str("inet4_bind_address"),
+                    self.str("inet6_bind_address"),
+                );
+                if !nic.is_empty() {
+                    format!("Bind NIC: {nic}")
+                } else if !addr4.is_empty() {
+                    format!("Bind Addr4: {addr4}")
+                } else if !addr6.is_empty() {
+                    format!("Bind Addr6{addr6}")
+                } else {
+                    "Empty".into()
+                }
+            }
             "dnstt" | "masterdns" => crate::dnstunnel::display_address(&self.json),
             "openconnect" => crate::vpn::openconnect_display_address(&self.json),
             "custom" => match self.str("subtype") {
@@ -604,5 +622,11 @@ mod display_tests {
         assert_eq!(p.display_latency(), "Connect OK");
         p.latency = -3;
         assert_eq!(p.display_latency(), "Unavailable");
+        let mut direct = super::Outbound::new("direct");
+        assert_eq!(direct.address(), "Empty");
+        direct.set("inet6_bind_address", "::1");
+        assert_eq!(direct.address(), "Bind Addr6::1");
+        direct.set("bind_interface", "eth0");
+        assert_eq!(direct.address(), "Bind NIC: eth0");
     }
 }

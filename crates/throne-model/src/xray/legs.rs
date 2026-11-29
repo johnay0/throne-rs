@@ -192,6 +192,51 @@ pub(crate) fn download_leg(outbound: &Obj) -> Vec<Obj> {
     leg
 }
 
+/// `XrayLegProtection`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LegProtection {
+    Verified,
+    Unverified,
+    Plain,
+}
+
+/// `XrayDownloadLegProtection`: how the leg's spellings protect it, and the server it dials.
+pub(crate) fn download_leg_protection(leg: &[Obj]) -> (LegProtection, String) {
+    let mut root = Obj::new();
+    let mut nodes: Vec<Path> = Vec::new();
+    for (i, spelling) in leg.iter().enumerate() {
+        root.insert(i.to_string(), Value::Object(spelling.clone()));
+        nodes.push(vec![i.to_string()]);
+    }
+    let server = text(last(&root, &nodes, "address", true).as_ref());
+    let security = xray_lower(&text(last(&root, &nodes, "security", false).as_ref()));
+    if security == "reality" {
+        return (LegProtection::Verified, server);
+    }
+    if security != "tls" {
+        return (LegProtection::Plain, server);
+    }
+    let mut insecure = false;
+    let mut pinned = false;
+    edit_live(&mut root, &nodes, "tlsSettings", false, &mut |root, tls| {
+        insecure = last(root, tls, "allowInsecure", false)
+            .as_ref()
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        // Xray verifies against a pin or the names it is given even with allowInsecure; it splits both on commas and skips blanks.
+        for name in ["pinnedPeerCertSha256", "verifyPeerCertByName"] {
+            let entries = text(last(root, tls, name, false).as_ref());
+            pinned = pinned || entries.split(',').any(|e| !e.trim().is_empty());
+        }
+    });
+    let protection = if insecure && !pinned {
+        LegProtection::Unverified
+    } else {
+        LegProtection::Verified
+    };
+    (protection, server)
+}
+
 /// `SetXrayDialerProxy`: every leg dials through the outbound tagged `tag`.
 pub fn set_dialer_proxy(outbound: &mut Obj, tag: &str) {
     edit_live(

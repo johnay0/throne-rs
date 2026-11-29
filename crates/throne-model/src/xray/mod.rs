@@ -19,6 +19,7 @@ pub(crate) use finalmask::share as share_finalmask;
 pub use legs::{
     FULL_CONFIG_BRIDGE_TAG, route_listener_rules_via_bridge, set_dialer_proxy, use_system_ca,
 };
+pub(crate) use legs::{LegProtection, download_leg, download_leg_protection};
 pub use stream::{XrayStream, XrayTls};
 
 use crate::Outbound;

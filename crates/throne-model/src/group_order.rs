@@ -65,23 +65,6 @@ pub enum SortInput {
     Traffic,
 }
 
-/// A sort throne-rs cannot run yet. The order is left as it was.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SortError {
-    /// What is missing, e.g. "sorting by security".
-    Unported(&'static str),
-}
-
-impl std::fmt::Display for SortError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unported(what) => write!(f, "{what} is not supported by throne-rs yet"),
-        }
-    }
-}
-
-impl std::error::Error for SortError {}
-
 /// `sortReads`.
 pub fn sort_reads(method: SortMethod, input: SortInput) -> bool {
     match method {
@@ -450,12 +433,14 @@ pub fn display_effective_address(
     }
 }
 
-/// What a sort needs besides the group: its members' profiles and two settings.
+/// What a sort needs besides the group: its members' profiles and three settings.
 pub struct SortContext<'a> {
     /// Members by id; a member missing here sorts last in either direction.
     pub profiles: &'a HashMap<i64, Profile>,
     /// `show_config_security`: with the group's `type_sort_by` on security, the Type sort sorts by security.
     pub show_config_security: bool,
+    /// `skip_cert`, which the security sort's `EffectiveSecurity` reads.
+    pub skip_cert: bool,
     /// `DisplayEffectiveAddress` for the Address sort.
     pub address_of: &'a dyn Fn(&Profile) -> String,
 }
@@ -479,7 +464,7 @@ struct SortRule {
 }
 
 impl SortRule {
-    fn new(group: &Group, ctx: &SortContext<'_>) -> Result<Self, SortError> {
+    fn new(group: &Group, ctx: &SortContext<'_>) -> Self {
         let mut method = group.sort_method();
         if matches!(method, SortMethod::ByType | SortMethod::BySecurity) {
             method = if ctx.show_config_security && group.type_sort_by == TYPE_BY_SECURITY {
@@ -488,18 +473,14 @@ impl SortRule {
                 SortMethod::ByType
             };
         }
-        if method == SortMethod::BySecurity {
-            // `EffectiveSecurity` (the Type column's security labels) is not ported.
-            return Err(SortError::Unported("Sorting by security"));
-        }
-        Ok(Self {
+        Self {
             method,
             descending: group.sort_descending,
             by_latency: method == SortMethod::ByLatency
                 || (method == SortMethod::ByTestResult && group.test_sort_by == TEST_BY_LATENCY),
             test_sort_by: group.test_sort_by,
             traffic_sort_by: group.traffic_sort_by,
-        })
+        }
     }
 
     fn key_of(&self, profile: Option<&Profile>, ctx: &SortContext<'_>) -> SortKey {
@@ -512,6 +493,11 @@ impl SortRule {
             SortMethod::ByType => key.text = display_type(p),
             SortMethod::ByName => key.text = p.name().to_owned(),
             SortMethod::ByAddress => key.text = (ctx.address_of)(p),
+            SortMethod::BySecurity => {
+                let security = crate::security::effective_security_with(&p.outbound, ctx.skip_cert);
+                key.level = security.level as i64;
+                key.text = security.transport + &security.label;
+            }
             _ if self.by_latency => key.number = latency_for_sort(p.latency) as f64,
             SortMethod::ByTestResult => match self.test_sort_by {
                 TEST_BY_DL_SPEED => key.number = bitrate_to_bps(&p.dl_speed),
@@ -579,11 +565,11 @@ fn commit(group: &mut Group, order: Vec<i64>) -> bool {
 }
 
 /// `Group::Resort`: re-applies the kept sort to every member, pinned ones too. True when the group changed.
-pub fn resort(group: &mut Group, ctx: &SortContext<'_>) -> Result<bool, SortError> {
+pub fn resort(group: &mut Group, ctx: &SortContext<'_>) -> bool {
     if !keeps_sorted(group) {
-        return Ok(false);
+        return false;
     }
-    let rule = SortRule::new(group, ctx)?;
+    let rule = SortRule::new(group, ctx);
     let keys: HashMap<i64, SortKey> = group
         .profile_order
         .iter()
@@ -592,18 +578,14 @@ pub fn resort(group: &mut Group, ctx: &SortContext<'_>) -> Result<bool, SortErro
     let mut order = group.profile_order.clone();
     // Stable, so a re-sort leaves rows with equal keys where they were.
     order.sort_by(|a, b| rule.cmp(&keys[a], &keys[b]));
-    Ok(commit(group, order))
+    commit(group, order)
 }
 
 /// `Group::Reposition`: moves just the changed profiles into place; the rest must still be sorted. Falls
 /// back to [`resort`] when many changed. True when the group changed.
-pub fn reposition(
-    group: &mut Group,
-    changed: &[i64],
-    ctx: &SortContext<'_>,
-) -> Result<bool, SortError> {
+pub fn reposition(group: &mut Group, changed: &[i64], ctx: &SortContext<'_>) -> bool {
     if changed.is_empty() || !keeps_sorted(group) {
-        return Ok(false);
+        return false;
     }
     let changed_set: HashSet<i64> = changed.iter().copied().collect();
     // Sorted before the arrangement was kept: the pins headed the members outside the sort, so place every row once.
@@ -616,14 +598,14 @@ pub fn reposition(
         .filter(|i| changed_set.contains(&snapshot[*i]))
         .collect();
     if positions.is_empty() {
-        return Ok(false);
+        return false;
     }
     // A full sort loads each row once, a reinsertion about log2(n) rows one by one.
     let probes = (u64::BITS - (count as u64).leading_zeros()) as usize + 4;
     if positions.len() * probes >= count {
         return resort(group, ctx);
     }
-    let rule = SortRule::new(group, ctx)?;
+    let rule = SortRule::new(group, ctx);
     let mut keys: HashMap<i64, SortKey> = HashMap::new();
     let mut key = |id: i64| -> SortKey {
         keys.entry(id)
@@ -636,7 +618,7 @@ pub fn reposition(
             && (i + 1 == count || !rule.less(&key(snapshot[i + 1]), &key(snapshot[i])))
     });
     if in_place {
-        return Ok(false);
+        return false;
     }
     // Lift every changed row, not just the misplaced ones: a fitting row's neighbour may be leaving too.
     let mut order: Vec<i64> = snapshot
@@ -651,7 +633,7 @@ pub fn reposition(
         let at = order.partition_point(|other| !rule.less(&k, &key(*other)));
         order.insert(at, id);
     }
-    Ok(commit(group, order))
+    commit(group, order)
 }
 
 /// `Group::SortProfiles`: sorts by `method` and keeps the group sorted that way.
@@ -660,7 +642,7 @@ pub fn sort_profiles(
     method: SortMethod,
     descending: bool,
     ctx: &SortContext<'_>,
-) -> Result<bool, SortError> {
+) -> bool {
     set_sort(group, method, descending);
     resort(group, ctx)
 }
@@ -787,9 +769,10 @@ mod tests {
         let ctx = SortContext {
             profiles: &map,
             show_config_security: false,
+            skip_cert: false,
             address_of: &address,
         };
-        sort_profiles(g, method, desc, &ctx).unwrap();
+        sort_profiles(g, method, desc, &ctx);
         displayed_profiles(g)
     }
 
@@ -839,12 +822,13 @@ mod tests {
         let ctx = SortContext {
             profiles: &map,
             show_config_security: false,
+            skip_cert: false,
             address_of: &address,
         };
-        assert!(reposition(&mut g, &[1], &ctx).unwrap());
+        assert!(reposition(&mut g, &[1], &ctx));
         let at = g.profile_order.iter().position(|&i| i == 1).unwrap();
         assert_eq!(g.profile_order[at - 1], 15);
-        assert!(!reposition(&mut g, &[1], &ctx).unwrap());
+        assert!(!reposition(&mut g, &[1], &ctx));
     }
 
     #[test]
