@@ -45,6 +45,7 @@ mod settings_api;
 mod settings_dialog;
 mod shortcuts;
 mod smoke;
+mod stats_guard;
 mod sub;
 mod sub_card;
 mod testrunner;

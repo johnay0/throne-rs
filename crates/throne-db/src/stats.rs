@@ -196,6 +196,11 @@ impl StatsDb {
             .collect::<std::result::Result<_, _>>()?)
     }
 
+    /// `RunMaintenance` on the statistics file.
+    pub fn run_maintenance(&self) -> Vec<String> {
+        crate::maintenance::run(&self.conn)
+    }
+
     /// `GetAllConfigMeta`: profile id → name.
     pub fn config_names(&self) -> Result<std::collections::HashMap<i64, String>> {
         let mut stmt = self

@@ -2937,6 +2937,7 @@ pub async fn run(
         .parent()
         .map_or_else(|| data_dir.clone(), Path::to_path_buf);
     let key = load_or_create_key(&data_dir)?;
+    crate::stats_guard::startup(&data_dir);
     let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
     let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path.clone())), boot.resume);
     {

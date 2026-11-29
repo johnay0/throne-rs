@@ -298,6 +298,7 @@ fn now() -> i64 {
 impl App {
     pub fn new(data_dir: PathBuf, core: CoreLaunch, rt: Handle, ui: &MainWindow) -> Result<Self> {
         let db_path = data_dir.join("throne.db");
+        crate::stats_guard::startup(&data_dir);
         let boot = Database::open(&db_path)
             .map(|db| crate::session::gui_boot(&db))
             .unwrap_or_default();
