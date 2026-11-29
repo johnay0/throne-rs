@@ -29,6 +29,9 @@ export component OtpManager inherits Rectangle {
     in property <[OtpRow]> rows;
     in-out property <bool> editing;
     in-out property <OtpForm> form;
+    // The editor's Show secret toggle, off each time it opens.
+    property <bool> show-secret;
+    changed editing => { root.show-secret = false; }
     // The row a dragged entry would land on; -1 while nothing is dragged.
     in property <int> drop-row: -1;
     // "text" (From link or text) or "files" (From QR image file) while the import box shows.
@@ -205,7 +208,22 @@ export component OtpManager inherits Rectangle {
                     }
                     Row {
                         Text { text: @tr("Secret"); vertical-alignment: center; }
-                        LineEdit { text <=> root.form.secret; placeholder-text: @tr("Base32 secret"); input-type: password; edited => { root.form-changed(); } }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            LineEdit {
+                                text <=> root.form.secret;
+                                placeholder-text: @tr("Base32 secret");
+                                input-type: root.show-secret ? InputType.text : InputType.password;
+                                horizontal-stretch: 1;
+                                edited => { root.form-changed(); }
+                            }
+                            // `show_secret`: the secret in plain text while it is on.
+                            Button {
+                                text: root.show-secret ? @tr("Hide secret") : @tr("Show secret");
+                                checkable: true;
+                                checked <=> root.show-secret;
+                            }
+                        }
                     }
                     Row {
                         Text { text: @tr("Issuer"); vertical-alignment: center; }

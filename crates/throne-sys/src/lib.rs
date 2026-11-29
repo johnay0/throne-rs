@@ -4,3 +4,4 @@ pub mod autorun;
 pub mod console;
 pub mod privileges;
 pub mod system_proxy;
+pub mod url_scheme;

@@ -29,6 +29,17 @@ pub enum Kind {
         geoip: bool,
         history_key: &'static str,
     },
+    /// `DnsServerListEdit`: the servers as a list (stored comma-separated, checked as `DnsList`), Add server
+    /// offering the presets and the recent servers kept under `history_key`; `primary_note` marks the first
+    /// server as the one that also resolves the proxies' addresses.
+    DnsServers {
+        presets: &'static [&'static str],
+        history_key: &'static str,
+        primary_note: bool,
+    },
+    /// Not a setting: a status the controller fills in and the buttons beside it (Links and Files, custom
+    /// icons, the Throne API's status, the WARP buttons).
+    Status(&'static [&'static str]),
 }
 
 /// `XrayGeoAssetProviders`: name, geoip URL, geosite URL. Both files must come from one provider; v2fly publishes
@@ -105,6 +116,11 @@ pub enum Dialog {
     Routing,
     /// `DialogIntegration`.
     Integration,
+    /// `DialogManageRoutes::show_warp_advanced_editor`: the keys of the mode shown (MASQUE or WireGuard), and
+    /// the registration settings.
+    WarpAdvanced { masque: bool },
+    /// Basic Settings' custom icon Select (`select_custom_icon`): the PNG files to copy, typed one a line.
+    CustomIcons,
 }
 
 impl Dialog {
@@ -115,6 +131,8 @@ impl Dialog {
             Dialog::Preset => "Preset Settings",
             Dialog::Routing => "Routing Settings",
             Dialog::Integration => "Integration Settings",
+            Dialog::WarpAdvanced { .. } => "Advanced WARP Settings",
+            Dialog::CustomIcons => "Custom Icon Manual",
         }
     }
 
@@ -125,6 +143,8 @@ impl Dialog {
             Dialog::Preset => &["Multiplex", "TLS", "HTTP/2 & QUIC"],
             Dialog::Routing => &["Routing", "DNS", "Exit"],
             Dialog::Integration => &["Global Hotkeys", "Shortcuts", "Throne API", "Core APIs"],
+            Dialog::WarpAdvanced { .. } => &["WARP"],
+            Dialog::CustomIcons => &["Icons"],
         }
     }
 
@@ -135,6 +155,8 @@ impl Dialog {
             Dialog::Preset => preset_fields(),
             Dialog::Routing => routing_fields(),
             Dialog::Integration => integration_fields(),
+            Dialog::WarpAdvanced { masque } => crate::settings_states::warp_advanced_fields(masque),
+            Dialog::CustomIcons => crate::settings_states::custom_icon_fields(),
         }
     }
 }
@@ -177,6 +199,12 @@ pub enum Rule {
     MemoryBytes,
     /// `Checks::QuicInitialPacketSize`.
     QuicInitialPacketSize,
+    /// `Base64Key(32, false, true, Empty::Allowed)` (WARP's WireGuard keys).
+    WarpKey,
+    /// `manageRoutesReservedProblem`: three bytes, or nothing.
+    Reserved,
+    /// One line of Registration Domains (`normalizeWarpApiHost`, then `HostPort(false)`).
+    WarpApiHost,
     /// `DnsAddressListProblem`: one or more DNS addresses.
     DnsList,
     /// `manageRoutesLocalDnsProblem`: the resolver for DNS server names must be an IP.
@@ -266,7 +294,7 @@ pub fn fields() -> Vec<Field> {
         restart,
         tip,
     };
-    vec![
+    let list = vec![
         f(
             "General",
             "Interface",
@@ -305,7 +333,7 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             false,
-            NOT_ACTED_ON,
+            "",
         ),
         f(
             "General",
@@ -315,7 +343,7 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             false,
-            NOT_ACTED_ON,
+            "",
         ),
         f(
             "General",
@@ -345,7 +373,17 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             false,
-            NOT_ACTED_ON,
+            "Make Throne the throne:// link handler at every start.",
+        ),
+        f(
+            "General",
+            "Links and Files",
+            "throne:// links",
+            "url_scheme_status",
+            Status(crate::settings_states::ASSOCIATION_BUTTONS),
+            "",
+            false,
+            "Install registers the handler now, without waiting for the next start; Uninstall removes the handler Throne registered.",
         ),
         f(
             "General",
@@ -355,7 +393,17 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             false,
-            NOT_ACTED_ON,
+            "Add Throne to Open with for JSON and YAML config files at every start.",
+        ),
+        f(
+            "General",
+            "Links and Files",
+            "Config files",
+            "file_assoc_status",
+            Status(crate::settings_states::ASSOCIATION_BUTTONS),
+            "",
+            false,
+            "Install registers the associations now, without waiting for the next start; Uninstall removes the config file associations Throne added.",
         ),
         f(
             "Appearance",
@@ -380,12 +428,22 @@ pub fn fields() -> Vec<Field> {
         f(
             "Appearance",
             "Theme",
+            "Custom icons",
+            "custom_icon_select",
+            Status(&["Select"]),
+            "",
+            false,
+            "",
+        ),
+        f(
+            "Appearance",
+            "Theme",
             "Follow status icon in taskbar",
             "follow_status_in_taskbar",
             Check,
             "true",
             false,
-            NOT_ACTED_ON,
+            "Show the connection status icon in the dock or taskbar.",
         ),
         f(
             "Appearance",
@@ -415,7 +473,7 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             false,
-            NOT_ACTED_ON,
+            "Show each profile's security next to its type, e.g. Trojan (WebSocket+TLS).",
         ),
         f(
             "Connection",
@@ -445,7 +503,7 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             true,
-            "Selects a random available port on every start.",
+            "Selects a random available port on every run",
         ),
         f(
             "Connection",
@@ -581,7 +639,7 @@ pub fn fields() -> Vec<Field> {
             Text(Url { required: false }),
             "",
             true,
-            NOT_ACTED_ON,
+            "Fetched without proxy to check internet access. Empty: OS network state.",
         ),
         f(
             "Testing",
@@ -632,7 +690,7 @@ pub fn fields() -> Vec<Field> {
             Check,
             "true",
             false,
-            NOT_ACTED_ON,
+            "After connecting, look up the exit IP and country through the proxy.",
         ),
         f(
             "Testing",
@@ -702,7 +760,7 @@ pub fn fields() -> Vec<Field> {
             Check,
             "true",
             false,
-            NOT_ACTED_ON,
+            "List the added, updated and deleted profiles after a manual update.",
         ),
         f(
             "Subscriptions",
@@ -842,7 +900,7 @@ pub fn fields() -> Vec<Field> {
             Choice(&["XHTTP Only", "XHTTP And Reality", "All VLESS"], None),
             "1",
             true,
-            NOT_ACTED_ON,
+            "",
         ),
         f(
             "Core",
@@ -980,7 +1038,7 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             false,
-            NOT_ACTED_ON,
+            "",
         ),
         f(
             "Security",
@@ -990,9 +1048,12 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             false,
-            NOT_ACTED_ON,
+            "Never start as administrator unless you ask for it. Stored for Throne 1.4.5; throne-rs does not act on this setting yet.",
         ),
-    ]
+    ];
+    list.into_iter()
+        .filter(|f| crate::settings_states::available(f.key))
+        .collect()
 }
 
 /// `DialogVPNSettings`: MTU, the Tun switches, its addresses and the private ranges it bypasses.
@@ -1495,7 +1556,11 @@ pub fn routing_fields() -> Vec<Field> {
             "Servers",
             "Remote DNS",
             "remote_dns",
-            Text(DnsList),
+            DnsServers {
+                presets: crate::settings_states::REMOTE_DNS_PRESETS,
+                history_key: "remote_dns_history",
+                primary_note: false,
+            },
             "https://8.8.8.8/dns-query",
             true,
             "Remote DNS servers, e.g. tls://8.8.8.8 or https://domain/path.",
@@ -1515,7 +1580,11 @@ pub fn routing_fields() -> Vec<Field> {
             "Servers",
             "Direct DNS",
             "direct_dns",
-            Text(DnsList),
+            DnsServers {
+                presets: crate::settings_states::DIRECT_DNS_PRESETS,
+                history_key: "direct_dns_history",
+                primary_note: true,
+            },
             "localhost",
             true,
             "DNS servers for direct traffic. Default: localhost.",
@@ -1735,6 +1804,7 @@ pub fn routing_fields() -> Vec<Field> {
             true,
             "WireGuard, AmneziaWG (adds junk packets) or MASQUE (HTTP/3 or HTTP/2).",
         ),
+        // Each mode's fields share one place and its label (`showWarpMode`).
         f(
             "Exit",
             "WARP",
@@ -1743,7 +1813,17 @@ pub fn routing_fields() -> Vec<Field> {
             Text(WarpEndpoint),
             "",
             true,
-            "WireGuard and AmneziaWG.",
+            "",
+        ),
+        f(
+            "Exit",
+            "WARP",
+            "Endpoint",
+            "warp_masque_ep",
+            Text(WarpEndpoint),
+            "",
+            true,
+            "",
         ),
         f(
             "Exit",
@@ -1753,27 +1833,109 @@ pub fn routing_fields() -> Vec<Field> {
             Text(WarpAddresses),
             "[]",
             true,
-            "WireGuard and AmneziaWG.",
-        ),
-        f(
-            "Exit",
-            "WARP",
-            "MASQUE Endpoint",
-            "warp_masque_ep",
-            Text(WarpEndpoint),
             "",
-            true,
-            "MASQUE.",
         ),
         f(
             "Exit",
             "WARP",
-            "MASQUE Interface Addresses",
+            "Interface Addresses",
             "warp_masque_ifc_addrs",
             Text(WarpAddresses),
             "[]",
             true,
-            "MASQUE.",
+            "",
+        ),
+        // `warp_autogen` and `warp_advanced_btn`; the problems of the Advanced values show here.
+        f(
+            "Exit",
+            "WARP",
+            "",
+            "warp_buttons",
+            Status(crate::settings_states::WARP_BUTTONS),
+            "",
+            false,
+            "Generate WARP config gets a new config from the Cloudflare API; Advanced has the keys, MASQUE options, registration domains and TLS fragmentation.",
+        ),
+        // `WarpAdvancedDraft` and the AmneziaWG packets: no row of their own, saved with the dialog.
+        f(
+            "",
+            "",
+            "Private Key",
+            "warp_private_key",
+            Text(WarpKey),
+            "",
+            true,
+            "",
+        ),
+        f(
+            "",
+            "",
+            "Public Key",
+            "warp_public_key",
+            Text(WarpKey),
+            "",
+            true,
+            "",
+        ),
+        f(
+            "",
+            "",
+            "Reserved",
+            "warp_reserved",
+            Text(Reserved),
+            "[]",
+            true,
+            "",
+        ),
+        f(
+            "",
+            "",
+            "Private Key",
+            "warp_masque_private_key",
+            Text(Any),
+            "",
+            true,
+            "",
+        ),
+        f(
+            "",
+            "",
+            "Peer Public Key",
+            "warp_masque_peer_public_key",
+            Text(Any),
+            "",
+            true,
+            "",
+        ),
+        f(
+            "",
+            "",
+            "SNI",
+            "warp_masque_sni",
+            Text(Any),
+            "consumer-masque.cloudflareclient.com",
+            true,
+            "",
+        ),
+        f(
+            "",
+            "",
+            "HTTP Version",
+            "warp_masque_http_mode",
+            Text(Any),
+            "0",
+            true,
+            "",
+        ),
+        f(
+            "",
+            "",
+            "",
+            "warp_amnezia_packets",
+            Text(Any),
+            "[]",
+            true,
+            "",
         ),
     ]
 }
@@ -1809,6 +1971,10 @@ fn shortcut_fields() -> &'static [(String, String)] {
                     .map(|c| format!("{} › {}", c.path, c.label))
                     .unwrap_or_else(|| match *action {
                         "palette_open" => "Search Settings".to_owned(),
+                        // The hidden menu's, by their own text.
+                        "actionRefresh_Column_Widths" => "Refresh column widths".to_owned(),
+                        "actionRestart_Proxy" => "Restart core".to_owned(),
+                        "actionWarp" => "Toggle WARP".to_owned(),
                         a => crate::palette::keywords_for(a),
                     });
                 (label, format!("{SHORTCUT_PREFIX}{id}"))
@@ -1944,7 +2110,18 @@ pub fn integration_fields() -> Vec<Field> {
             Text(Any),
             "",
             false,
-            "Generated when the API is turned on. Devices on your network can control Throne with this key.",
+            "Generated when the API is turned on.",
+        ),
+        // `api_status`: what the window's API server is doing now.
+        f(
+            "Throne API",
+            "Throne API",
+            "Status",
+            "remote_api_status",
+            Status(&[]),
+            "",
+            false,
+            "",
         ),
         f(
             "Core APIs",
@@ -1996,6 +2173,16 @@ pub fn integration_fields() -> Vec<Field> {
             true,
             "Empty keeps the current secret.",
         ),
+        f(
+            "Core APIs",
+            "sing-box API / Dashboard",
+            "",
+            "core_box_api_regen",
+            Status(&["Regenerate secret"]),
+            "",
+            false,
+            "",
+        ),
     ])
     .collect()
 }
@@ -2004,7 +2191,7 @@ pub fn integration_fields() -> Vec<Field> {
 const PORT_OR_OFF: &[&str] = &["core_box_clash_api", "core_box_api_port"];
 
 /// Lists stored as JSON arrays and edited as comma-separated text (`join(",")`, `SplitAndTrim`).
-const COMMA_LISTS: &[&str] = &["warp_ifc_addrs", "warp_masque_ifc_addrs"];
+const COMMA_LISTS: &[&str] = &["warp_ifc_addrs", "warp_masque_ifc_addrs", "warp_reserved"];
 
 /// `manageRoutesWithPrefix`: the core takes interface addresses as prefixes only.
 fn with_prefix(address: &str) -> String {
@@ -2121,6 +2308,24 @@ pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
                     .or_else(|| crate::shortcuts::default_for_id(id).map(str::to_owned))
                     .unwrap_or_default()
             }
+            _ if matches!(f.kind, Kind::Status(_)) => String::new(),
+            // `UrlScheme_AutoRegisterByDefault` until it is saved.
+            "url_scheme_auto_register" => db
+                .setting(f.key)
+                .ok()
+                .flatten()
+                .map(|v| v == "true")
+                .unwrap_or_else(throne_sys::url_scheme::auto_register_by_default)
+                .to_string(),
+            _ if matches!(f.kind, Kind::DnsServers { .. }) => {
+                crate::settings_states::normalize_dns_list(&stored(f.key, f.default))
+            }
+            "warp_masque_http_mode" => stored(f.key, f.default)
+                .trim()
+                .parse::<i64>()
+                .unwrap_or(0)
+                .clamp(0, 2)
+                .to_string(),
             "mux_min_streams" => stored(f.key, f.default)
                 .trim()
                 .parse::<i64>()
@@ -2164,6 +2369,7 @@ pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)
         .iter()
         .zip(values)
         .filter(|(f, _)| !f.key.starts_with(SHORTCUT_PREFIX))
+        .filter(|(f, _)| !matches!(f.kind, Kind::Status(_)))
         .filter(|(f, _)| !SIGNED_INTERVALS.iter().any(|(sw, _, _)| *sw == f.key))
         .filter(|(f, _)| !(bypass_off && f.key == "vpn_private_ranges"))
         // A blank sing-box API secret means no authentication, so the field never clears it.
@@ -2173,6 +2379,9 @@ pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)
             let text = match f.key {
                 // `proposed.dns_object = dns_object_text`: as typed.
                 "dns_object" => raw.clone(),
+                _ if matches!(f.kind, Kind::DnsServers { .. }) => {
+                    crate::settings_states::normalize_dns_list(v)
+                }
                 // Each non-blank line, trimmed.
                 "dns_predefined_rules" => serde_json::to_string(
                     &v.lines()
@@ -2351,6 +2560,20 @@ pub fn warnings(fields: &[Field], values: &[String]) -> Vec<Option<String>> {
                 if v("dns_predefined_enable") == "true" && v("use_dns_object") != "true" =>
             {
                 predefined_warning(v("dns_predefined_rules"))
+            }
+            "remote_api_lan" if v("remote_api_enable") == "true" && v("remote_api_lan") == "true" => {
+                Some(crate::settings_states::API_LAN_WARNING.into())
+            }
+            // Advanced WARP Settings: missing values only warn, so registration can be set up first.
+            "warp_private_key"
+            | "warp_public_key"
+            | "warp_masque_private_key"
+            | "warp_masque_peer_public_key"
+                if !f.tab.is_empty()
+                    && v("exit_through") == "warp"
+                    && v(f.key).trim().is_empty() =>
+            {
+                Some(crate::settings_states::WARP_MISSING.into())
             }
             _ => None,
         })
@@ -2587,6 +2810,9 @@ fn rule_problem(rule: Rule, text: &str) -> Option<String> {
             ),
         },
                         Rule::PortOptional => port_problem(t, false),
+        Rule::WarpKey => crate::settings_states::warp_key_problem(t),
+        Rule::Reserved => crate::settings_states::reserved_problem(t),
+        Rule::WarpApiHost => crate::settings_states::warp_api_host_problem(t),
         Rule::WarpEndpoint if text.is_empty() => {
             Some("Required while WARP is on: click Generate WARP config, or fill it in.".into())
         }
@@ -2640,10 +2866,37 @@ pub fn problems(
     saved_ports: &[(i64, &str)],
 ) -> Vec<Option<String>> {
     let v = |key| value(fields, values, key);
+    let warp = crate::settings_states::warp_problems(fields, values);
     let mut out: Vec<Option<String>> = fields
         .iter()
         .zip(values)
         .map(|(f, text)| match (f.key, f.kind) {
+            // Rows of their own carry the problems of values without one (`warpAdvancedRule`).
+            (key, _) if warp.iter().any(|(k, _)| *k == key) => {
+                warp.iter().find(|(k, _)| *k == key).map(|(_, p)| p.clone())
+            }
+            (_, Kind::Status(_)) => None,
+            _ if f.tab.is_empty() => None,
+            // `refreshOn(random_listen_port)`: a random port is not checked.
+            ("inbound_socks_port", _) if v("random_inbound_port") == "true" => None,
+            // Advanced: while WARP is off nothing is checked; missing keys only warn.
+            (
+                "warp_private_key"
+                | "warp_public_key"
+                | "warp_reserved"
+                | "warp_masque_private_key"
+                | "warp_masque_peer_public_key",
+                _,
+            ) if v("exit_through") != "warp" || text.trim().is_empty() => None,
+            ("warp_api_tls_fragment_fallback_delay", _)
+                if v("warp_api_fragment").parse::<u8>().unwrap_or(0)
+                    & crate::settings_states::WARP_FRAGMENT_HANDSHAKE
+                    == 0 =>
+            {
+                None
+            }
+            (_, Kind::DnsServers { .. }) if v("use_dns_object") == "true" => None,
+            (_, Kind::DnsServers { .. }) => rule_problem(Rule::DnsList, text),
             ("simple_dl_url", _) if v("speed_test_mode") != "3" => None,
             ("sub_auto_update", _) if v("sub_auto_update_enable") != "true" => None,
             ("route_auto_update", _) if v("route_auto_update_enable") != "true" => None,
@@ -3045,12 +3298,25 @@ mod tests {
         assert!(problems(&fields, &values, &[])[at("warp_masque_ep")].is_none());
         values[at("warp_ep")] = "162.159.192.1:2408".into();
         values[at("warp_ifc_addrs")] = "172.16.0.2, 2606:4700:110::1".into();
+        // The Advanced keys are checked on the WARP buttons' row.
+        assert_eq!(
+            problems(&fields, &values, &[])[at("warp_buttons")].as_deref(),
+            Some(
+                "Private Key in Advanced: Required while WARP is on: click Generate WARP config, or fill it in."
+            )
+        );
+        values[at("warp_private_key")] = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=".into();
+        values[at("warp_public_key")] = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=".into();
+        values[at("warp_reserved")] = "1, 2, 3".into();
         assert!(problems(&fields, &values, &[]).iter().all(Option::is_none));
         let s = stored(&fields, &values);
         assert!(s.contains(&(
             "warp_ifc_addrs",
             "[\"172.16.0.2/32\",\"2606:4700:110::1/128\"]".into()
         )));
+        assert!(s.contains(&("warp_reserved", "[\"1\",\"2\",\"3\"]".into())));
+        // Status rows are never stored.
+        assert!(!s.iter().any(|(k, _)| *k == "warp_buttons"));
     }
 
     #[test]

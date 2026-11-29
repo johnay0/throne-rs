@@ -29,6 +29,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("actionHide_window", "Ctrl+H"),
     ("actionAdd_profile_from_File", "Ctrl+O"),
     ("palette_open", "Ctrl+K"),
+    // `btnFilter->setShortcut(QKeySequence::Find)`: Enable Filter, which has no id to change it under.
+    ("filter_toggle", "Ctrl+F"),
 ];
 
 /// `setActionsData`: the ids shortcuts are saved under.
@@ -54,6 +56,7 @@ const IDS: &[(&str, &str)] = &[
     ("actionUrl_Test_Selected", "m22"),
     ("actionHide_window", "m23"),
     ("actionAdd_profile_from_File", "m24"),
+    ("actionRefresh_Column_Widths", "m25"),
     ("actionResolve_Out_IP", "m26"),
     ("actionResolve_Selected_Out_IP", "m27"),
     ("actionCopy_Test_Result", "m28"),
@@ -64,6 +67,7 @@ const IDS: &[(&str, &str)] = &[
     ("actionService_Check_Selected", "m34"),
     ("actionService_Check_Group", "m35"),
     ("actionRule_Tester", "m37"),
+    ("actionRestart_Proxy", "m38"),
     ("menu_stop", "m39"),
     ("actionUpdate_Rule_Sets", "m40"),
     ("menu_basic_settings", "m41"),
@@ -79,6 +83,7 @@ const IDS: &[(&str, &str)] = &[
     ("menu_open_dashboard", "m51"),
     ("actionAuto_Selector", "m52"),
     ("actionAdblock", "m53"),
+    ("actionWarp", "m54"),
     ("menu_pin", "m55"),
     ("menu_edit", "m56"),
     ("menu_add_subscription", "m57"),
@@ -223,6 +228,14 @@ mod tests {
             t.get("F6").map(String::as_str),
             Some("actionSpeedtest_Current")
         );
+        assert_eq!(t.get("Ctrl+F").map(String::as_str), Some("filter_toggle"));
+        let t = table("{\"m25\":\"Ctrl+Shift+W\",\"m38\":\"F9\",\"m54\":\"Ctrl+Alt+W\"}");
+        assert_eq!(
+            t.get("Ctrl+Shift+W").map(String::as_str),
+            Some("actionRefresh_Column_Widths")
+        );
+        assert_eq!(t.get("F9").map(String::as_str), Some("actionRestart_Proxy"));
+        assert_eq!(t.get("Ctrl+Alt+W").map(String::as_str), Some("actionWarp"));
         assert_eq!(
             from_event("c", true, false, true, false).as_deref(),
             Some("Ctrl+Shift+C")

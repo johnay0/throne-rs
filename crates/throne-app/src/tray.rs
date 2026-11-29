@@ -60,12 +60,19 @@ pub struct State {
 }
 
 /// The bundled icons, overridden by `<config>/icons/<Name>.png` (the backup's icons part) when
-/// custom icons are on.
-fn icon_png(config_dir: Option<&Path>, status: IconStatus) -> Vec<u8> {
-    if let Some(dir) = config_dir
-        && let Ok(bytes) = std::fs::read(dir.join("icons").join(format!("{}.png", status.name())))
-    {
-        return bytes;
+/// custom icons are on (`loadNamedIcon`): a file that does not decode is skipped, and a custom set without
+/// Connecting.png keeps its own Off icon rather than mixing in the bundled one.
+pub fn icon_png(config_dir: Option<&Path>, status: IconStatus) -> Vec<u8> {
+    if let Some(dir) = config_dir {
+        let fallback = (status == IconStatus::Connecting).then_some(IconStatus::None);
+        for candidate in std::iter::once(status).chain(fallback) {
+            if let Ok(bytes) =
+                std::fs::read(dir.join("icons").join(format!("{}.png", candidate.name())))
+                && image::load_from_memory(&bytes).is_ok()
+            {
+                return bytes;
+            }
+        }
     }
     match status {
         IconStatus::None => include_bytes!("../icons/Off.png").to_vec(),
@@ -74,6 +81,20 @@ fn icon_png(config_dir: Option<&Path>, status: IconStatus) -> Vec<u8> {
         IconStatus::SystemProxy => include_bytes!("../icons/Proxy.png").to_vec(),
         IconStatus::Vpn => include_bytes!("../icons/Tun.png").to_vec(),
     }
+}
+
+/// `Icon::GetTaskbarIcon`: the window's icon. With custom icons on and the status not followed, the bundled
+/// Throne icon (a custom PNG has no room for the padding macOS adds in the dock).
+pub fn taskbar_png(
+    config_dir: &Path,
+    custom_icons: bool,
+    follow_status: bool,
+    status: IconStatus,
+) -> Vec<u8> {
+    if custom_icons && !follow_status {
+        return include_bytes!("../icons/Throne.png").to_vec();
+    }
+    icon_png(custom_icons.then_some(config_dir), status)
 }
 
 /// A PNG as (width, height, ARGB32 in network byte order), what StatusNotifierItem pixmaps are.
@@ -335,6 +356,14 @@ mod imp {
                 handle.update(move |t| t.state = state).await;
             });
         }
+
+        /// `tray->setVisible(false)`: the item leaves the panel.
+        pub fn shutdown(self) {
+            drop(self.0.shutdown());
+        }
+
+        /// The icon files are read on each update, so there is nothing cached.
+        pub fn reload_icon(&self) {}
     }
 
     /// Starts the tray on the current tokio runtime; `None` when no StatusNotifierWatcher answers.
@@ -480,6 +509,14 @@ mod imp {
                 let _ = self.tray.set_icon(icon(&self.config_dir, &state));
             }
         }
+
+        /// `InvalidateTrayIconCache`: the next update reads the icon files again.
+        pub fn reload_icon(&self) {
+            self.icon.set(None);
+        }
+
+        /// `tray->setVisible(false)`: dropping the icon removes it.
+        pub fn shutdown(self) {}
     }
 
     /// Makes the tray on this thread (the window's, before its event loop runs); `None` when the system refuses.
@@ -527,6 +564,10 @@ mod imp {
 
     impl Handle {
         pub fn update(&self, _state: State) {}
+
+        pub fn reload_icon(&self) {}
+
+        pub fn shutdown(self) {}
     }
 
     /// throne-rs has no tray here yet.

@@ -352,6 +352,13 @@ impl Builder for DbBuilder {
             )
     }
 
+    fn privilege_req_disabled(&self) -> bool {
+        throne_db::Database::open(&self.db_path)
+            .ok()
+            .and_then(|db| db.setting("disable_privilege_req").ok().flatten())
+            .is_some_and(|v| v == "true")
+    }
+
     fn stats_enabled(&self) -> bool {
         throne_db::Database::open(&self.db_path)
             .map(|db| crate::assemble::settings(&db).enable_stats)

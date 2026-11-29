@@ -173,6 +173,11 @@ pub trait Builder: Send + Sync + 'static {
     fn profile_name(&self, profile_id: i64) -> String {
         profile_id.to_string()
     }
+
+    /// `disable_privilege_req`: Tun is switched on without asking for (or checking) the core's privileges.
+    fn privilege_req_disabled(&self) -> bool {
+        false
+    }
 }
 
 /// The builder as the kill switch sees it.
@@ -750,7 +755,12 @@ impl Engine {
         if enable == self.tun() {
             return Ok(false);
         }
-        if enable && !self.core_privileged() {
+        // `ensureTunPrivileges`.
+        if enable && self.builder.privilege_req_disabled() {
+            let _ = self.notices.send(Notice::Log(
+                "User opted for no privilege req, some features may not work".into(),
+            ));
+        } else if enable && !self.core_privileged() {
             return Err(TunError::NeedsPrivileges);
         }
         self.tun.store(enable, Ordering::SeqCst);

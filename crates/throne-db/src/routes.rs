@@ -58,6 +58,19 @@ impl Database {
     }
 
     /// `GetAllRouteProfileIds`: display order, then id.
+    /// `RouteService::Commit`'s order: each routing profile's place in the list.
+    pub fn set_route_order(&self, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute(
+                "UPDATE route_profiles SET display_order = ? WHERE id = ?",
+                params![i as i64, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn route_profile_ids_in_order(&self) -> Result<Vec<i64>> {
         let mut stmt = self
             .conn
