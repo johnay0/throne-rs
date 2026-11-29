@@ -1,16 +1,53 @@
 {
- "description": "A remembered Tun the boot cannot restore (the core is not root): Tun stays off and the status is degraded tun_unavailable with the core's capability report behind capabilities.tun; turning Tun on is refused with the report's reason, and tun:false releases the hold. Private DNS and inbound ports keep the host's 5533 and 2080 out of it.",
+ "description": "A remembered Tun the boot cannot restore (the core is not root): Tun stays off and the status is degraded tun_unavailable with the core's capability report behind capabilities.tun; turning Tun on is refused with the report's reason, and tun:false releases the hold. Private DNS and inbound ports keep the host's 5533 and 2080 out of it. The first call waits for the core, whose capability report the status carries.",
  "sql": [
   "INSERT OR REPLACE INTO settings (key, value) VALUES ('tun_mode_enabled', 'true')",
   "INSERT OR REPLACE INTO settings (key, value) VALUES ('core_dns_in_port', '38653')",
   "INSERT OR REPLACE INTO settings (key, value) VALUES ('inbound_socks_port', '38654')"
  ],
  "calls": [
-  ["GET", "/v1/status", null],
-  ["PUT", "/v1/modes", {"tun": true}],
-  ["PUT", "/v1/modes", {"tun": false}],
-  ["GET", "/v1/status", null],
-  ["PUT", "/v1/modes", {"system_proxy": true}],
-  ["PUT", "/v1/modes", {"tun": false, "system_proxy": false}]
+  [
+   "SLEEP",
+   3000
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/modes",
+   {
+    "tun": true
+   }
+  ],
+  [
+   "PUT",
+   "/v1/modes",
+   {
+    "tun": false
+   }
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/modes",
+   {
+    "system_proxy": true
+   }
+  ],
+  [
+   "PUT",
+   "/v1/modes",
+   {
+    "tun": false,
+    "system_proxy": false
+   }
+  ]
  ]
 }

@@ -1,5 +1,5 @@
 {
- "description": "Another program holds the core's DNS port (HostTun::Conflict): the status reports tun_conflict; with privilege requests turned off (disable_privilege_req), capabilities.tun is true and turning Tun on answers 409 tun_conflict instead of starting it.",
+ "description": "Another program holds the core's DNS port (HostTun::Conflict): the status reports tun_conflict; with privilege requests turned off (disable_privilege_req), capabilities.tun is true and turning Tun on answers 409 tun_conflict instead of starting it. The first call waits for the core, whose capability report the status carries.",
  "serve": {
   "/": "x"
  },
@@ -9,6 +9,10 @@
   "INSERT OR REPLACE INTO settings (key, value) VALUES ('disable_privilege_req', 'true')"
  ],
  "calls": [
+  [
+   "SLEEP",
+   3000
+  ],
   [
    "GET",
    "/v1/status",
