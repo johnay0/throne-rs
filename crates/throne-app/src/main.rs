@@ -16,6 +16,7 @@ mod i18n;
 mod import;
 mod logbuf;
 mod paths;
+mod profile_form;
 mod restart;
 mod run;
 mod runtime_stats;
