@@ -174,6 +174,9 @@ export component MainWindow inherits Window {
     in property <string> qr-link;
     in-out property <bool> qr-deep;
     callback qr-deep-toggled(bool);
+    // An OTP export (`ShowQrDialog`): no Deep link box, a Copy button, and why there is no code.
+    in property <bool> qr-plain;
+    in property <string> qr-error;
     // Find WARP endpoint.
     in-out property <bool> wf-open: false;
     in property <string> wf-status;
@@ -296,6 +299,9 @@ export component MainWindow inherits Window {
     callback otp-clicked(string, int);
     callback otp-form-changed();
     callback otp-form-accepted();
+    in property <int> otp-drop-row: -1;
+    in-out property <string> otp-import-mode;
+    in-out property <string> otp-import-text;
     // The VPN sign-in prompt (`DialogVpnAuth`); its buttons are `vpn_auth_*` actions.
     in-out property <VpnAuthView> vpn-auth;
     in-out property <[VpnAuthField]> vpn-auth-fields;
@@ -1021,6 +1027,9 @@ export component MainWindow inherits Window {
         rows: root.otp-rows;
         editing <=> root.otp-editing;
         form <=> root.otp-form;
+        drop-row: root.otp-drop-row;
+        import-mode <=> root.otp-import-mode;
+        import-text <=> root.otp-import-text;
         clicked(what, id) => { root.otp-clicked(what, id); }
         form-changed => { root.otp-form-changed(); }
         form-accepted => { root.otp-form-accepted(); }
@@ -1058,7 +1067,10 @@ export component MainWindow inherits Window {
         code: root.qr-code;
         link: root.qr-link;
         deep <=> root.qr-deep;
+        plain: root.qr-plain;
+        error: root.qr-error;
         deep-toggled(on) => { root.qr-deep-toggled(on); }
+        copy => { root.action("otp_qr_copy"); }
         closed => { root.qr-title = ""; }
     }
 

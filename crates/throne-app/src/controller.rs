@@ -3258,6 +3258,8 @@ impl Ctx {
             Err(e) => return self.message(e),
         }
         ui.set_qr_deep(deep);
+        ui.set_qr_plain(false);
+        ui.set_qr_error(SharedString::new());
         ui.set_qr_link(text.into());
         ui.set_qr_title(throne_model::subscription::display_type_and_name(&p).into());
     }
@@ -3346,45 +3348,19 @@ impl Ctx {
                 self.otp_form_changed();
                 ui.set_otp_editing(true);
             }
-            // `importOtpFromClipboard` → `importOtpEntries`.
-            "import" => {
-                let text = arboard::Clipboard::new()
-                    .and_then(|mut c| c.get_text())
-                    .unwrap_or_default();
-                if text.trim().is_empty() {
-                    return self.message("Clipboard is empty.");
-                }
-                self.import_otp(&text);
-            }
-            // `exportOtpAsJson`, to a file in the home folder.
-            "export" => {
-                let entries: Vec<_> = db
-                    .otp_profiles()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|p| p.entry)
-                    .collect();
-                let home = std::env::var("HOME")
-                    .or_else(|_| std::env::var("USERPROFILE"))
-                    .unwrap_or_default();
-                let path = PathBuf::from(home).join("throne-otp.json");
-                match std::fs::write(&path, throne_model::otp::export_json(&entries)) {
-                    Ok(()) => self.message(format!(
-                        "Exported {} OTP entries to {}",
-                        entries.len(),
-                        path.display()
-                    )),
-                    Err(e) => self.message(format!("Cannot write to: {} ({e})", path.display())),
-                }
-            }
-            _ => {}
+            other => self.otp_extra(other, id),
         }
     }
 
-    /// `importOtpEntries`: usable, new entries are added; the rest are listed.
+    /// `importOtpFromText` → `importOtpEntries`.
     fn import_otp(&self, text: &str) {
+        self.import_otp_with(text, Vec::new());
+    }
+
+    /// `importOtpEntries`: usable, new entries are added; the rest are listed after `problems`.
+    fn import_otp_with(&self, text: &str, problems: Vec<String>) {
         let Some(db) = self.db() else { return };
-        let mut reasons = Vec::new();
+        let mut reasons = problems;
         let entries = throne_model::otp::parse_any(text, &mut reasons);
         let notice = |summary: String, reasons: &[String]| {
             let mut text = summary;
@@ -6196,6 +6172,24 @@ impl Ctx {
             cmd if cmd.starts_with("chain:") => self.chain_action(&cmd["chain:".len()..]),
             cmd if cmd.starts_with("rts:") => self.runtime_extras_action(&cmd["rts:".len()..]),
             cmd if cmd.starts_with("graph:") => self.graph_action(&cmd["graph:".len()..]),
+            "otp_import_scanned" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let text = ui.get_otp_import_text().to_string();
+                    ui.set_otp_import_text(SharedString::new());
+                    self.import_otp(&text);
+                }
+            }
+            "otp_qr_copy" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    self.copy_text(ui.get_qr_link().as_str());
+                }
+            }
+            // Screenshots: `otp_do:<verb>:<id>` runs a manager button.
+            o if cfg!(debug_assertions) && o.starts_with("otp_do:") => {
+                if let Some((what, id)) = o["otp_do:".len()..].rsplit_once(':') {
+                    self.otp_clicked(what, id.parse().unwrap_or(-1));
+                }
+            }
             cmd if cmd.starts_with("redit:") => self.route_editor_action(&cmd["redit:".len()..]),
             cmd if cmd.starts_with("routes_clicked:") => {
                 if let Some((what, id)) = cmd["routes_clicked:".len()..].split_once(':') {
@@ -6628,6 +6622,7 @@ use crate::data_view::readable_size;
 
 mod chain;
 mod move_group;
+mod otp_extras;
 mod profile_forms;
 mod profiles_table;
 mod route_editor;

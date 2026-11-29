@@ -121,6 +121,19 @@ impl Database {
             .execute("DELETE FROM otp_profiles WHERE id = ?", [id])?;
         Ok(())
     }
+
+    /// `UpdateOtpProfilesOrder`: `sort_order` 1, 2, … in the order given.
+    pub fn update_otp_profiles_order(&self, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute(
+                "UPDATE otp_profiles SET sort_order = ? WHERE id = ?",
+                params![i as i64 + 1, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -151,6 +164,12 @@ mod tests {
         let all = db.otp_profiles().unwrap();
         assert_eq!(all.iter().map(|p| p.id).collect::<Vec<_>>(), [a.id, b.id]);
         assert_eq!(db.otp_profile(b.id).unwrap().unwrap().entry.counter, 5);
+        db.update_otp_profiles_order(&[b.id, a.id]).unwrap();
+        let all = db.otp_profiles().unwrap();
+        assert_eq!(all.iter().map(|p| p.id).collect::<Vec<_>>(), [b.id, a.id]);
+        // An edit keeps the place.
+        db.save_otp_profile(&b).unwrap();
+        assert_eq!(db.otp_profiles().unwrap()[0].id, b.id);
         db.delete_otp_profile(a.id).unwrap();
         assert_eq!(db.otp_profiles().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);

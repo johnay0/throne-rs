@@ -29,6 +29,7 @@ mod live_chart;
 mod logbuf;
 mod logging;
 mod net;
+mod otp_view;
 mod palette;
 mod paths;
 mod preflight;
