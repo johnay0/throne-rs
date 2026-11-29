@@ -24,6 +24,7 @@ use throne_model::{Group, Outbound, Profile, RouteDns, RouteProfile, Settings};
 pub use autoselector::SelectorBuild;
 /// `<type>::Build()` of one stored bean (the scanner probes a profile's own endpoint object).
 pub use beans::build as build_outbound;
+pub use beans::outbound_is_endpoint;
 pub use beans::warp_configured;
 pub use chain::chain_list;
 pub use dns::{DnsAddress, parse_dns_address, parse_predefined_dns, split_dns_addresses};

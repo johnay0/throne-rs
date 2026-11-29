@@ -80,6 +80,8 @@ install -m 0755 "$THRONE" "$STAGE/Throne"
 install -m 0755 "$CORE" "$STAGE/ThroneCore"
 install -m 0755 "$THRONECTL" "$STAGE/thronectl"
 install -m 0644 "$ROOT/crates/throne-app/icons/Throne.png" "$STAGE/Throne.png"
+# The updater built beside Throne (tools/updater), as 1.4.5's zips carry theirs.
+if [ -f "$(dirname "$THRONE")/updater" ]; then install -m 0755 "$(dirname "$THRONE")/updater" "$STAGE/updater"; fi
 if $STRIP; then
     "${STRIP_TOOL:-strip}" --strip-unneeded "$STAGE/Throne"
 fi

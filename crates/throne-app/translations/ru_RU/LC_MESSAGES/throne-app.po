@@ -621,6 +621,18 @@ msgstr "Сканировать с начала"
 msgid "Rescan current results"
 msgstr "Перепроверить текущие результаты"
 
+msgid "Portal"
+msgstr "Портал"
+
+msgid "Support"
+msgstr "Поддержка"
+
+msgid "Announcement"
+msgstr "Объявление"
+
+msgid "Website"
+msgstr "Веб-сайт"
+
 msgid "Waiting for traffic"
 msgstr "Ожидание трафика"
 
@@ -669,6 +681,12 @@ msgstr "По приложениям"
 msgid "App"
 msgstr "Приложение"
 
+msgid "Update"
+msgstr "Обновление"
+
+msgid "Open in browser"
+msgstr "Открыть в браузере"
+
 msgid "Endpoint"
 msgstr "Эндпоинт"
 
@@ -677,6 +695,36 @@ msgstr "Здесь появятся рабочие конечные точки"
 
 msgid "Use endpoint"
 msgstr "Использовать конечную точку"
+
+msgid "Every %1"
+msgstr "Раз в %1"
+
+msgid "Expires: %1"
+msgstr "Истекает: %1"
+
+msgid "Auto-update: every %1"
+msgstr "Автообновление: раз в %1"
+
+msgid "Provider"
+msgstr "Провайдер"
+
+msgid "%1 of %2 used (%3%)"
+msgstr "Использовано %1 из %2 (%3%)"
+
+msgid "%1 used, no limit"
+msgstr "Использовано %1, без ограничений"
+
+msgid "Expired"
+msgstr "Истекла"
+
+msgid "Expires"
+msgstr "Истекает"
+
+msgid "Last updated"
+msgstr "Последнее обновление"
+
+msgid "Auto-update"
+msgstr "Автообновление"
 
 msgid "Not Running"
 msgstr "Не запущен"
@@ -894,6 +942,18 @@ msgstr "HTTP/3 в этой сети заблокирован, но HTTP/2 про
 msgid "Search again"
 msgstr "Искать снова"
 
+msgid "Throne %1 is available, you are using %2."
+msgstr "Доступна версия Throne %1, у вас установлена %2."
+
+msgid "Release notes are unavailable."
+msgstr "Список изменений недоступен."
+
+msgid "Update (Pre-release)"
+msgstr "Обновление (предварительная версия)"
+
+msgid "Update is ready, restart to install?"
+msgstr "Обновление готово, перезапустить программу для установки?"
+
 msgid "Select a routing profile to test."
 msgstr "Выберите профиль маршрутизации для проверки."
 
@@ -911,6 +971,12 @@ msgstr "Проверка…"
 
 msgid "The test failed: %1"
 msgstr "Проверка не удалась: %1"
+
+msgid "Unable to capture screen"
+msgstr "Не удалось сделать снимок экрана"
+
+msgid "QR Code not found"
+msgstr "QR-код не найден"
 
 msgid "%n remote rule-set(s) refreshed"
 msgstr "%n удаленный набор правил был обновлён"
@@ -981,6 +1047,9 @@ msgstr "Автоматически"
 msgid "General"
 msgstr "Общие"
 
+msgid "Appearance"
+msgstr "Внешний вид"
+
 msgid "Connection"
 msgstr "Подключение"
 
@@ -1041,14 +1110,17 @@ msgstr "Регистрировать обработчик ссылок throne://
 msgid "Register config files at startup"
 msgstr "Регистрировать ассоциации файлов конфигурации при запуске"
 
-msgid "Appearance"
-msgstr "Внешний вид"
+msgid "Theme"
+msgstr "Тема"
 
 msgid "Enable custom icons"
 msgstr "Включить пользовательские иконки"
 
 msgid "Follow status icon in taskbar"
 msgstr "Показывать иконку статуса на панели задач"
+
+msgid "Profile List"
+msgstr "Список профилей"
 
 msgid "Show profile security"
 msgstr "Отображать безопасность профилей"

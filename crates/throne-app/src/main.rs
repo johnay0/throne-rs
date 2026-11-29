@@ -20,6 +20,7 @@ mod logbuf;
 mod palette;
 mod paths;
 mod profile_form;
+mod qr_scan;
 mod restart;
 mod route_lookup;
 mod run;
@@ -33,9 +34,13 @@ mod settings_api;
 mod settings_dialog;
 mod smoke;
 mod sub;
+mod sub_card;
 mod testrunner;
+mod theme;
 mod traffic_graph;
 mod tray;
+mod update;
+mod validity;
 
 use anyhow::{Context, Result};
 

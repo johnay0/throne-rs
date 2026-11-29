@@ -128,7 +128,7 @@ jobs:
           DEST: ${{ github.workspace }}/core-out
         run: |
           ./script/build_go.sh
-          # build_go.sh also fetches throneproj/updater's latest release; throne-rs has no updater (docs/RELEASING.md).
+          # build_go.sh also fetches throneproj/updater's latest release; throne-rs ships its own (tools/updater).
           rm -f "$DEST/updater" "$DEST/updater.exe"
           ls -l "$DEST"
       - name: Checking out Throne-api (thronectl)
@@ -181,11 +181,13 @@ jobs:
           unzip -q /tmp/protoc.zip -d /opt/protoc
           echo "PROTOC=/opt/protoc/bin/protoc" >> "$GITHUB_ENV"
       - name: Build
-        run: cargo build --release --locked -p throne-app --bin Throne
+        run: cargo build --release --locked -p throne-app --bin Throne -p updater --bin updater
       - uses: actions/upload-artifact@v4
         with:
           name: app-linux-${{ matrix.arch }}
-          path: target/release/Throne
+          path: |
+            target/release/Throne
+            target/release/updater
           if-no-files-found: error
 
   app:
@@ -259,11 +261,14 @@ jobs:
           # Static CRT, as 1.4.5's Throne.exe needs no Visual C++ redistributable.
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos }}
-        run: cargo build --release --locked -p throne-app --bin Throne --target "$TARGET"
+        run: cargo build --release --locked -p throne-app --bin Throne -p updater --bin updater --target "$TARGET"
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.name }}
-          path: target/${{ matrix.target }}/release/Throne${{ matrix.exe }}
+          # macOS zips carry no updater, as 1.4.5's carry none.
+          path: |
+            target/${{ matrix.target }}/release/Throne${{ matrix.exe }}
+            target/${{ matrix.target }}/release/updater${{ matrix.exe }}
           if-no-files-found: error
 
   package-linux:

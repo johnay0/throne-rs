@@ -145,6 +145,8 @@ struct View {
     wf_hits: Vec<throne_model::scanner::IpListEntry>,
     wf_error: String,
     wf_started: Option<std::time::Instant>,
+    /// The release the update offer is about.
+    update: Option<crate::update::Release>,
     /// The routing profiles behind Route Lookup's combo box.
     rt_route_ids: Vec<i64>,
     /// The request Route Lookup last sent, for its offline retry.
@@ -360,6 +362,8 @@ impl App {
             });
         }
         ui.set_logs(ModelRc::new(VecModel::<SharedString>::default()));
+        ui.set_updater_available(updater_path().is_file());
+        ctx.apply_theme();
         // `AutoRun_IsEnabled` once (it asks Task Scheduler on Windows); the toggle reads it again.
         ui.set_autorun(throne_sys::autorun::is_enabled(&autorun_launch()));
         {
@@ -695,6 +699,7 @@ impl App {
                     ctx.render_auto_selector();
                     ctx.render_data_view();
                     ctx.render_warp_finder();
+                    ctx.render_sub_card();
                     // `POST /v1/shutdown` / `/v1/restart` through the window's API.
                     let exit = ctx.api.borrow().as_ref().and_then(|a| a.exit_requested());
                     if let Some(restart) = exit {
@@ -854,7 +859,227 @@ impl Ctx {
         self.reload_profiles();
     }
 
+    /// `SubscriptionInfoCard::updateData` for the current group.
+    fn render_sub_card(&self) {
+        use crate::sub_card as sc;
+        let Some(ui) = self.ui.upgrade() else { return };
+        let group = self.current_gid().and_then(|gid| {
+            self.view
+                .borrow()
+                .groups
+                .iter()
+                .find(|g| g.id == gid)
+                .cloned()
+        });
+        let Some(group) = group.filter(sc::has_subscription) else {
+            if ui.get_sub_card().visible {
+                ui.set_sub_card(crate::SubCard::default());
+            }
+            return;
+        };
+        let Some(db) = self.db() else { return };
+        let settings = crate::assemble::settings(&db);
+        let s = &group.sub_info;
+        let t = now();
+        let tr = crate::i18n::tr;
+        let pct = sc::percent_used(s);
+        let (interval, source) = throne_sub::resolve_auto_update_plan(&group, &settings);
+        let every =
+            tr("Every %1").replace("%1", &crate::runtime_stats::humanize_duration(interval));
+        let seen: Vec<String> = db
+            .setting("sub_announce_seen")
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        let hash = sc::announcement_hash(&sc::announcement_text(s));
+        let card = crate::SubCard {
+            visible: true,
+            title: group.name.clone().into(),
+            has_quota: s.has_quota,
+            quota_progress: if s.total > 0 {
+                (pct / 100.0) as f32
+            } else {
+                1.0
+            },
+            quota_danger: sc::is_expired(s, t) || (s.total > 0 && pct >= 90.0),
+            quota_text: if s.total > 0 {
+                format!(
+                    "{} · {}%",
+                    sc::quota_usage(s.upload + s.download, s.total),
+                    pct as i64
+                )
+            } else {
+                sc::quota_usage(s.upload + s.download, s.total)
+            }
+            .into(),
+            expiry_text: sc::expiry_text(s.expire, t).into(),
+            expiry_urgent: s.expire > 0 && sc::expiry_urgent(s.expire, t),
+            expiry_tip: tr("Expires: %1")
+                .replace("%1", &display_time(s.expire))
+                .into(),
+            interval_text: if interval > 0 {
+                every.clone()
+            } else {
+                String::new()
+            }
+            .into(),
+            interval_tip: if interval > 0 {
+                std::iter::once(
+                    tr("Auto-update: every %1")
+                        .replace("%1", &crate::runtime_stats::humanize_duration(interval)),
+                )
+                .chain(sc::auto_update_source(source, s))
+                .collect::<Vec<_>>()
+                .join("\n")
+            } else {
+                String::new()
+            }
+            .into(),
+            has_portal: sc::link_url(&s.web_url, false).is_some(),
+            has_support: sc::link_url(&s.support_url, true).is_some(),
+            announce_unseen: !hash.is_empty() && hash != sc::seen_hash(&seen, group.id),
+        };
+        if ui.get_sub_card() != card {
+            ui.set_sub_card(card);
+        }
+    }
+
+    /// `SubscriptionInfoCard::showDetails`: opening it marks the announcement seen.
+    fn show_sub_details(&self) {
+        use crate::sub_card as sc;
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let group = self.current_gid().and_then(|gid| {
+            self.view
+                .borrow()
+                .groups
+                .iter()
+                .find(|g| g.id == gid)
+                .cloned()
+        });
+        let Some(group) = group.filter(sc::has_subscription) else {
+            return;
+        };
+        let s = &group.sub_info;
+        let (t, tr) = (now(), crate::i18n::tr);
+        let announce = sc::announcement_text(s);
+        let hash = sc::announcement_hash(&announce);
+        if !hash.is_empty() {
+            let seen: Vec<String> = db
+                .setting("sub_announce_seen")
+                .ok()
+                .flatten()
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default();
+            if sc::seen_hash(&seen, group.id) != hash {
+                let ids: Vec<i64> = db
+                    .groups()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|g| g.id)
+                    .collect();
+                let stored = sc::store_seen(&seen, group.id, &hash, &ids);
+                let _ = db.set_setting(
+                    "sub_announce_seen",
+                    &serde_json::to_string(&stored).unwrap_or_default(),
+                );
+            }
+        }
+        let mut rows = Vec::new();
+        let mut row = |label: String, text: String, danger: bool| {
+            rows.push(crate::SubDetailRow {
+                label: label.into(),
+                text: text.into(),
+                danger,
+            });
+        };
+        if !s.title.is_empty() && s.title != group.name {
+            row(tr("Provider"), s.title.clone(), false);
+        }
+        if s.has_quota {
+            let used = sc::quota_size(s.upload + s.download);
+            row(
+                tr("Traffic"),
+                if s.total > 0 {
+                    tr("%1 of %2 used (%3%)")
+                        .replacen("%1", &used, 1)
+                        .replacen("%2", &sc::quota_size(s.total), 1)
+                        .replacen("%3", &(sc::percent_used(s) as i64).to_string(), 1)
+                } else {
+                    tr("%1 used, no limit").replace("%1", &used)
+                },
+                false,
+            );
+        }
+        if s.expire > 0 {
+            let when = display_time(s.expire);
+            if sc::is_expired(s, t) {
+                row(tr("Expired"), when, true);
+            } else {
+                row(
+                    tr("Expires"),
+                    format!("{when} ({})", sc::expiry_text(s.expire, t)),
+                    sc::expiry_urgent(s.expire, t),
+                );
+            }
+        }
+        if group.sub_last_update > 0 {
+            row(
+                tr("Last updated"),
+                display_time(group.sub_last_update),
+                false,
+            );
+        }
+        let settings = crate::assemble::settings(&db);
+        let (interval, source) = throne_sub::resolve_auto_update_plan(&group, &settings);
+        if interval > 0 {
+            let lines: Vec<String> = std::iter::once(
+                tr("Every %1").replace("%1", &crate::runtime_stats::humanize_duration(interval)),
+            )
+            .chain(sc::auto_update_source(source, s))
+            .collect();
+            row(tr("Auto-update"), lines.join("\n"), false);
+        }
+        ui.set_sub_details_rows(ModelRc::new(VecModel::from(rows)));
+        ui.set_sub_details_announcement(announce.into());
+        ui.set_sub_details_website(sc::link_url(&s.web_url, false).is_some());
+        ui.set_sub_details_support(sc::link_url(&s.support_url, true).is_some());
+        ui.set_sub_details_title(group.name.clone().into());
+        self.render_sub_card();
+    }
+
+    /// The current group's portal or support link in the browser.
+    fn open_sub_link(&self, support: bool) {
+        let group = self.current_gid().and_then(|gid| {
+            self.view
+                .borrow()
+                .groups
+                .iter()
+                .find(|g| g.id == gid)
+                .cloned()
+        });
+        let Some(g) = group else { return };
+        let link = if support {
+            crate::sub_card::link_url(&g.sub_info.support_url, true)
+        } else {
+            crate::sub_card::link_url(&g.sub_info.web_url, false)
+        };
+        if let Some(url) = link {
+            let opener = if cfg!(windows) {
+                "explorer"
+            } else if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            };
+            let _ = std::process::Command::new(opener).arg(url).spawn();
+        }
+    }
+
     fn reload_profiles(&self) {
+        self.render_sub_card();
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(gid) = self.current_gid() else {
             ui.set_profiles(ModelRc::new(
@@ -1441,10 +1666,32 @@ impl Ctx {
     fn prompt_accepted(&self, kind: &str, a: &str, _b: &str) {
         match kind {
             "new_profile" => self.import_text(a),
-            "import_file" => match std::fs::read_to_string(a.trim()) {
-                Ok(text) => self.import_text(&text),
-                Err(e) => self.message(format!("Could not read {}: {e}", a.trim())),
-            },
+            // `importFromFiles`: an image is read for QR codes, anything else as text.
+            "import_file" => {
+                let path = std::path::Path::new(a.trim());
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                match std::fs::read(path) {
+                    Err(e) => self.message(format!("Could not read {}: {e}", a.trim())),
+                    Ok(bytes) => match crate::qr_scan::decode_image(&bytes) {
+                        Some(texts) if texts.is_empty() => {
+                            self.log(format!("{name}: no QR code found"))
+                        }
+                        Some(texts) => {
+                            for text in texts {
+                                self.log(format!("QR Code Result:\n{text}"));
+                                self.import_text(text.trim());
+                            }
+                        }
+                        None => match String::from_utf8(bytes) {
+                            Ok(text) if !text.trim().is_empty() => self.import_text(&text),
+                            _ => self.log(format!("{name}: not a readable config file")),
+                        },
+                    },
+                }
+            }
             _ => {}
         }
     }
@@ -1903,6 +2150,9 @@ impl Ctx {
         }
         set_max_log_lines(&db);
         // `RemoteApi::Server::applyConfig` on any change of the API's settings.
+        if changed.iter().any(|(k, _)| *k == "theme") {
+            self.apply_theme();
+        }
         if changed.iter().any(|(k, _)| k.starts_with("remote_api_")) {
             self.restart_api();
         }
@@ -3175,23 +3425,44 @@ impl Ctx {
             .iter()
             .map(|p| p.id)
             .collect();
-        let refs = db.hop_references(&owned, gid).unwrap_or_default();
-        let mut text = format!("Remove {}?", group.name);
-        if !refs.is_empty() {
-            text += "\n\nThese groups use a profile being deleted as their front or landing proxy. It will be removed from them, so they will connect without it:";
-            for r in refs.iter().take(5) {
-                let role = if r.front {
-                    "front proxy"
-                } else {
-                    "landing proxy"
-                };
-                text += &format!("\n{} ({role})", r.group_name);
-            }
-            if refs.len() > 5 {
-                text += &format!("\n…and {} more", refs.len() - 5);
+        let text = format!("Remove {}?", group.name) + &hop_warning(&db, &owned, gid);
+        self.confirm(&text, &format!("delete_group:{gid}"));
+    }
+
+    /// The deletes 1.4.5 asks about first, unless `skip_delete_confirmation`: "Confirmation" with `question`.
+    fn confirm_delete(&self, question: String, ids: &[i64], stop_running: bool) {
+        if ids.is_empty() {
+            return;
+        }
+        let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let action = format!("delete_ids:{}:{list}", u8::from(stop_running));
+        let skip = self
+            .db()
+            .and_then(|db| db.setting("skip_delete_confirmation").ok().flatten())
+            .is_some_and(|v| v == "true");
+        if skip {
+            self.action(&action);
+        } else {
+            self.confirm(&question, &action);
+        }
+    }
+
+    /// `ProfileService::Delete`: with `stop_running` the running profile stops first; without, it is kept.
+    fn delete_ids(&self, stop_running: bool, mut ids: Vec<i64>) {
+        let running = self.rt.block_on(self.engine.running_profile());
+        if let Some(r) = running
+            && ids.contains(&r)
+        {
+            if stop_running {
+                self.stop();
+            } else {
+                ids.retain(|i| *i != r);
             }
         }
-        self.confirm(&text, &format!("delete_group:{gid}"));
+        if let Some(mut db) = self.db() {
+            self.delete_profiles(&mut db, &ids);
+        }
+        self.reload_profiles();
     }
 
     /// `delete_group`: the running profile stops first when it belongs to the group.
@@ -3752,6 +4023,197 @@ impl Ctx {
         }
         self.note_profile_edited(id);
         self.reload_profiles();
+    }
+
+    /// `on_menu_remove_invalid_triggered`: every profile of the group the core would refuse.
+    fn remove_invalid(&self) {
+        let Some(gid) = self.current_gid() else {
+            return;
+        };
+        let (engine, weak, db_path) = (self.engine.clone(), self.ui.clone(), self.db_path.clone());
+        self.rt.spawn(async move {
+            let (rows, settings, members) = {
+                let Ok(db) = Database::open(&db_path) else {
+                    return;
+                };
+                (
+                    crate::validity::Rows::load(&db),
+                    crate::assemble::settings(&db),
+                    db.profiles_in_group(gid).unwrap_or_default(),
+                )
+            };
+            let Some(client) = engine.client(std::time::Duration::from_secs(2)).await else {
+                crate::logbuf::push("Failed to Call the Core: IPC error");
+                return;
+            };
+            let mut doomed = Vec::new();
+            let mut unreachable = false;
+            for p in members {
+                if !crate::validity::is_valid(&rows, &settings, &client, &p, &mut unreachable).await
+                {
+                    doomed.push(p);
+                }
+            }
+            let Ok(db) = Database::open(&db_path) else {
+                return;
+            };
+            let mut preview = String::new();
+            for (i, p) in doomed.iter().enumerate() {
+                preview += &format!("{}\n", throne_model::subscription::display_type_and_name(p));
+                if i + 1 == REMOVE_PREVIEW_LIMIT {
+                    preview += "...";
+                    break;
+                }
+            }
+            let ids: Vec<i64> = doomed.iter().map(|p| p.id).collect();
+            let question = format!("Remove {} Invalid item(s) ?\n{preview}", ids.len())
+                + &hop_warning(&db, &ids.iter().copied().collect(), -1);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if ids.is_empty() {
+                    return;
+                }
+                let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+                ui.invoke_action(
+                    format!(
+                        "confirm_delete:{}:{list}",
+                        question.replace(':', "\u{F8FF}")
+                    )
+                    .into(),
+                );
+            });
+        });
+    }
+
+    /// `CheckUpdate`: the newest release for this platform, offered when it is newer than this build.
+    fn check_update(&self) {
+        let Some(search) = crate::update::platform_search() else {
+            return self.message("Update\n\nNot official support platform");
+        };
+        let allow_beta = self
+            .db()
+            .and_then(|db| db.setting("allow_beta_update").ok().flatten())
+            .is_some_and(|v| v == "true");
+        let weak = self.ui.clone();
+        let data_dir = self.data_dir.clone();
+        self.rt.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let get = |url: &str, headers: &[(&str, String)]| {
+                    // Releases carry no checksum or signature, so TLS is all that vouches for them: never insecure.
+                    throne_sub::http_get(url, headers, 16 * 1024 * 1024, throne_sub::DEFAULT_USER_AGENT, false)
+                };
+                let (status, _, body) = get(
+                    &format!("https://api.github.com/repos/{}/releases", crate::update::REPOSITORY),
+                    &[],
+                )?;
+                if !(200..300).contains(&status) {
+                    return Err(format!("HTTP {status}\n{}", String::from_utf8_lossy(&body)));
+                }
+                let releases: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                let Some(release) = crate::update::pick_release(&releases, search, allow_beta) else {
+                    return Ok(None);
+                };
+                if !crate::update::is_newer(env!("CARGO_PKG_VERSION"), &release.tag) {
+                    return Ok(None);
+                }
+                let notes = get(
+                    &format!(
+                        "https://api.github.com/repos/{}/contents/CHANGELOG.md?ref={}",
+                        crate::update::REPOSITORY,
+                        release.tag
+                    ),
+                    &[("Accept", "application/vnd.github.raw+json".to_owned())],
+                )
+                .ok()
+                .filter(|(s, _, _)| (200..300).contains(s))
+                .map(|(_, _, b)| {
+                    crate::update::release_notes(&String::from_utf8_lossy(&b), env!("CARGO_PKG_VERSION"), &release.tag)
+                })
+                .unwrap_or_default();
+                Ok(Some((release, notes)))
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            // The updater replaces the install, so it runs only for a portable install whose data is beside it.
+            let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf));
+            let portable = exe_dir.is_some_and(|d| d.join("config") == data_dir);
+            let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                Err(e) => ui.set_message(format!("Update\n\nRequesting update error: {e}").into()),
+                Ok(None) => ui.set_message("Update\n\nNo update".into()),
+                Ok(Some((release, notes))) => {
+                    let tr = crate::i18n::tr;
+                    ui.set_update_heading(
+                        tr("Throne %1 is available, you are using %2.")
+                            .replacen("%1", &release.tag, 1)
+                            .replacen("%2", env!("CARGO_PKG_VERSION"), 1)
+                            .into(),
+                    );
+                    ui.set_update_notes(
+                        if notes.is_empty() { tr("Release notes are unavailable.") } else { notes }.into(),
+                    );
+                    ui.set_update_notice(SharedString::new());
+                    ui.set_update_can_update(portable);
+                    ui.set_update_title(
+                        if release.prerelease { tr("Update (Pre-release)") } else { tr("Update") }.into(),
+                    );
+                    ui.invoke_action(format!("update_offer:{}", serde_json::json!({
+                        "tag": release.tag, "html": release.html_url, "dl": release.download_url, "pre": release.prerelease
+                    })).into());
+                }
+            });
+        });
+    }
+
+    /// The update's zip into the config directory, then "restart to install?".
+    fn download_update(&self) {
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let Some(release) = self.view.borrow().update.clone() else {
+            return;
+        };
+        if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return self.message("Cannot start\n\nLast download request has not finished yet");
+        }
+        let (weak, zip) = (self.ui.clone(), self.data_dir.join("Throne.zip"));
+        self.rt.spawn(async move {
+            let error = tokio::task::spawn_blocking(move || {
+                match throne_sub::http_get(
+                    &release.download_url,
+                    &[],
+                    512 * 1024 * 1024,
+                    throne_sub::DEFAULT_USER_AGENT,
+                    false,
+                ) {
+                    Ok((status, _, _)) if !(200..300).contains(&status) => {
+                        format!("Download failed: server returned HTTP status {status}.")
+                    }
+                    Ok((_, _, body)) => std::fs::write(&zip, body)
+                        .err()
+                        .map(|e| e.to_string())
+                        .unwrap_or_default(),
+                    Err(e) => e,
+                }
+            })
+            .await
+            .unwrap_or_else(|e| e.to_string());
+            BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if error.is_empty() {
+                    ui.set_confirm_action("update_install".into());
+                    ui.set_confirm_text("Update is ready, restart to install?".into());
+                } else {
+                    ui.set_message(format!("Failed to download update assets\n\n{error}").into());
+                }
+            });
+        });
+    }
+
+    /// `ThemeManager::ApplyTheme` with the saved theme.
+    fn apply_theme(&self) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let theme = db.setting("theme").ok().flatten().unwrap_or_default();
+        ui.set_theme(crate::theme::slint_theme(&theme));
+        ui.invoke_apply_theme();
     }
 
     /// `showCommandPalette`: an empty query, the commands by menu.
@@ -4395,37 +4857,84 @@ impl Ctx {
                 }
                 self.reload_profiles();
             }
+            // From a background check: the question (its colons masked) and the ids, stopping the running one.
+            q if q.starts_with("confirm_delete:") => {
+                let rest = &q["confirm_delete:".len()..];
+                if let Some((question, list)) = rest.rsplit_once(':') {
+                    let ids: Vec<i64> = list.split(',').filter_map(|i| i.parse().ok()).collect();
+                    self.confirm_delete(question.replace('\u{F8FF}', ":"), &ids, true);
+                }
+            }
+            ids if ids.starts_with("delete_ids:") => {
+                let mut parts = ids["delete_ids:".len()..].splitn(2, ':');
+                let stop = parts.next() == Some("1");
+                let ids = parts
+                    .next()
+                    .unwrap_or_default()
+                    .split(',')
+                    .filter_map(|i| i.parse().ok())
+                    .collect();
+                self.delete_ids(stop, ids);
+            }
             "menu_delete" => {
                 let Some(p) = self.current_profile() else { return };
-                if self.rt.block_on(self.engine.running_profile()) == Some(p.id) {
-                    self.stop();
-                }
-                if let Some(mut db) = self.db() {
-                    self.delete_profiles(&mut db, &[p.id]);
-                }
-                self.reload_profiles();
+                let Some(db) = self.db() else { return };
+                let warning = hop_warning(&db, &[p.id].into_iter().collect(), -1);
+                self.confirm_delete(format!("Remove {} item(s) ?", 1) + &warning, &[p.id], true);
             }
-            "menu_delete_repeat" | "menu_remove_unavailable" => {
+            "menu_delete_repeat" => {
                 let profiles = self.view.borrow().profiles.clone();
                 let mut doomed = Vec::new();
-                if name == "menu_delete_repeat" {
-                    let mut seen = std::collections::HashSet::new();
-                    for p in &profiles {
-                        let mut bean = p.outbound.json().clone();
-                        bean.remove("tag");
-                        if !seen.insert(serde_json::Value::Object(bean).to_string()) {
-                            doomed.push(p.id);
-                        }
+                let mut seen = std::collections::HashSet::new();
+                for p in &profiles {
+                    let mut bean = p.outbound.json().clone();
+                    bean.remove("tag");
+                    if !seen.insert(serde_json::Value::Object(bean).to_string()) {
+                        doomed.push(p.clone());
                     }
-                } else {
-                    doomed = self.unavailable(&profiles);
                 }
-                if let Some(mut db) = self.db() {
-                    self.delete_profiles(&mut db, &doomed);
+                if doomed.is_empty() {
+                    return;
                 }
-                self.log(format!("Removed {} profiles.", doomed.len()));
-                self.reload_profiles();
+                let mut preview = String::new();
+                for (i, p) in doomed.iter().take(REMOVE_PREVIEW_LIMIT).enumerate() {
+                    preview += &format!("{} \n ", throne_model::subscription::display_type_and_name(p));
+                    if i + 1 == REMOVE_PREVIEW_LIMIT {
+                        preview += " ... ";
+                    }
+                }
+                let ids: Vec<i64> = doomed.iter().map(|p| p.id).collect();
+                let Some(db) = self.db() else { return };
+                let warning = hop_warning(&db, &ids.iter().copied().collect(), -1);
+                self.confirm_delete(
+                    format!("Remove {} item(s) ?\n{preview}{warning}", ids.len()),
+                    &ids,
+                    true,
+                );
             }
+            "menu_remove_unavailable" => {
+                let profiles = self.view.borrow().profiles.clone();
+                let doomed = self.unavailable(&profiles);
+                let mut preview = String::new();
+                for (i, id) in doomed.iter().enumerate() {
+                    if i + 1 == REMOVE_PREVIEW_LIMIT {
+                        preview += "...";
+                    } else if i + 1 < REMOVE_PREVIEW_LIMIT
+                        && let Some(p) = profiles.iter().find(|p| p.id == *id)
+                    {
+                        preview += &format!("{}\n", throne_model::subscription::display_type_and_name(p));
+                    }
+                }
+                let Some(db) = self.db() else { return };
+                let warning = hop_warning(&db, &doomed.iter().copied().collect(), -1);
+                // Never the running profile, which the delete would refuse.
+                self.confirm_delete(
+                    format!("Remove {} Unavailable item(s) ?\n{preview}{warning}", doomed.len()),
+                    &doomed,
+                    false,
+                );
+            }
+            "menu_remove_invalid" => self.remove_invalid(),
             "menu_reset_traffic" => {
                 if let (Some(db), Some(mut p)) = (self.db(), self.current_profile()) {
                     p.traffic_dl = 0;
@@ -4461,6 +4970,84 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            "sub_details" => self.show_sub_details(),
+            "sub_portal" | "sub_details_website" => self.open_sub_link(false),
+            "sub_support" | "sub_details_support" => self.open_sub_link(true),
+            "sub_details_close" => {}
+            // `ScreenQr::ScanScreens`: the window steps aside while the screens are captured.
+            "menu_scan_qr" => {
+                let Some(ui) = self.ui.upgrade() else { return };
+                let visible = ui.window().is_visible();
+                if visible {
+                    let _ = ui.hide();
+                }
+                let (rt, weak) = (self.rt.clone(), self.ui.clone());
+                slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
+                    rt.spawn(async move {
+                        let shots = crate::qr_scan::capture_screens().await;
+                        let mut texts: Vec<String> = Vec::new();
+                        for shot in &shots {
+                            for t in crate::qr_scan::decode_luma(shot) {
+                                if !texts.contains(&t) {
+                                    texts.push(t);
+                                }
+                            }
+                        }
+                        let captured = !shots.is_empty();
+                        let _ = weak.upgrade_in_event_loop(move |ui| {
+                            if visible {
+                                let _ = ui.show();
+                            }
+                            if !captured {
+                                ui.set_message(crate::i18n::tr("Unable to capture screen").into());
+                            } else if texts.is_empty() {
+                                ui.set_message(crate::i18n::tr("QR Code not found").into());
+                            } else {
+                                for t in texts {
+                                    ui.invoke_action(format!("qr_import:{t}").into());
+                                }
+                            }
+                        });
+                    });
+                });
+            }
+            t if t.starts_with("qr_import:") => {
+                let text = &t["qr_import:".len()..];
+                self.log(format!("QR Code Result:\n{text}"));
+                self.import_text(text.trim());
+            }
+            offer if offer.starts_with("update_offer:") => {
+                let v: serde_json::Value = serde_json::from_str(&offer["update_offer:".len()..]).unwrap_or_default();
+                self.view.borrow_mut().update = Some(crate::update::Release {
+                    tag: v["tag"].as_str().unwrap_or_default().to_owned(),
+                    html_url: v["html"].as_str().unwrap_or_default().to_owned(),
+                    download_url: v["dl"].as_str().unwrap_or_default().to_owned(),
+                    prerelease: v["pre"].as_bool().unwrap_or(false),
+                });
+            }
+            "actionCheck_For_Update" => self.check_update(),
+            "update_browser" => {
+                if let Some(r) = self.view.borrow().update.clone() {
+                    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                    let _ = std::process::Command::new(opener).arg(&r.html_url).spawn();
+                }
+            }
+            "update_close" => {}
+            "update_update" => self.download_update(),
+            "update_install" => {
+                // The updater waits for this process, unpacks the release and starts Throne again.
+                let zip = self.data_dir.join("Throne.zip");
+                let pid = std::process::id().to_string();
+                match std::process::Command::new(updater_path())
+                    .arg(&zip)
+                    .arg(&pid)
+                    .current_dir(updater_path().parent().unwrap_or(std::path::Path::new(".")))
+                    .spawn()
+                {
+                    Ok(_) => self.action("menu_exit"),
+                    Err(e) => self.message(format!("Update\n\nCould not start the updater: {e}")),
+                }
+            }
             // `on_menu_find_warp_endpoint_triggered`.
             "menu_find_warp_endpoint" => {
                 let Some(p) = self.current_profile() else { return };
@@ -5064,6 +5651,16 @@ impl Ctx {
     }
 }
 
+/// The updater shipped beside Throne.
+fn updater_path() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    exe.with_file_name(if cfg!(windows) {
+        "updater.exe"
+    } else {
+        "updater"
+    })
+}
+
 /// What an autostart entry starts: this executable, with `-appdata` when it was given.
 fn autorun_launch() -> throne_sys::autorun::Launch {
     throne_sys::autorun::Launch {
@@ -5073,13 +5670,37 @@ fn autorun_launch() -> throne_sys::autorun::Launch {
     }
 }
 
+/// `removeListPreviewLimit`.
+const REMOVE_PREVIEW_LIMIT: usize = 20;
+
+/// `HopReferenceWarning`: the groups that lose a front or landing proxy to this delete.
+fn hop_warning(db: &Database, ids: &std::collections::HashSet<i64>, deleted_group: i64) -> String {
+    let refs = db.hop_references(ids, deleted_group).unwrap_or_default();
+    if refs.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from(
+        "\n\nThese groups use a profile being deleted as their front or landing proxy. It will be removed from them, so they will connect without it:",
+    );
+    for r in refs.iter().take(5) {
+        let role = if r.front {
+            "front proxy"
+        } else {
+            "landing proxy"
+        };
+        text += &format!("\n{} ({role})", r.group_name);
+    }
+    if refs.len() > 5 {
+        text += &format!("\n…and {} more", refs.len() - 5);
+    }
+    text
+}
+
 /// The window actions throne-rs does not do yet, by what each would do.
 pub(crate) fn unported(action: &str) -> Option<&'static str> {
     Some(match action {
-        "menu_scan_qr" => "Scanning QR codes",
-        "actionCheck_For_Update" => "The updater",
         "menu_download_route" => "Downloading routing profiles",
-        "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
+        "menu_remove_insecure" => "This clean-up",
         _ => return None,
     })
 }

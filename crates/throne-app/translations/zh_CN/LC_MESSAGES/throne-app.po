@@ -621,6 +621,18 @@ msgstr "从头开始扫描"
 msgid "Rescan current results"
 msgstr "重新扫描当前结果"
 
+msgid "Portal"
+msgstr "门户"
+
+msgid "Support"
+msgstr "支持"
+
+msgid "Announcement"
+msgstr "通告"
+
+msgid "Website"
+msgstr "网站"
+
 msgid "Waiting for traffic"
 msgstr "正在等待流量"
 
@@ -669,6 +681,12 @@ msgstr "按应用"
 msgid "App"
 msgstr "应用"
 
+msgid "Update"
+msgstr "更新"
+
+msgid "Open in browser"
+msgstr "浏览器中打开"
+
 msgid "Endpoint"
 msgstr "端点"
 
@@ -677,6 +695,36 @@ msgstr "可用的端点将显示在这里"
 
 msgid "Use endpoint"
 msgstr "使用此端点"
+
+msgid "Every %1"
+msgstr "每隔 %1"
+
+msgid "Expires: %1"
+msgstr "过期: %1"
+
+msgid "Auto-update: every %1"
+msgstr "自动更新: 每隔 %1"
+
+msgid "Provider"
+msgstr "提供方"
+
+msgid "%1 of %2 used (%3%)"
+msgstr "已用 %1，共 %2（%3%）"
+
+msgid "%1 used, no limit"
+msgstr "已用 %1，无限制"
+
+msgid "Expired"
+msgstr "过期"
+
+msgid "Expires"
+msgstr "过期"
+
+msgid "Last updated"
+msgstr "上次更新"
+
+msgid "Auto-update"
+msgstr "自动更新"
 
 msgid "Not Running"
 msgstr "未在运行"
@@ -894,6 +942,18 @@ msgstr "此网络拦截了 HTTP/3，但 HTTP/2 可以通过。使用端点时会
 msgid "Search again"
 msgstr "重新搜索"
 
+msgid "Throne %1 is available, you are using %2."
+msgstr "Throne %1 可供使用，你正在使用 %2。"
+
+msgid "Release notes are unavailable."
+msgstr "暂无发布说明。"
+
+msgid "Update (Pre-release)"
+msgstr "更新 (预发布)"
+
+msgid "Update is ready, restart to install?"
+msgstr "更新已准备好，重启进行安装吗？"
+
 msgid "Select a routing profile to test."
 msgstr "选择要测试的路由配置档。"
 
@@ -911,6 +971,12 @@ msgstr "正在测试..."
 
 msgid "The test failed: %1"
 msgstr "该测试失败: %1"
+
+msgid "Unable to capture screen"
+msgstr "无法捕获屏幕"
+
+msgid "QR Code not found"
+msgstr "未找到二维码"
 
 msgid "%n remote rule-set(s) refreshed"
 msgstr "刷新了 %n 个远程规则集"
@@ -981,6 +1047,9 @@ msgstr "自动"
 msgid "General"
 msgstr "常规"
 
+msgid "Appearance"
+msgstr "外观"
+
 msgid "Connection"
 msgstr "连接"
 
@@ -1041,14 +1110,17 @@ msgstr "启动时注册 throne:// 链接"
 msgid "Register config files at startup"
 msgstr "启动时注册配置文件"
 
-msgid "Appearance"
-msgstr "外观"
+msgid "Theme"
+msgstr "主题"
 
 msgid "Enable custom icons"
 msgstr "启用自定义图标"
 
 msgid "Follow status icon in taskbar"
 msgstr "任务栏图标跟随状态"
+
+msgid "Profile List"
+msgstr "配置列表"
 
 msgid "Show profile security"
 msgstr "显示配置档安全信息"

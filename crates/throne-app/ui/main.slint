@@ -16,13 +16,15 @@ import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
 import { TextViewer } from "text_viewer.slint";
+import { SubscriptionCard, SubscriptionDetails, SubCard, SubDetailRow } from "sub_card.slint";
+import { UpdateDialog } from "update_dialog.slint";
 import { WarpFinderDialog } from "warp_finder.slint";
 import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow }
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -72,6 +74,23 @@ component GroupTab inherits Rectangle {
 export struct GroupItem {
     name: string,
     subscription: bool,
+}
+
+// `ThemeManager`'s palette for the custom themes; `custom` false restores the system colours.
+export struct ThemeColors {
+    custom: bool,
+    dark: bool,
+    background: color,
+    foreground: color,
+    alternate-background: color,
+    control-background: color,
+    control-foreground: color,
+    accent-background: color,
+    accent-foreground: color,
+    selection-background: color,
+    selection-foreground: color,
+    border: color,
+    base: color,
 }
 
 export component MainWindow inherits Window {
@@ -135,12 +154,40 @@ export component MainWindow inherits Window {
     in property <bool> wf-run-enabled: true;
     // `menu_find_warp_endpoint` is enabled for one WARP profile.
     in property <bool> warp-finder-available;
+    // The subscription info card and its details.
+    in property <SubCard> sub-card;
+    in-out property <string> sub-details-title: "";
+    in property <[SubDetailRow]> sub-details-rows;
+    in property <string> sub-details-announcement;
+    in property <bool> sub-details-website;
+    in property <bool> sub-details-support;
+    // The update offer.
+    in-out property <string> update-title: "";
+    in property <string> update-heading;
+    in property <string> update-notes;
+    in property <string> update-notice;
+    in property <bool> update-can-update;
+    // `actionCheck_For_Update` is disabled without an updater beside Throne.
+    in property <bool> updater-available;
     // A read-only text viewer (Export Config).
     in-out property <string> viewer-title: "";
     in property <[string]> viewer-tabs;
     in property <[string]> viewer-texts;
     in-out property <int> viewer-current: 0;
     callback viewer-copy(string);
+    // The theme (Appearance › Theme). Slint lets the colour scheme be chosen, not the palette's colours:
+    // a custom theme sets its light or dark scheme and tints the window with its own background.
+    in property <ThemeColors> theme;
+    property <ColorScheme> system-scheme: Palette.color-scheme;
+    property <bool> system-scheme-saved: false;
+    public function apply-theme() {
+        if (!root.system-scheme-saved) {
+            root.system-scheme = Palette.color-scheme;
+            root.system-scheme-saved = true;
+        }
+        Palette.color-scheme = !root.theme.custom ? root.system-scheme : root.theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    background: root.theme.custom ? root.theme.background : Palette.background;
     // The command palette.
     in-out property <bool> palette-open: false;
     in property <[PaletteRow]> palette-rows;
@@ -335,7 +382,7 @@ export component MainWindow inherits Window {
                             MenuItem { title: root.remember-last ? "✓ " + @tr("Remember last profile") : @tr("Remember last profile"); activated => { root.action("actionRemember_last_proxy"); } }
                             MenuItem { title: root.allow-lan ? "✓ " + @tr("Allow other devices to connect") : @tr("Allow other devices to connect"); activated => { root.action("actionAllow_LAN"); } }
                             MenuSeparator { }
-                            MenuItem { title: @tr("Check for updates"); activated => { root.action("actionCheck_For_Update"); } }
+                            MenuItem { title: @tr("Check for updates"); enabled: root.updater-available; activated => { root.action("actionCheck_For_Update"); } }
                             MenuItem { title: @tr("About"); activated => { root.action("actionAbout"); } }
                             MenuSeparator { }
                             MenuItem { title: @tr("Quit"); activated => { root.action("menu_exit"); } }
@@ -491,6 +538,11 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+            }
+
+            if root.sub-card.visible: SubscriptionCard {
+                card: root.sub-card;
+                clicked(what) => { root.action("sub_" + what); }
             }
 
             // `ProfilesTableFilterHeader`: Type, Address (or port=N, port=min:max) and Name.
@@ -707,6 +759,27 @@ export component MainWindow inherits Window {
         run => { root.action("wf_run"); }
         use => { root.action("wf_use"); }
         closed => { root.action("wf_close"); }
+    }
+
+    if root.update-title != "": UpdateDialog {
+        title: root.update-title;
+        heading: root.update-heading;
+        notes: root.update-notes;
+        notice: root.update-notice;
+        can-update: root.update-can-update;
+        clicked(what) => { root.update-title = ""; root.action("update_" + what); }
+    }
+
+    if root.sub-details-title != "": SubscriptionDetails {
+        title: root.sub-details-title;
+        rows: root.sub-details-rows;
+        announcement: root.sub-details-announcement;
+        has-website: root.sub-details-website;
+        has-support: root.sub-details-support;
+        clicked(what) => {
+            if (what == "close") { root.sub-details-title = ""; }
+            root.action("sub_details_" + what);
+        }
     }
 
     if root.viewer-title != "": TextViewer {

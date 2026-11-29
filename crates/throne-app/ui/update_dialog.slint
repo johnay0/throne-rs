@@ -1,0 +1,34 @@
+// The update offer (`DialogUpdate`): the version, the release notes, Update / Open in browser / Close.
+import { Button, TextEdit, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export component UpdateDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> heading;
+    in property <string> notes;
+    in property <string> notice;
+    in property <bool> can-update;
+    // "update", "browser", "close".
+    callback clicked(string);
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(720px, parent.width - 40px);
+        height: min(520px, parent.height - 40px);
+        background: Palette.background;
+        border-radius: 6px;
+        VerticalBox {
+            Text { text: root.title; font-weight: 700; }
+            Text { text: root.heading; wrap: word-wrap; }
+            TextEdit { vertical-stretch: 1; read-only: true; text: root.notes; }
+            if root.notice != "": Text { text: root.notice; wrap: word-wrap; }
+            HorizontalBox {
+                padding: 0;
+                alignment: end;
+                if root.can-update: Button { text: @tr("Update"); primary: true; clicked => { root.clicked("update"); } }
+                Button { text: @tr("Open in browser"); clicked => { root.clicked("browser"); } }
+                Button { text: @tr("Close"); clicked => { root.clicked("close"); } }
+            }
+        }
+    }
+}
