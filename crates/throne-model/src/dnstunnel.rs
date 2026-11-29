@@ -4,8 +4,8 @@
 //!
 //! Beans are read with [`Dnstt::from_json`] / [`MasterDns::from_json`] (`ParseFromJson`; `importing`
 //! is an active `ParseDiag` scope), stored with `to_json` (`ExportToJson`) and checked with `problem`
-//! (the errors of `Validate`). Resolver IP lists live in a database throne-rs does not have yet, so a
-//! build that needs one is reported as not ported.
+//! (the errors of `Validate`). A resolver IP list is read at build time from the lists the caller loaded
+//! for the build ([`with_resolver_lists`], 1.4.5's `ResolverSourceScope` over `IpListsRepo`).
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -1002,12 +1002,70 @@ const DNSTT_RANGE_HOSTS: i64 = 256;
 const MASTERDNS_RANGE_HOSTS: i64 = 65536;
 const MAX_EXPANDED: usize = 4096;
 const MAX_IMPORT_LINES: usize = 4096;
+/// `kResolverSourceMaxXdns`: Xray's xdns client opens a socket and a reader goroutine per resolver.
+const MAX_XDNS: usize = 256;
 
-/// `ResolverFlavor` (the Xdns flavor belongs to Xray VLESS, not ported here).
+/// `ResolverFlavor`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ResolverFlavor {
     Dnstt,
     MasterDns,
+    /// The resolvers of an Xray VLESS xdns mask.
+    Xdns,
+}
+
+/// A resolver IP list as a build reads it (`ResolverSourceList`): its entries (canonical CIDR, port or 0)
+/// in list order, at most `kResolverSourceMaxListEntries`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ResolverList {
+    pub name: String,
+    pub entries: Vec<(String, i64)>,
+    /// The list held more entries than the cap.
+    pub truncated: bool,
+}
+
+thread_local! {
+    static RESOLVER_LISTS: std::cell::RefCell<Option<std::rc::Rc<HashMap<i64, ResolverList>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the resolver IP lists a build may read (`ResolverSourceScope`); an id missing from
+/// `lists` is a list that no longer exists. Builds outside a scope see no lists.
+pub fn with_resolver_lists<R>(lists: HashMap<i64, ResolverList>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<std::rc::Rc<HashMap<i64, ResolverList>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            RESOLVER_LISTS.with(|l| *l.borrow_mut() = previous);
+        }
+    }
+    let previous = RESOLVER_LISTS.with(|l| l.borrow_mut().replace(std::rc::Rc::new(lists)));
+    let _restore = Restore(previous);
+    f()
+}
+
+/// `resolverSourceReadList`: `None` when the list is gone.
+fn read_resolver_list(id: i64) -> Option<ResolverList> {
+    RESOLVER_LISTS.with(|l| l.borrow().as_ref().and_then(|m| m.get(&id).cloned()))
+}
+
+/// The resolver IP list ids a stored bean names (`resolver_list`, `xdnsResolverList`), at any depth.
+pub fn referenced_resolver_lists(bean: &Value, out: &mut Vec<i64>) {
+    match bean {
+        Value::Object(o) => {
+            for (k, v) in o {
+                if k == "resolver_list" || k == "xdnsResolverList" {
+                    let id = qint_or(Some(v), -1);
+                    if id >= 0 && !out.contains(&id) {
+                        out.push(id);
+                    }
+                }
+                referenced_resolver_lists(v, out);
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|v| referenced_resolver_lists(v, out)),
+        _ => {}
+    }
 }
 
 /// `ResolverSource`: resolver lines, and the IP list read at build time.
@@ -1052,6 +1110,7 @@ fn shape_message(flavor: ResolverFlavor) -> String {
     match flavor {
         ResolverFlavor::Dnstt => "Use system, an IP address with an optional port, a range such as 192.0.2.0/24, or a udp://, tcp://, tls:// or https:// address.",
         ResolverFlavor::MasterDns => "Use system, an IP address or a range such as 192.0.2.0/24, each with an optional :port.",
+        ResolverFlavor::Xdns => "Use an IP address with an optional port, or a udp://, tcp:// or https:// address.",
     }
     .to_owned()
 }
@@ -1084,12 +1143,14 @@ fn resolver_target(text: &str, line: &mut ResolverLine) -> bool {
     true
 }
 
-/// `resolverSourceParseUrl` (the Dnstt flavor).
+/// `resolverSourceParseUrl` (the Dnstt and Xdns flavors).
 fn resolver_parse_url(text: &str, flavor: ResolverFlavor) -> ResolverLine {
     let invalid = || invalid_line(shape_message(flavor));
     let sep = text.find("://").unwrap_or_default();
     let scheme = text[..sep].to_lowercase();
-    if !["udp", "tcp", "tls", "https"].contains(&scheme.as_str()) {
+    if !["udp", "tcp", "tls", "https"].contains(&scheme.as_str())
+        || (flavor == ResolverFlavor::Xdns && scheme == "tls")
+    {
         return invalid();
     }
     let mut authority = &text[sep + 3..];
@@ -1204,6 +1265,67 @@ fn resolver_parse(raw: &str, flavor: ResolverFlavor) -> ResolverLine {
     target
 }
 
+/// `resolverSourceParseXdns`: Xray's xdns mask reads an address without a scheme as udp://, and Go's URL
+/// parser splits a bare IPv6 at its last colon.
+fn resolver_parse_xdns(raw: &str) -> ResolverLine {
+    let text = raw.trim();
+    if text.is_empty() || text.starts_with('#') {
+        return ResolverLine::default();
+    }
+    if text.contains("://") {
+        return resolver_parse_url(text, ResolverFlavor::Xdns);
+    }
+    if text.eq_ignore_ascii_case("system") {
+        return invalid_line(
+            "XDNS has no system resolver: enter the address of a DNS resolver.".into(),
+        );
+    }
+    if let Some(slash) = text.find('/') {
+        let head = text[..slash].replace('[', "");
+        return invalid_line(if is_ip(&head) {
+            "Enter single addresses here; a range works only from an IP list.".into()
+        } else {
+            shape_message(ResolverFlavor::Xdns)
+        });
+    }
+    if is_ip(text) && text.contains(':') {
+        return invalid_line(
+            "Put an IPv6 address in brackets, for example [2001:db8::1]:53.".into(),
+        );
+    }
+    let line = resolver_parse_url(&format!("udp://{text}"), ResolverFlavor::Xdns);
+    if line.error.is_none() && !is_ip(&line.host) {
+        return invalid_line(shape_message(ResolverFlavor::Xdns));
+    }
+    line
+}
+
+/// `resolverSourceXdnsAddress`.
+fn xdns_address(line: &ResolverLine) -> String {
+    let host = line.host.to_lowercase();
+    if line.scheme != "https" {
+        let port = if line.port > 0 { line.port } else { 53 };
+        return format!("{}://{}", line.scheme, host_port(&host, line.v6, port));
+    }
+    let authority = if line.v6 { format!("[{host}]") } else { host };
+    if line.port > 0 {
+        format!("https://{authority}:{}{}", line.port, line.path)
+    } else {
+        format!("https://{authority}{}", line.path)
+    }
+}
+
+/// `XdnsResolverAddress`: the address an xdns resolver line builds to, `None` for a blank or bad line.
+pub fn xdns_resolver_address(line: &str) -> Option<String> {
+    let parsed = resolver_parse_xdns(line);
+    (parsed.error.is_none() && parsed.kind == LineKind::Url).then(|| xdns_address(&parsed))
+}
+
+/// `Checks::XdnsResolverLine`.
+pub fn xdns_line_problem(line: &str) -> Option<String> {
+    resolver_parse_xdns(line).error
+}
+
 fn range_hosts(line: &ResolverLine) -> i64 {
     let host_bits = if line.v6 { 128 } else { 32 } - line.bits;
     if host_bits > 40 {
@@ -1283,15 +1405,19 @@ fn host_port(host: &str, v6: bool, port: i64) -> String {
 
 /// `Checks::DnsttResolverLine` / `Checks::MasterDnsResolverLine`.
 pub fn resolver_line_problem(line: &str, flavor: ResolverFlavor) -> Option<String> {
+    if flavor == ResolverFlavor::Xdns {
+        return xdns_line_problem(line);
+    }
     let parsed = resolver_parse(line, flavor);
     if let Some(error) = parsed.error {
         return Some(error);
     }
     range_limit(
         &parsed,
-        match flavor {
-            ResolverFlavor::Dnstt => DNSTT_RANGE_HOSTS,
-            ResolverFlavor::MasterDns => MASTERDNS_RANGE_HOSTS,
+        if flavor == ResolverFlavor::Dnstt {
+            DNSTT_RANGE_HOSTS
+        } else {
+            MASTERDNS_RANGE_HOSTS
         },
     )
 }
@@ -1356,29 +1482,35 @@ fn dnstt_resolver_object_line(o: &Obj, tcp_fallback: &mut bool) -> String {
 pub enum ResolverBuildError {
     /// Throne refuses the build too, with this message.
     Refused(String),
-    /// A feature throne-rs cannot build yet.
-    NotPorted(String),
 }
 
-/// `BuildResolvers`: an empty source builds as the system resolver.
+/// `BuildResolvers`: the resolver lines, then the IP list; an empty result builds as the system resolver
+/// (xdns keeps the mask's own resolvers instead).
 pub fn build_resolvers(
     source: &ResolverSource,
     flavor: ResolverFlavor,
     owner: &str,
     utls_fingerprint: &str,
 ) -> Result<Vec<Value>, ResolverBuildError> {
-    if source.ip_list_id >= 0 {
-        return Err(ResolverBuildError::NotPorted("resolver IP lists".into()));
-    }
     let dnstt = flavor == ResolverFlavor::Dnstt;
+    let cap = match flavor {
+        ResolverFlavor::MasterDns => usize::MAX,
+        ResolverFlavor::Xdns => MAX_XDNS,
+        ResolverFlavor::Dnstt => MAX_EXPANDED,
+    };
     let mut out: Vec<Value> = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    // False when the cap left it out.
     let mut add = |value: Value, key: String| {
-        if seen.contains(&key) || (dnstt && out.len() >= MAX_EXPANDED) {
-            return;
+        if seen.contains(&key) {
+            return true;
+        }
+        if out.len() >= cap {
+            return false;
         }
         seen.insert(key);
         out.push(value);
+        true
     };
     let key_of = |o: &Obj| {
         format!(
@@ -1398,7 +1530,24 @@ pub fn build_resolvers(
         }
         o
     };
+    let invalid = |raw: &str, error: String| {
+        ResolverBuildError::Refused(format!(
+            "{owner}: the resolver \"{}\" is invalid: {error}",
+            raw.trim()
+        ))
+    };
     for raw in &source.lines {
+        if flavor == ResolverFlavor::Xdns {
+            let line = resolver_parse_xdns(raw);
+            if let Some(error) = line.error {
+                return Err(invalid(raw, error));
+            }
+            if line.kind == LineKind::Url {
+                let text = xdns_address(&line);
+                add(text.clone().into(), text);
+            }
+            continue;
+        }
         let line = resolver_parse(raw, flavor);
         let error = line.error.clone().or_else(|| {
             range_limit(
@@ -1411,10 +1560,7 @@ pub fn build_resolvers(
             )
         });
         if let Some(error) = error {
-            return Err(ResolverBuildError::Refused(format!(
-                "{owner}: the resolver \"{}\" is invalid: {error}",
-                raw.trim()
-            )));
+            return Err(invalid(raw, error));
         }
         match line.kind {
             LineKind::Skip => {}
@@ -1455,12 +1601,7 @@ pub fn build_resolvers(
             }
             LineKind::Host | LineKind::Range => {
                 if !dnstt {
-                    let target = if line.kind == LineKind::Range {
-                        format!("{}/{}", line.host, line.bits)
-                    } else {
-                        line.host.clone()
-                    };
-                    let text = host_port(&target, line.v6, line.port);
+                    let text = masterdns_text(&line);
                     add(text.clone().into(), text);
                 } else if line.kind == LineKind::Host {
                     let o = udp(&line.host, line.port);
@@ -1476,7 +1617,46 @@ pub fn build_resolvers(
             }
         }
     }
-    if out.is_empty() {
+    if source.ip_list_id >= 0 {
+        // A gone, empty, truncated or partly skipped list only logs in Throne.
+        for (cidr, port) in read_resolver_list(source.ip_list_id)
+            .map(|l| l.entries)
+            .unwrap_or_default()
+        {
+            let mut line = ResolverLine::default();
+            if !resolver_target(cidr.trim(), &mut line) {
+                continue;
+            }
+            line.port = if (1..=65535).contains(&port) { port } else { 0 };
+            if flavor == ResolverFlavor::MasterDns {
+                if range_limit(&line, MASTERDNS_RANGE_HOSTS).is_none() {
+                    let text = masterdns_text(&line);
+                    add(text.clone().into(), text);
+                }
+                continue;
+            }
+            if range_limit(&line, DNSTT_RANGE_HOSTS).is_some() {
+                continue;
+            }
+            let addresses = if line.kind == LineKind::Range {
+                range_addresses(&line)
+            } else {
+                vec![line.host.clone()]
+            };
+            for address in addresses {
+                if dnstt {
+                    let o = udp(&address, line.port);
+                    let key = key_of(&o);
+                    add(o.into(), key);
+                } else {
+                    let port = if line.port > 0 { line.port } else { 53 };
+                    let text = format!("udp://{}", host_port(&address, line.v6, port));
+                    add(text.clone().into(), text);
+                }
+            }
+        }
+    }
+    if out.is_empty() && flavor != ResolverFlavor::Xdns {
         out.push(if dnstt {
             json!({"type": "system"})
         } else {
@@ -1484,6 +1664,16 @@ pub fn build_resolvers(
         });
     }
     Ok(out)
+}
+
+/// The MasterDNS resolver text of a host or range line.
+fn masterdns_text(line: &ResolverLine) -> String {
+    let target = if line.kind == LineKind::Range {
+        format!("{}/{}", line.host, line.bits)
+    } else {
+        line.host.clone()
+    };
+    host_port(&target, line.v6, line.port)
 }
 
 // ---- dnstt ---------------------------------------------------------------------------------------------

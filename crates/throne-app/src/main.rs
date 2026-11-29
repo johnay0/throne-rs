@@ -13,6 +13,7 @@ mod logbuf;
 mod paths;
 mod restart;
 mod run;
+mod runtime_stats;
 mod services;
 mod session;
 mod settings_api;

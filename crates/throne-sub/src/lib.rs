@@ -578,3 +578,121 @@ fn normalize_pins(group: &mut throne_model::Group) {
         list.retain(|id| members.contains(id) && seen.insert(*id));
     }
 }
+
+/// `ResolveAutoUpdate`: a subscription's automatic update interval in seconds, 0 for none. A group's own
+/// choices stand alone; inherited ones follow the global switch (`sub_auto_update` of 30 minutes or more).
+pub fn resolve_auto_update(group: &throne_model::Group, settings: &throne_model::Settings) -> i64 {
+    if group.url.is_empty() || group.archive || group.skip_auto_update {
+        return 0;
+    }
+    let options = &group.sub_options;
+    let global_on = settings.sub_auto_update >= 30;
+    if options
+        .respect_server_interval
+        .unwrap_or(global_on && settings.sub_respect_server_interval)
+        && group.sub_info.server_interval > 0
+    {
+        return group.sub_info.server_interval * 3600;
+    }
+    if options.update_interval > 0 {
+        return options.update_interval.max(30) * 60;
+    }
+    if !global_on {
+        return 0;
+    }
+    settings.sub_auto_update * 60
+}
+
+/// `GroupUpdater`'s automatic updates (`CheckAutoUpdate`, `NextAutoUpdate`): a failed attempt waits the
+/// interval too, so a dead URL is not fetched on every poll.
+#[derive(Default)]
+pub struct AutoUpdates {
+    attempts: HashMap<i64, i64>,
+}
+
+impl AutoUpdates {
+    /// `autoUpdateDue`.
+    fn due_at(&self, group: &throne_model::Group, interval: i64) -> i64 {
+        let last = group
+            .sub_last_update
+            .max(self.attempts.get(&group.id).copied().unwrap_or(0));
+        if last <= 0 { 0 } else { last + interval }
+    }
+
+    /// `CheckAutoUpdate`: the groups to update now, in tab order; each counts as attempted.
+    pub fn take_due(
+        &mut self,
+        groups: &[throne_model::Group],
+        settings: &throne_model::Settings,
+        now: i64,
+    ) -> Vec<i64> {
+        let mut due = Vec::new();
+        for g in groups {
+            let interval = resolve_auto_update(g, settings);
+            if interval <= 0 || self.due_at(g, interval) > now {
+                continue;
+            }
+            self.attempts.insert(g.id, now);
+            due.push(g.id);
+        }
+        due
+    }
+
+    /// `NextAutoUpdate`: when the next one is due, `None` when no group updates by itself.
+    pub fn next(
+        &self,
+        groups: &[throne_model::Group],
+        settings: &throne_model::Settings,
+    ) -> Option<i64> {
+        groups
+            .iter()
+            .filter_map(|g| {
+                let interval = resolve_auto_update(g, settings);
+                (interval > 0).then(|| self.due_at(g, interval))
+            })
+            .min()
+    }
+}
+
+#[cfg(test)]
+mod auto_update_tests {
+    use super::*;
+
+    fn sub(id: i64) -> throne_model::Group {
+        throne_model::Group {
+            id,
+            url: "https://example.com/s".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn intervals_and_due() {
+        let mut settings = throne_model::Settings {
+            sub_auto_update: -30,
+            ..Default::default()
+        };
+        let mut g = sub(1);
+        assert_eq!(resolve_auto_update(&g, &settings), 0);
+        settings.sub_auto_update = 60;
+        assert_eq!(resolve_auto_update(&g, &settings), 3600);
+        g.sub_options.update_interval = 10;
+        assert_eq!(resolve_auto_update(&g, &settings), 1800);
+        g.sub_info.server_interval = 12;
+        settings.sub_respect_server_interval = true;
+        assert_eq!(resolve_auto_update(&g, &settings), 12 * 3600);
+        g.skip_auto_update = true;
+        assert_eq!(resolve_auto_update(&g, &settings), 0);
+
+        let mut a = AutoUpdates::default();
+        let (mut never, mut recent) = (sub(2), sub(3));
+        never.sub_last_update = 0;
+        recent.sub_last_update = 1_000;
+        let groups = [never, recent];
+        // Never updated: due at once; then it waits a full interval like the recent one.
+        assert_eq!(a.take_due(&groups, &settings, 2_000), vec![2]);
+        assert_eq!(a.take_due(&groups, &settings, 2_000), Vec::<i64>::new());
+        assert_eq!(a.next(&groups, &settings), Some(1_000 + 3600));
+        assert_eq!(a.take_due(&groups, &settings, 4_600), vec![3]);
+    }
+}

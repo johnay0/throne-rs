@@ -1,5 +1,5 @@
 {
- "description": "MasterDNS outbounds: every field, resolver lines as text (ranges up to /16, ports, IPv6), the system default, dedup, an empty domain list, a refused URL resolver and a resolver IP list gap.",
+ "description": "MasterDNS outbounds: every field, resolver lines as text (ranges up to /16, ports, IPv6), the system default, dedup, an empty domain list, a refused URL resolver and a resolver IP list (the seeded WARP MASQUE list).",
  "groups": [
   {
    "name": "Default",

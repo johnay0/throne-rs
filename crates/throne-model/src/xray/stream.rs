@@ -1567,20 +1567,43 @@ impl XrayStream {
             }
             _ => {}
         }
-        if o.contains_key("xdnsResolvers") {
-            if importing {
-                diag.unported("XDNS resolver lists".into());
-            } else {
-                self.xdns_lines = match o.get("xdnsResolvers") {
-                    Some(Value::Array(a)) => a
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect(),
-                    Some(Value::String(s)) => vec![s.clone()],
-                    _ => Vec::new(),
-                };
+        if let Some(value) = o.get("xdnsResolvers") {
+            let items = match value {
+                Value::Array(a) => a.clone(),
+                other => vec![other.clone()],
+            };
+            let mut lines = Vec::new();
+            for item in items {
+                match item {
+                    Value::String(s) => lines.push(s),
+                    // "List items that are not text were ignored."
+                    Value::Null => {}
+                    _ if importing => diag.warn(),
+                    _ => {}
+                }
             }
+            self.xdns_lines = if importing {
+                // ImportResolverLines: blank lines dropped, bad ones ignored with a warning, at most 4096 kept.
+                let mut kept = Vec::new();
+                for raw in &lines {
+                    let line = raw.trim();
+                    if line.is_empty() {
+                        continue;
+                    }
+                    if kept.len() >= 4096 {
+                        diag.warn();
+                        break;
+                    }
+                    if crate::dnstunnel::xdns_line_problem(line).is_some() {
+                        diag.warn();
+                    } else {
+                        kept.push(line.to_owned());
+                    }
+                }
+                kept
+            } else {
+                lines
+            };
         }
         if o.contains_key("xdnsResolverList") && importing {
             diag.warn();
@@ -1754,22 +1777,43 @@ impl XrayStream {
         ck::normalize_network(&self.network) == "kcp" && finalmask::has_xdns(&self.finalmask)
     }
 
-    /// Resolver lines or a resolver IP list stand in for the xdns mask's own resolvers.
-    pub fn has_xdns_resolver_source(&self) -> bool {
-        !self.xdns_lines.is_empty() || self.xdns_list_id >= 0
+    /// `ResolverSource::IsEmpty` of the xdns resolvers: no list and no line other than blanks and comments.
+    fn xdns_source_empty(&self) -> bool {
+        self.xdns_list_id < 0
+            && self.xdns_lines.iter().all(|l| {
+                let t = l.trim();
+                t.is_empty() || t.starts_with('#')
+            })
     }
 
-    /// `xrayStreamSetting::Build` without a resolver source.
-    pub fn build(&self, utls: &str) -> Obj {
+    /// `xrayStreamSetting::Build(owner)`: resolver lines or a resolver IP list stand in for the xdns mask's own
+    /// resolvers; `Err` is Throne's refusal of a bad resolver line.
+    pub fn build(&self, utls: &str, owner: &str) -> Result<Obj, String> {
         let mut o = self.export();
         o.remove("xdnsResolvers");
         o.remove("xdnsResolverList");
+        if self.is_xdns() && !self.xdns_source_empty() {
+            use crate::dnstunnel::{
+                ResolverBuildError, ResolverFlavor, ResolverSource, build_resolvers,
+            };
+            let source = ResolverSource {
+                lines: self.xdns_lines.clone(),
+                ip_list_id: self.xdns_list_id,
+            };
+            let built = build_resolvers(&source, ResolverFlavor::Xdns, owner, "")
+                .map_err(|ResolverBuildError::Refused(m)| m)?;
+            if !built.is_empty() {
+                let mut mask = self.finalmask.clone();
+                finalmask::xdns_replace_resolvers(&mut mask, &built);
+                o.insert("finalmask".into(), mask.into());
+            }
+        }
         if self.security == "tls" {
             o.insert("tlsSettings".into(), self.tls.build(utls).into());
         } else if self.security == "reality" {
             o.insert("realitySettings".into(), self.reality.build(utls).into());
         }
-        o
+        Ok(o)
     }
 
     /// The errors of `xrayStreamSetting::Validate`.
@@ -1793,6 +1837,11 @@ impl XrayStream {
             _ => {}
         }
         check!(finalmask::errors(&self.finalmask));
+        if self.is_xdns() {
+            for line in &self.xdns_lines {
+                check!(crate::dnstunnel::xdns_line_problem(line));
+            }
+        }
         let net = ck::normalize_network(&self.network);
         match net.as_str() {
             "httpupgrade" => ck::xray_headers_host(&self.httpupgrade.headers),

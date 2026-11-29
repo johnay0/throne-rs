@@ -1,8 +1,95 @@
 {
-  "description": "A rule-set given as an .srs URL (its tag uses Qt's qHash): a declared gap for now.",
-  "settings": {"current_route_id": "2"},
-  "routes": [{"name": "URL set", "rules": [{"action": "route", "outbound_id": -2, "rule_set": ["https://example.com/sets/my.srs"]}]}],
-  "groups": [{"name": "Default", "profiles": [
-    {"type": "socks", "tag": "s", "server": "192.0.2.1", "server_port": 1080}
-  ]}]
+  "description": "Rule-sets given as .srs URLs: tags from the file name and Qt's qHash of the encoded URL (scheme and host lower-cased, port, query and fragment kept, dot segments left), a relative .srs name, an authority that only looks like a file, an invalid port (a plain name then), duplicates across rules, a disabled rule's URL left out, and URLs next to built-in names. A second routing profile routes DNS: its selectors take only geosite-/geoip- items, raw.",
+  "settings": {
+    "current_route_id": "2"
+  },
+  "routes": [
+    {
+      "name": "URL set",
+      "rules": [
+        {
+          "action": "route",
+          "outbound_id": -2,
+          "rule_set": [
+            "https://example.com/sets/my.srs",
+            "geosite-cn"
+          ]
+        },
+        {
+          "action": "route",
+          "outbound_id": -1,
+          "rule_set": [
+            "HTTPS://Example.COM:8443/Sets/A.srs?x=1&y=(2)#frag",
+            "https://example.com/a/../b.srs",
+            "https://example.com/it's.srs"
+          ]
+        },
+        {
+          "action": "reject",
+          "rule_set": [
+            "geosite-foo.srs",
+            "https://rules.srs",
+            "https://e.com:99999/a.srs",
+            "https://example.com/sets/my.srs"
+          ]
+        },
+        {
+          "action": "route",
+          "outbound_id": -2,
+          "disabled": true,
+          "rule_set": [
+            "https://example.com/disabled.srs"
+          ]
+        },
+        {
+          "action": "route",
+          "outbound_id": -2,
+          "rule_set": [
+            "  https://example.com/padded.srs  ",
+            "http://192.0.2.7:80/x.srs.gz"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "URL set with DNS routing",
+      "dns": {
+        "enable_dns_routing": true,
+        "remote_dns": "8.8.8.8",
+        "direct_dns": "1.1.1.1"
+      },
+      "rules": [
+        {
+          "action": "route",
+          "outbound_id": -2,
+          "rule_set": [
+            "geosite-direct.srs",
+            "https://example.com/direct.srs",
+            "geosite-cn"
+          ]
+        },
+        {
+          "action": "route",
+          "outbound_id": -1,
+          "rule_set": [
+            "geoip-proxy.srs",
+            "geosite-proxy.srs?v=2"
+          ]
+        }
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "name": "Default",
+      "profiles": [
+        {
+          "type": "socks",
+          "tag": "s",
+          "server": "192.0.2.1",
+          "server_port": 1080
+        }
+      ]
+    }
+  ]
 }

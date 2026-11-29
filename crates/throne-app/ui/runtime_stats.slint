@@ -1,0 +1,24 @@
+// The Runtime Stats tab (`RuntimeStatsWidget`): Process, Running Config, Network and System, as label/value rows.
+import { ScrollView, Palette } from "std-widgets.slint";
+
+export struct StatRow {
+    // A section title when true.
+    section: bool,
+    label: string,
+    value: string,
+}
+
+export component RuntimeStats inherits ScrollView {
+    in property <[StatRow]> rows;
+    VerticalLayout {
+        padding: 8px;
+        spacing: 4px;
+        alignment: start;
+        for r in root.rows: HorizontalLayout {
+            spacing: 12px;
+            if r.section: Text { text: r.label; font-weight: 700; }
+            if !r.section: Text { text: r.label; min-width: 230px; color: Palette.foreground.transparentize(0.35); }
+            if !r.section: Text { text: r.value; horizontal-stretch: 1; overflow: elide; }
+        }
+    }
+}

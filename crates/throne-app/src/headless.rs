@@ -20,6 +20,7 @@ use tokio::sync::{Mutex, watch};
 use crate::run::DbBuilder;
 
 mod routes_api;
+pub(crate) use routes_api::Env as RouteEnv;
 
 /// `--api-listen` default.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:9095";
@@ -2765,6 +2766,34 @@ pub async fn run(
         assets_dir,
         last_target,
     });
+    // `PeriodicRunner`: subscriptions update by themselves, checked every minute (first after 10 s).
+    {
+        let router = router.clone();
+        tokio::spawn(async move {
+            let mut auto = throne_sub::AutoUpdates::default();
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            loop {
+                let due = match router.db() {
+                    Ok(db) => {
+                        let settings = crate::assemble::settings(&db);
+                        auto.take_due(&db.groups().unwrap_or_default(), &settings, now())
+                    }
+                    Err(_) => Vec::new(),
+                };
+                for gid in due {
+                    let _guard = router.db_lock.lock().await;
+                    let outcome = router.refresh(gid).await;
+                    for line in &outcome.log {
+                        crate::logbuf::push(line);
+                    }
+                    if !outcome.ok() {
+                        crate::logbuf::push(&format!("[ERROR] {}", outcome.error));
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
+        });
+    }
     // `pollStatus` / `pollRepos`: what changed in the status and the stored data becomes an event.
     {
         let router = router.clone();

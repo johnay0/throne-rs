@@ -2,7 +2,8 @@
 //!
 //! The DDL below is copied from `src/database/{DatabaseManager,ProfilesRepo,GroupsRepo,SettingsRepo}.cpp`
 //! so a database created by either app opens in the other. Only the tables throne-rs uses so far are
-//! created here; tables it does not know yet (routes, OTP, IP lists, ...) are left untouched.
+//! created here (IP lists with their default seeds, read by resolver IP lists); tables it does not know yet
+//! (OTP, IP scans, ...) are left untouched.
 
 use std::path::Path;
 
@@ -27,7 +28,10 @@ pub enum DbError {
 pub type Result<T> = std::result::Result<T, DbError>;
 
 pub mod backup;
+mod ip_lists;
 mod routes;
+
+pub use ip_lists::IpListEntry;
 pub mod stats;
 
 /// `BUSY_TIMEOUT_MS` in `include/database/Database.h`.
@@ -345,6 +349,7 @@ impl Database {
             db.add_route_profile(&RouteProfile::default_chain())?;
         }
         db.apply_migrations()?;
+        db.init_ip_lists()?;
         Ok(db)
     }
 

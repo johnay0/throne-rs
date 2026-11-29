@@ -911,5 +911,12 @@
   "xray-single-outbound.json/profile-1",
   "xray-single-outbound.json/profile-1/link",
   "xray-single-outbound.json/report",
-  "xray-single-outbound.json/report/issues"
+  "xray-single-outbound.json/report/issues",
+  "xray-xdns-resolvers.json/profile-1",
+  "xray-xdns-resolvers.json/profile-1/link",
+  "xray-xdns-resolvers.json/profile-2",
+  "xray-xdns-resolvers.json/profile-2/link",
+  "xray-xdns-resolvers.json/profile-3",
+  "xray-xdns-resolvers.json/profile-3/link",
+  "xray-xdns-resolvers.json/report"
 ]

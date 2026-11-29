@@ -73,19 +73,35 @@ pub fn build_profile(
         let group = db.group(target.gid).ok().flatten().unwrap_or_default();
         Some((target.outbound, group))
     };
-    throne_config::build(&BuildInput {
-        settings,
-        profile_id: profile.id,
-        profile_name: profile.name(),
-        outbound: &profile.outbound,
-        group: &group,
-        groups: &groups,
-        route: route.as_ref(),
-        tun,
-        host: Host::detect(),
-        lookup: &lookup,
-        rows: &|id| db.profile(id).ok().flatten(),
+    let lists = resolver_lists(db, std::slice::from_ref(profile))?;
+    throne_model::dnstunnel::with_resolver_lists(lists, || {
+        throne_config::build(&BuildInput {
+            settings,
+            profile_id: profile.id,
+            profile_name: profile.name(),
+            outbound: &profile.outbound,
+            group: &group,
+            groups: &groups,
+            route: route.as_ref(),
+            tun,
+            host: Host::detect(),
+            lookup: &lookup,
+            rows: &|id| db.profile(id).ok().flatten(),
+        })
     })
+}
+
+/// The resolver IP lists the build may read, from the database (`ResolverSourceScope`).
+fn resolver_lists(
+    db: &Database,
+    profiles: &[Profile],
+) -> Result<std::collections::HashMap<i64, throne_model::dnstunnel::ResolverList>, BuildError> {
+    let beans: Vec<Value> = profiles
+        .iter()
+        .map(|p| Value::Object(p.outbound.json().clone()))
+        .collect();
+    db.resolver_lists_for(&beans.iter().collect::<Vec<_>>())
+        .map_err(|e| BuildError::Refused(e.to_string()))
 }
 
 /// `BuildTestConfig(profiles)`: one test box for the batch, DNS from the global routing profile.
@@ -126,12 +142,15 @@ pub fn build_test(
         let group = db.group(target.gid).ok().flatten().unwrap_or_default();
         Some((target.outbound, group))
     };
-    throne_config::build_test(&throne_config::TestInput {
-        settings,
-        profiles: &items,
-        route_dns,
-        host: Host::detect(),
-        lookup: &lookup,
-        groups: &groups,
+    let lists = resolver_lists(db, profiles)?;
+    throne_model::dnstunnel::with_resolver_lists(lists, || {
+        throne_config::build_test(&throne_config::TestInput {
+            settings,
+            profiles: &items,
+            route_dns,
+            host: Host::detect(),
+            lookup: &lookup,
+            groups: &groups,
+        })
     })
 }

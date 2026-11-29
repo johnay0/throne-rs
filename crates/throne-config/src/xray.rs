@@ -296,7 +296,7 @@ pub(crate) fn runs_on_xray(o: &Outbound) -> bool {
         || (o.kind() == "custom" && o.str("subtype") == "xrayoutbound")
 }
 
-/// `BuildXray()` of a hop that runs on Xray; `Err` names what throne-rs cannot build yet.
+/// `BuildXray()` of a hop that runs on Xray.
 fn build_xray_hop(o: &Outbound, settings: &Settings) -> Result<Obj, BuildError> {
     if o.kind() == "custom" {
         // The custom outbound as written (`QString2QJsonObject`: empty when it is not a JSON object).
@@ -307,7 +307,7 @@ fn build_xray_hop(o: &Outbound, settings: &Settings) -> Result<Obj, BuildError> 
     }
     XrayVless::load(o.json())
         .build_xray(settings)
-        .map_err(BuildError::NotPorted)
+        .map_err(BuildError::Refused)
 }
 
 /// `buildOutboundChain`: leading sing-box hops, then the Xray hops behind a sing-box → Xray bridge, then the
