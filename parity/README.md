@@ -69,7 +69,8 @@ from: headless 1.4.5 through `thronectl sub add/update` (restarted between steps
 group's `sub_options_json` can be written into its database while it is stopped) and throne-rs through
 `Throne --sub-add/--sub-update`. After every step it compares the request each app sent (User-Agent and
 `x-*` headers), the update result, the group row (metadata, options, member order, pins) and every profile
-row, ids included. A refresh throne-rs refuses with `NOT_PORTED` counts as a gap. `sub-baseline.json` is
+row, ids included. A scenario's `"sql"` runs once the group exists and a step's `"sql"` before that step's refresh
+(`{gid}` is the group's id), for state a refresh keeps, such as test results, traffic, pins and the kept sort. A refresh throne-rs refuses with `NOT_PORTED` counts as a gap. `sub-baseline.json` is
 its ratchet.
 
 ```sh
@@ -83,7 +84,7 @@ target/debug/throne-parity sub --reference /path/to/Throne-1.4.5-dir --candidate
 format in `tools/throne-parity/src/api.rs`; `api-baseline.json` is its ratchet). A scenario can also seed
 both databases with `"sql"` before the start (state the API cannot create, such as an OpenVPN profile or a
 remote routing profile), compare the stored routing profiles, rules and group routing row for row with
-`"db": true`, and dump and compare every config both apps would then build with `"dump": true`. A 501 `not_ported` answer is a gap, and so is an
+`"db": true`, compare every group's display order (members, pins, arrangement, kept sort) with `"db_order": true`, and dump and compare every config both apps would then build with `"dump": true`. A `["SLEEP", MS]` call waits, for re-sorts 1.4.5 queues on a worker thread. A 501 `not_ported` answer is a gap, and so is an
 import answer that differs only where throne-rs names the profile types whose diagnostics it does not port
 (`diagnostics_unported`, a throne-rs-only key the comparison drops).
 

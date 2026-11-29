@@ -1,0 +1,9 @@
+socks5://b.example.com:443#a
+socks5://[2001:db8::1]:1080#b
+socks5://192.0.2.10:80#c
+socks5://192.0.2.9:8080#d
+socks5://a.example.com:443#e
+socks5://aa.example.com:1#f
+socks5://192.0.2.9:1080#g
+ssh://u@ssh3.example.com#h
+socks5://192.0.2.9:1080?x=1#i

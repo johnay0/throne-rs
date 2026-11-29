@@ -12,7 +12,9 @@
 //! {"settings": {"sub_send_hwid": "true"}, "options": {"name_exclude": "x"},
 //!  "steps": [{"status": 200, "headers": {"Subscription-UserInfo": "upload=1"}, "body": "…" | "body_file": "…"}]}
 //! ```
-//! `body_file` is relative to the scenario file.
+//! `body_file` is relative to the scenario file. `"sql": [...]` at the top runs once the group exists, and in a
+//! step before that step's refresh, on both databases while no app holds them; `{gid}` is the group's id.
+//! `"sort_method": N` is short for setting the group's kept sort.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -305,6 +307,21 @@ fn prepare_db(db: &Path, scenario: &Value, gid: i64) -> Result<()> {
             rusqlite::params![sort, gid],
         )?;
     }
+    drop(conn);
+    run_sql(db, &scenario["sql"], gid)
+}
+
+/// A scenario's or step's `"sql"` statements, `{gid}` replaced by the group's id.
+fn run_sql(db: &Path, sql: &Value, gid: i64) -> Result<()> {
+    let Some(statements) = sql.as_array() else {
+        return Ok(());
+    };
+    let conn = rusqlite::Connection::open(db)?;
+    for statement in statements.iter().filter_map(Value::as_str) {
+        let statement = statement.replace("{gid}", &gid.to_string());
+        conn.execute_batch(&statement)
+            .with_context(|| format!("sql: {statement}"))?;
+    }
     Ok(())
 }
 
@@ -315,7 +332,8 @@ fn snapshot(db: &Path, gid: i64, update: Value, requests: Vec<Value>) -> Result<
     let parse = |s: String| serde_json::from_str::<Value>(&s).unwrap_or(Value::String(s));
     let group = conn.query_row(
         "SELECT name, COALESCE(url, ''), COALESCE(info, ''), sub_metadata_json, sub_options_json, skip_auto_update,
-                sub_last_update, profiles_json, pinned_json, custom_order_json FROM groups WHERE id = ?",
+                sub_last_update, profiles_json, pinned_json, custom_order_json, sort_method, sort_descending
+         FROM groups WHERE id = ?",
         [gid],
         |r| {
             Ok(json!({
@@ -329,6 +347,7 @@ fn snapshot(db: &Path, gid: i64, update: Value, requests: Vec<Value>) -> Result<
                 "profiles": parse(r.get(7)?),
                 "pinned": parse(r.get(8)?),
                 "custom_order": parse(r.get(9)?),
+                "sort": [r.get::<_, i64>(10)?, r.get::<_, i64>(11)?],
             }))
         },
     )?;
@@ -471,7 +490,8 @@ fn run_reference(
     let db = r.data.join("config/throne.db");
     prepare_db(&db, scenario, gid)?;
     let mut snaps = Vec::new();
-    for step in steps {
+    for (i, step) in steps.iter().enumerate() {
+        run_sql(&db, &scenario["steps"][i]["sql"], gid)?;
         server.set(step.clone());
         server.take_requests();
         let update = r.session(|r| {
@@ -519,7 +539,8 @@ fn run_candidate(
     let db = dir.join("config/throne.db");
     prepare_db(&db, scenario, gid)?;
     let mut snaps = Vec::new();
-    for step in steps {
+    for (i, step) in steps.iter().enumerate() {
+        run_sql(&db, &scenario["steps"][i]["sql"], gid)?;
         server.set(step.clone());
         server.take_requests();
         let update = run(&["--sub-update", &gid.to_string()])?;

@@ -384,6 +384,12 @@ fn apply_refresh(
     }
     result.report.imported = entries.len();
     let ids = db.add_profiles(gid, &mut fresh)?;
+    // `ImportSink::finish`: a sorted group places the arrivals. A sort throne-rs cannot run is reported by
+    // the full re-sort below.
+    let _ = db.reposition(
+        &[(gid, ids.clone())],
+        throne_model::group_order::SortInput::Membership,
+    );
     for (k, id) in fresh_entry.iter().zip(ids) {
         entries[*k].id = id;
     }
@@ -445,7 +451,7 @@ fn apply_refresh(
                 });
             group.profile_order.insert(at, *id);
         }
-        normalize_pins(&mut group);
+        throne_model::group_order::normalize_pins(&mut group);
         db.save_group_order(&group)?;
 
         let mut deleted_names = plan.deleted.clone();
@@ -537,10 +543,17 @@ fn apply_refresh(
     }
     result.kept = kept_ids.len();
 
-    let mut group = db.group(gid)?.unwrap_or(group);
-    if group.sort_method != 0 {
-        change.push("Keeping the group sorted is not supported by throne-rs yet; it keeps the subscription's order.".into());
+    // The subscription's own order replaced the group's above.
+    match db.resort_group(gid) {
+        Ok(_) => {}
+        Err(throne_db::DbError::Unported(what)) => {
+            change.push(format!("{what}; the group keeps the subscription's order."));
+        }
+        Err(e) => return Err(e),
     }
+    let mut group = db.group(gid)?.unwrap_or(group);
+    // `GroupsRepo::Save` writes the whole row: the kept sort as loaded (an unknown method reads as Raw).
+    db.save_group_sort(&group)?;
     group.sub_last_update = ctx.now;
     db.save_group_subscription(&group)?;
     result.log.push(format!("Change of {}:", group.name));
@@ -568,15 +581,6 @@ fn delete_profiles(
         ids.iter().partition(|id| Some(**id) == ctx.running_profile);
     let deleted = db.delete_profiles(&doomed)?;
     Ok((deleted, kept))
-}
-
-/// `Group::NormalizePins`: pins and the custom arrangement only list members, once.
-fn normalize_pins(group: &mut throne_model::Group) {
-    let members: HashSet<i64> = group.profile_order.iter().copied().collect();
-    for list in [&mut group.pinned, &mut group.custom_order] {
-        let mut seen = HashSet::new();
-        list.retain(|id| members.contains(id) && seen.insert(*id));
-    }
 }
 
 /// `ResolveAutoUpdate`: a subscription's automatic update interval in seconds, 0 for none. A group's own

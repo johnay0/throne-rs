@@ -1,0 +1,10 @@
+socks5://192.0.2.1:1001#delta2
+socks5://192.0.2.2:1002#alpha
+socks5://192.0.2.3:1003#Charlie
+socks5://192.0.2.4:1004#bravo
+socks5://192.0.2.6:1006#！full
+socks5://192.0.2.7:1007#😀smile
+socks5://192.0.2.8:1008#émile
+socks5://192.0.2.9:1009#alpha
+socks5://192.0.2.20:1020#aaa
+socks5://192.0.2.21:1021#zulu

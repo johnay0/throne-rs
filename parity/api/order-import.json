@@ -1,0 +1,134 @@
+{
+ "description": "An import into a sorted group places the arrivals (ImportSink::finish repositions them); unsorted groups append them.",
+ "sql": [
+  "INSERT INTO groups (id, name, profiles_json, pinned_json, custom_order_json, sort_method) VALUES (2, 'By name', '[1,2,3]', '[3]', '[3,2,1]', 3)",
+  "INSERT INTO groups (id, name, profiles_json, sort_method, sort_descending) VALUES (3, 'By type', '[4,5]', 1, 1)",
+  "INSERT INTO groups (id, name, profiles_json, sort_method) VALUES (4, 'By address', '[6,7]', 2)",
+  "INSERT INTO groups (id, name, profiles_json, sort_method) VALUES (5, 'By latency', '[8,9]', 8)",
+  "INSERT INTO groups (id, name, profiles_json, custom_order_json) VALUES (6, 'Arranged', '[10,11]', '[11,10]')",
+  "INSERT INTO groups (id, name, profiles_json, sort_method) VALUES (7, 'By id', '[12]', 5)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (1, 'socks', 'carol', 2, '{\"type\": \"socks\", \"tag\": \"carol\", \"server\": \"127.0.0.1\", \"server_port\": 21}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (2, 'socks', 'alice', 2, '{\"type\": \"socks\", \"tag\": \"alice\", \"server\": \"127.0.0.1\", \"server_port\": 22}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (3, 'socks', 'yves', 2, '{\"type\": \"socks\", \"tag\": \"yves\", \"server\": \"127.0.0.1\", \"server_port\": 23}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (4, 'socks', 'sock', 3, '{\"type\": \"socks\", \"tag\": \"sock\", \"server\": \"127.0.0.1\", \"server_port\": 24}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (5, 'trojan', 'troj', 3, '{\"type\": \"trojan\", \"tag\": \"troj\", \"server\": \"t.example.com\", \"server_port\": 443, \"password\": \"p\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (6, 'socks', 'addr-b', 4, '{\"type\": \"socks\", \"tag\": \"addr-b\", \"server\": \"127.0.0.1\", \"server_port\": 2000}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (7, 'socks', 'addr-a', 4, '{\"type\": \"socks\", \"tag\": \"addr-a\", \"server\": \"127.0.0.1\", \"server_port\": 1000}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (8, 'socks', 'fast', 5, '{\"type\": \"socks\", \"tag\": \"fast\", \"server\": \"127.0.0.1\", \"server_port\": 31}', 40)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (9, 'socks', 'failed', 5, '{\"type\": \"socks\", \"tag\": \"failed\", \"server\": \"127.0.0.1\", \"server_port\": 32}', -1)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (10, 'socks', 'ten', 6, '{\"type\": \"socks\", \"tag\": \"ten\", \"server\": \"127.0.0.1\", \"server_port\": 33}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (11, 'socks', 'eleven', 6, '{\"type\": \"socks\", \"tag\": \"eleven\", \"server\": \"127.0.0.1\", \"server_port\": 34}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (12, 'socks', 'twelve', 7, '{\"type\": \"socks\", \"tag\": \"twelve\", \"server\": \"127.0.0.1\", \"server_port\": 35}', 0)",
+  "UPDATE entity_ids SET profile_last_id = 12, group_last_id = 7"
+ ],
+ "db_order": true,
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 2,
+    "text": "socks5://127.0.0.1:11#mike\nsocks5://127.0.0.1:12#Alpha\nsocks5://127.0.0.1:13#zed\nsocks5://127.0.0.1:14#bob\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=2"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 3,
+    "text": "ss://YWVzLTI1Ni1nY206cHctYg@198.51.100.2:8388#ss\nvmess://eyJ2IjogIjIiLCAicHMiOiAidm0gZ3JwYyIsICJhZGQiOiAiZy5leGFtcGxlIiwgInBvcnQiOiA0NDMsICJpZCI6ICIxMTExMTExMS0yMjIyLTMzMzMtNDQ0NC01NTU1NTU1NTU1NTUiLCAiYWlkIjogMiwgInNjeSI6ICJhZXMtMTI4LWdjbSIsICJuZXQiOiAiZ3JwYyIsICJwYXRoIjogInN2YyIsICJ0bHMiOiAidGxzIn0=\nhysteria2://hp@e.example.com:443?sni=e.example.com#hy2\nsocks5://127.0.0.1:9#sock2\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=3"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 4,
+    "text": "socks5://127.0.0.1:1500#mid\nsocks5://[::1]:1#v6\nsocks5://127.0.0.1:999#low\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=4"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 5,
+    "text": "socks5://127.0.0.1:41#new1\nsocks5://127.0.0.1:42#new2\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=5"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 6,
+    "text": "socks5://127.0.0.1:43#appended\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=6"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 7,
+    "text": "socks5://127.0.0.1:44#aaa\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=7"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ]
+ ]
+}

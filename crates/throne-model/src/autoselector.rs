@@ -506,28 +506,7 @@ fn custom_subtype(o: &Outbound) -> &str {
 
 /// `Group::DisplayedProfiles`: pins first, then the arrangement (the kept sort, or the custom order).
 pub fn displayed_profiles(group: &Group) -> Vec<i64> {
-    let members: HashSet<i64> = group.profile_order.iter().copied().collect();
-    let mut pins = HashSet::new();
-    let mut displayed = Vec::new();
-    for id in &group.pinned {
-        if members.contains(id) && pins.insert(*id) {
-            displayed.push(*id);
-        }
-    }
-    // `KeepsSorted`: every sort method but Raw (0) and ById (5) keeps the members sorted.
-    let keeps_sorted = !matches!(group.sort_method, 0 | 5);
-    let mut remaining = members;
-    let preferred: &[i64] = if keeps_sorted {
-        &[]
-    } else {
-        &group.custom_order
-    };
-    for id in preferred.iter().chain(&group.profile_order) {
-        if remaining.remove(id) && !pins.contains(id) {
-            displayed.push(*id);
-        }
-    }
-    displayed
+    crate::group_order::displayed_profiles(group)
 }
 
 /// `IsUnavailable` as 1.4.5 has it.

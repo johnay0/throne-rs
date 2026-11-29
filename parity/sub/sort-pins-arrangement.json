@@ -1,0 +1,31 @@
+{
+ "steps": [
+  {
+   "body_file": "bodies/sort-name-1.txt"
+  },
+  {
+   "sql": [
+    "UPDATE groups SET custom_order_json = '[5, 3, 1]', pinned_json = '[2]' WHERE id = {gid}"
+   ],
+   "body_file": "bodies/sort-name-2.txt"
+  },
+  {
+   "sql": [
+    "UPDATE groups SET sort_method = 3, custom_order_json = '[]', pinned_json = '[3, 1]' WHERE id = {gid}"
+   ],
+   "body_file": "bodies/sort-name-2.txt"
+  },
+  {
+   "sql": [
+    "UPDATE groups SET sort_method = 5 WHERE id = {gid}"
+   ],
+   "body_file": "bodies/sort-name-1.txt"
+  },
+  {
+   "sql": [
+    "UPDATE groups SET sort_method = 42, sort_descending = 1 WHERE id = {gid}"
+   ],
+   "body_file": "bodies/sort-name-2.txt"
+  }
+ ]
+}

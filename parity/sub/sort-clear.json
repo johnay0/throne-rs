@@ -1,0 +1,14 @@
+{
+ "settings": {
+  "sub_clear": "true"
+ },
+ "sort_method": 3,
+ "steps": [
+  {
+   "body_file": "bodies/sort-name-1.txt"
+  },
+  {
+   "body_file": "bodies/sort-name-2.txt"
+  }
+ ]
+}

@@ -1,0 +1,118 @@
+{
+ "description": "Profile listings in display order: pins first, then the kept sort or the custom arrangement; only listed members, each once; broken rows listed; ids alone keep their order.",
+ "sql": [
+  "INSERT INTO groups (id, name, profiles_json, pinned_json, custom_order_json, sort_method) VALUES (2, 'Sorted', '[5,4,99,7,5]', '[7,99,7]', '[4,4,98]', 3)",
+  "INSERT INTO groups (id, name, profiles_json, custom_order_json, sort_method, sort_descending) VALUES (3, 'Bad sort', '[8,9]', '[9]', 42, 1)",
+  "INSERT INTO groups (id, name, profiles_json, pinned_json) VALUES (4, 'Empty', '[]', '[1]')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (1, 'socks', 'one', 1, '{\"type\": \"socks\", \"tag\": \"one\", \"server\": \"127.0.0.1\", \"server_port\": 1}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (2, 'socks', 'two', 1, '{\"type\": \"socks\", \"tag\": \"two\", \"server\": \"127.0.0.1\", \"server_port\": 2}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (3, 'socks', 'three', 1, '{\"type\": \"socks\", \"tag\": \"three\", \"server\": \"127.0.0.1\", \"server_port\": 3}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (4, 'socks', 'four', 2, '{\"type\": \"socks\", \"tag\": \"four\", \"server\": \"127.0.0.1\", \"server_port\": 4}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (5, 'socks', 'five', 2, '{\"type\": \"socks\", \"tag\": \"five\", \"server\": \"127.0.0.1\", \"server_port\": 5}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (6, 'socks', 'unlisted', 2, '{\"type\": \"socks\", \"tag\": \"unlisted\", \"server\": \"127.0.0.1\", \"server_port\": 6}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (7, 'socks', 'broken', 2, 'not json')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (8, 'socks', 'eight', 3, '{\"type\": \"socks\", \"tag\": \"eight\", \"server\": \"127.0.0.1\", \"server_port\": 8}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (9, 'socks', 'nine', 3, '{\"type\": \"socks\", \"tag\": \"nine\", \"server\": \"127.0.0.1\", \"server_port\": 9}', 0)",
+  "UPDATE groups SET profiles_json = '[3,1,2]', pinned_json = '[2]', custom_order_json = '[2,3,1]' WHERE id = 1",
+  "DELETE FROM groups_order",
+  "INSERT INTO groups_order (group_id, display_order) VALUES (2, 0), (1, 1), (3, 2), (4, 3)",
+  "UPDATE entity_ids SET profile_last_id = 9, group_last_id = 4"
+ ],
+ "db_order": true,
+ "calls": [
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=1"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=2"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=3"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=4"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "ids=7,5,1,6,99,5"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=2",
+    "ids=4,7,5"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "name=^t"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/groups",
+   null
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "group": 1,
+    "wait": true
+   }
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "group": 2,
+    "name": "f",
+    "wait": true
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=1"
+   ]
+  ]
+ ]
+}

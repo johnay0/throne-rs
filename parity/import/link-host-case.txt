@@ -1,0 +1,6 @@
+socks5://A.Example.COM:1080#upper-socks
+http://user:pass@Proxy.Example.org:8080#upper-http
+trojan://pw@Trojan.EXAMPLE.net:443?sni=SNI.Example.net#upper-trojan
+vless://11111111-2222-3333-4444-555555555555@VLESS.example.COM:443?security=tls&sni=Front.Example.com#upper-vless
+ss://YWVzLTI1Ni1nY206cGFzcw@SS.Example.com:8388#upper-ss
+hysteria2://pw@HY2.Example.com:443?sni=HY2.Example.com#upper-hy2

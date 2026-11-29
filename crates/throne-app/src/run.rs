@@ -173,6 +173,12 @@ impl Builder for DbBuilder {
         if let Err(e) = db.add_profile_traffic(&profiles) {
             tracing::warn!("saving traffic: {e}");
         }
+        // At the save cadence rather than every tick, so a traffic-sorted list moves at most every few seconds.
+        let ids: Vec<i64> = profiles.iter().map(|(id, ..)| *id).collect();
+        if let Err(e) = db.reposition_profiles(&ids, throne_model::group_order::SortInput::Traffic)
+        {
+            tracing::warn!("sorting by traffic: {e}");
+        }
         if Self::aggregation_disabled(&db) {
             return;
         }

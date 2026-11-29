@@ -1,0 +1,36 @@
+{
+ "sort_method": 4,
+ "sql": [
+  "UPDATE groups SET test_sort_by = 1 WHERE id = {gid}"
+ ],
+ "steps": [
+  {
+   "body_file": "bodies/sort-latency.txt"
+  },
+  {
+   "sql": [
+    "UPDATE profiles SET dl_speed = CASE id WHEN 1 THEN '12.5 Mbps' WHEN 2 THEN 'N/A' WHEN 3 THEN '900 Kbps' WHEN 4 THEN '1.2 Gbps' WHEN 5 THEN '' WHEN 6 THEN '12.5 mbps' ELSE 'junk' END, ul_speed = CASE id WHEN 1 THEN '1 Mbps' WHEN 2 THEN '3 Mbps' WHEN 7 THEN '2 Mbps' ELSE '' END, ip_out = CASE id WHEN 1 THEN '203.0.113.9' WHEN 2 THEN '198.51.100.1' WHEN 3 THEN '2001:db8::2' WHEN 4 THEN '203.0.113.10' ELSE '' END"
+   ],
+   "body_file": "bodies/sort-latency.txt"
+  },
+  {
+   "sql": [
+    "UPDATE groups SET test_sort_by = 2 WHERE id = {gid}"
+   ],
+   "body_file": "bodies/sort-latency.txt"
+  },
+  {
+   "sql": [
+    "UPDATE groups SET test_sort_by = 3, sort_descending = 1 WHERE id = {gid}"
+   ],
+   "body_file": "bodies/sort-latency.txt"
+  },
+  {
+   "sql": [
+    "UPDATE groups SET test_sort_by = 0 WHERE id = {gid}",
+    "UPDATE profiles SET latency = id * 7 % 5 * 10"
+   ],
+   "body_file": "bodies/sort-latency.txt"
+  }
+ ]
+}

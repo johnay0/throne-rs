@@ -304,10 +304,11 @@ impl Parsed {
             .url
             .host_str()
             .ok_or_else(|| LinkError::Invalid("missing server".into()))?;
+        // `QUrl::host()` lowercases a domain; the url crate keeps non-special schemes' hosts as written.
         Ok(host
             .trim_start_matches('[')
             .trim_end_matches(']')
-            .to_owned())
+            .to_ascii_lowercase())
     }
 
     fn port(&self, default: Option<u16>) -> Result<u16, LinkError> {

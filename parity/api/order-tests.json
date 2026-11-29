@@ -1,0 +1,148 @@
+{
+ "description": "Groups sorted by a test result re-sort once a test run is over (RepositionLater); others keep their order.",
+ "sql": [
+  "INSERT INTO groups (id, name, profiles_json, sort_method) VALUES (2, 'By latency', '[1,2,3,4]', 8)",
+  "INSERT INTO groups (id, name, profiles_json, sort_method, test_sort_by) VALUES (3, 'By exit IP', '[5,6,7]', 4, 3)",
+  "INSERT INTO groups (id, name, profiles_json, sort_method, test_sort_by, sort_descending) VALUES (4, 'By test latency desc', '[8,9,10]', 4, 0, 1)",
+  "INSERT INTO groups (id, name, profiles_json, sort_method) VALUES (5, 'By name', '[11,12]', 3)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (1, 'socks', 'untested-a', 2, '{\"type\": \"socks\", \"tag\": \"untested-a\", \"server\": \"127.0.0.1\", \"server_port\": 1}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (2, 'socks', 'untested-b', 2, '{\"type\": \"socks\", \"tag\": \"untested-b\", \"server\": \"127.0.0.1\", \"server_port\": 2}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (3, 'socks', 'fast', 2, '{\"type\": \"socks\", \"tag\": \"fast\", \"server\": \"127.0.0.1\", \"server_port\": 3}', 25)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (4, 'socks', 'untested-c', 2, '{\"type\": \"socks\", \"tag\": \"untested-c\", \"server\": \"127.0.0.1\", \"server_port\": 4}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (5, 'socks', 'ip-c', 3, '{\"type\": \"socks\", \"tag\": \"ip-c\", \"server\": \"127.0.0.1\", \"server_port\": 5}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (6, 'socks', 'ip-a', 3, '{\"type\": \"socks\", \"tag\": \"ip-a\", \"server\": \"127.0.0.1\", \"server_port\": 6}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (7, 'socks', 'ip-b', 3, '{\"type\": \"socks\", \"tag\": \"ip-b\", \"server\": \"127.0.0.1\", \"server_port\": 7}', 0)",
+  "UPDATE profiles SET ip_out = CASE id WHEN 5 THEN '203.0.113.30' WHEN 6 THEN '203.0.113.10' ELSE '203.0.113.20' END WHERE id IN (5, 6, 7)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (8, 'socks', 'l-80', 4, '{\"type\": \"socks\", \"tag\": \"l-80\", \"server\": \"127.0.0.1\", \"server_port\": 8}', 80)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (9, 'socks', 'l-20', 4, '{\"type\": \"socks\", \"tag\": \"l-20\", \"server\": \"127.0.0.1\", \"server_port\": 9}', 20)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (10, 'socks', 'l-0', 4, '{\"type\": \"socks\", \"tag\": \"l-0\", \"server\": \"127.0.0.1\", \"server_port\": 10}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (11, 'socks', 'a', 5, '{\"type\": \"socks\", \"tag\": \"a\", \"server\": \"127.0.0.1\", \"server_port\": 11}', 0)",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, latency) VALUES (12, 'socks', 'b', 5, '{\"type\": \"socks\", \"tag\": \"b\", \"server\": \"127.0.0.1\", \"server_port\": 12}', 0)",
+  "UPDATE entity_ids SET profile_last_id = 12, group_last_id = 5"
+ ],
+ "db_order": true,
+ "calls": [
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=2"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "profiles": [
+     4
+    ],
+    "wait": true
+   }
+  ],
+  [
+   "SLEEP",
+   500
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=2"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "group": 2,
+    "wait": true
+   }
+  ],
+  [
+   "SLEEP",
+   500
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=2"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "ip",
+    "profiles": [
+     7
+    ],
+    "wait": true
+   }
+  ],
+  [
+   "SLEEP",
+   500
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=3"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "profiles": [
+     9,
+     10
+    ],
+    "wait": true
+   }
+  ],
+  [
+   "SLEEP",
+   500
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=4"
+   ]
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "profiles": [
+     12
+    ],
+    "wait": true
+   }
+  ],
+  [
+   "SLEEP",
+   500
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=5"
+   ]
+  ]
+ ]
+}
