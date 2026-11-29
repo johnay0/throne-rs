@@ -1,0 +1,11 @@
+happ://routing/onadd/eyJOYW1lIjoiUiJ9
+HAPP://ROUTING/add/eyJOYW1lIjoiUiJ9
+foo://routing/whatever
+happ://routingx/eyJOYW1lIjoiUiJ9
+happ://crypt/U2FsdGVkX19hYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5eg
+happ://crypt2/QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo
+happ://crypt3/bm9wZQ#Encrypted
+happ://add/c29ja3M1Oi8vMTk4LjUxLjEwMC4zMDoxMDgwI0hhcHA
+Happ://crypt/abc
+happ:/routing/onadd/x
+socks5://198.51.100.31:1080#Plain

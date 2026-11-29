@@ -1,0 +1,4 @@
+{"version": 1, "servers": [
+  {"remarks": "A", "server": "a.example.com", "server_port": 8388, "password": "p", "method": "aes-256-gcm"},
+  {"remarks": "B", "server": "b.example.com", "server_port": 8388 "password": "p", "method": "aes-256-gcm"}
+]}

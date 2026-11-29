@@ -5402,6 +5402,25 @@ pub fn import_ovpn(text: &str) -> (VpnEntry, String) {
     (entry, profile.name)
 }
 
+/// An OpenVPN or OpenConnect profile's `ExportToJson` (a `throne://add/` or `json://` link): `ParseFromJson`
+/// (importing), `StripForeignState` and `Validate`, reporting into the scope; `None` when the parse failed.
+pub fn import_json(kind: &str, data: &Obj) -> Option<VpnEntry> {
+    let (json, stripped, type_issues) = match kind {
+        "openvpn" => {
+            let mut p = OpenVpn::from_json(data, true)?;
+            let stripped = p.strip_issues();
+            (p.to_json(), stripped, p.type_issues())
+        }
+        "openconnect" => {
+            let mut p = OpenConnect::from_json(data, true)?;
+            let stripped = p.strip_issues();
+            (p.to_json(), stripped, p.type_issues())
+        }
+        _ => return None,
+    };
+    Some(accept_vpn(json, stripped, type_issues))
+}
+
 /// One AnyConnect host or OpenConnect profile, stripped and validated (reporting into the scope).
 pub fn accept_openconnect(mut profile: OpenConnect) -> (VpnEntry, String) {
     let stripped = profile.strip_issues();

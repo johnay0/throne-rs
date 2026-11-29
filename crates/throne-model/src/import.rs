@@ -3,9 +3,8 @@
 //!
 //! Status: share-link lists (plain, base64, wrapped base64, base64 per line), sing-box JSON (full
 //! configs, outbound arrays, single outbounds), Clash YAML, Xray JSON, WireGuard `.conf` files and the
-//! OpenVPN / OpenConnect / AnyConnect files are ported, and so are json:// and throne://add/ links of custom
-//! and Xray VLESS profiles. SIP008 JSON, vpn:// links and json links of other types are recognised and
-//! reported as unported, never misread as links.
+//! OpenVPN / OpenConnect / AnyConnect files, SIP008 JSON, json:// and throne://add/ links of every type 1.4.5
+//! imports and Amnezia vpn:// links are ported.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -90,7 +89,8 @@ impl ImportOutcome {
     }
 }
 
-const MAX_DEPTH: usize = 8;
+/// `kMaxDepth`.
+const MAX_DEPTH: usize = 16;
 
 fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{0B}' | '\u{0C}')
@@ -180,8 +180,13 @@ pub fn parse_document(body: &str) -> ImportOutcome {
     if text.is_empty() {
         return out;
     }
-    document(&mut out, &text, false, true, 0);
+    document(&mut out, &text, false, true, 0, "");
     out
+}
+
+/// `Parser::produced`: the profiles taken so far (those throne-rs lists as unported included).
+fn produced(out: &ImportOutcome) -> usize {
+    out.outbounds.len() + out.unported.len()
 }
 
 /// The trimmed body, decoded when it is base64, as `ParseDocument` and `ShippedRoutingLink` read it.
@@ -200,13 +205,14 @@ pub(crate) fn decoded_document(body: &[u8]) -> String {
     text
 }
 
-/// `Parser::document`.
+/// `Parser::document`; `override_name` names WireGuard profiles of a vpn:// link.
 fn document(
     out: &mut ImportOutcome,
     raw: &str,
     allow_base64: bool,
     need_parse: bool,
     depth: usize,
+    override_name: &str,
 ) {
     if depth > MAX_DEPTH {
         return;
@@ -225,16 +231,63 @@ fn document(
             false,
             true,
             depth + 1,
+            override_name,
         );
         return;
     }
-    if (text.starts_with('{') || text.starts_with('['))
-        && let Ok(doc) = serde_json::from_str::<Value>(text)
-    {
-        json(out, &doc, text);
-        return;
+    if text.starts_with('{') || text.starts_with('[') {
+        // `QJsonDocument::fromJson`; serde_json reads what it accepts the same way, the Qt port the rest.
+        let parsed = serde_json::from_str::<Value>(text).or_else(|_| crate::qtjson::parse(text));
+        match parsed {
+            Ok(doc) => {
+                json(out, &doc, text);
+                return;
+            }
+            // Whole documents only: the per-line split of a broken one would repeat the error for every brace line.
+            Err(error) if need_parse && looks_like_json(text) => {
+                let (before, reported_before) = (produced(out), out.reports.len());
+                document_body(out, text, need_parse, depth, override_name);
+                if produced(out) == before && out.reports.len() == reported_before {
+                    report_json_syntax(out, text, &error);
+                }
+                return;
+            }
+            Err(_) => {}
+        }
     }
-    document_body(out, text, need_parse, depth);
+    document_body(out, text, need_parse, depth, override_name);
+}
+
+/// `looksLikeJson`: INI sections ("[Interface]", "[General]") also open with '['; JSON arrays hold values, not
+/// bare words.
+fn looks_like_json(text: &str) -> bool {
+    if text.starts_with('{') {
+        return true;
+    }
+    let rest = trim(&text[1..]);
+    rest.chars()
+        .next()
+        .is_some_and(|c| matches!(c, '{' | '[' | '"' | ']' | '-') || c.is_ascii_digit())
+}
+
+/// `Parser::reportJsonSyntax`.
+fn report_json_syntax(out: &mut ImportOutcome, text: &str, error: &crate::qtjson::QtJsonError) {
+    let offset = error.offset.min(text.len());
+    let mut line = 1;
+    let mut line_start = 0;
+    for (i, &c) in text.as_bytes()[..offset].iter().enumerate() {
+        if c == b'\n' {
+            line += 1;
+            line_start = i + 1;
+        }
+    }
+    let message = format!(
+        "Not valid JSON: {} at line {line}, column {}.",
+        error.message,
+        offset - line_start + 1
+    );
+    out.report_document(String::new(), vec![Issue::error("", message.clone())]);
+    out.failed.push((String::new(), message));
 }
 
 /// `Parser::json`: Xray first (it shares the `outbounds` wrapper), then sing-box, then SIP008.
@@ -291,16 +344,32 @@ fn json(out: &mut ImportOutcome, doc: &Value, text: &str) {
         }
         _ => {
             if text.contains("version") && text.contains("servers") {
-                out.unported
-                    .push(("json".into(), String::new(), "SIP008 JSON documents".into()));
-                out.note(&ItemDiag {
-                    issues: Vec::new(),
-                    validated: false,
-                    unported: vec!["shadowsocks".into()],
-                    bean: None,
-                });
+                sip008(out, doc);
             }
         }
+    }
+}
+
+/// `Parser::sip008`: each server a Shadowsocks profile.
+fn sip008(out: &mut ImportOutcome, doc: &Value) {
+    let servers = doc
+        .as_object()
+        .and_then(|o| o.get("servers"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let empty = serde_json::Map::new();
+    for (index, server) in servers.iter().enumerate() {
+        let server = server.as_object().unwrap_or(&empty);
+        let (entry, diag) = scoped(|| {
+            if server.is_empty() {
+                crate::clash::refused_warning("Empty server object.".into())
+            } else {
+                singbox::sip008(server)
+            }
+        });
+        let source = format!("SIP008 server #{}", index + 1);
+        accept(out, entry, source, String::new(), diag);
     }
 }
 
@@ -380,7 +449,13 @@ fn clash_name(source: &str) -> String {
 }
 
 /// `Parser::documentBody`.
-fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: usize) {
+fn document_body(
+    out: &mut ImportOutcome,
+    text: &str,
+    need_parse: bool,
+    depth: usize,
+    override_name: &str,
+) {
     if text.contains("proxies:") {
         match clash::document(text) {
             clash::Document::Proxies(items) => {
@@ -401,10 +476,11 @@ fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: u
     }
     if crate::wireguard::has_sections(text) {
         // Parser::wireguardFile: the whole text is one configuration.
-        let mut name = String::new();
+        // A failed one is labelled with the name it was given.
+        let mut name = override_name.to_owned();
         let (entry, diag) = scoped(|| {
             crate::diag::parse_ext::wireguard_conf(text, true);
-            match crate::wireguard::parse_conf(text, "") {
+            match crate::wireguard::parse_conf(text, override_name) {
                 Ok(bean) => {
                     name = bean.name.clone();
                     let json = bean.export();
@@ -482,11 +558,11 @@ fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: u
     }
     if need_parse && text.contains('\n') {
         for item in items(text) {
-            document(out, item, true, false, depth + 1);
+            document(out, item, true, false, depth + 1, override_name);
         }
         return;
     }
-    link(out, text);
+    link(out, text, depth, override_name);
 }
 
 fn vpn_entry(entry: crate::vpn::VpnEntry) -> singbox::Entry {
@@ -550,7 +626,7 @@ fn matching_close(s: &str, open: usize) -> Option<usize> {
 }
 
 /// `Parser::link`.
-fn link(out: &mut ImportOutcome, line: &str) {
+fn link(out: &mut ImportOutcome, line: &str, depth: usize, override_name: &str) {
     if line.starts_with("//") || line.starts_with('#') || line.chars().count() < 2 {
         return;
     }
@@ -564,19 +640,20 @@ fn link(out: &mut ImportOutcome, line: &str) {
         return;
     }
     if lower.starts_with("vpn://") {
-        out.unported
-            .push((String::new(), String::new(), "Amnezia vpn:// links".into()));
-        out.note(&ItemDiag {
-            issues: Vec::new(),
-            validated: false,
-            unported: vec!["vpn:".into()],
-            bean: None,
-        });
+        vpn_link(out, line, depth);
         return;
     }
     let (parsed, diag) = scoped(|| parse_link(line));
     match parsed {
-        Ok(outbound) => {
+        Ok(mut outbound) => {
+            // A WireGuard link without a name of its own takes the one it was given.
+            let given = override_name.trim();
+            if outbound.kind() == "wireguard"
+                && outbound.name().trim().is_empty()
+                && !given.is_empty()
+            {
+                outbound.set_name(given);
+            }
             let source = link_source(line, Some(outbound.json()));
             accept(
                 out,
@@ -732,8 +809,7 @@ fn decode_b64_if_valid(text: &str, url: bool) -> Vec<u8> {
 }
 
 /// `Parser::jsonLink`: a profile's `ExportToJson` in a `throne://add/` link (base64 path) or a `json://`
-/// one (base64url fragment), parsed with `ParseFromJson` and taken by `accept`. throne-rs reads custom and
-/// Xray VLESS profiles this way; other types are listed as unported.
+/// one (base64url fragment), parsed with `ParseFromJson` and taken by `accept`.
 fn json_link(out: &mut ImportOutcome, line: &str, throne_add: bool) {
     let mut kind = String::new();
     let mut name = String::new();
@@ -856,17 +932,165 @@ fn json_link(out: &mut ImportOutcome, line: &str, throne_add: bool) {
             };
             (singbox::Entry::Profile(profile), diag)
         }
-        _ => {
-            let what = if throne_add {
-                format!("throne://add/ links of {registry} profiles")
-            } else {
-                format!("json:// links of {registry} profiles")
-            };
-            out.unported.push((registry.clone(), name.clone(), what));
-            return;
-        }
+        "openvpn" | "openconnect" => scoped(|| match crate::vpn::import_json(&registry, &data) {
+            Some(entry) => vpn_entry(entry),
+            None => singbox::Entry::Refused("Could not be parsed.".into()),
+        }),
+        "tailscale" => scoped(|| match crate::tailscale::Tailscale::from_json(&data) {
+            Some(t) => {
+                // `tailscale::Validate`; it has no foreign state to strip.
+                for issue in t.issues() {
+                    crate::diag::report(issue);
+                }
+                singbox::Entry::Profile(Outbound::from_json(t.to_json()))
+            }
+            None => singbox::Entry::Refused("Could not be parsed.".into()),
+        }),
+        "direct" => scoped(|| singbox::direct(&data)),
+        // The sing-box types: their `ExportToJson` is what `ParseFromJson` reads from a sing-box outbound.
+        _ => scoped(|| match singbox::entry(&Value::Object(data.clone())) {
+            // The outbound's own type is the link's, so only a parse that returned nothing lands here.
+            singbox::Entry::Skip => singbox::Entry::Refused("Could not be parsed.".into()),
+            other => other,
+        }),
     };
     accept(out, entry, label, name, diag);
+}
+
+/// `QUrl::fromPercentEncoding`: `%XX` decoded, anything else kept, then read as UTF-8.
+fn from_percent_encoding(text: &str) -> String {
+    percent_encoding::percent_decode_str(text)
+        .decode_utf8_lossy()
+        .into_owned()
+}
+
+/// `uncompressVpnPayload`: `qUncompress` of a payload whose size header and zlib header look right; empty
+/// otherwise or when it does not inflate.
+fn uncompress_vpn_payload(data: &[u8]) -> Vec<u8> {
+    const MAX_SIZE: u32 = 16 * 1024 * 1024;
+    if data.len() < 6 {
+        return Vec::new();
+    }
+    let expected = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+    let (cmf, flg) = (u32::from(data[4]), u32::from(data[5]));
+    if expected == 0 || expected > MAX_SIZE || cmf & 0x0F != 8 || ((cmf << 8) | flg) % 31 != 0 {
+        return Vec::new();
+    }
+    // `qUncompress` grows its buffer past the header's size as needed; this bounds what a hostile stream inflates to.
+    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&data[4..], 16 * MAX_SIZE as usize)
+        .unwrap_or_default()
+}
+
+/// One config an Amnezia export holds.
+struct VpnConfig {
+    text: String,
+    container: String,
+    wireguard: bool,
+}
+
+/// `Parser::vpnLink`: an Amnezia `vpn://` link, base64 (either alphabet) of a qCompress'd JSON export whose
+/// containers hold the configs (each read as a document), or of a document itself.
+fn vpn_link(out: &mut ImportOutcome, line: &str, depth: usize) {
+    let mut raw = &line[6..];
+    let mut fragment_name = String::new();
+    if let Some(frag) = raw.find('#') {
+        fragment_name = from_percent_encoding(&raw[frag + 1..]).trim().to_owned();
+        raw = &raw[..frag];
+    }
+    let source = named_file_source("vpn://", &fragment_name);
+    let raw = from_percent_encoding(raw);
+    let mut data = decode_b64_if_valid(&raw, false);
+    if data.is_empty() {
+        data = decode_b64_if_valid(&raw, true);
+    }
+    if data.is_empty() {
+        let message = "The vpn:// link could not be decoded.";
+        out.report(source.clone(), false, vec![Issue::error("", message)]);
+        out.failed.push((source, message.into()));
+        return;
+    }
+    let uncompressed = uncompress_vpn_payload(&data);
+    if !uncompressed.is_empty() {
+        data = uncompressed;
+    }
+    let (before, reported_before) = (produced(out), out.reports.len());
+    let text = String::from_utf8_lossy(&data).into_owned();
+    match crate::qtjson::parse(&text) {
+        Ok(Value::Object(root)) if root.contains_key("containers") => {
+            let text_of = |o: &serde_json::Map<String, Value>, key: &str| {
+                o.get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned()
+            };
+            let mut json_name = text_of(&root, "description");
+            if json_name.is_empty() {
+                json_name = text_of(&root, "name");
+            }
+            let target_name = if fragment_name.is_empty() {
+                json_name
+            } else {
+                fragment_name.clone()
+            };
+            let mut configs = Vec::new();
+            let containers = root.get("containers").and_then(Value::as_array);
+            for container in containers
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_object)
+            {
+                let kind = text_of(container, "container");
+                // Every protocol object of the container, in key order as `QJsonObject::keys()` lists them.
+                for proto in container.values().filter_map(Value::as_object) {
+                    let conf = match proto.get("last_config") {
+                        Some(Value::String(last)) => match crate::qtjson::parse(last) {
+                            Ok(Value::Object(inner)) if inner.contains_key("config") => inner
+                                .get("config")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_owned(),
+                            _ => last.clone(),
+                        },
+                        Some(Value::Object(last)) => last
+                            .get("config")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        _ => String::new(),
+                    };
+                    if conf.is_empty() {
+                        continue;
+                    }
+                    configs.push(VpnConfig {
+                        wireguard: crate::wireguard::has_sections(&conf),
+                        text: conf,
+                        container: kind.clone(),
+                    });
+                }
+            }
+            let wireguard_count = configs.iter().filter(|c| c.wireguard).count();
+            for config in &configs {
+                // Several WireGuard confs in one export would share a single name, so each is tagged with its container type.
+                let mut name = target_name.clone();
+                if config.wireguard
+                    && wireguard_count > 1
+                    && !name.is_empty()
+                    && !config.container.is_empty()
+                {
+                    name = format!("{name} ({})", config.container);
+                }
+                document(out, &config.text, false, true, depth + 1, &name);
+            }
+        }
+        _ => document(out, &text, false, true, depth + 1, &fragment_name),
+    }
+    // Inner items that failed already said why.
+    if produced(out) == before && out.reports.len() == reported_before {
+        let message = "No importable profile was found in the vpn:// link.";
+        out.report(source.clone(), false, vec![Issue::error("", message)]);
+        out.failed.push((source, message.into()));
+    }
 }
 
 /// `namedFileSource`.
@@ -1109,7 +1333,289 @@ mod tests {
             out.reports[0].issues[0].message,
             "Unsupported profile type \"xraytrojan\"."
         );
-        assert_eq!(out.unported.len(), 1);
+        assert!(out.unported.is_empty());
+        assert_eq!(out.outbounds.len(), 1, "a socks link imports");
+    }
+
+    fn messages(out: &ImportOutcome) -> Vec<(String, String)> {
+        out.reports
+            .iter()
+            .map(|r| (r.source.clone(), r.issues[0].message.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn sip008_servers() {
+        let out = parse_document(
+            r#"{"version": 1, "servers": [
+                {"remarks": "One", "tag": "ignored", "server": "198.51.100.1", "server_port": 8388, "password": "p",
+                 "method": " AES-256-GCM ", "plugin": "simple-obfs", "plugin_opts": "  obfs=http  ", "uot": {"enabled": true},
+                 "udp_over_tcp": false},
+                {"tag": "Two", "server": "s.example.com", "server_port": 8389, "password": "p", "method": "none", "uot": true},
+                {},
+                7,
+                {"remarks": "No server", "server_port": 1, "password": "p", "method": "aes-256-gcm"},
+                {"remarks": "Bad method", "server": "s.example.com", "server_port": 1, "password": "p", "method": "rot13"}
+            ], "bytes_used": 1}"#,
+        );
+        assert_eq!(
+            out.outbounds.iter().map(Outbound::name).collect::<Vec<_>>(),
+            ["One", "Two"]
+        );
+        let one = out.outbounds[0].json();
+        assert_eq!(one["method"], "aes-256-gcm");
+        assert_eq!(one["plugin"], "obfs-local");
+        assert_eq!(one["plugin_opts"], "obfs=http");
+        assert_eq!(one["udp_over_tcp"], true);
+        assert_eq!(out.outbounds[1].json()["udp_over_tcp"], true);
+        let lines = messages(&out);
+        assert_eq!(
+            lines[0],
+            ("SIP008 server #3".into(), "Empty server object.".into())
+        );
+        assert_eq!(
+            lines[1],
+            ("SIP008 server #4".into(), "Empty server object.".into())
+        );
+        assert_eq!(
+            lines[2],
+            ("SIP008 server #5".into(), "Could not be parsed.".into())
+        );
+        assert_eq!(lines[3].0, "SIP008 server #6");
+        assert_eq!(out.failed.len(), 4);
+        assert!(out.unported.is_empty());
+        // Neither "version" nor "servers" as a list: nothing at all.
+        assert!(
+            parse_document(r#"{"servers": [{"server": "x"}]}"#)
+                .reports
+                .is_empty()
+        );
+        assert!(
+            parse_document(r#"{"version": 1, "servers": {"server": "x"}}"#)
+                .outbounds
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn broken_json_document() {
+        let out =
+            parse_document("{\"version\": 1,\n \"servers\": [\n {\"server\": \"a\" \"x\": 1}]}");
+        assert_eq!(
+            messages(&out),
+            [(
+                String::new(),
+                "Not valid JSON: unterminated object at line 3, column 18.".into()
+            )]
+        );
+        assert!(out.reports[0].document);
+        // A broken JSON line among links is only that line's business.
+        let out = parse_document("[Interface]\nPrivateKey = x\n");
+        assert!(
+            out.reports
+                .iter()
+                .all(|r| !r.issues[0].message.starts_with("Not valid JSON"))
+        );
+    }
+
+    fn vpn(data: &[u8], compress: bool, fragment: &str) -> String {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let payload = if compress {
+            let mut p = (data.len() as u32).to_be_bytes().to_vec();
+            p.extend(miniz_oxide::deflate::compress_to_vec_zlib(data, 6));
+            p
+        } else {
+            data.to_vec()
+        };
+        let mut link = format!("vpn://{}", URL_SAFE_NO_PAD.encode(payload));
+        if !fragment.is_empty() {
+            link = format!("{link}#{fragment}");
+        }
+        link
+    }
+
+    const WG_CONF: &str = "[Interface]\nPrivateKey = eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=\nAddress = 10.8.1.2/32\n\n[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\nEndpoint = 203.0.113.5:51820\nAllowedIPs = 0.0.0.0/0\n";
+
+    #[test]
+    fn amnezia_vpn_links() {
+        let last = serde_json::json!({"config": WG_CONF}).to_string();
+        let export = serde_json::json!({"description": "Dual", "containers": [
+            {"container": "amnezia-wireguard", "wireguard": {"last_config": last}},
+            {"container": "amnezia-awg", "awg": {"last_config": {"config": WG_CONF}}, "dns": {"port": 53}},
+            {"container": "amnezia-dns"},
+        ]})
+        .to_string();
+        let out = parse_document(&vpn(export.as_bytes(), true, ""));
+        assert_eq!(
+            out.outbounds.iter().map(Outbound::name).collect::<Vec<_>>(),
+            ["Dual (amnezia-wireguard)", "Dual (amnezia-awg)"]
+        );
+        // The fragment names the profile, a single WireGuard conf keeps the name as it is.
+        let single = serde_json::json!({"description": "D", "containers": [
+            {"container": "amnezia-awg", "awg": {"last_config": last}}]})
+        .to_string();
+        let out = parse_document(&vpn(single.as_bytes(), true, "My%20VPN"));
+        assert_eq!(out.outbounds[0].name(), "My VPN");
+        // Uncompressed text, upper-case scheme, standard alphabet with padding.
+        let plain = STANDARD.encode("socks5://198.51.100.8:1080#S\n");
+        let out = parse_document(&format!("VPN://{}", plain.replace('=', "%3D")));
+        assert_eq!(out.outbounds[0].name(), "S");
+        // A bare WireGuard link takes the fragment's name.
+        let wg = "wg://203.0.113.9:51820?publickey=bmXOC%2BF1FxEMF9dyiK2H5%2F1SUtzH0JuVo51h2wPfgyo%3D&privatekey=eCtXsJZ27%2B4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU%3D&address=10.9.0.2%2F32";
+        let out = parse_document(&vpn(wg.as_bytes(), false, "Link"));
+        assert_eq!(out.outbounds[0].name(), "Link");
+    }
+
+    #[test]
+    fn damaged_vpn_links() {
+        let empty = serde_json::json!({"containers": [{"container": "amnezia-awg", "awg": {}}]})
+            .to_string();
+        let broken =
+            serde_json::json!({"description": "B", "containers": [{"container": "amnezia-awg",
+            "awg": {"last_config": WG_CONF.replace("PrivateKey", "# PrivateKey")}}]})
+            .to_string();
+        let out = parse_document(&format!(
+            "vpn://\nvpn://!!\n{}\n{}\n{}\n",
+            vpn(b"no profile here", false, "Words"),
+            vpn(empty.as_bytes(), true, ""),
+            vpn(broken.as_bytes(), true, "")
+        ));
+        assert_eq!(
+            messages(&out),
+            [
+                (
+                    "vpn://".into(),
+                    "The vpn:// link could not be decoded.".into()
+                ),
+                (
+                    "vpn://".into(),
+                    "The vpn:// link could not be decoded.".into()
+                ),
+                (
+                    "vpn:// \"Words\"".into(),
+                    "No importable profile was found in the vpn:// link.".into()
+                ),
+                (
+                    "vpn://".into(),
+                    "No importable profile was found in the vpn:// link.".into()
+                ),
+                (
+                    "WireGuard config \"B\"".into(),
+                    "The [Interface] section has no PrivateKey.".into()
+                ),
+            ]
+        );
+        assert_eq!(out.failed.len(), 5);
+    }
+
+    #[test]
+    fn vpn_payload_headers() {
+        let body = br#"{"containers": []}"#;
+        let mut good = (body.len() as u32).to_be_bytes().to_vec();
+        good.extend(miniz_oxide::deflate::compress_to_vec_zlib(body, 6));
+        assert_eq!(uncompress_vpn_payload(&good), body);
+        // The size header is a hint: a wrong one still inflates.
+        let mut hint = good.clone();
+        hint[3] = 1;
+        assert_eq!(uncompress_vpn_payload(&hint), body);
+        let mut zero = good.clone();
+        zero[..4].copy_from_slice(&[0, 0, 0, 0]);
+        assert!(uncompress_vpn_payload(&zero).is_empty());
+        let mut huge = good.clone();
+        huge[..4].copy_from_slice(&(64u32 << 20).to_be_bytes());
+        assert!(uncompress_vpn_payload(&huge).is_empty());
+        let mut not_zlib = good.clone();
+        not_zlib[4] = 0x79;
+        assert!(uncompress_vpn_payload(&not_zlib).is_empty());
+        assert!(uncompress_vpn_payload(&good[..good.len() / 2]).is_empty());
+        let mut checksum = good.clone();
+        *checksum.last_mut().unwrap() ^= 0xFF;
+        assert!(uncompress_vpn_payload(&checksum).is_empty());
+        assert!(uncompress_vpn_payload(b"short").is_empty());
+    }
+
+    #[test]
+    fn json_links_of_every_type() {
+        let links = [
+            serde_json::json!({"type": "socks", "tag": "s", "server": "192.0.2.1", "server_port": 1080}),
+            serde_json::json!({"type": "hysteria2", "tag": "h", "server": "h.example.com", "server_port": 443,
+                "password": "p", "tls": {"enabled": true}}),
+            serde_json::json!({"type": "tailscale", "tag": "ts", "advertise_routes": ["10.0.0.0/8", ""]}),
+            serde_json::json!({"type": "direct", "tag": "d", "bind_interface": "eth0", "inet4_bind_address": "bad"}),
+            serde_json::json!({"type": "openvpn", "tag": "o", "server": "vpn.example.com", "server_port": 1194,
+                "otp_profile_id": 3, "tls": {"peer_fingerprint": ["AA".repeat(32)]}}),
+            serde_json::json!({"type": "tailscale", "tag": "bad ts", "control_url": "ftp://x"}),
+            serde_json::json!({"type": "openvpn-client", "tag": "alias"}),
+            serde_json::json!({"type": "selector", "tag": "sel"}),
+        ];
+        let body: Vec<String> = links
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                if i % 2 == 0 {
+                    throne_add(l)
+                } else {
+                    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+                    format!("json://x#{}", URL_SAFE_NO_PAD.encode(l.to_string()))
+                }
+            })
+            .collect();
+        let out = parse_document(&body.join("\n"));
+        assert!(out.unported.is_empty());
+        assert_eq!(
+            out.outbounds
+                .iter()
+                .map(|o| (o.kind(), o.name()))
+                .collect::<Vec<_>>(),
+            [
+                ("socks", "s"),
+                ("hysteria2", "h"),
+                ("tailscale", "ts"),
+                ("direct", "d"),
+                ("openvpn", "o")
+            ]
+        );
+        assert_eq!(
+            out.outbounds[2].json()["advertise_routes"],
+            serde_json::json!(["10.0.0.0/8"])
+        );
+        assert!(!out.outbounds[3].json().contains_key("inet4_bind_address"));
+        assert!(!out.outbounds[4].json().contains_key("otp_profile_id"));
+        let fields: Vec<(String, String)> = out
+            .reports
+            .iter()
+            .map(|r| (r.source.clone(), r.issues[0].field.clone()))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                ("json://direct #d".into(), "inet4_bind_address".into()),
+                ("throne://add/openvpn #o".into(), "otp_profile_id".into()),
+                ("json://tailscale #bad ts".into(), "control_url".into()),
+                ("throne://add/openvpn-client #alias".into(), String::new()),
+                ("json://selector #sel".into(), String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn routing_links_of_any_scheme() {
+        let out = parse_document(
+            "happ://routing/onadd/e30\nHAPP://ROUTING/add/e30\nfoo://routing/x\nhapp://routingx/e30\nhapp://crypt/abc\n",
+        );
+        assert_eq!(
+            messages(&out),
+            [
+                (
+                    "happ://".into(),
+                    "Unsupported link type \"happ://\".".into()
+                ),
+                (
+                    "happ://".into(),
+                    "Unsupported link type \"happ://\".".into()
+                ),
+            ]
+        );
     }
 
     #[test]

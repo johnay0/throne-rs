@@ -5805,6 +5805,7 @@ dependencies = [
  "fancy-regex",
  "hmac",
  "idna",
+ "miniz_oxide 0.8.9",
  "percent-encoding",
  "roxmltree",
  "serde_json",

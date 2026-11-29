@@ -89,6 +89,50 @@ pub(crate) fn entry(value: &Value) -> Entry {
     }
 }
 
+/// `Parser::sip008`'s handling of one server: `shadowsocks::ParseFromSIP008`, then `Validate`.
+/// SIP008 names the profile `remarks` and UDP over TCP `uot`, and its plugin options are trimmed; the rest
+/// is what `ParseFromJson` reads, so the server is read as that sing-box outbound.
+pub(crate) fn sip008(o: &Obj) -> Entry {
+    let mut sb = o.clone();
+    sb.insert("type".into(), "shadowsocks".into());
+    if let Some(remarks) = o.get("remarks") {
+        let name = remarks.as_str().unwrap_or_default().to_owned();
+        sb.insert("tag".into(), name.into());
+    }
+    sb.remove("udp_over_tcp");
+    if let Some(uot) = o.get("uot") {
+        sb.insert("udp_over_tcp".into(), uot.clone());
+    }
+    if o.contains_key("plugin_opts") {
+        sb.insert("plugin_opts".into(), s(o, "plugin_opts").trim().into());
+    }
+    crate::diag::parse::json("shadowsocks", &sb);
+    let out = match shadowsocks(&sb) {
+        Ok(out) => out,
+        Err(Problem::Refused(reason) | Problem::Unported(reason)) => return Entry::Refused(reason),
+    };
+    // `ParseFromSIP008` fails without a server.
+    if !out.contains_key("server") {
+        return Entry::Refused("Could not be parsed.".into());
+    }
+    match validate(&out) {
+        Ok(()) => Entry::Profile(Outbound::from_json(stored(out))),
+        Err(Problem::Refused(reason) | Problem::Unported(reason)) => Entry::Refused(reason),
+    }
+}
+
+/// `direct::ParseFromJson` (the name and the dial fields) + `ExportToJson`, then `Validate`.
+pub(crate) fn direct(o: &Obj) -> Entry {
+    crate::diag::parse::json("direct", o);
+    let mut out = Obj::new();
+    out.insert("type".into(), "direct".into());
+    put_str(&mut out, "tag", s(o, "tag"));
+    dial(o, &mut out);
+    crate::diag::validate::report("direct", &out);
+    // `Parser::accept` refuses the profile on an error `Validate` reported.
+    Entry::Profile(Outbound::from_json(out))
+}
+
 pub(crate) enum Problem {
     Refused(String),
     // Nothing sing-box outbounds carry is unported now; the importers still report it.

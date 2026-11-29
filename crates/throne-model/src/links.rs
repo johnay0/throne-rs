@@ -103,8 +103,11 @@ pub fn parse_link(link: &str) -> Result<Outbound, LinkError> {
         {
             return Err(LinkError::NoScheme);
         }
-        if scheme.eq_ignore_ascii_case("happ")
-            && link.to_ascii_lowercase().starts_with("happ://routing")
+        // `isRoutingLink`: "<scheme>://routing/…" (Happ's routing profile) is read by `ShippedRoutingLink`, not here.
+        let rest = &link[scheme.len() + 3..];
+        if rest
+            .get(..8)
+            .is_some_and(|r| r.eq_ignore_ascii_case("routing/"))
         {
             return Err(LinkError::RoutingLink);
         }
