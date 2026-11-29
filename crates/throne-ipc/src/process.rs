@@ -72,6 +72,9 @@ impl CoreProcess {
         socket_full_name: &str,
     ) -> std::io::Result<(Self, mpsc::UnboundedReceiver<LogLine>)> {
         let mut cmd = Command::new(&launch.core_path);
+        for name in crate::child_env::removals() {
+            cmd.env_remove(name);
+        }
         cmd.env("THRONE_CORE_SOCKET", socket_full_name)
             .env("GOTRACEBACK", "crash")
             .env("XRAY_LOCATION_ASSET", &launch.asset_dir)
