@@ -14,13 +14,62 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde_json::{Map, Value, json};
 
+use crate::diag::rules as v;
+use crate::diag::{Issue, Severity};
 use crate::links::LinkError;
-use crate::singbox::{SHADOWSOCKS_METHODS, base64_key_ok, host_problem};
+use crate::singbox::SHADOWSOCKS_METHODS;
 use crate::{Outbound, to_ace_host};
 
 pub type Obj = Map<String, Value>;
 
 const MAX_LINK_SIZE: usize = 64 * 1024;
+
+// ---- Diagnostics ---------------------------------------------------------------------------------
+
+/// A `Validate` issue list.
+#[derive(Default)]
+struct Issues(Vec<Issue>);
+
+impl Issues {
+    fn err(&mut self, field: &str, message: Option<String>, value: &str) {
+        if let Some(m) = message {
+            self.0.push(Issue::new(Severity::Error, field, m, value));
+        }
+    }
+
+    fn warn(&mut self, field: &str, message: &str, value: &str) {
+        self.0
+            .push(Issue::new(Severity::Warning, field, message, value));
+    }
+}
+
+fn first_error(issues: Vec<Issue>) -> Option<String> {
+    issues.into_iter().find(Issue::is_error).map(|i| i.message)
+}
+
+/// `ParseDiag::Error` before the parser returns false: the reason, reported.
+fn fail(field: &str, message: impl Into<String>, value: &str) -> String {
+    let message = message.into();
+    crate::diag::error(field, message.clone(), value);
+    crate::diag::fail_parse();
+    message
+}
+
+/// `AcceptOptional`: whether the value is kept.
+fn keep(field: &str, problem: Option<String>, value: &str) -> bool {
+    crate::diag::accept_optional(field, problem, value)
+}
+
+/// The first `n` UTF-16 units of `text` (`QString::left`).
+fn left(text: &str, n: usize) -> String {
+    let mut units = 0;
+    text.chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= n
+        })
+        .collect()
+}
 
 // ---- Qt and Validation semantics -------------------------------------------------------------------
 
@@ -276,20 +325,7 @@ fn parse_int(text: &str) -> Option<i64> {
 
 /// `Validation::Int` (empty allowed).
 fn int_problem(text: &str, min: i64, max: i64) -> Option<String> {
-    let t = text.trim();
-    if t.is_empty() {
-        return None;
-    }
-    let signed = {
-        let d = t.strip_prefix('-').unwrap_or(t);
-        !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit())
-    };
-    match parse_int(t) {
-        Some(v) if v >= min && v <= max => None,
-        Some(_) => Some(format!("Must be from {min} to {max}.")),
-        None if signed => Some(format!("Must be from {min} to {max}.")),
-        None => Some("Must be a whole number.".into()),
-    }
+    v::int(text, min, max, v::Empty::Allowed)
 }
 
 fn range_problem(value: i64, min: i64, max: i64) -> Option<String> {
@@ -310,14 +346,12 @@ fn port_problem(text: &str) -> Option<String> {
 
 /// `Validation::OneOf` (trimmed, case-sensitive).
 fn one_of_problem(text: &str, allowed: &[&str], required: bool) -> Option<String> {
-    let t = text.trim();
-    if t.is_empty() {
-        return required.then(|| "This field is required.".to_owned());
-    }
-    if allowed.contains(&t) {
-        return None;
-    }
-    Some(format!("Unknown value \"{t}\"."))
+    let e = if required {
+        v::Empty::Required
+    } else {
+        v::Empty::Allowed
+    };
+    v::one_of_cs(text, allowed, e, true)
 }
 
 /// Go netip address text without a zone, not trimmed.
@@ -360,11 +394,7 @@ fn cidr_ok(text: &str) -> bool {
 
 /// `Validation::Host` (required).
 fn host_check(text: &str) -> Option<String> {
-    let t = text.trim();
-    if t.is_empty() {
-        return Some("This field is required.".into());
-    }
-    host_problem(t).map(str::to_owned)
+    v::host(text, v::Empty::Required)
 }
 
 fn duration_unit(unit: &[u8]) -> u64 {
@@ -477,16 +507,13 @@ pub fn parse_duration_ns(text: &str) -> Option<i64> {
 
 /// `Validation::Duration` with `minNs` 1ms (empty allowed).
 fn positive_duration_problem(text: &str) -> Option<String> {
-    let t = text.trim();
-    if t.is_empty() {
-        return None;
-    }
-    match parse_duration_ns(t) {
-        None => Some("Not a duration.".into()),
-        Some(ns) if ns < 0 => Some("Must not be negative.".into()),
-        Some(ns) if ns < 1_000_000 => Some("Must be at least 1ms.".into()),
-        Some(_) => None,
-    }
+    v::duration_rule(
+        text,
+        v::DurationRule {
+            min_ns: Some(1_000_000),
+            ..v::DurationRule::default()
+        },
+    )
 }
 
 /// `QHostAddress::toString` of an IPv6 address.
@@ -673,74 +700,6 @@ pub fn private_key_param(pem: &str) -> String {
     }
 }
 
-/// `Checks::SshPrivateKey`.
-fn ssh_private_key_problem(text: &str) -> Option<String> {
-    let key = text.trim();
-    if key.is_empty() || (key.contains("-----BEGIN ") && key.contains("PRIVATE KEY-----")) {
-        return None;
-    }
-    Some("Not a private key.".into())
-}
-
-/// `sshKeyBlobType`.
-fn ssh_key_blob_type(text: &str) -> Option<String> {
-    if text.is_empty() || !text.len().is_multiple_of(4) {
-        return None;
-    }
-    let blob = qt_base64_abort(text.as_bytes(), false)?;
-    let len = u32::from_be_bytes(blob.get(..4)?.try_into().ok()?) as usize;
-    if len == 0 || len > blob.len() - 4 {
-        return None;
-    }
-    Some(blob[4..4 + len].iter().map(|c| char::from(*c)).collect())
-}
-
-/// `Checks::SshHostKey`: an authorized_keys or known_hosts line.
-fn ssh_host_key_ok(item: &str) -> bool {
-    let typed = |text: &str| {
-        let fields: Vec<&str> = text.split_whitespace().collect();
-        fields.len() >= 2 && ssh_key_blob_type(fields[1]).is_some_and(|t| t == fields[0])
-    };
-    let line = item.trim();
-    if typed(line) {
-        return true;
-    }
-    let chars: Vec<char> = line.chars().collect();
-    let mut quoted = false;
-    let mut end = 0;
-    while end < chars.len() {
-        let c = chars[end];
-        if !quoted && (c == ' ' || c == '\t') {
-            break;
-        }
-        if c == '"' && (end == 0 || chars[end - 1] != '\\') {
-            quoted = !quoted;
-        }
-        end += 1;
-    }
-    end < chars.len() && typed(&chars[end..].iter().collect::<String>())
-}
-
-/// `Checks::ShadowsocksPassword`.
-fn shadowsocks_password_problem(method: &str, password: &str) -> Option<String> {
-    if method == "none" {
-        return None;
-    }
-    let aes128 = method == "2022-blake3-aes-128-gcm";
-    let chacha = method == "2022-blake3-chacha20-poly1305";
-    if !aes128 && !chacha && method != "2022-blake3-aes-256-gcm" {
-        return (password.trim().is_empty()).then(|| "This field is required.".to_owned());
-    }
-    let keys: Vec<&str> = password.split(':').collect();
-    if chacha && keys.len() > 1 {
-        return Some("2022-blake3-chacha20-poly1305 takes a single key.".into());
-    }
-    let bytes = if aes128 { 16 } else { 32 };
-    keys.iter()
-        .any(|k| k.chars().any(char::is_whitespace) || !base64_key_ok(k, bytes))
-        .then(|| format!("Must be a {bytes}-byte key in base64."))
-}
-
 // ---- dnst:// links -----------------------------------------------------------------------------------
 
 const DNST_PARAMS: &[&str] = &[
@@ -876,7 +835,7 @@ fn dnst_decode(link: &str, full: bool) -> Result<DnstLink, String> {
             }
         }
         if full && root.contains_key("resolvers") {
-            out.resolvers = json_string_list(root.get("resolvers"));
+            out.resolvers = crate::diag::parse::json_string_list(&root, "resolvers", "resolvers");
             out.has_resolvers = true;
         }
     }
@@ -892,6 +851,11 @@ fn dnst_decode(link: &str, full: bool) -> Result<DnstLink, String> {
                 private_key_pem(&key)
             };
             if pem.is_empty() {
+                crate::diag::warn(
+                    "ssh_private_key",
+                    "The SSH private key in the link could not be read; it was ignored.",
+                    "",
+                );
                 out.params.remove("pk");
             } else {
                 out.params.insert("pk".into(), pem);
@@ -991,7 +955,9 @@ fn dns_tunnel_domain_problem(text: &str) -> Option<String> {
     }
     let bare = domain.strip_suffix('.').unwrap_or(domain);
     if domain.starts_with('[') || is_ip(bare) || !bare.contains('.') {
-        return Some("Use the domain name delegated to the tunnel server.".into());
+        return Some(
+            "Use the domain name delegated to the tunnel server, for example t.example.com.".into(),
+        );
     }
     None
 }
@@ -1428,29 +1394,39 @@ fn import_resolver_lines(lines: &[String], flavor: ResolverFlavor, importing: bo
         return lines.to_vec();
     }
     let mut kept = Vec::new();
+    let mut truncated = false;
     for raw in lines {
         let line = raw.trim();
         if line.is_empty() {
             continue;
         }
         if kept.len() >= MAX_IMPORT_LINES {
+            truncated = true;
             break;
         }
-        if resolver_line_problem(line, flavor).is_none() {
+        if keep("resolvers", resolver_line_problem(line, flavor), line) {
             kept.push(line.to_owned());
         }
+    }
+    if truncated {
+        crate::diag::warn(
+            "resolvers",
+            format!("Only the first {MAX_IMPORT_LINES} resolvers were kept."),
+            "",
+        );
     }
     kept
 }
 
 /// `DnsttResolverObjectLine`: a sing-box DNS server object as a resolver line.
-fn dnstt_resolver_object_line(o: &Obj, tcp_fallback: &mut bool) -> String {
+fn dnstt_resolver_object_line(o: &Obj, tcp_fallback: &mut bool, why: &mut String) -> String {
     let kind = s(o, "type").trim().to_lowercase();
     if kind == "system" {
         return "system".into();
     }
     let server = to_ace_host(s(o, "server").trim());
     if !["udp", "tcp", "tls", "https"].contains(&kind.as_str()) || server.is_empty() {
+        *why = "Only system, udp, tcp, tls and https resolvers with a server are supported.".into();
         return String::new();
     }
     if kind == "udp" && b(o, "tcp_fallback") {
@@ -1473,6 +1449,10 @@ fn dnstt_resolver_object_line(o: &Obj, tcp_fallback: &mut bool) -> String {
             line.push('/');
         }
         line.push_str(path);
+    }
+    let server_name = s(&obj(o, "tls"), "server_name").trim().to_owned();
+    if !server_name.is_empty() && to_ace_host(&server_name) != server {
+        *why = "A TLS server name other than the resolver's own host is not kept.".into();
     }
     line
 }
@@ -1781,11 +1761,15 @@ fn dnstt_keepalive_problem(
 }
 
 /// `dnsttReadBool`: true or false; anything else is dropped.
+/// `dnsttReadBool` (field `dnstt_compat`, the only one it reads).
 fn read_bool(text: &str, target: &mut bool) {
-    match text.trim().to_lowercase().as_str() {
+    let value = text.trim().to_lowercase();
+    match value.as_str() {
         "true" | "1" | "yes" => *target = true,
         "" | "false" | "0" | "no" => *target = false,
-        _ => {}
+        _ => {
+            keep("dnstt_compat", Some("Use true or false.".into()), &value);
+        }
     }
 }
 
@@ -1927,26 +1911,47 @@ impl Dnstt {
                 match item {
                     Value::String(t) => lines.push(t.clone()),
                     Value::Object(r) => {
-                        let line = dnstt_resolver_object_line(r, &mut d.tcp_fallback);
+                        let mut why = String::new();
+                        let line = dnstt_resolver_object_line(r, &mut d.tcp_fallback, &mut why);
+                        if !why.is_empty() {
+                            crate::diag::warn("resolvers", why, &line);
+                        }
                         if !line.is_empty() {
                             lines.push(line);
                         }
                     }
-                    _ => {}
+                    Value::Null => {}
+                    _ => crate::diag::warn(
+                        "resolvers",
+                        "List items that are not text were ignored.",
+                        "",
+                    ),
                 }
             }
             d.resolvers.lines = import_resolver_lines(&lines, ResolverFlavor::Dnstt, importing);
         }
-        if o.contains_key("resolver_list") && !importing {
-            d.resolvers.ip_list_id = qint_or(o.get("resolver_list"), -1);
+        if o.contains_key("resolver_list") {
+            if importing {
+                crate::diag::warn(
+                    "resolver_list",
+                    "The resolver IP list belongs to another installation, so it was not imported.",
+                    "",
+                );
+            } else {
+                d.resolvers.ip_list_id = qint_or(o.get("resolver_list"), -1);
+            }
         }
         let backends: Vec<&str> = DNSTT_BACKENDS
             .iter()
             .copied()
             .filter(|n| o.get(*n).is_some_and(Value::is_object))
             .collect();
-        if backends.len() > 1 && importing {
-            return Err("Use only one of socks, shadowsocks and ssh.".into());
+        if backends.len() > 1 {
+            crate::diag::error(
+                "backend",
+                "Use only one of socks, shadowsocks and ssh.",
+                &backends.join(", "),
+            );
         }
         d.backend = backends.first().copied().unwrap_or_default().to_owned();
         let options = obj(o, &d.backend);
@@ -2125,63 +2130,146 @@ impl Dnstt {
     }
 
     /// The errors of `dnstt::Validate`.
+    /// The first error of `dnstt::Validate`.
     pub fn problem(&self) -> Option<String> {
-        let mode = &self.mode;
-        let compat = self.dnstt_compat;
-        let checks = [
-            one_of_problem(mode, DNSTT_MODES, true),
-            dns_tunnel_domain_problem(&self.domain),
-            {
-                let key = self.public_key.trim();
-                (key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()))
-                    .then(|| "Use the server's public key: 64 hexadecimal digits.".to_owned())
-            },
+        first_error(self.issues())
+    }
+
+    /// `dnstt::Validate` after `outbound::Validate` (whose dial checks the caller runs).
+    pub fn issues(&self) -> Vec<Issue> {
+        let mut out = Issues::default();
+        let (mode, compat) = (&self.mode, self.dnstt_compat);
+        out.err("mode", one_of_problem(mode, DNSTT_MODES, true), mode);
+        let domain = dns_tunnel_domain_problem(&self.domain);
+        out.err("domain", domain.clone(), &self.domain);
+        out.err(
+            "public_key",
+            v::hex(self.public_key.trim(), 64, 64, true, v::Empty::Required).map(|_| {
+                "Use the server's public key: 64 hexadecimal digits, as the server prints it."
+                    .to_owned()
+            }),
+            "",
+        );
+        out.err(
+            "record_type",
             dnstt_record_type_problem(mode, compat, &self.record_type),
+            &self.record_type,
+        );
+        let size = self.client_id_size.to_string();
+        out.err(
+            "client_id_size",
             dnstt_client_id_size_problem(mode, compat, self.client_id_size),
+            &size,
+        );
+        let qname = self.max_qname_len.to_string();
+        out.err(
+            "max_qname_len",
             range_problem(self.max_qname_len, 0, 253),
-            if dns_tunnel_domain_problem(&self.domain).is_none() {
-                let mtu = dnstt_mtu(
-                    mode,
-                    compat,
-                    &self.domain,
-                    self.max_qname_len,
-                    self.client_id_size,
-                );
-                (mtu < DNSTT_MIN_MTU).then(|| "Each query would carry too few bytes.".to_owned())
-            } else {
-                None
-            },
-            if !self.rps.is_finite() {
-                Some("Must be a number.".into())
-            } else if self.rps < 0.0 {
-                Some("Must not be negative.".into())
-            } else {
-                None
-            },
+            &qname,
+        );
+        if domain.is_none() {
+            let mtu = dnstt_mtu(
+                mode,
+                compat,
+                &self.domain,
+                self.max_qname_len,
+                self.client_id_size,
+            );
+            out.err(
+                "domain",
+                (mtu < DNSTT_MIN_MTU).then(|| format!("Each query would carry {} bytes, fewer than the {DNSTT_MIN_MTU} the tunnel needs: use a shorter domain or a longer maximum QNAME length.", mtu.max(0))),
+                &self.domain,
+            );
+        }
+        let rps = if !self.rps.is_finite() {
+            Some("Must be a number.".to_owned())
+        } else if self.rps < 0.0 {
+            Some("Must not be negative.".to_owned())
+        } else {
+            None
+        };
+        out.err("rps", rps, &qt_number_g(self.rps, 6));
+        out.err(
+            "idle_timeout",
             positive_duration_problem(&self.idle_timeout),
+            &self.idle_timeout,
+        );
+        out.err(
+            "keepalive_interval",
             positive_duration_problem(&self.keepalive_interval),
+            &self.keepalive_interval,
+        );
+        out.err(
+            "keepalive_interval",
             dnstt_keepalive_problem(mode, compat, &self.idle_timeout, &self.keepalive_interval),
-            self.resolvers
-                .lines
-                .iter()
-                .find_map(|l| resolver_line_problem(l, ResolverFlavor::Dnstt)),
+            &self.keepalive_interval,
+        );
+        if let Some((line, m)) = self.resolvers.lines.iter().find_map(|l| {
+            resolver_line_problem(l, ResolverFlavor::Dnstt).map(|m| (l.trim().to_owned(), m))
+        }) {
+            out.err("resolvers", Some(m), &line);
+        }
+        out.err(
+            "resolver_strategy",
             one_of_problem(&self.resolver_strategy, DNSTT_RESOLVER_STRATEGIES, false),
+            &self.resolver_strategy,
+        );
+        out.err(
+            "backend",
             one_of_problem(&self.backend, DNSTT_BACKENDS, false),
-        ];
-        if let Some(problem) = checks.into_iter().flatten().next() {
-            return Some(problem);
+            &self.backend,
+        );
+        if self.backend.is_empty() {
+            out.warn(
+                "backend",
+                "Without a backend, only a profile chained over this one can use the tunnel.",
+                "",
+            );
         }
         match self.backend.as_str() {
-            "shadowsocks" => one_of_problem(&self.ss_method, SHADOWSOCKS_METHODS, true)
-                .or_else(|| shadowsocks_password_problem(&self.ss_method, &self.ss_password)),
-            "ssh" => ssh_private_key_problem(&self.ssh_private_key).or_else(|| {
-                self.ssh_host_key
-                    .iter()
-                    .any(|k| !ssh_host_key_ok(k))
-                    .then(|| "Use the server's public key line.".to_owned())
-            }),
-            _ => None,
+            "shadowsocks" => {
+                out.err(
+                    "ss_method",
+                    one_of_problem(&self.ss_method, SHADOWSOCKS_METHODS, true),
+                    &self.ss_method,
+                );
+                out.err(
+                    "ss_password",
+                    crate::diag::validate::shadowsocks_password(&self.ss_method, &self.ss_password),
+                    "",
+                );
+            }
+            "ssh" => {
+                let key = &self.ssh_private_key;
+                let path = &self.ssh_private_key_path;
+                if self.ssh_password.is_empty() && key.trim().is_empty() && path.trim().is_empty() {
+                    out.warn("ssh_auth", "Without a password or a private key, only a server that allows logging in without authentication accepts this profile.", "");
+                }
+                out.err(
+                    "ssh_private_key",
+                    crate::diag::validate_ext::ssh_private_key(key),
+                    "",
+                );
+                if !key.trim().is_empty() && !path.trim().is_empty() {
+                    out.warn(
+                        "ssh_private_key",
+                        "Both a pasted key and a key file are set; the pasted key is used.",
+                        "",
+                    );
+                }
+                if let Some((k, m)) = self.ssh_host_key.iter().find_map(|k| {
+                    crate::diag::validate_ext::ssh_host_key(k).map(|m| (k.clone(), m))
+                }) {
+                    out.err("ssh_host_key", Some(m), &k);
+                }
+                let version = self.ssh_client_version.trim();
+                if !version.is_empty() && !version.starts_with("SSH-2.0-") {
+                    out.warn("ssh_client_version", "Servers expect a version starting with SSH-2.0-, for example SSH-2.0-OpenSSH_9.6.", &self.ssh_client_version);
+                }
+            }
+            _ => {}
         }
+        out.0
     }
 
     /// `dnstt::ExportToLink`.
@@ -2282,7 +2370,11 @@ impl Dnstt {
         }
         let text = link.param("record-type").trim().to_lowercase();
         if !text.is_empty()
-            && dnstt_record_type_problem(&self.mode, self.dnstt_compat, &text).is_none()
+            && keep(
+                "record_type",
+                dnstt_record_type_problem(&self.mode, self.dnstt_compat, &text),
+                &text,
+            )
         {
             self.record_type = text;
         }
@@ -2291,25 +2383,35 @@ impl Dnstt {
             let problem = int_problem(&text, 0, 253).or_else(|| {
                 dnstt_client_id_size_problem(&self.mode, self.dnstt_compat, qt_to_int(&text))
             });
-            if problem.is_none() {
+            if keep("client_id_size", problem, &text) {
                 self.client_id_size = qt_to_int(&text);
             }
         }
         let text = link.param("idle-timeout").trim().to_owned();
-        if !text.is_empty() && positive_duration_problem(&text).is_none() {
+        if !text.is_empty() && keep("idle_timeout", positive_duration_problem(&text), &text) {
             self.idle_timeout = text;
         }
         let text = link.param("keepalive").trim().to_owned();
-        if !text.is_empty() && positive_duration_problem(&text).is_none() {
+        if !text.is_empty()
+            && keep(
+                "keepalive_interval",
+                positive_duration_problem(&text),
+                &text,
+            )
+        {
             self.keepalive_interval = text;
         }
     }
 
     /// `dnsttParseDnst`.
     fn from_dnst(link: &str) -> Result<Self, String> {
-        let parsed = decode_dnst_link(link)?;
+        let parsed = decode_dnst_link(link).map_err(|e| fail("link", e, ""))?;
         if !DNSTT_MODES.contains(&parsed.transport.as_str()) {
-            return Err("This DNS tunnel type is not supported.".into());
+            return Err(fail(
+                "mode",
+                "This DNS tunnel type is not supported.",
+                &parsed.transport,
+            ));
         }
         let mut d = Self {
             mode: parsed.transport.clone(),
@@ -2341,8 +2443,20 @@ impl Dnstt {
                 d.ss_password = password;
             }
             "custom" => d.backend.clear(),
-            "" => return Err("The link does not name the service behind the tunnel.".into()),
-            _ => return Err("This service behind the tunnel is not supported.".into()),
+            "" => {
+                return Err(fail(
+                    "backend",
+                    "The link does not name the service behind the tunnel.",
+                    "",
+                ));
+            }
+            other => {
+                return Err(fail(
+                    "backend",
+                    "This service behind the tunnel is not supported.",
+                    other,
+                ));
+            }
         }
         if parsed.has_resolvers {
             d.resolvers.lines =
@@ -2359,7 +2473,11 @@ impl Dnstt {
         }
         let bytes = dns_tunnel_base64(payload.trim());
         if bytes.is_empty() {
-            return Err("The link is damaged: its payload is not valid base64.".into());
+            return Err(fail(
+                "link",
+                "The link is damaged: its payload is not valid base64.",
+                "",
+            ));
         }
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let fields: Vec<&str> = text.split('|').collect();
@@ -2367,7 +2485,13 @@ impl Dnstt {
         let raw = |i: usize| fields.get(i).copied().unwrap_or_default().to_owned();
         let version = match field(0).parse::<i32>() {
             Ok(v) if v >= 16 => v,
-            _ => return Err("This SlipNet link version is not supported.".into()),
+            _ => {
+                return Err(fail(
+                    "link",
+                    "This SlipNet link version is not supported.",
+                    &left(field(0), 16),
+                ));
+            }
         };
         let needed = if version >= 28 {
             79
@@ -2379,7 +2503,18 @@ impl Dnstt {
             36
         };
         if fields.len() < needed {
-            return Err("The link is damaged: it is shorter than its version allows.".into());
+            return Err(fail(
+                "link",
+                "The link is damaged: it is shorter than its version allows.",
+                "",
+            ));
+        }
+        if version > 28 {
+            crate::diag::warn(
+                "link",
+                "This link comes from a newer SlipNet version; check the imported settings.",
+                field(0),
+            );
         }
         let mut kind = field(1).to_lowercase();
         let ssh_type = kind.ends_with("_ssh");
@@ -2389,8 +2524,21 @@ impl Dnstt {
         let mut d = Self::default();
         match kind.as_str() {
             "dnstt" | "vaydns" => d.mode = kind.clone(),
-            "sayedns" => d.mode = "dnstt".into(),
-            _ => return Err("This SlipNet profile type is not supported.".into()),
+            "sayedns" => {
+                d.mode = "dnstt".into();
+                crate::diag::warn(
+                    "mode",
+                    "NoizDNS was imported as plain DNSTT: its server accepts that, but without NoizDNS's DPI evasion.",
+                    "",
+                );
+            }
+            _ => {
+                return Err(fail(
+                    "mode",
+                    "This SlipNet profile type is not supported.",
+                    &left(field(1), 32),
+                ));
+            }
         }
         d.name = field(2).to_owned();
         d.domain = to_ace_host(field(3));
@@ -2410,6 +2558,13 @@ impl Dnstt {
                 } else {
                     private_key_pem(key)
                 };
+                if d.ssh_private_key.is_empty() {
+                    crate::diag::warn(
+                        "ssh_private_key",
+                        "The SSH private key in the link could not be read; it was ignored.",
+                        "",
+                    );
+                }
             }
         } else {
             d.backend = "socks".into();
@@ -2418,24 +2573,41 @@ impl Dnstt {
         }
         if d.mode == "vaydns" {
             let text = field(42).to_lowercase();
-            if !text.is_empty() && dnstt_record_type_problem(&d.mode, false, &text).is_none() {
+            if !text.is_empty()
+                && keep(
+                    "record_type",
+                    dnstt_record_type_problem(&d.mode, false, &text),
+                    &text,
+                )
+            {
                 d.record_type = text;
             }
             let text = field(43);
-            if !text.is_empty() && text != "0" && int_problem(text, 1, 253).is_none() {
+            if !text.is_empty()
+                && text != "0"
+                && keep("max_qname_len", int_problem(text, 1, 253), text)
+            {
                 d.max_qname_len = qt_to_int(text);
             }
             let text = field(44);
-            if !text.is_empty()
-                && text != "0"
-                && let Some(rps) = qt_to_double(text)
-                && rps.is_finite()
-                && rps >= 0.0
-            {
-                d.rps = rps;
+            if !text.is_empty() && text != "0" {
+                let rps = qt_to_double(text).unwrap_or(f64::NAN);
+                let problem = if !rps.is_finite() {
+                    Some("Must be a number.".to_owned())
+                } else if rps < 0.0 {
+                    Some("Must not be negative.".to_owned())
+                } else {
+                    None
+                };
+                if keep("rps", problem, text) {
+                    d.rps = rps;
+                }
             }
             let text = field(49);
-            if !text.is_empty() && text != "0" && int_problem(text, 1, 253).is_none() {
+            if !text.is_empty()
+                && text != "0"
+                && keep("client_id_size", int_problem(text, 1, 253), text)
+            {
                 d.client_id_size = qt_to_int(text);
             }
         }
@@ -2445,13 +2617,17 @@ impl Dnstt {
     /// `dnstt::ParseFromLink`.
     pub fn from_link(link: &str) -> Result<Self, String> {
         if utf16_len(link) > MAX_LINK_SIZE {
-            return Err("The link is too long.".into());
+            return Err(fail("link", "The link is too long.", ""));
         }
         if link.starts_with("slipnet://") {
             return Self::from_slipnet(link);
         }
         if link.starts_with("slipnet-") {
-            return Err("Encrypted SlipNet links cannot be read.".into());
+            return Err(fail(
+                "link",
+                "Encrypted SlipNet links cannot be read: export the profile from SlipNet without encryption.",
+                "",
+            ));
         }
         Self::from_dnst(link)
     }
@@ -2467,10 +2643,19 @@ fn slipnet_resolver(text: &str, transport: &str) -> String {
     if address.is_empty() {
         return String::new();
     }
-    match transport.trim().to_lowercase().as_str() {
+    let kind = transport.trim().to_lowercase();
+    match kind.as_str() {
+        "" | "udp" => address,
         "tcp" => format!("tcp://{address}"),
         "dot" | "tls" => format!("tls://{address}"),
-        _ => address,
+        _ => {
+            crate::diag::warn(
+                "resolvers",
+                "The resolver's transport is unknown, so it is used over UDP.",
+                &kind,
+            );
+            address
+        }
     }
 }
 
@@ -2509,6 +2694,21 @@ const MASTERDNS_BALANCING_IDS: &[&str] = &[
     "least_loss_top_round_robin",
 ];
 const MASTERDNS_MAX_SETUP_DUPLICATION: i64 = 12;
+
+/// `masterDnsLocalKey`: client settings about this computer, which the profile has no use for.
+fn masterdns_local_key(key: &str) -> bool {
+    matches!(
+        key,
+        "LOG_LEVEL"
+            | "MTU_USING_SECTION_SEPARATOR_TEXT"
+            | "MTU_SERVERS_FILE_NAME"
+            | "FD_CONTROL_UNIX_SOCKET"
+            | "RESOLVERS_FILE_PATH"
+    ) || ["LISTEN_", "SOCKS5_", "LOCAL_DNS_", "SAVE_MTU_"]
+        .iter()
+        .any(|p| key.starts_with(p))
+        || (key.starts_with("MTU_") && key.ends_with("_FORMAT"))
+}
 
 /// `masterDnsSeparators`: `[,;\s]+`.
 fn split_separators(text: &str) -> Vec<String> {
@@ -2594,14 +2794,18 @@ fn read_method(m: &mut MasterDns, text: &str) -> Result<(), String> {
             m.encryption_method = MASTERDNS_ENCRYPTION_METHODS[id as usize].into();
             Ok(())
         }
-        _ => Err("Unknown encryption method: use a number from 0 to 5.".into()),
+        _ => Err(fail(
+            "encryption_method",
+            "Unknown encryption method: use a number from 0 to 5.",
+            &left(value, 16),
+        )),
     }
 }
 
 /// `masterDnsReadId`.
-fn read_id(text: &str, names: &[&str], zero_is_default: bool, target: &mut String) {
+fn read_id(field: &str, text: &str, names: &[&str], zero_is_default: bool, target: &mut String) {
     let value = text.trim();
-    if value.is_empty() || int_problem(value, 0, names.len() as i64 - 1).is_some() {
+    if value.is_empty() || !keep(field, int_problem(value, 0, names.len() as i64 - 1), value) {
         return;
     }
     let id = qt_to_int(value) as usize;
@@ -2613,17 +2817,25 @@ fn read_id(text: &str, names: &[&str], zero_is_default: bool, target: &mut Strin
 }
 
 /// `masterDnsReadCount`.
-fn read_count(text: &str, min: i64, max: i64, target: &mut i64) {
+fn read_count(field: &str, text: &str, min: i64, max: i64, target: &mut i64) {
     let value = text.trim();
-    if !value.is_empty() && int_problem(value, min, max).is_none() {
+    if !value.is_empty() && keep(field, int_problem(value, min, max), value) {
         *target = qt_to_int(value);
     }
 }
 
 /// `masterDnsReadBool`: only a TOML boolean is taken.
-fn read_toml_bool(value: &Value, target: &mut bool) {
-    if let Value::Bool(v) = value {
-        *target = *v;
+fn read_toml_bool(field: &str, value: &Value, target: &mut bool) {
+    match value {
+        Value::Bool(v) => *target = *v,
+        other => {
+            let shown = match other {
+                Value::String(t) => t.clone(),
+                Value::Number(n) => qt_number_g(n.as_f64().unwrap_or(0.0), 17),
+                _ => String::new(),
+            };
+            keep(field, Some("Use true or false.".into()), &left(&shown, 32));
+        }
     }
 }
 
@@ -2810,17 +3022,26 @@ impl MasterDns {
             m.name = s(o, "tag").to_owned();
         }
         if o.contains_key("domain") {
-            m.domains = masterdns_domains(&json_string_list(o.get("domain")));
+            m.domains =
+                masterdns_domains(&crate::diag::parse::json_string_list(o, "domain", "domain"));
         }
         if o.contains_key("resolvers") {
             m.resolvers.lines = import_resolver_lines(
-                &json_string_list(o.get("resolvers")),
+                &crate::diag::parse::json_string_list(o, "resolvers", "resolvers"),
                 ResolverFlavor::MasterDns,
                 importing,
             );
         }
-        if o.contains_key("resolver_list") && !importing {
-            m.resolvers.ip_list_id = qint_or(o.get("resolver_list"), -1);
+        if o.contains_key("resolver_list") {
+            if importing {
+                crate::diag::warn(
+                    "resolver_list",
+                    "The resolver IP list belongs to another installation, so it was not imported.",
+                    "",
+                );
+            } else {
+                m.resolvers.ip_list_id = qint_or(o.get("resolver_list"), -1);
+            }
         }
         if o.contains_key("mode") {
             m.mode = s(o, "mode").trim().to_lowercase();
@@ -2953,7 +3174,13 @@ impl MasterDns {
     }
 
     /// The errors of `masterdns::Validate`.
+    /// The first error of `masterdns::Validate`.
     pub fn problem(&self) -> Option<String> {
+        first_error(self.issues())
+    }
+
+    /// `masterdns::Validate` after `outbound::Validate` (whose dial checks the caller runs).
+    pub fn issues(&self) -> Vec<Issue> {
         let mtu_range = |min: i64, max: i64, default_min: i64, default_max: i64| {
             if min < 0 || max < 0 {
                 return Some("Must not be negative.".to_owned());
@@ -2962,42 +3189,101 @@ impl MasterDns {
             let high = if max > 0 { max } else { default_max };
             (low > high).then(|| format!("The minimum MTU {low} is above the maximum {high}."))
         };
-        let checks = [
-            self.domains
-                .is_empty()
-                .then(|| dns_tunnel_domain_problem(""))
-                .flatten(),
-            self.domains
-                .iter()
-                .find_map(|d| dns_tunnel_domain_problem(d)),
+        let mut out = Issues::default();
+        if self.domains.is_empty() {
+            out.err("domain", dns_tunnel_domain_problem(""), "");
+        }
+        if let Some((d, m)) = self
+            .domains
+            .iter()
+            .find_map(|d| dns_tunnel_domain_problem(d).map(|m| (d.clone(), m)))
+        {
+            out.err("domain", Some(m), &d);
+        }
+        out.err(
+            "mode",
             one_of_problem(&self.mode, MASTERDNS_MODES, true),
+            &self.mode,
+        );
+        out.err(
+            "encryption_method",
             one_of_problem(&self.encryption_method, MASTERDNS_ENCRYPTION_METHODS, true),
+            &self.encryption_method,
+        );
+        out.err(
+            "encryption_key",
             (self.encryption_method != "none" && self.encryption_key.is_empty())
                 .then(|| "Enter the encryption key the server uses.".to_owned()),
-            one_of_problem(&self.upload_compression, MASTERDNS_COMPRESSIONS, false),
-            one_of_problem(&self.download_compression, MASTERDNS_COMPRESSIONS, false),
+            "",
+        );
+        for (field, value) in [
+            ("upload_compression", &self.upload_compression),
+            ("download_compression", &self.download_compression),
+        ] {
+            out.err(
+                field,
+                one_of_problem(value, MASTERDNS_COMPRESSIONS, false),
+                value,
+            );
+        }
+        out.err(
+            "balancing_strategy",
             one_of_problem(
                 &self.balancing_strategy,
                 MASTERDNS_BALANCING_STRATEGIES,
                 false,
             ),
+            &self.balancing_strategy,
+        );
+        let dup = self.packet_duplication.to_string();
+        out.err(
+            "packet_duplication",
             range_problem(self.packet_duplication, 0, 10),
+            &dup,
+        );
+        let setup = self.setup_packet_duplication.to_string();
+        out.err(
+            "setup_packet_duplication",
             range_problem(
                 self.setup_packet_duplication,
                 0,
                 MASTERDNS_MAX_SETUP_DUPLICATION,
             ),
+            &setup,
+        );
+        out.err(
+            "mtu_min_upload",
             mtu_range(self.mtu_min_upload, self.mtu_max_upload, 38, 150),
+            "",
+        );
+        out.err(
+            "mtu_min_download",
             mtu_range(self.mtu_min_download, self.mtu_max_download, 200, 4000),
+            "",
+        );
+        let retries = self.mtu_test_retries.to_string();
+        out.err(
+            "mtu_test_retries",
             range_problem(self.mtu_test_retries, 0, i64::from(i32::MAX)),
+            &retries,
+        );
+        out.err(
+            "mtu_test_timeout",
             positive_duration_problem(&self.mtu_test_timeout),
+            &self.mtu_test_timeout,
+        );
+        let parallel = self.mtu_test_parallelism.to_string();
+        out.err(
+            "mtu_test_parallelism",
             range_problem(self.mtu_test_parallelism, 0, i64::from(i32::MAX)),
-            self.resolvers
-                .lines
-                .iter()
-                .find_map(|l| resolver_line_problem(l, ResolverFlavor::MasterDns)),
-        ];
-        checks.into_iter().flatten().next()
+            &parallel,
+        );
+        if let Some((line, m)) = self.resolvers.lines.iter().find_map(|l| {
+            resolver_line_problem(l, ResolverFlavor::MasterDns).map(|m| (l.trim().to_owned(), m))
+        }) {
+            out.err("resolvers", Some(m), &line);
+        }
+        out.0
     }
 
     /// `masterdns::ExportToLink`.
@@ -3038,9 +3324,13 @@ impl MasterDns {
 
     /// `masterDnsParseDnst`.
     fn from_dnst(link: &str) -> Result<Self, String> {
-        let parsed = decode_dnst_link(link)?;
+        let parsed = decode_dnst_link(link).map_err(|e| fail("link", e, ""))?;
         if parsed.transport != "masterdns" {
-            return Err("This DNS tunnel type is not supported.".into());
+            return Err(fail(
+                "mode",
+                "This DNS tunnel type is not supported.",
+                &parsed.transport,
+            ));
         }
         let mut m = Self {
             name: parsed.tag.clone(),
@@ -3053,8 +3343,20 @@ impl MasterDns {
             // Its user name and password guard only a local listener, which this profile does not open.
             "socks" => m.mode = "socks5".into(),
             "custom" => m.mode = "tcp".into(),
-            "" => return Err("The link does not name the service behind the tunnel.".into()),
-            _ => return Err("MasterDNS only carries a SOCKS or a custom service.".into()),
+            "" => {
+                return Err(fail(
+                    "mode",
+                    "The link does not name the service behind the tunnel.",
+                    "",
+                ));
+            }
+            other => {
+                return Err(fail(
+                    "mode",
+                    "MasterDNS only carries a SOCKS or a custom service.",
+                    other,
+                ));
+            }
         }
         if parsed.has_resolvers {
             m.resolvers.lines =
@@ -3096,12 +3398,26 @@ impl MasterDns {
         }
         // 0 leaves both to the client's default.
         read_id(
+            "balancing_strategy",
             &value("bal"),
             MASTERDNS_BALANCING_IDS,
             true,
             &mut m.balancing_strategy,
         );
-        read_count(&value("dup"), 0, 10, &mut m.packet_duplication);
+        read_count(
+            "packet_duplication",
+            &value("dup"),
+            0,
+            10,
+            &mut m.packet_duplication,
+        );
+        if !value("proxy").trim().is_empty() {
+            crate::diag::warn(
+                "link",
+                "The link also carries a proxy to run over the tunnel; import that proxy separately and chain it over this profile.",
+                "",
+            );
+        }
         Ok(m)
     }
 
@@ -3115,15 +3431,27 @@ impl MasterDns {
         }
         let bytes = dns_tunnel_base64(payload.trim());
         if bytes.is_empty() {
-            return Err("The link is damaged: its payload is not valid base64.".into());
+            return Err(fail(
+                "link",
+                "The link is damaged: its payload is not valid base64.",
+                "",
+            ));
         }
         let Ok(Value::Object(root)) = serde_json::from_slice::<Value>(&bytes) else {
-            return Err("The link is damaged: its payload is not a JSON object.".into());
+            return Err(fail(
+                "link",
+                "The link is damaged: its payload is not a JSON object.",
+                "",
+            ));
         };
         let schema = s(&root, "schema").trim().to_lowercase();
         if !["whitedns.profile", "masterdns.profile", "stormdns.profile"].contains(&schema.as_str())
         {
-            return Err("This MasterDNS link format is not supported.".into());
+            return Err(fail(
+                "link",
+                "This MasterDNS link format is not supported.",
+                &left(&schema, 64),
+            ));
         }
         let version = match root.get("version") {
             Some(Value::String(t)) => t.trim().to_owned(),
@@ -3132,7 +3460,11 @@ impl MasterDns {
             _ => String::new(),
         };
         if version != "1" {
-            return Err("This MasterDNS link version is not supported.".into());
+            return Err(fail(
+                "link",
+                "This MasterDNS link version is not supported.",
+                &left(&version, 16),
+            ));
         }
         let profile = obj(&root, "profile");
         let server = obj(&profile, "server");
@@ -3152,7 +3484,9 @@ impl MasterDns {
             domains.push(s(&server, "domain").to_owned());
         }
         if server.contains_key("domains") {
-            domains.extend(json_string_list(server.get("domains")));
+            domains.extend(crate::diag::parse::json_string_list(
+                &server, "domains", "domain",
+            ));
         }
         m.domains = masterdns_domains(&domains);
         m.encryption_key = pick("encryption_key", "encryptionKey")
@@ -3178,7 +3512,11 @@ impl MasterDns {
         }
         let bytes = dns_tunnel_base64(payload.trim());
         if bytes.is_empty() {
-            return Err("The link is damaged: its payload is not valid base64.".into());
+            return Err(fail(
+                "link",
+                "The link is damaged: its payload is not valid base64.",
+                "",
+            ));
         }
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let Some((values, order)) = (Toml {
@@ -3186,7 +3524,11 @@ impl MasterDns {
             pos: 0,
         })
         .read() else {
-            return Err("The link is damaged: its client configuration cannot be read.".into());
+            return Err(fail(
+                "link",
+                "The link is damaged: its client configuration cannot be read.",
+                "",
+            ));
         };
         let text_of = |v: &Value| match v {
             Value::String(t) => t.clone(),
@@ -3194,6 +3536,7 @@ impl MasterDns {
             Value::Number(n) => qt_number_g(n.as_f64().unwrap_or(0.0), 15),
             _ => String::new(),
         };
+        let mut unsupported: Vec<String> = Vec::new();
         for key in &order {
             let upper = key.to_uppercase();
             let value = &values[key];
@@ -3218,54 +3561,93 @@ impl MasterDns {
                     } else if text.eq_ignore_ascii_case("TCP") {
                         m.mode = "tcp".into();
                     } else {
-                        return Err("Unknown protocol type: use SOCKS5 or TCP.".into());
+                        return Err(fail(
+                            "mode",
+                            "Unknown protocol type: use SOCKS5 or TCP.",
+                            &left(text, 32),
+                        ));
                     }
                 }
-                "BASE_ENCODE_DATA" => read_toml_bool(value, &mut m.base64_response),
+                "BASE_ENCODE_DATA" => {
+                    read_toml_bool("base64_response", value, &mut m.base64_response)
+                }
                 "UPLOAD_COMPRESSION_TYPE" => read_id(
+                    "upload_compression",
                     text,
                     MASTERDNS_COMPRESSIONS,
                     false,
                     &mut m.upload_compression,
                 ),
                 "DOWNLOAD_COMPRESSION_TYPE" => read_id(
+                    "download_compression",
                     text,
                     MASTERDNS_COMPRESSIONS,
                     false,
                     &mut m.download_compression,
                 ),
                 "RESOLVER_BALANCING_STRATEGY" => read_id(
+                    "balancing_strategy",
                     text,
                     MASTERDNS_BALANCING_IDS,
                     false,
                     &mut m.balancing_strategy,
                 ),
-                "PACKET_DUPLICATION_COUNT" => read_count(text, 1, 10, &mut m.packet_duplication),
+                "PACKET_DUPLICATION_COUNT" => {
+                    read_count("packet_duplication", text, 1, 10, &mut m.packet_duplication)
+                }
                 "SETUP_PACKET_DUPLICATION_COUNT" => read_count(
+                    "setup_packet_duplication",
                     text,
                     1,
                     MASTERDNS_MAX_SETUP_DUPLICATION,
                     &mut m.setup_packet_duplication,
                 ),
-                "MIN_UPLOAD_MTU" => read_count(text, 0, 65535, &mut m.mtu_min_upload),
-                "MAX_UPLOAD_MTU" => read_count(text, 0, 65535, &mut m.mtu_max_upload),
-                "MIN_DOWNLOAD_MTU" => read_count(text, 0, 65535, &mut m.mtu_min_download),
-                "MAX_DOWNLOAD_MTU" => read_count(text, 0, 65535, &mut m.mtu_max_download),
-                "AUTO_REMOVE_LOW_MTU_SERVERS" => {
-                    read_toml_bool(value, &mut m.mtu_auto_remove_low);
+                "MIN_UPLOAD_MTU" => {
+                    read_count("mtu_min_upload", text, 0, 65535, &mut m.mtu_min_upload)
                 }
-                "MTU_TEST_RETRIES" => read_count(text, 0, 1000, &mut m.mtu_test_retries),
+                "MAX_UPLOAD_MTU" => {
+                    read_count("mtu_max_upload", text, 0, 65535, &mut m.mtu_max_upload)
+                }
+                "MIN_DOWNLOAD_MTU" => {
+                    read_count("mtu_min_download", text, 0, 65535, &mut m.mtu_min_download)
+                }
+                "MAX_DOWNLOAD_MTU" => {
+                    read_count("mtu_max_download", text, 0, 65535, &mut m.mtu_max_download)
+                }
+                "AUTO_REMOVE_LOW_MTU_SERVERS" => {
+                    read_toml_bool("mtu_auto_remove_low", value, &mut m.mtu_auto_remove_low);
+                }
+                "MTU_TEST_RETRIES" => {
+                    read_count("mtu_test_retries", text, 0, 1000, &mut m.mtu_test_retries)
+                }
                 "MTU_TEST_TIMEOUT" => {
-                    if let Some(seconds) = qt_to_double(text)
-                        && seconds > 0.0
-                        && seconds < 86400.0
+                    let seconds = qt_to_double(text).filter(|s| *s > 0.0 && *s < 86400.0);
+                    let problem = seconds
+                        .is_none()
+                        .then(|| "Use a number of seconds above 0.".to_owned());
+                    if keep("mtu_test_timeout", problem, &left(text, 32))
+                        && let Some(seconds) = seconds
                     {
                         m.mtu_test_timeout = format!("{}s", qt_number_g(seconds, 15));
                     }
                 }
-                "MTU_TEST_PARALLELISM" => read_count(text, 1, 4096, &mut m.mtu_test_parallelism),
+                "MTU_TEST_PARALLELISM" => read_count(
+                    "mtu_test_parallelism",
+                    text,
+                    1,
+                    4096,
+                    &mut m.mtu_test_parallelism,
+                ),
+                other if !masterdns_local_key(other) => unsupported.push(left(key, 64)),
                 _ => {}
             }
+        }
+        if !unsupported.is_empty() {
+            crate::diag::warn(
+                "link",
+                "Settings this profile does not support were ignored.",
+                &left(&unsupported.join(", "), 256),
+            );
         }
         Ok(m)
     }
@@ -3273,7 +3655,7 @@ impl MasterDns {
     /// `masterdns::ParseFromLink`.
     pub fn from_link(link: &str) -> Result<Self, String> {
         if utf16_len(link) > MAX_LINK_SIZE {
-            return Err("The link is too long.".into());
+            return Err(fail("link", "The link is too long.", ""));
         }
         if link
             .get(..7)
@@ -3298,10 +3680,13 @@ impl MasterDns {
 
 // ---- Import entry points -----------------------------------------------------------------------------
 
-fn finish(out: Obj, problem: Option<String>) -> Result<Outbound, LinkError> {
-    match problem {
-        Some(problem) => Err(LinkError::Invalid(problem)),
-        None => Ok(Outbound::from_json(out)),
+/// The import's `Validate()` (through the diagnostics scope); an Error refuses the profile.
+fn finish(out: Obj) -> Result<Outbound, LinkError> {
+    match crate::singbox::validate(&out) {
+        Ok(()) => Ok(Outbound::from_json(out)),
+        Err(crate::singbox::Problem::Refused(r) | crate::singbox::Problem::Unported(r)) => {
+            Err(LinkError::Invalid(r))
+        }
     }
 }
 
@@ -3310,29 +3695,33 @@ fn finish(out: Obj, problem: Option<String>) -> Result<Outbound, LinkError> {
 pub(crate) fn parse_link(link: &str, kind: &str) -> Result<Outbound, LinkError> {
     let masterdns = kind == "masterdns"
         || (link.starts_with("dnst://") && dnst_link_transport(link) == "masterdns");
+    parse_link_as(link, masterdns)
+}
+
+/// `ParseFromLink` of the given type, whatever the link names (the API's config edit).
+pub(crate) fn parse_link_as(link: &str, masterdns: bool) -> Result<Outbound, LinkError> {
     if masterdns {
         let m = MasterDns::from_link(link).map_err(LinkError::Invalid)?;
-        finish(m.to_json(), m.problem())
+        crate::diag::validate_ext::set_parsed_issues(m.issues());
+        finish(m.to_json())
     } else {
         let d = Dnstt::from_link(link).map_err(LinkError::Invalid)?;
-        finish(d.to_json(), d.problem())
+        crate::diag::validate_ext::set_parsed_issues(d.issues());
+        finish(d.to_json())
     }
 }
 
 /// A sing-box `dnstt` or `masterdns` outbound, imported and checked; the dial fields are the caller's.
+/// (`Validate` runs on the stored bean afterwards.)
 pub(crate) fn from_singbox(o: &Obj) -> Result<Obj, String> {
     if s(o, "type") == "masterdns" {
         let m = MasterDns::from_json(o, true);
-        match m.problem() {
-            Some(problem) => Err(problem),
-            None => Ok(m.to_json()),
-        }
+        crate::diag::validate_ext::set_parsed_issues(m.issues());
+        Ok(m.to_json())
     } else {
         let d = Dnstt::from_json(o, true)?;
-        match d.problem() {
-            Some(problem) => Err(problem),
-            None => Ok(d.to_json()),
-        }
+        crate::diag::validate_ext::set_parsed_issues(d.issues());
+        Ok(d.to_json())
     }
 }
 

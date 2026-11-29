@@ -870,6 +870,15 @@ fn trusttunnel(out: &mut Out, o: &Obj) {
 
 // ---- dispatch ---------------------------------------------------------------------------------------
 
+thread_local! {
+    static PARSED: std::cell::RefCell<Option<Vec<super::Issue>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The type issues of the bean a parser just read, for the `Validate` of its stored form that follows.
+pub(crate) fn set_parsed_issues(issues: Vec<super::Issue>) {
+    PARSED.with(|p| *p.borrow_mut() = Some(issues));
+}
+
 /// The type part of `Validate` for the types of this module.
 pub(super) fn type_issues(out: &mut Out, kind: &str, o: &Obj) {
     match kind {
@@ -881,6 +890,18 @@ pub(super) fn type_issues(out: &mut Out, kind: &str, o: &Obj) {
         "snell" => snell(out, o),
         "masque" => masque(out, o),
         "trusttunnel" => trusttunnel(out, o),
+        // The parser's own bean, when it left one: `ExportToJson` drops values `Validate` reports.
+        "dnstt" | "masterdns" => match PARSED.with(|p| p.borrow_mut().take()) {
+            Some(issues) => out.0.extend(issues),
+            None if kind == "dnstt" => {
+                if let Ok(d) = crate::dnstunnel::Dnstt::from_json(o, false) {
+                    out.0.extend(d.issues());
+                }
+            }
+            None => out
+                .0
+                .extend(crate::dnstunnel::MasterDns::from_json(o, false).issues()),
+        },
         _ => {}
     }
 }

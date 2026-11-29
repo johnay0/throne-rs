@@ -36,6 +36,8 @@ pub fn ported(profile_type: &str) -> bool {
             | "snell"
             | "masque"
             | "trusttunnel"
+            | "dnstt"
+            | "masterdns"
     )
 }
 

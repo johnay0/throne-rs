@@ -177,6 +177,7 @@ pub(crate) fn parse_link_as(kind: &str, link: &str) -> Result<Outbound, LinkErro
         "snell" => crate::links2::parse_snell(link),
         "mieru" => crate::links2::parse_mieru(link),
         "trusttunnel" => crate::links2::parse_trusttunnel(link),
+        "dnstt" | "masterdns" => crate::dnstunnel::parse_link_as(link, kind == "masterdns"),
         other => Err(LinkError::Unported {
             kind: other.to_owned(),
             name: link_name(link),

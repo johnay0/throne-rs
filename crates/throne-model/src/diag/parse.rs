@@ -577,7 +577,7 @@ fn vmess_link(link: &str, q: &LinkQuery) {
 // ---- sing-box JSON ----------------------------------------------------------------------------------
 
 /// `JsonStringList`'s reports.
-pub(super) fn json_string_list(o: &Obj, key: &str, field: &str) -> Vec<String> {
+pub(crate) fn json_string_list(o: &Obj, key: &str, field: &str) -> Vec<String> {
     match o.get(key) {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::String(t)) => vec![t.clone()],
