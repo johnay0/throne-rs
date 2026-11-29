@@ -791,12 +791,10 @@ mod hup {
         // The kernel's hang-up carries si_pid 0; a shell of our session relays it to its jobs.
         let session = BOOT_SESSION.load(Ordering::Relaxed);
         // SAFETY: getsid is async-signal-safe.
-        let mut from_session = sender == 0
+        let from_session = sender == 0
             || (sender > 0 && (sender == session || unsafe { libc::getsid(sender) } == session));
         #[cfg(target_os = "linux")]
-        {
-            from_session = from_session || code == libc::SI_KERNEL;
-        }
+        let from_session = from_session || code == libc::SI_KERNEL;
         #[cfg(not(target_os = "linux"))]
         let _ = code;
         if from_session {
