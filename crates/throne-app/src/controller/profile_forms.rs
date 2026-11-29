@@ -421,6 +421,7 @@ impl Ctx {
         self.form_retype(&db);
         let mut view = self.view.borrow_mut();
         let Some(f) = view.form.as_mut() else { return };
+        crate::profile_form::extras::derive(&f.form, &mut f.values);
         if f.form.profile_type == "autoselector" {
             crate::profile_form::autoselector::refresh(
                 &mut f.form,

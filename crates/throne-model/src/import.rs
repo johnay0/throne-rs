@@ -184,6 +184,46 @@ pub fn parse_document(body: &str) -> ImportOutcome {
     out
 }
 
+thread_local! {
+    /// The file a document came from (`Parser::fileName`), for the profiles it names.
+    static FILE_NAME: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+fn file_name() -> String {
+    FILE_NAME.with(|f| f.borrow().clone())
+}
+
+/// `ParseDocument(body, sink, fileName)`: a file's lone unnamed profile takes the file's name, and an OpenVPN or
+/// OpenConnect file without a name of its own is named after the file.
+pub fn parse_document_named(body: &str, file_name: &str) -> ImportOutcome {
+    let name = file_name.trim().to_owned();
+    FILE_NAME.with(|f| *f.borrow_mut() = name.clone());
+    let mut out = parse_document(body);
+    FILE_NAME.with(|f| f.borrow_mut().clear());
+    if !name.is_empty()
+        && produced(&out) == 1
+        && let Some(o) = out.outbounds.first_mut()
+        && o.name().trim().is_empty()
+    {
+        o.set_name(&name);
+    }
+    out
+}
+
+/// At a file's top level: the file's name for a VPN profile the config leaves unnamed (`fallbackName`).
+fn file_named(entry: &mut singbox::Entry, name: &mut String, depth: usize) {
+    if depth != 0 || !name.is_empty() {
+        return;
+    }
+    *name = file_name();
+    if let singbox::Entry::Profile(o) = entry
+        && o.name().trim().is_empty()
+        && !name.is_empty()
+    {
+        o.set_name(name);
+    }
+}
+
 /// `Parser::produced`: the profiles taken so far (those throne-rs lists as unported included).
 fn produced(out: &ImportOutcome) -> usize {
     out.outbounds.len() + out.unported.len()
@@ -506,10 +546,12 @@ fn document_body(
     }
     // Parser::openVpnFile: the whole text is one configuration.
     if crate::vpn::looks_like_ovpn_config(text) {
-        let ((entry, name), diag) = scoped(|| crate::vpn::import_ovpn(text));
+        let ((entry, mut name), diag) = scoped(|| crate::vpn::import_ovpn(text));
+        let mut entry = vpn_entry(entry);
+        file_named(&mut entry, &mut name, depth);
         accept(
             out,
-            vpn_entry(entry),
+            entry,
             named_file_source("OpenVPN config", &name),
             String::new(),
             diag,
@@ -544,10 +586,12 @@ fn document_body(
                     );
                 }
             }
-            crate::vpn::OpenConnectImport::Profile(entry, name) => {
+            crate::vpn::OpenConnectImport::Profile(entry, mut name) => {
+                let mut entry = vpn_entry(entry);
+                file_named(&mut entry, &mut name, depth);
                 accept(
                     out,
-                    vpn_entry(entry),
+                    entry,
                     named_file_source(KIND, &name),
                     String::new(),
                     diag,
@@ -1197,6 +1241,31 @@ pub(crate) fn link_source(link: &str, bean: Option<&serde_json::Map<String, Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_name_their_lone_unnamed_profile() {
+        let one = parse_document_named("socks5://127.0.0.1:1080", "home proxy");
+        assert_eq!(one.outbounds[0].name(), "home proxy");
+        // A named profile keeps its name; several are left as they are.
+        let named = parse_document_named("socks5://127.0.0.1:1080#mine", "file");
+        assert_eq!(named.outbounds[0].name(), "mine");
+        let two = parse_document_named("socks5://127.0.0.1:1080\nsocks5://127.0.0.1:1081", "file");
+        assert!(two.outbounds.iter().all(|o| o.name().is_empty()));
+        // An OpenVPN file names its profile after its server; one without a server takes the file's name.
+        let ovpn = "client\ndev tun\n<ca>\nCA\n</ca>\n";
+        let vpn = parse_document_named(ovpn, "office");
+        assert_eq!(
+            vpn.failed.first().map(|f| f.0.as_str()),
+            Some("OpenVPN config \"office\""),
+            "{:?}",
+            vpn.failed
+        );
+        let plain = parse_document(ovpn);
+        assert_eq!(
+            plain.failed.first().map(|f| f.0.as_str()),
+            Some("OpenVPN config")
+        );
+    }
 
     #[test]
     fn base64_detection() {

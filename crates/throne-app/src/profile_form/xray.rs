@@ -778,6 +778,8 @@ pub(super) fn form() -> Form {
             .groups(XNET),
             resolvers,
             resolver_list,
+            // `ResolverSourceWidget`'s Find resolvers, on the profile as last saved.
+            super::find_resolvers().show(&Cond::All(vec![kcp.clone(), Cond::Test(xdns_shown)])),
         ],
     };
 

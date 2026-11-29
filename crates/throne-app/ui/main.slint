@@ -38,7 +38,10 @@ import { ChainEditor, ChainView, ChainHopRow } from "chain_editor.slint";
 import { RouteEditorDialog, RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow } from "route_editor.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
-export { ChoiceButton }
+import { StartStopButton } from "start_stop.slint";
+import { AboutDialog, AboutView } from "about_dialog.slint";
+import { TrayPicker, PickerItem, TrayPickerView } from "tray_picker.slint";
+export { ChoiceButton, AboutView, PickerItem, TrayPickerView }
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
 export { JsonPaneView, JsonProblem, JsonOutlineRow, JsonCompletionItem }
@@ -63,15 +66,27 @@ component MenuButton inherits Rectangle {
     }
 }
 
-// One group tab.
+// One group tab: a click shows it, the right button its menu, a drag moves it (`setMovable`), the tool tip
+// describes it.
 component GroupTab inherits Rectangle {
     in property <string> text;
+    in property <string> tip;
     in property <bool> selected;
+    // A dragged tab is over this one: it would land here.
+    in property <bool> target;
+    // The dragged pointer's x in the strip; negative while nothing is dragged.
+    in property <length> drag-x: -1px;
+    out property <bool> under-drag: root.drag-x >= root.x && root.drag-x < root.x + root.width;
     callback clicked;
     callback context(Point);
+    callback drag-moved(length);
+    callback drag-ended;
+    property <bool> dragging;
     height: 28px;
     min-width: tab-label.preferred-width + 24px;
     border-radius: 4px;
+    border-width: root.target ? 2px : 0px;
+    border-color: Palette.accent-background;
     background: root.selected ? Palette.selection-background : (tab-touch.has-hover ? Palette.alternate-background : transparent);
     tab-label := Text {
         text: root.text;
@@ -79,11 +94,26 @@ component GroupTab inherits Rectangle {
         vertical-alignment: center;
         horizontal-alignment: center;
     }
-    tab-touch := TouchArea {
-        clicked => { root.clicked(); }
+    tab-touch := TipArea {
+        tip: root.dragging ? "" : root.tip;
+        clicked => {
+            if (!root.dragging) {
+                root.clicked();
+            }
+        }
+        moved => {
+            if (self.pressed && (root.dragging || abs(self.mouse-x - self.pressed-x) > 10px)) {
+                root.dragging = true;
+                root.drag-moved(root.x + self.mouse-x);
+            }
+        }
         pointer-event(e) => {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
                 root.context({ x: self.mouse-x, y: self.mouse-y });
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging) {
+                root.dragging = false;
+                root.drag-ended();
             }
         }
     }
@@ -98,6 +128,8 @@ export struct MoveTarget {
 export struct GroupItem {
     name: string,
     subscription: bool,
+    // `updateTabToolTip`.
+    tip: string,
 }
 
 // `ThemeManager`'s palette for the custom themes; `custom` false restores the system colours.
@@ -155,6 +187,31 @@ export component MainWindow inherits Window {
     // Move to group's targets: local groups other than the current one.
     in property <[MoveTarget]> move-targets;
     in property <string> speed-label: "";
+    // `StartStopButton`: state, mode, the kill switch's lock and the tool tip (`controller::window`).
+    in property <int> ss-state;
+    in property <int> ss-mode;
+    in property <int> ss-lock;
+    in property <string> ss-tip;
+    // The splitter between the profiles and the bottom tabs: the bottom's share, and the height they split.
+    in-out property <float> bottom-fraction: 0.25;
+    out property <length> splitter-height: split.height;
+    // The table's first shown row (`firstVisibleRow`), and scrolling a row to the top.
+    out property <int> profile-first-visible: table.first-visible-row;
+    callback scroll-profiles-to(int);
+    scroll-profiles-to(row) => { table.scroll-to-top(row); }
+    // About.
+    in-out property <bool> about-open;
+    in property <AboutView> about-view;
+    // The tray's profile and routing picker.
+    in-out property <bool> tp-open;
+    in property <TrayPickerView> tp-view;
+    in property <[PickerItem]> tp-items;
+    in-out property <string> tp-query;
+    in-out property <int> tp-current;
+    // A group tab being dragged: where from, the pointer's x and the tab it is over.
+    property <int> tab-drag-from: -1;
+    property <length> tab-drag-x: -1px;
+    property <int> tab-drop-target: -1;
     in property <bool> running: false;
     in property <bool> busy: false;
     in-out property <bool> tun: false;
@@ -489,6 +546,7 @@ export component MainWindow inherits Window {
     in property <[ChoiceButton]> choice-buttons;
 
     callback action(string);
+    changed bottom-tab => { root.action("bottom_tab_changed"); }
     callback group-selected(int);
     callback start-stop();
     callback tun-toggled(bool);
@@ -600,7 +658,7 @@ export component MainWindow inherits Window {
                             MenuItem { title: @tr("Choose profile:"); enabled: false; }
                             for r in root.route-rows: MenuItem {
                                 title: (r.active ? "✓ " : "") + r.name;
-                                activated => { root.action("tray_route:" + r.id); }
+                                activated => { root.action("route_menu:" + r.id); }
                             }
                             MenuSeparator { }
                             MenuItem { title: @tr("Route lookup"); activated => { root.action("actionRule_Tester"); } }
@@ -648,21 +706,43 @@ export component MainWindow inherits Window {
                     checked <=> root.system-proxy;
                     toggled => { root.system-proxy-toggled(self.checked); }
                 }
-                Button {
-                    text: root.running ? @tr("Stop") : @tr("Start");
-                    primary: true;
-                    enabled: !root.busy && (root.running || root.can-start);
+                StartStopButton {
+                    state: root.ss-state;
+                    mode: root.ss-mode;
+                    lock: root.ss-lock;
+                    tip: root.ss-tip;
                     clicked => { root.start-stop(); }
+                    context(p) => { root.action("ss_context"); }
                 }
             }
 
+            // The group tabs and the profiles over the splitter, the bottom tabs under it.
+            // Placed by hand: the bottom's height follows the window's, not the panes' own sizes.
+            split := Rectangle {
+            vertical-stretch: 1;
+            min-height: 240px;
+            property <length> bottom-h: max(60px, min(self.height - 120px, (self.height - 6px) * root.bottom-fraction));
+            VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height - parent.bottom-h - 6px;
+            spacing: 6px;
             // Group tabs.
             HorizontalBox {
                 padding: 0;
                 spacing: 2px;
                 for g[i] in root.groups: GroupTab {
                     text: g.subscription ? g.name + " ⟳" : g.name;
+                    tip: g.tip;
                     selected: i == root.current-group;
+                    drag-x: root.tab-drag-x;
+                    target: root.tab-drag-from >= 0 && root.tab-drag-from != i && root.tab-drop-target == i;
+                    changed under-drag => {
+                        if (self.under-drag) {
+                            root.tab-drop-target = i;
+                        }
+                    }
                     clicked => {
                         root.current-group = i;
                         root.group-selected(i);
@@ -672,8 +752,28 @@ export component MainWindow inherits Window {
                         root.group-selected(i);
                         groups-menu.show({ x: self.x + p.x, y: self.y + p.y });
                     }
+                    drag-moved(x) => {
+                        root.tab-drag-from = i;
+                        root.tab-drag-x = x;
+                    }
+                    drag-ended => {
+                        if (root.tab-drag-from >= 0 && root.tab-drop-target >= 0 && root.tab-drop-target != root.tab-drag-from) {
+                            root.action("group_tab_move:" + root.tab-drag-from + ":" + root.tab-drop-target);
+                        }
+                        root.tab-drag-from = -1;
+                        root.tab-drag-x = -1px;
+                        root.tab-drop-target = -1;
+                    }
                 }
-                Rectangle { horizontal-stretch: 1; }
+                // The strip past the last tab: New group and Manage groups.
+                ContextMenuArea {
+                    horizontal-stretch: 1;
+                    Menu {
+                        MenuItem { title: @tr("New group"); activated => { root.action("actionAdd_New_Group"); } }
+                        MenuItem { title: @tr("Manage groups"); activated => { root.action("menu_manage_groups"); } }
+                    }
+                    Rectangle { }
+                }
                 // The filter button in the tab strip's corner ("Enable Filter").
                 Button {
                     text: root.filter-open ? @tr("Filter ✕") : @tr("Filter");
@@ -710,7 +810,7 @@ export component MainWindow inherits Window {
 
             // The profiles table and its Profile menu.
             profile-area := ContextMenuArea {
-                vertical-stretch: 3;
+                vertical-stretch: 1;
                 Menu {
                     MenuItem { title: @tr("Start"); activated => { root.action("menu_start"); } }
                     MenuItem { title: @tr("Stop"); activated => { root.action("menu_stop"); } }
@@ -773,9 +873,35 @@ export component MainWindow inherits Window {
                 }
             }
 
+            }
+            // The splitter's handle: dragged to share the height, a double click halves it.
+            Rectangle {
+                x: 0;
+                y: parent.height - parent.bottom-h - 6px;
+                width: parent.width;
+                height: 6px;
+                TouchArea {
+                    mouse-cursor: row-resize;
+                    moved => {
+                        if (self.pressed) {
+                            root.bottom-fraction = max(0.05, min(0.95, root.bottom-fraction - (self.mouse-y - self.pressed-y) / max(1px, split.height - 6px)));
+                        }
+                    }
+                    double-clicked => { root.action("splitter_reset"); }
+                }
+                Rectangle {
+                    width: 40px;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Palette.border;
+                }
+            }
             // Logs, Connections, Traffic Graph, Runtime Stats.
             TabWidget {
-                vertical-stretch: 1;
+                x: 0;
+                y: parent.height - parent.bottom-h;
+                width: parent.width;
+                height: parent.bottom-h;
                 current-index <=> root.bottom-tab;
                 Tab {
                     title: @tr("Logs");
@@ -866,6 +992,8 @@ export component MainWindow inherits Window {
                         endpoint-details(tag) => { root.action("rts:details:" + tag); }
                     }
                 }
+            }
+
             }
 
             // label_running, label_inbound, label_speed.
@@ -1078,6 +1206,19 @@ export component MainWindow inherits Window {
         copy(id) => { root.action("otp_codes_copy:" + id); }
         copy-first => { root.action("otp_codes_copy:"); }
         closed => { root.otp-codes-open = false; }
+    }
+
+    if root.tp-open: TrayPicker {
+        view: root.tp-view;
+        items: root.tp-items;
+        query <=> root.tp-query;
+        current <=> root.tp-current;
+        action(a) => { root.action("tpk:" + a); }
+    }
+
+    if root.about-open: AboutDialog {
+        view: root.about-view;
+        clicked(what) => { root.action("about_" + what); }
     }
 
     if root.backup-open: BackupDialog {

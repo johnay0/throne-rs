@@ -232,6 +232,12 @@ export component ProfilesTable {
     // The right button let go on a row, at a point in the table: the window's Profile menu.
     callback context-menu(Point);
 
+    // The first row shown (`firstVisibleRow`), and a row scrolled to the top (`PositionAtTop`).
+    out property <int> first-visible-row: root.rows.length == 0 ? -1 : floor(-list.viewport-y / root.item-height);
+    public function scroll-to-top(row: int) {
+        list.viewport-y = max(min(0px, list.visible-height - list.viewport-height), -max(0, row) * root.item-height);
+    }
+
     // Scrolls the row into view.
     function ensure-visible(index: int) {
         if (index < 0 || index >= root.rows.length) {

@@ -1292,6 +1292,49 @@ impl Database {
         Ok(id)
     }
 
+    /// `SetGroupsTabOrder`: the tabs in this order, rewritten whole; ids that are no group are left out.
+    pub fn set_groups_tab_order(&mut self, order: &[i64]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM groups_order", [])?;
+        let mut position = 0i64;
+        for id in order {
+            let exists: bool = tx
+                .query_row("SELECT 1 FROM groups WHERE id = ?", [id], |_| Ok(()))
+                .optional()?
+                .is_some();
+            if exists {
+                tx.execute(
+                    "INSERT INTO groups_order (group_id, display_order) VALUES (?, ?)",
+                    params![id, position],
+                )?;
+                position += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// `Group::scroll_last_profile`: the first row the group's table showed; -1 for none.
+    pub fn scroll_last_profile(&self, id: i64) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT scroll_last_profile FROM groups WHERE id = ?",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(-1))
+    }
+
+    pub fn set_scroll_last_profile(&self, id: i64, row: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE groups SET scroll_last_profile = ? WHERE id = ?",
+            params![row, id],
+        )?;
+        Ok(())
+    }
+
     pub fn rename_group(&self, id: i64, name: &str) -> Result<()> {
         let n = self.conn.execute(
             "UPDATE groups SET name = ?, updated_at = strftime('%s', 'now') WHERE id = ?",
@@ -1551,6 +1594,27 @@ fn id_list_json(ids: &[i64]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tab_order_and_scroll() {
+        let mut db = super::Database::open_in_memory().unwrap();
+        let ids: Vec<i64> = db.groups().unwrap().iter().map(|g| g.id).collect();
+        let a = db.add_group("A", "").unwrap();
+        let b = db.add_group("B", "").unwrap();
+        let mut order = vec![b, 999];
+        order.extend(&ids);
+        order.push(a);
+        db.set_groups_tab_order(&order).unwrap();
+        let shown: Vec<i64> = db.groups().unwrap().iter().map(|g| g.id).collect();
+        let mut want = vec![b];
+        want.extend(&ids);
+        want.push(a);
+        assert_eq!(shown, want);
+        assert_eq!(db.scroll_last_profile(a).unwrap(), -1);
+        db.set_scroll_last_profile(a, 17).unwrap();
+        assert_eq!(db.scroll_last_profile(a).unwrap(), 17);
+        assert_eq!(db.scroll_last_profile(999).unwrap(), -1);
+    }
+
     #[test]
     fn country_verdicts_round_trip() {
         let mut db = super::Database::open_in_memory().unwrap();
