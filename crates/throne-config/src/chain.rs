@@ -22,12 +22,33 @@ pub(crate) struct ChainEnv<'a> {
 
 impl ChainEnv<'_> {
     /// `getProfile`: the started profile is known even when it is not saved (a link built for a smoke test).
+    /// An OpenVPN/OpenConnect bean carries its id to the build, which finds its in-memory credentials by it.
     pub(crate) fn profile(&self, id: i64) -> Option<Outbound> {
-        if id == self.ent_id {
-            return Some(self.ent.clone());
-        }
-        (self.lookup)(id).map(|(o, _)| o)
+        let o = if id == self.ent_id {
+            self.ent.clone()
+        } else {
+            (self.lookup)(id).map(|(o, _)| o)?
+        };
+        Some(with_profile_id(o, id))
     }
+}
+
+/// `outbound->profile_id` of a VPN endpoint bean (see [`throne_model::vpn_auth::PROFILE_ID_KEY`]).
+pub(crate) fn with_profile_id(o: Outbound, id: i64) -> Outbound {
+    if id < 0 || !matches!(o.kind(), "openvpn" | "openconnect") {
+        return o;
+    }
+    let mut json = o.json().clone();
+    json.insert(throne_model::vpn_auth::PROFILE_ID_KEY.into(), id.into());
+    Outbound::from_json(json)
+}
+
+/// The profile id [`with_profile_id`] attached, -1 without one.
+pub(crate) fn profile_id_of(o: &Outbound) -> i64 {
+    o.json()
+        .get(throne_model::vpn_auth::PROFILE_ID_KEY)
+        .and_then(Value::as_i64)
+        .unwrap_or(-1)
 }
 
 /// A chain profile's stored hop list, entry hop first (`chain::list`).
@@ -176,6 +197,8 @@ pub(crate) struct VpnHop {
     pub tunnel_dns: String,
     /// `only_advertised_routes`: unmatched traffic must not leak through the tunnel.
     pub gated: bool,
+    /// The profile behind the tag (`vpnEndpointProfiles`), -1 when unknown.
+    pub profile_id: i64,
 }
 
 /// The VPN needs of every chain (`HopNeeds::vpnEndpointTags`, `vpnStrictTag`, `vpnGateTags`).
@@ -228,6 +251,7 @@ fn vpn_hop(hop: &Hop, tag: &str) -> Option<VpnHop> {
         kind: o.kind().to_owned(),
         tunnel_dns,
         gated: only_advertised,
+        profile_id: profile_id_of(o),
     })
 }
 
@@ -664,6 +688,7 @@ mod tests {
             kind: "openvpn".into(),
             tunnel_dns: tunnel_dns.into(),
             gated,
+            profile_id: -1,
         };
         let mut needs = VpnNeeds::default();
         needs.add(&hop("proxy", "strict", true));

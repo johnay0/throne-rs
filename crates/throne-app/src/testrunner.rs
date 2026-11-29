@@ -149,7 +149,9 @@ pub async fn url_test_cancellable(
             break;
         }
         batch.iter().for_each(|p| note_tested(&mut tested, p));
-        let built = match crate::assemble::build_test(&db, &settings, batch) {
+        let built = match crate::vpn_auth::with_otp(db_path, || {
+            crate::assemble::build_test(&db, &settings, batch)
+        }) {
             Ok(b) => b,
             Err(e) => {
                 tracing::warn!("Failed to build test config for batch: {e}");
@@ -348,7 +350,9 @@ pub async fn ip_test_cancellable(
             break;
         }
         batch.iter().for_each(|p| note_tested(&mut tested_ids, p));
-        let built = match crate::assemble::build_test(&db, &settings, batch) {
+        let built = match crate::vpn_auth::with_otp(db_path, || {
+            crate::assemble::build_test(&db, &settings, batch)
+        }) {
             Ok(b) => b,
             Err(e) => {
                 tracing::warn!("Failed to build test config for batch: {e}");
@@ -568,14 +572,15 @@ pub async fn speed_test_cancellable(
         }
         note_tested(&mut tested_ids, &profile);
         ctl.progressed();
-        let built =
-            match crate::assemble::build_test(&db, &settings, std::slice::from_ref(&profile)) {
-                Ok(b) => b,
-                Err(e) => {
-                    tracing::warn!("Failed to build batch test config: {e}");
-                    continue;
-                }
-            };
+        let built = match crate::vpn_auth::with_otp(db_path, || {
+            crate::assemble::build_test(&db, &settings, std::slice::from_ref(&profile))
+        }) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!("Failed to build batch test config: {e}");
+                continue;
+            }
+        };
         // A custom full config is tested through its own default outbound.
         let (config, outbound_tags, use_default) = match built.full_configs.first() {
             Some((_, full)) => (full.to_string(), Vec::new(), true),

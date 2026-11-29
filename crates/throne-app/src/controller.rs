@@ -280,6 +280,8 @@ struct Ctx {
     assets_dir: PathBuf,
     /// "Restart Program": main restarts once the event loop ends.
     restart: Rc<std::cell::Cell<bool>>,
+    /// OpenVPN/OpenConnect sign-in prompts and status.
+    vpn: Rc<crate::vpn_auth::gui::Gui>,
 }
 
 fn now() -> i64 {
@@ -294,7 +296,7 @@ impl App {
         let boot = Database::open(&db_path)
             .map(|db| crate::session::gui_boot(&db))
             .unwrap_or_default();
-        let (engine, last_target) = {
+        let (engine, last_target, vpn) = {
             let _guard = rt.enter();
             let engine = Engine::new(
                 core.clone(),
@@ -304,7 +306,8 @@ impl App {
             engine.restore_modes(boot.tun, boot.system_proxy);
             crate::net::register(&engine);
             let last_target = crate::session::persist_starts(&engine, db_path.clone());
-            (engine, last_target)
+            let vpn = crate::vpn_auth::install(&engine, db_path.clone());
+            (engine, last_target, vpn)
         };
         let setting_on = |key: &str| {
             Database::open(&db_path)
@@ -379,6 +382,7 @@ impl App {
             assets_dir,
             graph_seconds: Rc::new(std::cell::Cell::new(120)),
             restart: Rc::new(std::cell::Cell::new(false)),
+            vpn: crate::vpn_auth::gui::Gui::new(ui, rt.clone(), db_path.clone(), vpn),
         };
         {
             // With a tray, closing the window hides it (`closeEvent`); without one it quits.
@@ -690,6 +694,15 @@ impl App {
         {
             let ctx = ctx.clone();
             ui.on_settings_toggled(move |row, on| ctx.settings_set(row as usize, on.to_string()));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_settings_key_recorded(move |row, text, ctrl, alt, shift, meta| {
+                // A lone modifier is not a sequence yet.
+                if let Some(seq) = crate::shortcuts::from_event(&text, ctrl, alt, shift, meta) {
+                    ctx.settings_set(row as usize, seq);
+                }
+            });
         }
         {
             let ctx = ctx.clone();
@@ -1260,10 +1273,10 @@ impl Ctx {
                         "[{group}] {}",
                         throne_model::subscription::display_name(&p.outbound)
                     );
-                    let detail = &self.view.borrow().running_detail;
+                    let detail = self.running_detail();
                     if !detail.is_empty() {
                         text += "\n";
-                        text += detail;
+                        text += &detail;
                     }
                     text
                 }
@@ -1416,9 +1429,9 @@ impl Ctx {
                 "{}@{group}",
                 throne_model::subscription::display_type_and_name(p)
             ));
-            let detail = &self.view.borrow().running_detail;
+            let detail = self.running_detail();
             if !detail.is_empty() {
-                tooltip.push(detail.clone());
+                tooltip.push(detail);
             }
         }
         tray.update(crate::tray::State {
@@ -2132,6 +2145,7 @@ impl Ctx {
             Kind::Check => (1, Vec::new(), 0),
             Kind::Text(_) => (2, Vec::new(), 0),
             Kind::Lines(_) => (4, Vec::new(), 0),
+            Kind::KeySeq { .. } => (5, Vec::new(), 0),
             Kind::Choice(shown, stored) => {
                 let index = match stored {
                     Some(stored) => stored.iter().position(|s| *s == value).unwrap_or(0),
@@ -2674,6 +2688,7 @@ impl Ctx {
         {
             outbound.remove("tag");
         }
+        self.vpn.editor_opened(p, &mut outbound);
         let json =
             serde_json::to_string_pretty(&serde_json::Value::Object(outbound)).unwrap_or_default();
         let link = throne_model::export_link(&p.outbound).unwrap_or_default();
@@ -2773,6 +2788,9 @@ impl Ctx {
             }
         };
         profile.outbound = outbound;
+        let mut warnings = warnings;
+        self.vpn
+            .editor_accepted(&mut profile.outbound, &mut warnings);
         if let Err(e) = db.save_profile(&profile) {
             return ui.set_editor_error(e.to_string().into());
         }
@@ -2870,6 +2888,7 @@ impl Ctx {
         ui.set_editor_mode(0);
         ui.set_editor_text(json.as_str().into());
         ui.set_editor_error("".into());
+        ui.set_editor_otp_entries(ModelRc::default());
         ui.set_editor_title(title.into());
         self.view.borrow_mut().editor = Some(EditorState {
             target,
@@ -3092,7 +3111,7 @@ impl Ctx {
         settings: throne_model::Settings,
         egress: Arc<std::sync::Mutex<crate::runtime_stats::Egress>>,
     ) {
-        let engine = self.engine.clone();
+        let (engine, db_path) = (self.engine.clone(), self.db_path.clone());
         self.rt.spawn(async move {
             let req = throne_proto::TestReq {
                 test_current: Some(true),
@@ -3113,7 +3132,10 @@ impl Ctx {
                 {
                     Ok(resp) if !resp.results.is_empty() => match resp.results[0].latency_ms() {
                         ms if ms > 0 => format!("{ms} ms"),
-                        _ => "Unavailable".to_owned(),
+                        // `LiveVpnConnectOkText`: a connected VPN exit answers no probe.
+                        _ => Some(crate::vpn_auth::live_state_text(&engine, &db_path, true).await)
+                            .filter(|t| !t.is_empty())
+                            .unwrap_or_else(|| "Unavailable".to_owned()),
                     },
                     _ => "N/A".to_owned(),
                 },
@@ -5217,6 +5239,7 @@ impl Ctx {
         if let Some(m) = &self.scanner {
             state.scanner = m.scanner_panel();
         }
+        state.vpn_endpoint = self.vpn.trouble();
         let content = dv::build(&state);
         let lines: Vec<DataLine> = content
             .lines
@@ -5239,7 +5262,21 @@ impl Ctx {
         ui.set_data_tip(content.tool_tip.into());
     }
 
+    /// `runningContextOf`: the VPN exit's state while it reports one, else the exit country.
+    fn running_detail(&self) -> String {
+        let vpn = self.vpn.exit_state();
+        if vpn.is_empty() {
+            self.view.borrow().running_detail.clone()
+        } else {
+            vpn
+        }
+    }
+
     fn action(&self, name: &str) {
+        if (name.starts_with("vpn_auth_") || name.starts_with("url_test_")) && self.vpn.action(name)
+        {
+            return;
+        }
         match name {
             // Internal refreshes posted from background tasks.
             "refresh_labels" => self.refresh_labels(),
@@ -5830,6 +5867,14 @@ impl Ctx {
                 self.render_auto_selector();
             }
             "as_filter" => self.render_auto_selector(),
+            // Debug: a key sequence row records `SEQ` as if pressed (`settings_key:ROW:SEQ`).
+            set if cfg!(debug_assertions) && set.starts_with("settings_key:") => {
+                if let Some((row, seq)) = set["settings_key:".len()..].split_once(':')
+                    && let Ok(row) = row.parse::<usize>()
+                {
+                    self.settings_set(row, crate::shortcuts::normalize(seq));
+                }
+            }
             set if cfg!(debug_assertions) && set.starts_with("form_set:") => {
                 if let Some((row, text)) = set["form_set:".len()..].split_once(':')
                     && let Ok(row) = row.parse::<usize>()
@@ -6219,7 +6264,7 @@ impl Ctx {
                     .db()
                     .map(|db| crate::assemble::settings(&db).test_latency_url)
                     .unwrap_or_default();
-                let (engine, weak) = (self.engine.clone(), self.ui.clone());
+                let (engine, weak, db_path) = (self.engine.clone(), self.ui.clone(), self.db_path.clone());
                 self.rt.spawn(async move {
                     let Some(client) = engine.client(throne_engine::supervisor::CONNECT_TIMEOUT).await else {
                         return;
@@ -6242,7 +6287,9 @@ impl Ctx {
                     let text = if r.latency_ms() > 0 {
                         format!("{} ms", r.latency_ms())
                     } else {
-                        crate::i18n::tr("Unavailable")
+                        // `LiveVpnStateText`: the VPN exit's state says more than "Unavailable".
+                        let vpn = crate::vpn_auth::live_state_text(&engine, &db_path, false).await;
+                        if vpn.is_empty() { crate::i18n::tr("Unavailable") } else { vpn }
                     };
                     let _ = weak.upgrade_in_event_loop(move |ui| {
                         ui.invoke_action(format!("running_test_done:{text}").into());

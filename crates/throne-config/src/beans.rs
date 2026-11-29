@@ -830,7 +830,7 @@ pub fn build(outbound: &Outbound, st: &Settings) -> Result<Obj, BuildError> {
         return dns_tunnel(bean, st);
     }
     if kind == "openvpn" || kind == "openconnect" {
-        return vpn(bean);
+        return Ok(vpn(bean));
     }
     let mut out = Obj::new();
     out.insert("type".into(), kind.into());
@@ -1719,27 +1719,27 @@ fn dns_tunnel(bean: &Obj, st: &Settings) -> Result<Obj, BuildError> {
     Ok(out)
 }
 
-/// `openvpn::Build` / `openconnect::Build`: the dial fields, then the bean's own fields. A profile bound to
-/// an OTP entry needs the OTP database (and live sign-in), which is not ported.
-fn vpn(bean: &Obj) -> Result<Obj, BuildError> {
+/// `openvpn::Build` / `openconnect::Build`: the dial fields, then the bean's own fields; the profile id a chain
+/// build attached ([`throne_model::vpn_auth::PROFILE_ID_KEY`]) finds the in-memory credentials.
+fn vpn(bean: &Obj) -> Obj {
     use throne_model::vpn::{OpenConnect, OpenVpn};
+    let profile_id = bean
+        .get(throne_model::vpn_auth::PROFILE_ID_KEY)
+        .and_then(Value::as_i64)
+        .unwrap_or(-1);
     let mut out = base(bean);
     out.remove("server");
     out.remove("server_port");
-    let (otp, fields) = if s(bean, "type") == "openvpn" {
-        let p = OpenVpn::from_json(bean, false).unwrap_or_default();
-        (p.needs_otp(), p.build_fields())
+    out.extend(if s(bean, "type") == "openvpn" {
+        OpenVpn::from_json(bean, false)
+            .unwrap_or_default()
+            .build_fields_for(profile_id)
     } else {
-        let p = OpenConnect::from_json(bean, false).unwrap_or_default();
-        (p.needs_otp(), p.build_fields())
-    };
-    if otp {
-        return Err(BuildError::NotPorted(
-            "OpenVPN/OpenConnect profiles bound to an OTP entry".into(),
-        ));
-    }
-    out.extend(fields);
-    Ok(out)
+        OpenConnect::from_json(bean, false)
+            .unwrap_or_default()
+            .build_fields_for(profile_id)
+    });
+    out
 }
 
 /// `tailscale::Build`: no server or dial fields; the control URL defaults to Tailscale's.

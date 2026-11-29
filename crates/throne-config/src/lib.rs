@@ -155,6 +155,8 @@ pub struct BuildOutput {
     pub auto_selector: Option<SelectorBuild>,
     /// `routeRuleOrigins`: what put each `route.rules` entry there, for the route lookup; empty when unknown.
     pub rule_origins: Vec<throne_model::route::RuleOrigin>,
+    /// `vpnEndpointProfiles`: the profile behind each OpenVPN/OpenConnect tag the core reports status for.
+    pub vpn_endpoint_profiles: BTreeMap<String, i64>,
 }
 
 /// `TrafficChainGroup`: the profiles credited with the bytes counted on `watch_tag`.
@@ -251,6 +253,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
             xray_full_configs: Vec::new(),
             auto_selector: None,
             rule_origins: Vec::new(),
+            vpn_endpoint_profiles: BTreeMap::new(),
         });
     }
     let runs_on_xray = xray::runs_on_xray(outbound) || xray::is_full_config(outbound);
@@ -523,8 +526,12 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         aux_suffix += aux.hop_ids.len();
     }
     let mut vpn = chain::VpnNeeds::default();
+    let mut vpn_endpoint_profiles = BTreeMap::new();
     for hop in built.iter().filter_map(|h| h.vpn.as_ref()) {
         vpn.add(hop);
+        if hop.profile_id >= 0 {
+            vpn_endpoint_profiles.insert(hop.tag.clone(), hop.profile_id);
+        }
     }
     // The rules list decides which tunnel wins a route or name two of them claim, so DNS follows it too.
     for tag in endpoint_rule_tags.iter().chain(&aux_tags) {
@@ -701,6 +708,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         xray_full_configs,
         auto_selector,
         rule_origins,
+        vpn_endpoint_profiles,
     })
 }
 

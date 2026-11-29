@@ -68,7 +68,7 @@ impl StartOutcome {
 /// Why a profile cannot be built, or its `Start` request.
 pub enum Built {
     /// The request, and what the statistics need to know about it.
-    Request(Box<pb::LoadConfigReq>, StartInfo),
+    Request(Box<pb::LoadConfigReq>, Box<StartInfo>),
     Refused(StartOutcome),
 }
 
@@ -82,6 +82,8 @@ pub struct StartInfo {
     pub auto_selector: Option<SelectorInfo>,
     /// What the route lookup reads about the running config.
     pub route_rules: RouteRules,
+    /// `vpnEndpointProfiles`: the profile behind each OpenVPN/OpenConnect tag of the config.
+    pub vpn_endpoints: std::collections::BTreeMap<String, i64>,
 }
 
 /// `SetRunningRouteRules`: each `route.rules` entry's origin, the outbounds' display names, and the
@@ -136,6 +138,10 @@ pub trait Builder: Send + Sync + 'static {
 
     /// The core accepted the config of `profile_id` (`noteBuilt`).
     fn started(&self, _profile_id: i64, _info: &StartInfo) {}
+
+    /// A stop was asked for the running `profile_id` (`noteRunStopped` of a manual stop): before the build of the
+    /// start that replaces it when `switching`.
+    fn stopping(&self, _profile_id: i64, _switching: bool) {}
 
     /// What the core measured of an auto selector's members: (profile id, latency) (`PersistHealth`).
     fn selector_health(&self, _latencies: Vec<(i64, i64)>) {}
@@ -551,8 +557,11 @@ impl Engine {
         // Ranking an auto selector's pool runs URL tests, so it comes before the start claims the engine.
         self.builder.prepare(self, profile_id, Prepare::Start).await;
         let _op = self.ops.lock().await;
+        if let Some(running) = self.shared.lock().await.running {
+            self.builder.stopping(running, true);
+        }
         let (req, info) = match self.builder.build(profile_id, self.tun()) {
-            Built::Request(req, info) => (req, info),
+            Built::Request(req, info) => (req, *info),
             Built::Refused(outcome) => return outcome,
         };
         let Some(client) = self.client(supervisor::CONNECT_TIMEOUT).await else {
@@ -606,8 +615,11 @@ impl Engine {
             return;
         }
         let client = s.client.clone();
-        s.running = None;
+        let stopped = s.running.take();
         drop(s);
+        if let Some(id) = stopped {
+            self.builder.stopping(id, false);
+        }
         self.supervisor.set_resume(None);
         self.stop_traffic();
         self.set_state(ConnectionState::Stopping);

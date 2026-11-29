@@ -9,6 +9,9 @@ export component ProfileEditor inherits Rectangle {
     in-out property <int> mode;
     in-out property <string> text;
     in property <string> error;
+    // OpenVPN/OpenConnect: "None" and the OTP entries, the one bound chosen; empty hides the row.
+    in property <[string]> otp-entries;
+    in-out property <int> otp-index;
     callback mode-chosen(int);
     callback accepted();
     callback cancelled();
@@ -28,6 +31,21 @@ export component ProfileEditor inherits Rectangle {
                     model: root.modes;
                     current-index <=> root.mode;
                     selected => { root.mode-chosen(self.current-index); }
+                }
+            }
+            if root.otp-entries.length > 0: HorizontalBox {
+                padding: 0;
+                Text { text: @tr("OTP"); vertical-alignment: center; }
+                ComboBox {
+                    model: root.otp-entries;
+                    current-index <=> root.otp-index;
+                }
+                Text {
+                    text: @tr("OTP entry whose code replaces {0} in credentials and form fields.", "{otp}");
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    color: Palette.foreground.transparentize(0.4);
                 }
             }
             TextEdit {

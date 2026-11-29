@@ -16,6 +16,10 @@ pub enum Kind {
     Choice(&'static [&'static str], Option<&'static [&'static str]>),
     /// A list, one item per line (`bindLines`), each checked by the rule.
     Lines(Rule),
+    /// A key sequence (`QtExtKeySequenceEdit`); a global hotkey needs Ctrl, Alt or Meta (or an F key).
+    KeySeq {
+        global: bool,
+    },
 }
 
 /// Which dialog a field list belongs to.
@@ -29,7 +33,7 @@ pub enum Dialog {
     Preset,
     /// `DialogManageRoutes`' Routing and DNS settings.
     Routing,
-    /// `DialogIntegration`'s Throne API and Core APIs tabs.
+    /// `DialogIntegration`.
     Integration,
 }
 
@@ -50,7 +54,7 @@ impl Dialog {
             Dialog::Tun => &["Tun"],
             Dialog::Preset => &["Multiplex", "TLS", "HTTP/2 & QUIC"],
             Dialog::Routing => &["Routing", "DNS", "Exit"],
-            Dialog::Integration => &["Throne API", "Core APIs"],
+            Dialog::Integration => &["Global Hotkeys", "Shortcuts", "Throne API", "Core APIs"],
         }
     }
 
@@ -1630,7 +1634,97 @@ pub fn routing_fields() -> Vec<Field> {
     ]
 }
 
-/// `DialogIntegration`: the Throne API the window serves, and the core's Clash and sing-box APIs.
+/// `DialogIntegration`'s Global Hotkeys: label and stored key (`hk_*`).
+const GLOBAL_HOTKEYS: &[(&str, &str)] = &[
+    ("Trigger main window", "hk_mw"),
+    ("Manage groups", "hk_group"),
+    ("Open Routing Settings", "hk_route"),
+    ("Proxy mode", "hk_spmenu"),
+    ("Toggle system proxy", "hk_toggle"),
+    ("Start/Stop Profile", "hk_startstop"),
+    ("Toggle Tun mode", "hk_tun"),
+];
+
+/// The Shortcuts tab's keys: `shortcut:<id>`, kept in the `shortcuts` setting's JSON object.
+const SHORTCUT_PREFIX: &str = "shortcut:";
+
+/// `generateShortcutItems`: one field per action with a shortcut id, labelled with its menu path.
+fn shortcut_fields() -> &'static [(String, String)] {
+    static FIELDS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    FIELDS.get_or_init(|| {
+        let commands = crate::palette::commands(include_str!("../ui/main.slint"), "");
+        crate::shortcuts::ids()
+            .iter()
+            .map(|(action, id)| {
+                // `collectShortcutMenuPaths` walks the toolbar menus before the profile menus.
+                let found = commands
+                    .iter()
+                    .filter(|c| c.action == *action)
+                    .min_by_key(|c| c.section == "Profile");
+                let label = found
+                    .map(|c| format!("{} › {}", c.path, c.label))
+                    .unwrap_or_else(|| match *action {
+                        "palette_open" => "Search Settings".to_owned(),
+                        a => crate::palette::keywords_for(a),
+                    });
+                (label, format!("{SHORTCUT_PREFIX}{id}"))
+            })
+            .collect()
+    })
+}
+
+fn hotkey_fields() -> Vec<Field> {
+    let leak = |s: &String| -> &'static str { Box::leak(s.clone().into_boxed_str()) };
+    static SHORTCUTS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> =
+        std::sync::OnceLock::new();
+    let shortcuts = SHORTCUTS.get_or_init(|| {
+        shortcut_fields()
+            .iter()
+            .map(|(label, key)| (leak(label), leak(key)))
+            .collect()
+    });
+    let field = |tab, label, key, global| Field {
+        tab,
+        section: "",
+        label,
+        key,
+        kind: Kind::KeySeq { global },
+        default: "",
+        restart: false,
+        tip: "",
+    };
+    GLOBAL_HOTKEYS
+        .iter()
+        .map(|(label, key)| field("Global Hotkeys", *label, *key, true))
+        .chain(
+            shortcuts
+                .iter()
+                .map(|(label, key)| field("Shortcuts", *label, *key, false)),
+        )
+        .collect()
+}
+
+/// `integrationGlobalHotkeyError`.
+fn global_hotkey_problem(seq: &str) -> Option<String> {
+    if seq.is_empty() {
+        return None;
+    }
+    let normalized = crate::shortcuts::normalize(seq);
+    let key = normalized.rsplit('+').next().unwrap_or_default();
+    let has = |m: &str| normalized.split('+').rev().skip(1).any(|p| p == m);
+    // Qt::Key_F1 and above: function and media keys need no modifier.
+    let function_key =
+        key.len() > 1 && key.starts_with('F') && key[1..].bytes().all(|b| b.is_ascii_digit());
+    if !(has("Ctrl") || has("Alt") || has("Meta")) && !function_key {
+        return Some(format!(
+            "\"{seq}\" needs Ctrl, Alt or Meta, otherwise it would block typing in other applications."
+        ));
+    }
+    None
+}
+
+/// `DialogIntegration`: global hotkeys, the window's shortcuts, the Throne API the window serves, and the
+/// core's Clash and sing-box APIs.
 pub fn integration_fields() -> Vec<Field> {
     use Kind::*;
     use Rule::*;
@@ -1644,7 +1738,7 @@ pub fn integration_fields() -> Vec<Field> {
         restart,
         tip,
     };
-    vec![
+    hotkey_fields().into_iter().chain(vec![
         f(
             "Throne API",
             "Throne API",
@@ -1758,7 +1852,8 @@ pub fn integration_fields() -> Vec<Field> {
             true,
             "Empty keeps the current secret.",
         ),
-    ]
+    ])
+    .collect()
 }
 
 /// Ports stored negative while off (`portOrOff`): shown blank, and a blank field keeps an off port as stored.
@@ -1866,6 +1961,17 @@ pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
                 let v = stored(key, f.default).trim().parse::<i64>().unwrap_or(0);
                 if v > 0 { v.to_string() } else { String::new() }
             }
+            key if key.starts_with(SHORTCUT_PREFIX) => {
+                // The action's shortcut now: its entry in `shortcuts`, else its default.
+                let id = &key[SHORTCUT_PREFIX.len()..];
+                let custom: std::collections::HashMap<String, String> =
+                    serde_json::from_str(&stored("shortcuts", "{}")).unwrap_or_default();
+                custom
+                    .get(id)
+                    .cloned()
+                    .or_else(|| crate::shortcuts::default_for_id(id).map(str::to_owned))
+                    .unwrap_or_default()
+            }
             "mux_min_streams" => stored(f.key, f.default)
                 .trim()
                 .parse::<i64>()
@@ -1896,9 +2002,19 @@ pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
 /// private ranges are left out while their bypass is off (the list is disabled, so neither checked nor saved).
 pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)> {
     let bypass_off = value(fields, values, "private_range_bypass") == "false";
-    fields
+    // `proposed.shortcuts[actionID] = kseq->keySequence()` for every shown action.
+    let shortcuts: serde_json::Map<String, serde_json::Value> = fields
         .iter()
         .zip(values)
+        .filter_map(|(f, v)| {
+            let id = f.key.strip_prefix(SHORTCUT_PREFIX)?;
+            Some((id.to_owned(), serde_json::Value::from(v.trim())))
+        })
+        .collect();
+    let mut out: Vec<(&'static str, String)> = fields
+        .iter()
+        .zip(values)
+        .filter(|(f, _)| !f.key.starts_with(SHORTCUT_PREFIX))
         .filter(|(f, _)| !SIGNED_INTERVALS.iter().any(|(sw, _, _)| *sw == f.key))
         .filter(|(f, _)| !(bypass_off && f.key == "vpn_private_ranges"))
         // A blank sing-box API secret means no authentication, so the field never clears it.
@@ -1956,7 +2072,14 @@ pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)
             };
             (key, text)
         })
-        .collect()
+        .collect();
+    if !shortcuts.is_empty() {
+        out.push((
+            "shortcuts",
+            serde_json::Value::Object(shortcuts).to_string(),
+        ));
+    }
+    out
 }
 
 /// `Validation::Cidr(text, family)` on a non-empty value.
@@ -2314,9 +2437,32 @@ pub fn problems(
             }
             (_, Kind::Text(rule)) => rule_problem(rule, text),
             (_, Kind::Lines(rule)) => lines_problem(rule, text),
+            (_, Kind::KeySeq { global: true }) => global_hotkey_problem(text.trim()),
             _ => None,
         })
         .collect();
+    // `bindHotkeyValidation`: no two hotkeys or shortcuts share a key.
+    for (i, (f, text)) in fields.iter().zip(values).enumerate() {
+        let seq = text.trim();
+        if out[i].is_some() || seq.is_empty() || !matches!(f.kind, Kind::KeySeq { .. }) {
+            continue;
+        }
+        let normalized = crate::shortcuts::normalize(seq);
+        if let Some(other) = fields
+            .iter()
+            .zip(values)
+            .enumerate()
+            .find_map(|(j, (o, ov))| {
+                (j != i
+                    && matches!(o.kind, Kind::KeySeq { .. })
+                    && !ov.trim().is_empty()
+                    && crate::shortcuts::normalize(ov.trim()) == normalized)
+                    .then_some(o.label)
+            })
+        {
+            out[i] = Some(format!("\"{seq}\" is also assigned to \"{other}\"."));
+        }
+    }
     // The mixed inbound and the DNS server, and the API ports saved in Integration Settings.
     let mixed_used = v("disable_mixed_inbound") != "true" && v("random_inbound_port") != "true";
     let api_on = v("remote_api_enable") == "true";
@@ -2590,5 +2736,48 @@ mod tests {
         let get = |k| s.iter().find(|(key, _)| *key == k).unwrap().1.clone();
         assert_eq!(get("sub_auto_update"), "-60");
         assert_eq!(get("log_exclude_regex"), "[\"foo|bar\"]");
+    }
+
+    #[test]
+    fn hotkeys_and_shortcuts() {
+        let fields = integration_fields();
+        let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();
+        let at = |key: &str| fields.iter().position(|f| f.key == key).unwrap();
+        // The URL test of the selection keeps its mainwindow.ui default until changed.
+        let url = at("shortcut:m22");
+        assert!(
+            fields[url].label.ends_with("URL test"),
+            "{}",
+            fields[url].label
+        );
+        values[url] = "Ctrl+Shift+S".into();
+        values[at("hk_mw")] = "A".into();
+        values[at("hk_tun")] = "F7".into();
+        values[at("hk_startstop")] = "Ctrl+Shift+S".into();
+        let problems = problems(&fields, &values, &[]);
+        assert_eq!(
+            problems[at("hk_mw")].as_deref(),
+            Some(
+                "\"A\" needs Ctrl, Alt or Meta, otherwise it would block typing in other applications."
+            )
+        );
+        assert_eq!(problems[at("hk_tun")], None);
+        assert_eq!(
+            problems[at("hk_startstop")].as_deref(),
+            Some("\"Ctrl+Shift+S\" is also assigned to \"Profile › Test › URL test\".")
+        );
+        values[at("hk_startstop")] = "Ctrl+Alt+T".into();
+        values[url] = "Ctrl+Shift+U".into();
+        let saved = stored(&fields, &values);
+        let map: serde_json::Value =
+            serde_json::from_str(&saved.iter().find(|(k, _)| *k == "shortcuts").unwrap().1)
+                .unwrap();
+        assert_eq!(map["m22"], "Ctrl+Shift+U");
+        assert!(
+            saved
+                .iter()
+                .any(|(k, v)| *k == "hk_startstop" && v == "Ctrl+Alt+T")
+        );
+        assert!(!saved.iter().any(|(k, _)| k.starts_with("shortcut:")));
     }
 }

@@ -189,7 +189,8 @@ pub fn settings() -> Vec<Entry> {
     {
         let title = tr(dialog.title());
         for field in dialog.fields() {
-            if field.label.is_empty() {
+            // The Shortcuts tab's rows are made at runtime, so 1.4.5's index (read from the .ui files) has none.
+            if field.label.is_empty() || field.key.starts_with("shortcut:") {
                 continue;
             }
             let tab = dialog

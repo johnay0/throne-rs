@@ -286,7 +286,9 @@ pub async fn service_test_cancellable(
         if ctl.stopped() {
             break;
         }
-        let built = match crate::assemble::build_test(&db, &settings, batch) {
+        let built = match crate::vpn_auth::with_otp(db_path, || {
+            crate::assemble::build_test(&db, &settings, batch)
+        }) {
             Ok(b) => b,
             Err(e) => {
                 tracing::warn!("Failed to build test config for batch: {e}");
