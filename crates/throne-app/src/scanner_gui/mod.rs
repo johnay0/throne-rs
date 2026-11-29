@@ -212,7 +212,7 @@ fn home_dir() -> std::path::PathBuf {
 }
 
 /// A typed path: `~/` is the home directory.
-fn expand_path(text: &str) -> std::path::PathBuf {
+pub(crate) fn expand_path(text: &str) -> std::path::PathBuf {
     let t = text.trim();
     match t.strip_prefix("~/") {
         Some(rest) => home_dir().join(rest),

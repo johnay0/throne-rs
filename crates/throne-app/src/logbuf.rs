@@ -69,6 +69,8 @@ pub fn set_sink(f: impl Fn(&[String]) + Send + Sync + 'static) {
 }
 
 pub fn push(chunk: &str) {
+    // `WriteUserLog`: the log file takes it too.
+    crate::logfile::write_user(chunk);
     let texts: Vec<String> = chunk
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))

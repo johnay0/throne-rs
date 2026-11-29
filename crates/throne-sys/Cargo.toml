@@ -12,9 +12,10 @@ md5 = { package = "md-5", version = "0.11" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tracing = "0.1.44"
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinInet", "Win32_NetworkManagement_Rras", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinInet", "Win32_NetworkManagement_Rras", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_Storage_FileSystem", "Win32_System_Kernel", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [lints]
 workspace = true
