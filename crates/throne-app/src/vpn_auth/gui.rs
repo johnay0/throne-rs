@@ -76,6 +76,8 @@ pub struct Gui {
     last_test: Cell<Option<Instant>>,
     /// The editor's OTP row: the entry id of each item.
     editor_otp: RefCell<Vec<i64>>,
+    /// Prompts that arrived while another one showed.
+    deferred: RefCell<VecDeque<Event>>,
 }
 
 impl Gui {
@@ -115,6 +117,7 @@ impl Gui {
             trouble: RefCell::new(None),
             last_test: Cell::new(None),
             editor_otp: RefCell::default(),
+            deferred: RefCell::default(),
         })
     }
 
@@ -185,6 +188,12 @@ impl Gui {
                     .ui
                     .upgrade_in_event_loop(|ui| ui.invoke_action("refresh_labels".into()));
             }
+            // One prompt at a time; the next shows once it closes.
+            e @ (Event::Challenge(_) | Event::CredentialsRejected { .. })
+                if self.prompt.borrow().is_some() =>
+            {
+                self.deferred.borrow_mut().push_back(e);
+            }
             Event::Challenge(c) => self.open(c, Mode::Challenge),
             Event::CredentialsRejected {
                 running_id,
@@ -223,7 +232,10 @@ impl Gui {
                 );
             }
             // `vpnChallengesCleared`: the prompt and the question belong to the run that ended.
-            Event::Cleared => self.close(None),
+            Event::Cleared => {
+                self.deferred.borrow_mut().clear();
+                self.close(None);
+            }
         }
     }
 
@@ -394,6 +406,12 @@ impl Gui {
         };
         self.deadline_timer.stop();
         self.ctl.set_prompt_open(false);
+        if let Some(next) = self.deferred.borrow_mut().pop_front() {
+            self.queue.lock().expect("vpn events").push_front(next);
+            let _ = self
+                .ui
+                .upgrade_in_event_loop(|ui| ui.invoke_action("vpn_auth_event".into()));
+        }
         self.fields.set_vec(Vec::new());
         if let Some(ui) = self.ui.upgrade() {
             ui.set_vpn_auth(VpnAuthView::default());
