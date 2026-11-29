@@ -619,6 +619,8 @@
   "routes-config/dump:profile-3.test.json",
   "routes-config/dump:profile-3.tun.json",
   "routes-config/dump:route-2.json",
+  "routes-config/dump:route-3.json",
+  "routes-config/dump:route-4.json",
   "routes-config/dump:route-5.json",
   "routes-endpoints/call-01 GET /v1/routes",
   "routes-endpoints/call-02 GET /v1/routes/2",
