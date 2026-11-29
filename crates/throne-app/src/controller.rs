@@ -129,6 +129,8 @@ struct View {
     settings: Option<SettingsState>,
     /// The open profile editor.
     editor: Option<EditorState>,
+    /// The open per-type form.
+    form: Option<FormState>,
     /// The last left click on a profile row, for double clicks.
     last_click: Option<(i32, std::time::Instant)>,
     /// The OTP entry being edited; `None` for a new one.
@@ -160,6 +162,17 @@ struct EditorState {
     /// Empty for a type without a share link.
     link: String,
     json: String,
+}
+
+/// The open per-type profile form.
+struct FormState {
+    profile_id: i64,
+    form: crate::profile_form::Form,
+    original: serde_json::Map<String, serde_json::Value>,
+    values: Vec<String>,
+    /// One model per section, updated row by row so a focused field is not rebuilt on each keystroke.
+    rows: Vec<Rc<VecModel<crate::ProfileFormRow>>>,
+    sections: Rc<VecModel<crate::ProfileFormSection>>,
 }
 
 struct SettingsState {
@@ -386,6 +399,41 @@ impl App {
         {
             let ctx = ctx.clone();
             ui.on_editor_accepted(move || ctx.editor_accepted());
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_form_edited(move |r, t| {
+                ctx.form_changed(|f| {
+                    crate::profile_form::edit(&mut f.values, r as usize, t.as_str())
+                })
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_form_toggled(move |r, b| {
+                ctx.form_changed(|f| crate::profile_form::toggle(&mut f.values, r as usize, b))
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_form_chosen(move |r, i| {
+                ctx.form_changed(|f| {
+                    crate::profile_form::choose(
+                        &f.form,
+                        &mut f.values,
+                        r as usize,
+                        i.max(0) as usize,
+                    )
+                })
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_form_accepted(move || ctx.form_accepted());
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_form_json(move || ctx.form_json());
         }
         {
             let ctx = ctx.clone();
@@ -1822,6 +1870,234 @@ impl Ctx {
     }
 
     /// The profile editor, on the link when the type has one.
+    /// `DialogEditProfile`: the type's form, or the link/JSON editor for a type without one.
+    fn open_form_or_editor(&self, p: &Profile) {
+        let Some(form) = crate::profile_form::form_for(&p.profile_type) else {
+            return self.open_editor(p);
+        };
+        let Some(ui) = self.ui.upgrade() else { return };
+        let original = p.outbound.json().clone();
+        let values = crate::profile_form::load(&form, &original);
+        ui.set_form_error(SharedString::new());
+        ui.set_form_title(format!("{}: {}", form.title, p.name()).into());
+        self.view.borrow_mut().form = Some(FormState {
+            profile_id: p.id,
+            form,
+            original,
+            values,
+            rows: Vec::new(),
+            sections: Rc::new(VecModel::default()),
+        });
+        self.render_form(None);
+    }
+
+    /// The form's rows with validation under each; `refusal` places an `ApplyConfig` refusal instead.
+    fn render_form(&self, refusal: Option<&str>) {
+        use crate::profile_form as pf;
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let env = throne_model::diag::validate::Env::from_settings(&crate::assemble::settings(&db));
+        let mut view = self.view.borrow_mut();
+        let Some(st) = view.form.as_mut() else { return };
+        let checked = throne_model::diag::validate::with_env(env, || match refusal {
+            Some(m) => pf::place_refusal(&st.form, &st.values, m),
+            None => pf::check(&st.form, &st.values, &st.original),
+        });
+        let sections = pf::view(&st.form, &st.values, &checked);
+        let to_row = |r: &pf::RowView| crate::ProfileFormRow {
+            index: r.index as i32,
+            kind: r.kind,
+            label: crate::i18n::tr(&r.label).into(),
+            text: r.text.clone().into(),
+            checked: r.checked,
+            options: ModelRc::new(VecModel::from(
+                r.options.iter().map(SharedString::from).collect::<Vec<_>>(),
+            )),
+            current: r.current,
+            visible: r.visible,
+            enabled: r.enabled,
+            error: r.error.clone().into(),
+            warning: r.warning.clone().into(),
+            tip: crate::i18n::tr(&r.tip).into(),
+        };
+        let same_shape = st.rows.len() == sections.len()
+            && st
+                .rows
+                .iter()
+                .zip(&sections)
+                .all(|(m, s)| m.row_count() == s.rows.len());
+        if same_shape {
+            for (i, (model, s)) in st.rows.iter().zip(&sections).enumerate() {
+                for (j, r) in s.rows.iter().enumerate() {
+                    let old = model.row_data(j);
+                    let new = to_row(r);
+                    // Options are a fresh model each time; compare what they hold.
+                    let same = old.as_ref().is_some_and(|o| {
+                        o.text == new.text
+                            && o.checked == new.checked
+                            && o.current == new.current
+                            && o.visible == new.visible
+                            && o.enabled == new.enabled
+                            && o.error == new.error
+                            && o.warning == new.warning
+                            && o.label == new.label
+                            && o.options.iter().eq(new.options.iter())
+                    });
+                    if !same {
+                        model.set_row_data(j, new);
+                    }
+                }
+                if st
+                    .sections
+                    .row_data(i)
+                    .is_some_and(|old| old.visible != s.visible)
+                {
+                    st.sections.set_row_data(
+                        i,
+                        crate::ProfileFormSection {
+                            title: crate::i18n::tr(&s.title).into(),
+                            visible: s.visible,
+                            rows: ModelRc::from(model.clone()),
+                        },
+                    );
+                }
+            }
+        } else {
+            st.rows = sections
+                .iter()
+                .map(|s| {
+                    Rc::new(VecModel::from(
+                        s.rows.iter().map(to_row).collect::<Vec<_>>(),
+                    ))
+                })
+                .collect();
+            st.sections = Rc::new(VecModel::from(
+                sections
+                    .iter()
+                    .zip(&st.rows)
+                    .map(|(s, m)| crate::ProfileFormSection {
+                        title: crate::i18n::tr(&s.title).into(),
+                        visible: s.visible,
+                        rows: ModelRc::from(m.clone()),
+                    })
+                    .collect::<Vec<_>>(),
+            ));
+            ui.set_form_sections(ModelRc::from(st.sections.clone()));
+        }
+        ui.set_form_error(checked.general.join("\n").into());
+    }
+
+    fn form_changed(&self, f: impl FnOnce(&mut FormState)) {
+        if let Some(st) = self.view.borrow_mut().form.as_mut() {
+            f(st);
+        }
+        self.render_form(None);
+    }
+
+    /// OK: the stored outbound through `ApplyConfig`'s checks, as the JSON editor saves.
+    fn form_accepted(&self) {
+        use throne_model::diag::config::{ConfigInput, Refusal, apply};
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let env = throne_model::diag::validate::Env::from_settings(&crate::assemble::settings(&db));
+        let Some((profile_id, out, has_error)) = self.view.borrow().form.as_ref().map(|st| {
+            let checked = throne_model::diag::validate::with_env(env.clone(), || {
+                crate::profile_form::check(&st.form, &st.values, &st.original)
+            });
+            (
+                st.profile_id,
+                crate::profile_form::store(&st.form, &st.values, &st.original),
+                checked.has_error,
+            )
+        }) else {
+            return;
+        };
+        if has_error {
+            return self.render_form(None);
+        }
+        let Some(mut profile) = db.profile(profile_id).ok().flatten() else {
+            ui.set_form_title(SharedString::new());
+            self.view.borrow_mut().form = None;
+            return self.message("This profile was deleted while you were editing it.");
+        };
+        let hop = |id: i64| {
+            db.profile(id)
+                .ok()
+                .flatten()
+                .map(|p| p.profile_type.clone())
+        };
+        let input = ConfigInput::Outbound(out);
+        let result = throne_model::diag::validate::with_env(env, || apply(&profile, &input, &hop));
+        let (outbound, warnings) = match result {
+            Ok(r) => r,
+            Err(Refusal::Status(_, _, message)) => return self.render_form(Some(&message)),
+            Err(Refusal::NotPorted(what)) => {
+                return ui
+                    .set_form_error(format!("{what} is not supported by throne-rs yet.").into());
+            }
+        };
+        profile.outbound = outbound;
+        if let Err(e) = db.save_profile(&profile) {
+            return ui.set_form_error(e.to_string().into());
+        }
+        let _ = db.reposition_profiles(&[profile_id], throne_model::group_order::SortInput::Config);
+        for w in warnings {
+            self.log(format!("[{}] {w}", profile.name()));
+        }
+        ui.set_form_title(SharedString::new());
+        self.view.borrow_mut().form = None;
+        self.note_profile_edited(profile_id);
+        self.reload_profiles();
+    }
+
+    /// "Edit JSON": what the form holds, in the JSON editor.
+    fn form_json(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some((id, out)) = self.view.borrow().form.as_ref().map(|st| {
+            (
+                st.profile_id,
+                crate::profile_form::store(&st.form, &st.values, &st.original),
+            )
+        }) else {
+            return;
+        };
+        let Some(p) = self.db().and_then(|db| db.profile(id).ok().flatten()) else {
+            return;
+        };
+        ui.set_form_title(SharedString::new());
+        self.view.borrow_mut().form = None;
+        self.open_editor(&p);
+        let json =
+            serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap_or_default();
+        let modes = ui.get_editor_modes().row_count();
+        ui.set_editor_mode(modes as i32 - 1);
+        ui.set_editor_text(json.clone().into());
+        if let Some(e) = self.view.borrow_mut().editor.as_mut() {
+            e.json = json;
+        }
+    }
+
+    /// The started profile, or a hop of the started chain, runs the old config until restarted.
+    fn note_profile_edited(&self, profile_id: i64) {
+        let Some(db) = self.db() else { return };
+        if let Some(run) = self.rt.block_on(self.engine.running_profile()) {
+            let used = run == profile_id
+                || db.profile(run).ok().flatten().is_some_and(|p| {
+                    p.profile_type == "chain"
+                        && p.outbound
+                            .json()
+                            .get("list")
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(|l| l.iter().any(|h| h.as_i64() == Some(profile_id)))
+                });
+            if used {
+                self.set_restart_reasons(vec!["Profile"]);
+            }
+        }
+    }
+
     fn open_editor(&self, p: &Profile) {
         let Some(ui) = self.ui.upgrade() else { return };
         // `ExportToJson`: an empty name is left out (Tailscale writes its tag always).
@@ -1940,21 +2216,7 @@ impl Ctx {
         }
         ui.set_editor_title("".into());
         self.view.borrow_mut().editor = None;
-        // The started profile, or a hop of the started chain, runs the old config until restarted.
-        if let Some(run) = self.rt.block_on(self.engine.running_profile()) {
-            let used = run == profile_id
-                || db.profile(run).ok().flatten().is_some_and(|p| {
-                    p.profile_type == "chain"
-                        && p.outbound
-                            .json()
-                            .get("list")
-                            .and_then(serde_json::Value::as_array)
-                            .is_some_and(|l| l.iter().any(|h| h.as_i64() == Some(profile_id)))
-                });
-            if used {
-                self.set_restart_reasons(vec!["Profile"]);
-            }
-        }
+        self.note_profile_edited(profile_id);
         self.reload_profiles();
     }
 
@@ -3314,6 +3576,14 @@ impl Ctx {
                 self.render_auto_selector();
             }
             "as_filter" => self.render_auto_selector(),
+            set if cfg!(debug_assertions) && set.starts_with("form_set:") => {
+                if let Some((row, text)) = set["form_set:".len()..].split_once(':')
+                    && let Ok(row) = row.parse::<usize>()
+                {
+                    self.form_changed(|f| crate::profile_form::edit(&mut f.values, row, text));
+                }
+            }
+            "form_ok" if cfg!(debug_assertions) => self.form_accepted(),
             row if cfg!(debug_assertions) && row.starts_with("as_row_") => {
                 if let (Some(ui), Ok(n)) = (self.ui.upgrade(), row["as_row_".len()..].parse()) {
                     ui.set_as_row(n);
@@ -3552,7 +3822,7 @@ impl Ctx {
             }
             "menu_edit" => {
                 if let Some(p) = self.current_profile() {
-                    self.open_editor(&p);
+                    self.open_form_or_editor(&p);
                 }
             }
             "menu_vpn_settings" => self.open_settings(crate::settings_dialog::Dialog::Tun),

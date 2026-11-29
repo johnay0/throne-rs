@@ -11,7 +11,6 @@
 //! keep their stored form, as `fragmentLoadedIndex` does for the fragment combo in 1.4.5.
 
 // Wired into the window by the controller; until then only the tests use it.
-#![allow(dead_code)]
 
 use serde_json::{Map, Value};
 use throne_model::diag::{Issue, Severity, validate};
@@ -192,10 +191,6 @@ impl Row {
         self.default = d;
         self
     }
-    fn bind(mut self, b: Bind) -> Self {
-        self.bind = b;
-        self
-    }
 }
 
 fn text(key: &'static str, label: &'static str) -> Row {
@@ -248,10 +243,6 @@ impl Form {
 
     pub fn len(&self) -> usize {
         self.rows().count()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 
     pub fn row(&self, index: usize) -> Option<&Row> {

@@ -15,7 +15,8 @@ import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
 import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan }
+import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -164,6 +165,15 @@ export component MainWindow inherits Window {
     out property <float> graph-plot-height: graph.plot-height;
     // The profile editor; closed when `editor-title` is empty.
     in-out property <string> editor-title: "";
+    // The per-type profile form (`DialogEditProfile`).
+    in-out property <string> form-title: "";
+    in property <[ProfileFormSection]> form-sections;
+    in property <string> form-error;
+    callback form-edited(int, string);
+    callback form-toggled(int, bool);
+    callback form-chosen(int, int);
+    callback form-accepted();
+    callback form-json();
     in property <[string]> editor-modes;
     in-out property <int> editor-mode;
     in-out property <string> editor-text;
@@ -643,6 +653,18 @@ export component MainWindow inherits Window {
         routes: root.route-rows;
         clicked(what, id) => { root.routes-clicked(what, id); }
         closed => { root.routes-open = false; }
+    }
+
+    if root.form-title != "": ProfileForm {
+        title: root.form-title;
+        sections: root.form-sections;
+        error: root.form-error;
+        edited(r, t) => { root.form-edited(r, t); }
+        toggled(r, b) => { root.form-toggled(r, b); }
+        chosen(r, i) => { root.form-chosen(r, i); }
+        accepted => { root.form-accepted(); }
+        cancelled => { root.form-title = ""; }
+        json => { root.form-json(); }
     }
 
     if root.editor-title != "": ProfileEditor {

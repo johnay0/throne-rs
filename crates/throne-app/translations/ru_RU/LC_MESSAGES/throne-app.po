@@ -1514,3 +1514,687 @@ msgstr " · найдено: %1"
 
 msgid "+%1 more"
 msgstr "и еще %1"
+
+msgid "Write Name=value pairs separated by spaces, quoting values that contain spaces, for example User-Agent=\"Mozilla/5.0\" X-Token=abc."
+msgstr "Укажите пары Name=value через пробел, заключая в кавычки значения с пробелами, например User-Agent=\"Mozilla/5.0\" X-Token=abc."
+
+msgid "Must not contain \"|\", which separates headers in share links."
+msgstr "Не должно содержать «|»: этот символ разделяет заголовки в ссылках профилей."
+
+msgid "Host"
+msgstr "Хост (Host)"
+
+msgid "Keep default"
+msgstr "По умолчанию"
+
+msgid "On"
+msgstr "Вкл."
+
+msgid "Custom"
+msgstr "Настраиваемое"
+
+msgid "Handshake"
+msgstr "Рукопожатие"
+
+msgid "Records"
+msgstr "Записи"
+
+msgid "Handshake + Records"
+msgstr "Рукопожатие + записи"
+
+msgid "Transport method; must match the server."
+msgstr "Метод передачи данных; должен соответствовать серверу."
+
+msgid "Transport security; must match the server."
+msgstr "Безопасность транспорта; должна соответствовать серверу."
+
+msgid "Server support is required"
+msgstr "Необходима поддержка со стороны сервера"
+
+msgid "Network Settings"
+msgstr "Настройки соединения"
+
+msgid "Path"
+msgstr "Путь (Path)"
+
+msgid "HTTP path for ws, http and httpUpgrade; serviceName for gRPC."
+msgstr "HTTP-путь для ws, http и httpUpgrade; serviceName для gRPC."
+
+msgid "Host header for ws, http and httpUpgrade."
+msgstr "Заголовок Host для ws, http и httpUpgrade."
+
+msgid "Headers"
+msgstr "Заголовки"
+
+msgid "Space-separated key=value headers; quote keys or values with spaces."
+msgstr "Заголовки ключ=значение через пробел; ключи или значения с пробелами берите в кавычки."
+
+msgid "HTTP request method."
+msgstr "Метод HTTP-запроса."
+
+msgid "EarlyData Length"
+msgstr "Длина EarlyData"
+
+msgid "EarlyData Name"
+msgstr "Имя заголовка EarlyData"
+
+msgid "Service Name"
+msgstr "Имя сервиса (Service Name)"
+
+msgid "TLS Security Settings"
+msgstr "Настройки безопасности TLS"
+
+msgid "SNI"
+msgstr "SNI"
+
+msgid "Server name indication, clear text."
+msgstr "SNI (Server Name Indication) — имя сервера, передаётся в открытом виде."
+
+msgid "ALPN"
+msgstr "ALPN"
+
+msgid "Comma-separated ALPN values, e.g. h2,http/1.1."
+msgstr "Значения ALPN через запятую, например h2,http/1.1."
+
+msgid "Allow insecure"
+msgstr "Не проверять сертификат (Allow insecure)"
+
+msgid "Skip TLS certificate checks, leaving TLS as unsafe as plaintext."
+msgstr "Не проверять TLS-сертификаты, из-за чего TLS не безопаснее открытого текста."
+
+msgid "Certificate"
+msgstr "Сертификат"
+
+msgid "Fragment"
+msgstr "Фрагментация"
+
+msgid "Handshake splits the ClientHello into TCP segments, Records into TLS records. Keep default: Preset Settings."
+msgstr "«Рукопожатие» разбивает ClientHello на TCP-сегменты, «Записи» — на TLS-записи. «По умолчанию» — как в предустановленных настройках."
+
+msgid "Fingerprint"
+msgstr "Отпечаток (Fingerprint)"
+
+msgid "TLS Camouflage Settings"
+msgstr "Настройки маскировки TLS"
+
+msgid "Cipher Suites"
+msgstr "Наборы шифров"
+
+msgid "Colon-separated TLS 1.2 cipher suites; only the \"unsafe\" fingerprint uses them."
+msgstr "Наборы шифров TLS 1.2 через двоеточие; их использует только fingerprint «unsafe»."
+
+msgid "Reality Pbk"
+msgstr "Публичный ключ Reality (Pbk)"
+
+msgid "Reality public key. If not empty, turn TLS into REALITY."
+msgstr "Публичный ключ Reality. Если задан, вместо TLS используется REALITY."
+
+msgid "Reality SID"
+msgstr "Reality SID"
+
+msgid "REALITY short ID, a single value."
+msgstr "REALITY short ID, одно значение."
+
+msgid "Reuse address"
+msgstr "Переиспользовать адрес (Reuse Address)"
+
+msgid "TCP Fast Open"
+msgstr "TCP Fast Open"
+
+msgid "TCP multipath"
+msgstr "TCP MultiPath"
+
+msgid "UDP fragment"
+msgstr "Фрагментация UDP"
+
+msgid "QUIC opener"
+msgstr "QUIC-приманка"
+
+msgid "Sends a decoy packet before each UDP flow to get past QUIC blocking."
+msgstr "Отправляет пакет-приманку перед каждым UDP-потоком, чтобы обойти блокировку QUIC."
+
+msgid "Connect Timeout"
+msgstr "Таймаут подключения"
+
+msgid "Bind Interface"
+msgstr "Привязка к интерфейсу"
+
+msgid "IPv4 Bind Address"
+msgstr "IPv4-адрес привязки"
+
+msgid "IPv6 Bind Address"
+msgstr "IPv6-адрес привязки"
+
+msgid "Inject a forged ClientHello. Keep default: Preset Settings."
+msgstr "Отправлять поддельный ClientHello. «По умолчанию» — как в предустановленных настройках."
+
+msgid "Randomizes the letter case of the SNI. Keep default: Preset Settings."
+msgstr "Случайно меняет регистр букв в SNI. «По умолчанию» — как в предустановленных настройках."
+
+msgid "Disable SNI"
+msgstr "Отключить SNI"
+
+msgid "Enable ECH"
+msgstr "Вкл. ECH"
+
+msgid "TLS Min Version"
+msgstr "Мин. версия TLS"
+
+msgid "TLS Max Version"
+msgstr "Макс. версия TLS"
+
+msgid "SNI for a forged ClientHello sent first; needs admin. Empty: Preset Settings."
+msgstr "SNI поддельного ClientHello, отправляемого первым; нужны права администратора. Если пусто — из предустановленных настроек."
+
+msgid "ECH Query Name / Resolver"
+msgstr "Домен запроса / резолвер ECH"
+
+msgid "Domain to look up the ECH config for. Empty: the TLS server name."
+msgstr "Домен, для которого запрашивается конфигурация ECH. Если пусто — имя сервера TLS."
+
+msgid "Fragment Fallback Delay"
+msgstr "Задержка отката фрагментации"
+
+msgid "Wait between handshake fragments when the round trip cannot be measured, e.g. on Windows without administrator rights."
+msgstr "Пауза между фрагментами рукопожатия, когда время приема-передачи нельзя измерить, например в Windows без прав администратора."
+
+msgid "ECH Config"
+msgstr "Конфигурация ECH"
+
+msgid "Certificate SHA256"
+msgstr "SHA256 сертификата"
+
+msgid "Base64 SHA-256 of the server certificate, one per line; replaces CA checks."
+msgstr "SHA-256 сертификата сервера в Base64, по одному на строку; заменяет проверку через CA."
+
+msgid "Public Key SHA256"
+msgstr "SHA256 публичного ключа"
+
+msgid "Base64 SHA-256 of the server's public key, one per line; replaces CA checks."
+msgstr "SHA-256 публичного ключа сервера в Base64, по одному на строку; заменяет проверку через CA."
+
+msgid "Client Certificate"
+msgstr "Сертификат клиента"
+
+msgid "Client Key"
+msgstr "Ключ клиента"
+
+msgid "Empty fields fall back to the global values in Preset Settings."
+msgstr "Для пустых полей используются глобальные значения из предустановленных настроек."
+
+msgid "Version"
+msgstr "Версия"
+
+msgid "Username"
+msgstr "Имя пользователя"
+
+msgid "Password"
+msgstr "Пароль"
+
+msgid "UDP over TCP"
+msgstr "UDP over TCP"
+
+msgid "HTTP"
+msgstr "HTTP"
+
+msgid "Plugin"
+msgstr "Плагин"
+
+msgid "Shadowsocks"
+msgstr "Shadowsocks"
+
+msgid "Encryption"
+msgstr "Шифрование"
+
+msgid "Plugin Args"
+msgstr "Аргументы плагина"
+
+msgid "Trojan"
+msgstr "Trojan"
+
+msgid "Packet Encoding"
+msgstr "Кодирование пакетов UDP"
+
+msgid "Alter Id"
+msgstr "Alter ID"
+
+msgid "VMess"
+msgstr "VMess"
+
+msgid "UUID"
+msgstr "UUID"
+
+msgid "VLESS"
+msgstr "VLESS"
+
+msgid "Flow"
+msgstr "Flow"
+
+msgid "Min Idle Session"
+msgstr "Мин. число свободных сессий"
+
+msgid "AnyTLS"
+msgstr "AnyTLS"
+
+msgid "Idle Session Check Interval"
+msgstr "Интервал проверки неактивных сессий"
+
+msgid "Idle Session Timeout"
+msgstr "Таймаут неактивной сессии"
+
+msgid "ShadowTLS"
+msgstr "ShadowTLS"
+
+msgid "Congestion Control"
+msgstr "Управление перегрузкой"
+
+msgid "UDP Relay Mode"
+msgstr "Режим передачи UDP"
+
+msgid "TUIC"
+msgstr "TUIC"
+
+msgid "UDP over stream"
+msgstr "UDP over Stream"
+
+msgid "Zero RTT handshake"
+msgstr "Рукопожатие 0-RTT"
+
+msgid "Heartbeat"
+msgstr "Интервал Heartbeat"
+
+msgid "Protocol Version"
+msgstr "Версия протокола"
+
+msgid "Authentication Type"
+msgstr "Тип аутентификации"
+
+msgid "Obfuscation"
+msgstr "Обфускация"
+
+msgid "BBR Profile"
+msgstr "Профиль BBR"
+
+msgid "Congestion control aggressiveness. Leave empty to use the default (standard)."
+msgstr "Агрессивность контроля перегрузки. Оставьте пустым, чтобы использовать значение по умолчанию (standard)."
+
+msgid "Server Ports"
+msgstr "Порты сервера"
+
+msgid "Up Mbps"
+msgstr "Отдача (Мбит/с)"
+
+msgid "Down Mbps"
+msgstr "Прием (Мбит/с)"
+
+msgid "Authentication Payload"
+msgstr "Данные аутентификации"
+
+msgid "Obfuscation Password"
+msgstr "Пароль обфускации"
+
+msgid "Disable Chrome parrot"
+msgstr "Отключить мимикрию под Chrome"
+
+msgid "Stop making the QUIC handshake look like Chrome's."
+msgstr "Не делать хендшейк QUIC похожим на хендшейк Chrome."
+
+msgid "Hop Interval"
+msgstr "Интервал смены порта"
+
+msgid "Hop Interval Max"
+msgstr "Макс. интервал смены порта"
+
+msgid "Hop at a random interval up to this value. Empty: fixed Hop Interval."
+msgstr "Менять порт через случайный интервал, не больше этого значения. Если пусто — фиксированный «Интервал смены порта»."
+
+msgid "Minimum Packet Size"
+msgstr "Минимальный размер пакета"
+
+msgid "Maximum Packet Size"
+msgstr "Максимальный размер пакета"
+
+msgid "Private Key"
+msgstr "Приватный ключ (Private Key)"
+
+msgid "Public Key"
+msgstr "Публичный ключ (Public Key)"
+
+msgid "Pre Shared Key"
+msgstr "Pre-shared Key (PSK)"
+
+msgid "Reserved"
+msgstr "Резерв (Reserved)"
+
+msgid "Persistent Keepalive"
+msgstr "Поддержание активности (Persistent Keepalive)"
+
+msgid "Local Address"
+msgstr "Локальный адрес"
+
+msgid "Interface addresses with prefix, comma-separated."
+msgstr "Адреса интерфейса с префиксом через запятую."
+
+msgid "Workers"
+msgstr "Рабочие потоки (Workers)"
+
+msgid "Use system interface"
+msgstr "Исп. системный интерфейс"
+
+msgid "Enable Amnezia"
+msgstr "Включить Amnezia"
+
+msgid "Amnezia Options"
+msgstr "Параметры Amnezia"
+
+msgid "Junk Packet Count (Jc)"
+msgstr "Количество мусорных пакетов (Jc)"
+
+msgid "Junk Packet Min Size (Jmin)"
+msgstr "Мин. размер мусорного пакета (Jmin)"
+
+msgid "Junk Packet Max Size (Jmax)"
+msgstr "Макс. размер мусорного пакета (Jmax)"
+
+msgid "Init Packet Junk Size (S1)"
+msgstr "Размер мусора пакета инициализации (S1)"
+
+msgid "Response Packet Junk Size (S2)"
+msgstr "Размер мусора пакета ответа (S2)"
+
+msgid "Cookie Reply Packet Junk Size (S3)"
+msgstr "Размер мусора пакета Cookie Reply (S3)"
+
+msgid "Transport Packet Junk Size (S4)"
+msgstr "Размер мусора транспортного пакета (S4)"
+
+msgid "Init Packet Magic Header (H1)"
+msgstr "Магический заголовок пакета инициализации (H1)"
+
+msgid "Response Packet Magic Header (H2)"
+msgstr "Магический заголовок пакета ответа (H2)"
+
+msgid "Cookie Reply Packet Magic Header (H3)"
+msgstr "Магический заголовок пакета Cookie Reply (H3)"
+
+msgid "Transport Packet Magic Header (H4)"
+msgstr "Магический заголовок транспортного пакета (H4)"
+
+msgid "Signature Packet (I1)"
+msgstr "Пакет сигнатуры (I1)"
+
+msgid "Signature Packet (I2)"
+msgstr "Пакет сигнатуры (I2)"
+
+msgid "Signature Packet (I3)"
+msgstr "Пакет сигнатуры (I3)"
+
+msgid "Signature Packet (I4)"
+msgstr "Пакет сигнатуры (I4)"
+
+msgid "Signature Packet (I5)"
+msgstr "Пакет сигнатуры (I5)"
+
+msgid "Header Protection Key"
+msgstr "Ключ защиты заголовков"
+
+msgid "AmneziaWG 3.0. Base64 key; needs S1-S4 of at least 12."
+msgstr "AmneziaWG 3.0. Ключ в Base64; требует S1-S4 не меньше 12."
+
+msgid "Content Padding Addition"
+msgstr "Дополнение содержимого (Padding)"
+
+msgid "Rekey After Time"
+msgstr "Смена ключей через (с)"
+
+msgid "Rekey Timeout"
+msgstr "Таймаут смены ключей"
+
+msgid "Reject After Time"
+msgstr "Отклонять пакеты через (с)"
+
+msgid "Keepalive Timeout"
+msgstr "Таймаут Keepalive"
+
+msgid "AmneziaWG 3.0. Idle seconds before a keepalive, as a value or range."
+msgstr "AmneziaWG 3.0. Секунды простоя до отправки keepalive — значение или диапазон."
+
+msgid "Max Handshake Attempts"
+msgstr "Макс. попыток рукопожатия"
+
+msgid "Random trailers"
+msgstr "Случайные трейлеры пакетов"
+
+msgid "AmneziaWG 3.1. Append a random trailer to every packet to hide its type."
+msgstr "AmneziaWG 3.1. Добавлять к каждому пакету случайный трейлер, чтобы скрыть его тип."
+
+msgid "Disable cookies"
+msgstr "Отключить cookie"
+
+msgid "AmneziaWG 3.1. Never send fixed-size cookie replies under load."
+msgstr "AmneziaWG 3.1. Никогда не отправлять под нагрузкой cookie reply фиксированного размера."
+
+msgid "QUIC"
+msgstr "QUIC"
+
+msgid "Extra Headers"
+msgstr "Доп. заголовки"
+
+msgid "Headers sent to the proxy server, e.g. X-Username=\"user\" X-Password=\"pass\""
+msgstr "Заголовки, отправляемые прокси-серверу, напр. X-Username=\"user\" X-Password=\"pass\""
+
+msgid "Insecure Concurrency"
+msgstr "Параллельные соединения (небезопасно)"
+
+msgid "Parallel tunnel connections; more are easier to detect. 0: off."
+msgstr "Параллельные туннельные соединения; чем их больше, тем легче их обнаружить. 0 — отключено."
+
+msgid "SSH"
+msgstr "SSH"
+
+msgid "User"
+msgstr "Пользователь"
+
+msgid "Private Key Path"
+msgstr "Путь к приватному ключу"
+
+msgid "Private Key Password"
+msgstr "Пароль приватного ключа"
+
+msgid "Host Key"
+msgstr "Ключ хоста (Host Key)"
+
+msgid "Host Key Algorithms"
+msgstr "Алгоритмы ключа хоста"
+
+msgid "Client Version"
+msgstr "Версия клиента"
+
+msgid "Snell"
+msgstr "Snell"
+
+msgid "PSK"
+msgstr "PSK"
+
+msgid "User Key"
+msgstr "Ключ пользователя"
+
+msgid "Obfuscation Host"
+msgstr "Хост обфускации"
+
+msgid "Snell v6 traffic shaping; unsafe-raw is faster but easier to fingerprint."
+msgstr "Формирование трафика Snell v6; unsafe-raw быстрее, но его легче распознать по отпечатку."
+
+msgid "Reuse connections"
+msgstr "Переиспользовать соединения"
+
+msgid "Transport"
+msgstr "Транспорт"
+
+msgid "Mieru"
+msgstr "Mieru"
+
+msgid "Multiplexing"
+msgstr "Мультиплексирование"
+
+msgid "Traffic Pattern"
+msgstr "Шаблон трафика"
+
+msgid "TrustTunnel"
+msgstr "TrustTunnel"
+
+msgid "Custom SNI"
+msgstr "Пользовательский SNI"
+
+msgid "SNI sent instead of the TLS server name; not with ECH or REALITY."
+msgstr "SNI, отправляемый вместо имени сервера TLS; несовместимо с ECH и REALITY."
+
+msgid "Client Random"
+msgstr "Client Random"
+
+msgid "ClientHello random prefix the server requires; not with ECH or REALITY."
+msgstr "Префикс поля random в ClientHello, которого требует сервер; несовместимо с ECH и REALITY."
+
+msgid "Client Random Key"
+msgstr "Ключ Client Random"
+
+msgid "Hex key of the server's client_random_auth_key rule; use instead of Client Random"
+msgstr "Ключ в hex из правила client_random_auth_key на сервере; указывается вместо Client Random"
+
+msgid "Health check"
+msgstr "Проверка доступности (Health Check)"
+
+msgid "HTTP/3 (fallback to HTTP/2)"
+msgstr "HTTP/3 (с откатом на HTTP/2)"
+
+msgid "HTTP/3 only"
+msgstr "Только HTTP/3"
+
+msgid "HTTP/3 runs over UDP; HTTP/2 runs over TLS on TCP and works where UDP is blocked."
+msgstr "HTTP/3 работает поверх UDP; HTTP/2 — поверх TLS на TCP и работает там, где UDP заблокирован."
+
+msgid "Base64 DER of the enrolled ECDSA P-256 key."
+msgstr "Зарегистрированный ключ ECDSA P-256 в формате Base64 DER."
+
+msgid "Peer Public Key"
+msgstr "Публичный ключ сервера (Peer Public Key)"
+
+msgid "Base64 DER of the server's public key; pins the server certificate."
+msgstr "Публичный ключ сервера в формате Base64 DER; закрепляет сертификат сервера."
+
+msgid "Tunnel addresses, comma-separated, e.g. 172.16.0.2/32,2606:4700::1/128."
+msgstr "Адреса туннеля через запятую, например 172.16.0.2/32,2606:4700::1/128."
+
+msgid "DNSTT"
+msgstr "DNSTT"
+
+msgid "VayDNS (dnstt-compatible)"
+msgstr "VayDNS (совместимый с dnstt)"
+
+msgid "None (chain only)"
+msgstr "Нет (только для цепочки)"
+
+msgid "DNSTT / VayDNS"
+msgstr "DNSTT / VayDNS"
+
+msgid "domain"
+msgstr "домен"
+
+msgid "Domain"
+msgstr "Домен"
+
+msgid "Record Type"
+msgstr "Тип записи"
+
+msgid "null"
+msgstr "null"
+
+msgid "Client ID Size"
+msgstr "Размер ID клиента"
+
+msgid "Max QNAME Length"
+msgstr "Макс. длина QNAME"
+
+msgid "Resolvers"
+msgstr "Резолверы"
+
+msgid "Strategy"
+msgstr "Стратегия"
+
+msgid "Retry truncated replies over TCP"
+msgstr "Повторять усеченные ответы через TCP"
+
+msgid "Backend"
+msgstr "Бэкенд"
+
+msgid "Host Keys"
+msgstr "Ключи хоста (Host Keys)"
+
+msgid "One per line"
+msgstr "По одному в строке"
+
+msgid "Keepalive Interval"
+msgstr "Интервал Keepalive"
+
+msgid "Queries per Second"
+msgstr "Запросов в секунду"
+
+msgid "MasterDNS"
+msgstr "MasterDNS"
+
+msgid "Domains"
+msgstr "Домены"
+
+msgid "TCP / custom chain"
+msgstr "TCP / пользовательская цепочка"
+
+msgid "Transfer"
+msgstr "Передача"
+
+msgid "Duplication"
+msgstr "Дублирование"
+
+msgid "Setup Duplication"
+msgstr "Дублирование при подключении"
+
+msgid "Upload Compression"
+msgstr "Сжатие отправки"
+
+msgid "Download Compression"
+msgstr "Сжатие приема"
+
+msgid "Base64-encoded replies"
+msgstr "Ответы в Base64"
+
+msgid "Min Upload"
+msgstr "Мин. отправка"
+
+msgid "Max Upload"
+msgstr "Макс. отправка"
+
+msgid "Min Download"
+msgstr "Мин. прием"
+
+msgid "Max Download"
+msgstr "Макс. прием"
+
+msgid "MTU Test Retries"
+msgstr "Повторы проверки MTU"
+
+msgid "MTU Test Timeout"
+msgstr "Таймаут проверки MTU"
+
+msgid "MTU Test Parallelism"
+msgstr "Параллельность проверки MTU"
+
+msgid "Drop resolvers below the minimum MTU"
+msgstr "Отбрасывать резолверы с MTU ниже минимального"
+
+msgid "Enter a user name too; without one the password is not sent."
+msgstr "Введите также имя пользователя; без него пароль не отправляется."
+
+msgid "path"
+msgstr "путь"
+
+msgid "This field is required."
+msgstr "Это поле обязательно."

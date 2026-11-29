@@ -1514,3 +1514,687 @@ msgstr " · 找到 %1 项"
 
 msgid "+%1 more"
 msgstr "%1 项以上"
+
+msgid "Write Name=value pairs separated by spaces, quoting values that contain spaces, for example User-Agent=\"Mozilla/5.0\" X-Token=abc."
+msgstr "按“名称=值”的格式填写，多组用空格间隔，含空格的值用引号括住，例如 User-Agent=\"Mozilla/5.0\" X-Token=abc。"
+
+msgid "Must not contain \"|\", which separates headers in share links."
+msgstr "一定不能包含 “|”，它在分享链接中用于分隔标头。"
+
+msgid "Host"
+msgstr "主机"
+
+msgid "Keep default"
+msgstr "保持默认"
+
+msgid "On"
+msgstr "开启"
+
+msgid "Custom"
+msgstr "自定义"
+
+msgid "Handshake"
+msgstr "握手"
+
+msgid "Records"
+msgstr "记录"
+
+msgid "Handshake + Records"
+msgstr "握手 + 记录"
+
+msgid "Transport method; must match the server."
+msgstr "传输方式；必须与服务器一致。"
+
+msgid "Transport security; must match the server."
+msgstr "传输层安全性；必须与服务器一致。"
+
+msgid "Server support is required"
+msgstr "需要服务器支持"
+
+msgid "Network Settings"
+msgstr "网络设置"
+
+msgid "Path"
+msgstr "路径"
+
+msgid "HTTP path for ws, http and httpUpgrade; serviceName for gRPC."
+msgstr "ws、http 和 httpUpgrade 的 HTTP 路径；gRPC 的 serviceName。"
+
+msgid "Host header for ws, http and httpUpgrade."
+msgstr "用于 ws、http 和 httpUpgrade 的 Host 标头。"
+
+msgid "Headers"
+msgstr "报头"
+
+msgid "Space-separated key=value headers; quote keys or values with spaces."
+msgstr "以空格分隔的 key=value 报头；含空格的键或值需加引号。"
+
+msgid "HTTP request method."
+msgstr "HTTP 请求方法。"
+
+msgid "EarlyData Length"
+msgstr "EarlyData 长度"
+
+msgid "EarlyData Name"
+msgstr "EarlyData 名称"
+
+msgid "Service Name"
+msgstr "服务名称"
+
+msgid "TLS Security Settings"
+msgstr "TLS 安全设置"
+
+msgid "SNI"
+msgstr "SNI"
+
+msgid "Server name indication, clear text."
+msgstr "SNI (服务器名称指示)，明文。"
+
+msgid "ALPN"
+msgstr "ALPN"
+
+msgid "Comma-separated ALPN values, e.g. h2,http/1.1."
+msgstr "以逗号间隔的 ALPN 值，例如 h2,http/1.1。"
+
+msgid "Allow insecure"
+msgstr "允许不安全"
+
+msgid "Skip TLS certificate checks, leaving TLS as unsafe as plaintext."
+msgstr "跳过 TLS 证书检查，使 TLS 与明文一样不安全。"
+
+msgid "Certificate"
+msgstr "证书"
+
+msgid "Fragment"
+msgstr "分片"
+
+msgid "Handshake splits the ClientHello into TCP segments, Records into TLS records. Keep default: Preset Settings."
+msgstr "“握手”将 ClientHello 拆分为多个 TCP 分段，“记录”将其拆分为多个 TLS 记录。“保持默认”：使用“预设设置”。"
+
+msgid "Fingerprint"
+msgstr "指纹"
+
+msgid "TLS Camouflage Settings"
+msgstr "TLS 伪装设置"
+
+msgid "Cipher Suites"
+msgstr "密码算法"
+
+msgid "Colon-separated TLS 1.2 cipher suites; only the \"unsafe\" fingerprint uses them."
+msgstr "冒号间隔的 TLS 1.2 密码套件；仅“unsafe”指纹会使用它们。"
+
+msgid "Reality Pbk"
+msgstr "Reality 公钥"
+
+msgid "Reality public key. If not empty, turn TLS into REALITY."
+msgstr "Reality 公钥。若不空则 TLS 变为 REALITY。"
+
+msgid "Reality SID"
+msgstr "Reality SID"
+
+msgid "REALITY short ID, a single value."
+msgstr "REALITY 短 ID，仅限单个值。"
+
+msgid "Reuse address"
+msgstr "重用地址"
+
+msgid "TCP Fast Open"
+msgstr "TCP 快速开启"
+
+msgid "TCP multipath"
+msgstr "TCP 多路径"
+
+msgid "UDP fragment"
+msgstr "UDP 分片"
+
+msgid "QUIC opener"
+msgstr "QUIC 前导包"
+
+msgid "Sends a decoy packet before each UDP flow to get past QUIC blocking."
+msgstr "在每个 UDP 流之前发送一个诱饵包，以绕过 QUIC 封锁。"
+
+msgid "Connect Timeout"
+msgstr "连接超时"
+
+msgid "Bind Interface"
+msgstr "绑定接口"
+
+msgid "IPv4 Bind Address"
+msgstr "IPv4 绑定地址"
+
+msgid "IPv6 Bind Address"
+msgstr "IPv6 绑定地址"
+
+msgid "Inject a forged ClientHello. Keep default: Preset Settings."
+msgstr "注入伪造的 ClientHello。“保持默认”：使用“预设设置”。"
+
+msgid "Randomizes the letter case of the SNI. Keep default: Preset Settings."
+msgstr "随机化 SNI 的字母大小写。“保持默认”：使用“预设设置”。"
+
+msgid "Disable SNI"
+msgstr "禁用 SNI (不发送服务器名称指示)"
+
+msgid "Enable ECH"
+msgstr "启用 ECH"
+
+msgid "TLS Min Version"
+msgstr "TLS 最低版本"
+
+msgid "TLS Max Version"
+msgstr "TLS 最高版本"
+
+msgid "SNI for a forged ClientHello sent first; needs admin. Empty: Preset Settings."
+msgstr "先行发送的伪造 ClientHello 所用的 SNI；需要管理员权限。留空：使用“预设设置”。"
+
+msgid "ECH Query Name / Resolver"
+msgstr "ECH 查询名称/解析器"
+
+msgid "Domain to look up the ECH config for. Empty: the TLS server name."
+msgstr "用于查询 ECH 配置的域名。留空：使用 TLS 服务器名称。"
+
+msgid "Fragment Fallback Delay"
+msgstr "分片回退延时"
+
+msgid "Wait between handshake fragments when the round trip cannot be measured, e.g. on Windows without administrator rights."
+msgstr "无法测量往返时间时（例如在没有管理员权限的 Windows 上）握手分片之间的等待时间。"
+
+msgid "ECH Config"
+msgstr "ECH 配置"
+
+msgid "Certificate SHA256"
+msgstr "证书 SHA256"
+
+msgid "Base64 SHA-256 of the server certificate, one per line; replaces CA checks."
+msgstr "服务器证书的 Base64 SHA-256，每行一个；替代 CA 验证。"
+
+msgid "Public Key SHA256"
+msgstr "公钥 SHA256"
+
+msgid "Base64 SHA-256 of the server's public key, one per line; replaces CA checks."
+msgstr "服务器公钥的 Base64 SHA-256，每行一个；替代 CA 验证。"
+
+msgid "Client Certificate"
+msgstr "客户端证书"
+
+msgid "Client Key"
+msgstr "客户端钥匙"
+
+msgid "Empty fields fall back to the global values in Preset Settings."
+msgstr "空字段回退到“预设设置”中的全局值。"
+
+msgid "Version"
+msgstr "版本"
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "Password"
+msgstr "密码"
+
+msgid "UDP over TCP"
+msgstr "基于 TCP 的 UDP"
+
+msgid "HTTP"
+msgstr "HTTP"
+
+msgid "Plugin"
+msgstr "插件"
+
+msgid "Shadowsocks"
+msgstr "Shadowsocks"
+
+msgid "Encryption"
+msgstr "加密"
+
+msgid "Plugin Args"
+msgstr "插件参数"
+
+msgid "Trojan"
+msgstr "Trojan"
+
+msgid "Packet Encoding"
+msgstr "数据包编码"
+
+msgid "Alter Id"
+msgstr "Alter Id (备用ID)"
+
+msgid "VMess"
+msgstr "VMess"
+
+msgid "UUID"
+msgstr "UUID"
+
+msgid "VLESS"
+msgstr "VLESS"
+
+msgid "Flow"
+msgstr "流"
+
+msgid "Min Idle Session"
+msgstr "最小空闲会话"
+
+msgid "AnyTLS"
+msgstr "AnyTLS"
+
+msgid "Idle Session Check Interval"
+msgstr "空闲会话检查时间间隔"
+
+msgid "Idle Session Timeout"
+msgstr "空闲会话超时"
+
+msgid "ShadowTLS"
+msgstr "ShadowTLS"
+
+msgid "Congestion Control"
+msgstr "拥塞控制"
+
+msgid "UDP Relay Mode"
+msgstr "UDP 中继模式"
+
+msgid "TUIC"
+msgstr "TUIC"
+
+msgid "UDP over stream"
+msgstr "基于流的 UDP"
+
+msgid "Zero RTT handshake"
+msgstr "零 RTT 握手"
+
+msgid "Heartbeat"
+msgstr "心跳包"
+
+msgid "Protocol Version"
+msgstr "协议版本"
+
+msgid "Authentication Type"
+msgstr "认证类型"
+
+msgid "Obfuscation"
+msgstr "混淆"
+
+msgid "BBR Profile"
+msgstr "BBR 配置档"
+
+msgid "Congestion control aggressiveness. Leave empty to use the default (standard)."
+msgstr "拥塞控制的激进程度。留空表示使用默认（标准）设置。"
+
+msgid "Server Ports"
+msgstr "服务器端口"
+
+msgid "Up Mbps"
+msgstr "上行 (Mbps)"
+
+msgid "Down Mbps"
+msgstr "下行 (Mbps)"
+
+msgid "Authentication Payload"
+msgstr "认证负载"
+
+msgid "Obfuscation Password"
+msgstr "混淆密码"
+
+msgid "Disable Chrome parrot"
+msgstr "禁用 Chrome 模仿"
+
+msgid "Stop making the QUIC handshake look like Chrome's."
+msgstr "停止使 QUIC 握手看起来像 Chrome 的握手。"
+
+msgid "Hop Interval"
+msgstr "跃点间隔"
+
+msgid "Hop Interval Max"
+msgstr "最大跳跃间隔"
+
+msgid "Hop at a random interval up to this value. Empty: fixed Hop Interval."
+msgstr "以不超过此值的随机间隔跳跃。留空：使用固定的“跃点间隔”。"
+
+msgid "Minimum Packet Size"
+msgstr "最小数据包大小"
+
+msgid "Maximum Packet Size"
+msgstr "最大数据包大小"
+
+msgid "Private Key"
+msgstr "私钥"
+
+msgid "Public Key"
+msgstr "公钥"
+
+msgid "Pre Shared Key"
+msgstr "预共享钥匙"
+
+msgid "Reserved"
+msgstr "保留"
+
+msgid "Persistent Keepalive"
+msgstr "持久保活"
+
+msgid "Local Address"
+msgstr "本地地址"
+
+msgid "Interface addresses with prefix, comma-separated."
+msgstr "带前缀的接口地址，以逗号间隔。"
+
+msgid "Workers"
+msgstr "工作线程"
+
+msgid "Use system interface"
+msgstr "使用系统接口"
+
+msgid "Enable Amnezia"
+msgstr "启用 Amnezia"
+
+msgid "Amnezia Options"
+msgstr "Amnezia 选项"
+
+msgid "Junk Packet Count (Jc)"
+msgstr "垃圾数据包数量 (Jc)"
+
+msgid "Junk Packet Min Size (Jmin)"
+msgstr "垃圾数据包最小大小 (Jmin)"
+
+msgid "Junk Packet Max Size (Jmax)"
+msgstr "垃圾数据包最大大小 (Jmax)"
+
+msgid "Init Packet Junk Size (S1)"
+msgstr "初始数据包垃圾大小 (S1)"
+
+msgid "Response Packet Junk Size (S2)"
+msgstr "响应数据包垃圾大小 (S2)"
+
+msgid "Cookie Reply Packet Junk Size (S3)"
+msgstr "Cookie 回复数据包垃圾大小 (S3)"
+
+msgid "Transport Packet Junk Size (S4)"
+msgstr "传送数据包垃圾大小 (S4)"
+
+msgid "Init Packet Magic Header (H1)"
+msgstr "初始数据包魔法标头 (H1)"
+
+msgid "Response Packet Magic Header (H2)"
+msgstr "响应数据包魔术标头 (H2)"
+
+msgid "Cookie Reply Packet Magic Header (H3)"
+msgstr "Cookie 回复数据包魔术标头 (H3)"
+
+msgid "Transport Packet Magic Header (H4)"
+msgstr "传输数据包魔法标头 (H4)"
+
+msgid "Signature Packet (I1)"
+msgstr "签名数据包 (I1)"
+
+msgid "Signature Packet (I2)"
+msgstr "签名数据包 (I2)"
+
+msgid "Signature Packet (I3)"
+msgstr "签名数据包 (I3)"
+
+msgid "Signature Packet (I4)"
+msgstr "签名数据包 (I4)"
+
+msgid "Signature Packet (I5)"
+msgstr "签名数据包 (I5)"
+
+msgid "Header Protection Key"
+msgstr "标头保护钥匙"
+
+msgid "AmneziaWG 3.0. Base64 key; needs S1-S4 of at least 12."
+msgstr "AmneziaWG 3.0。Base64 钥匙；要求 S1-S4 至少为 12。"
+
+msgid "Content Padding Addition"
+msgstr "内容填充附加量"
+
+msgid "Rekey After Time"
+msgstr "指定时间后 Rekey"
+
+msgid "Rekey Timeout"
+msgstr "Rekey 超时"
+
+msgid "Reject After Time"
+msgstr "指定时间后拒绝"
+
+msgid "Keepalive Timeout"
+msgstr "保活超时"
+
+msgid "AmneziaWG 3.0. Idle seconds before a keepalive, as a value or range."
+msgstr "AmneziaWG 3.0。发送 keepalive 前的空闲秒数，可为一个值或范围。"
+
+msgid "Max Handshake Attempts"
+msgstr "最多握手尝试次数"
+
+msgid "Random trailers"
+msgstr "随机尾部"
+
+msgid "AmneziaWG 3.1. Append a random trailer to every packet to hide its type."
+msgstr "AmneziaWG 3.1。在每个数据包后附加随机尾部，以隐藏其类型。"
+
+msgid "Disable cookies"
+msgstr "禁用 Cookies"
+
+msgid "AmneziaWG 3.1. Never send fixed-size cookie replies under load."
+msgstr "AmneziaWG 3.1。高负载时从不发送固定大小的 cookie 回复。"
+
+msgid "QUIC"
+msgstr "QUIC"
+
+msgid "Extra Headers"
+msgstr "额外标头"
+
+msgid "Headers sent to the proxy server, e.g. X-Username=\"user\" X-Password=\"pass\""
+msgstr "发送到代理服务器的标头，如 X-Username=\"user\" X-Password=\"pass\""
+
+msgid "Insecure Concurrency"
+msgstr "不安全并发"
+
+msgid "Parallel tunnel connections; more are easier to detect. 0: off."
+msgstr "并行隧道连接数；越多越容易被检测到。0：禁用。"
+
+msgid "SSH"
+msgstr "SSH"
+
+msgid "User"
+msgstr "用户"
+
+msgid "Private Key Path"
+msgstr "私钥路径"
+
+msgid "Private Key Password"
+msgstr "私钥密码"
+
+msgid "Host Key"
+msgstr "主机钥匙"
+
+msgid "Host Key Algorithms"
+msgstr "主机钥匙算法"
+
+msgid "Client Version"
+msgstr "客户端版本"
+
+msgid "Snell"
+msgstr "Snell"
+
+msgid "PSK"
+msgstr "PSK"
+
+msgid "User Key"
+msgstr "用户钥匙"
+
+msgid "Obfuscation Host"
+msgstr "混淆主机"
+
+msgid "Snell v6 traffic shaping; unsafe-raw is faster but easier to fingerprint."
+msgstr "Snell v6 流量塑形；unsafe-raw 更快，但更容易被指纹识别。"
+
+msgid "Reuse connections"
+msgstr "重用连接"
+
+msgid "Transport"
+msgstr "传输"
+
+msgid "Mieru"
+msgstr "Mieru"
+
+msgid "Multiplexing"
+msgstr "复用"
+
+msgid "Traffic Pattern"
+msgstr "流量图案"
+
+msgid "TrustTunnel"
+msgstr "TrustTunnel"
+
+msgid "Custom SNI"
+msgstr "自定义SNI"
+
+msgid "SNI sent instead of the TLS server name; not with ECH or REALITY."
+msgstr "代替 TLS 服务器名称发送的 SNI；不兼容 ECH 或 REALITY。"
+
+msgid "Client Random"
+msgstr "客户端随机"
+
+msgid "ClientHello random prefix the server requires; not with ECH or REALITY."
+msgstr "服务器要求的 ClientHello 随机前缀；不兼容 ECH 或 REALITY。"
+
+msgid "Client Random Key"
+msgstr "客户端随机钥匙"
+
+msgid "Hex key of the server's client_random_auth_key rule; use instead of Client Random"
+msgstr "服务器的 client_random_auth_key (客户端随机认证钥匙)规则的十六进制钥匙；可替代 Client Random (客户端随机)使用"
+
+msgid "Health check"
+msgstr "健康度检查"
+
+msgid "HTTP/3 (fallback to HTTP/2)"
+msgstr "HTTP/3 (回退到 HTTP/2)"
+
+msgid "HTTP/3 only"
+msgstr "仅 HTTP/3"
+
+msgid "HTTP/3 runs over UDP; HTTP/2 runs over TLS on TCP and works where UDP is blocked."
+msgstr "HTTP/3 基于 UDP 运行；HTTP/2 基于 TCP 上的 TLS 运行并在 UDP 被阻断的情况下也可工作。"
+
+msgid "Base64 DER of the enrolled ECDSA P-256 key."
+msgstr "已注册的 ECDSA P-256 钥匙的 Base64 DER 编码。"
+
+msgid "Peer Public Key"
+msgstr "对端公钥"
+
+msgid "Base64 DER of the server's public key; pins the server certificate."
+msgstr "服务器公钥的 Base64 DER 编码；用于固定服务器证书。"
+
+msgid "Tunnel addresses, comma-separated, e.g. 172.16.0.2/32,2606:4700::1/128."
+msgstr "隧道地址，以逗号间隔，例如 172.16.0.2/32,2606:4700::1/128。"
+
+msgid "DNSTT"
+msgstr "DNSTT"
+
+msgid "VayDNS (dnstt-compatible)"
+msgstr "VayDNS (兼容 dnstt)"
+
+msgid "None (chain only)"
+msgstr "无 (仅链式)"
+
+msgid "DNSTT / VayDNS"
+msgstr "DNSTT / VayDNS"
+
+msgid "domain"
+msgstr "域名"
+
+msgid "Domain"
+msgstr "域名"
+
+msgid "Record Type"
+msgstr "记录类型"
+
+msgid "null"
+msgstr "null"
+
+msgid "Client ID Size"
+msgstr "客户端 ID 大小"
+
+msgid "Max QNAME Length"
+msgstr "最大 QNAME 长度"
+
+msgid "Resolvers"
+msgstr "解析器"
+
+msgid "Strategy"
+msgstr "策略"
+
+msgid "Retry truncated replies over TCP"
+msgstr "通过 TCP 重试被截断的响应"
+
+msgid "Backend"
+msgstr "后端"
+
+msgid "Host Keys"
+msgstr "主机钥匙"
+
+msgid "One per line"
+msgstr "每行一个"
+
+msgid "Keepalive Interval"
+msgstr "保活时间间隔"
+
+msgid "Queries per Second"
+msgstr "每秒查询数"
+
+msgid "MasterDNS"
+msgstr "MasterDNS"
+
+msgid "Domains"
+msgstr "域名"
+
+msgid "TCP / custom chain"
+msgstr "TCP / 自定义链"
+
+msgid "Transfer"
+msgstr "传送"
+
+msgid "Duplication"
+msgstr "重复"
+
+msgid "Setup Duplication"
+msgstr "设置重复"
+
+msgid "Upload Compression"
+msgstr "上传压缩"
+
+msgid "Download Compression"
+msgstr "下载压缩"
+
+msgid "Base64-encoded replies"
+msgstr "Base64编码的响应"
+
+msgid "Min Upload"
+msgstr "最小上传"
+
+msgid "Max Upload"
+msgstr "最大上传"
+
+msgid "Min Download"
+msgstr "最小下载"
+
+msgid "Max Download"
+msgstr "最大下载"
+
+msgid "MTU Test Retries"
+msgstr "MTU 测试重试次数"
+
+msgid "MTU Test Timeout"
+msgstr "MTU 测试超时"
+
+msgid "MTU Test Parallelism"
+msgstr "MTU 测试并行度"
+
+msgid "Drop resolvers below the minimum MTU"
+msgstr "丢弃低于最低 MTU 要求的 DNS 解析器"
+
+msgid "Enter a user name too; without one the password is not sent."
+msgstr "还要输入用户名；没有用户名，密码将不会发送。"
+
+msgid "path"
+msgstr "路径"
+
+msgid "This field is required."
+msgstr "这个字段是必需的。"
