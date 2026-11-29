@@ -1968,12 +1968,6 @@ impl Ctx {
                     .collect::<Vec<_>>(),
             )));
             ui.set_settings_title(crate::i18n::tr(dialog.title()).into());
-            let extra: Vec<SharedString> = if dialog == crate::settings_dialog::Dialog::Tun {
-                vec!["Restore default ranges".into(), "Restart core".into()]
-            } else {
-                Vec::new()
-            };
-            ui.set_settings_extra_buttons(ModelRc::new(VecModel::from(extra)));
         }
         self.settings_tab(0);
     }
@@ -2086,11 +2080,22 @@ impl Ctx {
         }
         st.rows = Rc::new(VecModel::from(rows));
         st.row_fields = row_fields;
+        // The Core tab's Download buttons beside the geo URLs.
+        let extra: Vec<SharedString> = match (st.dialog, *name) {
+            (crate::settings_dialog::Dialog::Basic, "Core") => {
+                vec!["Download geoip.dat".into(), "Download geosite.dat".into()]
+            }
+            (crate::settings_dialog::Dialog::Tun, _) => {
+                vec!["Restore default ranges".into(), "Restart core".into()]
+            }
+            _ => Vec::new(),
+        };
         let model = ModelRc::from(st.rows.clone());
         drop(view);
         if let Some(ui) = self.ui.upgrade() {
             ui.set_settings_tab(tab as i32);
             ui.set_settings_rows(model);
+            ui.set_settings_extra_buttons(ModelRc::new(VecModel::from(extra)));
         }
     }
 
@@ -5879,6 +5884,41 @@ impl Ctx {
             }
             b if b.starts_with("settings_extra:") => match &b["settings_extra:".len()..] {
                 "Restart core" => self.action("actionRestart_Proxy"),
+                // `downloadXrayGeoAsset` with the URL as typed (its default when empty).
+                d @ ("Download geoip.dat" | "Download geosite.dat") => {
+                    let (file, key) = if d.ends_with("geoip.dat") {
+                        ("geoip.dat", "xray_geoip_url")
+                    } else {
+                        ("geosite.dat", "xray_geosite_url")
+                    };
+                    let url = {
+                        let view = self.view.borrow();
+                        view.settings.as_ref().and_then(|st| {
+                            let i = st.fields.iter().position(|f| f.key == key)?;
+                            let v = st.values[i].trim();
+                            Some(if v.is_empty() { st.fields[i].default.to_owned() } else { v.to_owned() })
+                        })
+                    };
+                    let Some(url) = url else { return };
+                    if !crate::assets::claim_geo(file) {
+                        return self.message("Download geo asset\n\nA geo asset download is already running.");
+                    }
+                    self.log(format!("Downloading Xray geo asset: {file}"));
+                    let insecure = self.db().map(|db| crate::assemble::settings(&db).net_insecure).unwrap_or(false);
+                    let (path, weak) = (self.assets_dir.join(file), self.ui.clone());
+                    self.rt.spawn(async move {
+                        let result =
+                            tokio::task::spawn_blocking(move || crate::assets::download_geo(file, &url, &path, insecure))
+                                .await
+                                .unwrap_or_else(|e| Err(e.to_string()));
+                        crate::assets::release_geo(file);
+                        let text = match result {
+                            Ok(()) => format!("Download geo asset\n\n{file} was downloaded successfully."),
+                            Err(e) => format!("Download geo asset\n\nFailed to download {file}:\n{e}"),
+                        };
+                        let _ = weak.upgrade_in_event_loop(move |ui| ui.set_message(text.into()));
+                    });
+                }
                 // `on_restore_default_ranges_clicked`.
                 "Restore default ranges" => {
                     let row = {

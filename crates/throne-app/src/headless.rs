@@ -61,8 +61,6 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
     Ok(key)
 }
 
-static GEO_BUSY: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-
 const WARP_TERMS_URL: &str = "https://www.cloudflare.com/application/terms/";
 static WARP_REGISTERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1575,15 +1573,16 @@ impl Router {
             .filter(|(n, ..)| wanted.contains(n))
             .collect();
         {
-            let mut busy = GEO_BUSY.lock().expect("geo");
-            if files.iter().any(|(n, ..)| busy.contains(n)) {
+            if files.iter().any(|(n, ..)| !crate::assets::claim_geo(n)) {
+                for (n, ..) in &files {
+                    crate::assets::release_geo(n);
+                }
                 return Err(Response::error(
                     409,
                     "busy",
                     "One of the files is already downloading",
                 ));
             }
-            busy.extend(files.iter().map(|(n, ..)| *n));
         }
         let names: Vec<&'static str> = files.iter().map(|(n, ..)| *n).collect();
         let insecure = self
@@ -1597,45 +1596,19 @@ impl Router {
                     if only_missing && path.is_file() {
                         return json!({"name": name, "ok": true, "skipped": true});
                     }
-                    let outcome = throne_sub::http_get(
-                        &url,
-                        &[],
-                        512 * 1024 * 1024,
-                        throne_sub::DEFAULT_USER_AGENT,
-                        insecure,
-                    )
-                    .and_then(|(_, _, body)| {
-                        if body.is_empty() {
-                            return Err("Download failed: the server returned an empty response."
-                                .to_owned());
-                        }
-                        let tmp = path.with_extension("dat.tmp");
-                        std::fs::write(&tmp, &body)
-                            .map_err(|_| "Could not write file.".to_owned())?;
-                        let _ = std::fs::remove_file(&path);
-                        std::fs::rename(&tmp, &path).map_err(|_| {
-                            let _ = std::fs::remove_file(&tmp);
-                            "Could not save downloaded file.".to_owned()
-                        })
-                    });
+                    let outcome = crate::assets::download_geo(name, &url, &path, insecure);
                     match outcome {
-                        Ok(()) => {
-                            crate::logbuf::push(&format!("[Geo assets] Downloaded {name}."));
-                            json!({"name": name, "ok": true})
-                        }
-                        Err(e) => {
-                            crate::logbuf::push(&format!(
-                                "[Geo assets] {name} download failed: {e}"
-                            ));
-                            json!({"name": name, "ok": false, "error": e})
-                        }
+                        Ok(()) => json!({"name": name, "ok": true}),
+                        Err(e) => json!({"name": name, "ok": false, "error": e}),
                     }
                 })
                 .collect::<Vec<Value>>()
         })
         .await
         .map_err(|e| Response::error(500, "internal", e.to_string()));
-        GEO_BUSY.lock().expect("geo").retain(|n| !names.contains(n));
+        for n in &names {
+            crate::assets::release_geo(n);
+        }
         Ok(Response::ok(json!({"files": results?})))
     }
 
