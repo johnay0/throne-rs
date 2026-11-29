@@ -3355,6 +3355,109 @@ impl Ctx {
         });
     }
 
+    /// `OpenDashboard`: the sing-box API's dashboard in the browser, offering to download it first.
+    fn open_dashboard(&self) {
+        let Some(db) = self.db() else { return };
+        let port = crate::assemble::settings(&db).core_box_api_port;
+        if port <= 0 {
+            return self.message(
+                "The sing-box API is disabled. Set a listen port in Settings > Integration Settings > Core APIs.",
+            );
+        }
+        if self.rt.block_on(self.engine.running_profile()).is_none() {
+            return self
+                .message("Start a profile first; the dashboard is served by the running core.");
+        }
+        crate::dashboard::seed_api(&self.data_dir);
+        if crate::dashboard::installed(&self.data_dir) {
+            return self.show_dashboard();
+        }
+        self.confirm(
+            "The dashboard is not installed yet. Download it now?",
+            "dashboard_download_confirmed",
+        );
+    }
+
+    fn show_dashboard(&self) {
+        let Some(db) = self.db() else { return };
+        let settings = crate::assemble::settings(&db);
+        crate::dashboard::seed_api(&self.data_dir);
+        let url = crate::dashboard::url(settings.core_box_api_port, &settings.core_box_api_secret);
+        let opener = if cfg!(windows) {
+            "explorer"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        if let Err(e) = std::process::Command::new(opener).arg(&url).spawn() {
+            self.message(format!("Could not open {url}: {e}"));
+        }
+    }
+
+    /// The dashboard archive, unpacked by the core's `InstallDashboard`.
+    fn download_dashboard(&self) {
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return self.message("Cannot start\n\nA dashboard download is already running");
+        }
+        let insecure = self
+            .db()
+            .map(|db| crate::assemble::settings(&db).net_insecure)
+            .unwrap_or(false);
+        let (engine, weak, dir) = (self.engine.clone(), self.ui.clone(), self.data_dir.clone());
+        self.rt.spawn(async move {
+            let archive = dir.join("throne-dashboard.zip");
+            let fetched = tokio::task::spawn_blocking(move || {
+                throne_sub::http_get(
+                    crate::dashboard::DOWNLOAD_URL,
+                    &[],
+                    256 * 1024 * 1024,
+                    throne_sub::DEFAULT_USER_AGENT,
+                    insecure,
+                )
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            let mut error = match fetched {
+                Ok((status, _, _)) if !(200..300).contains(&status) => {
+                    format!("Download failed: server returned HTTP status {status}.")
+                }
+                Ok((_, _, body)) if body.is_empty() => {
+                    "Download failed: the server sent nothing.".to_owned()
+                }
+                Ok((_, _, body)) => std::fs::write(&archive, body)
+                    .err()
+                    .map(|e| e.to_string())
+                    .unwrap_or_default(),
+                Err(e) => e,
+            };
+            if error.is_empty() {
+                let target = dir.join(throne_config::API_DASHBOARD_DIR);
+                let req = throne_proto::InstallDashboardRequest {
+                    archive_path: Some(archive.to_string_lossy().into_owned()),
+                    target_dir: Some(target.to_string_lossy().into_owned()),
+                };
+                error = match engine.client(std::time::Duration::from_secs(5)).await {
+                    Some(c) => match c.install_dashboard(&req).await {
+                        Ok(r) => r.error().to_owned(),
+                        Err(e) => e.to_string(),
+                    },
+                    None => "The core did not answer.".to_owned(),
+                };
+            }
+            let _ = std::fs::remove_file(&archive);
+            BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if error.is_empty() {
+                    ui.invoke_action("menu_open_dashboard".into());
+                } else {
+                    ui.set_message(format!("Failed to install the dashboard\n\n{error}").into());
+                }
+            });
+        });
+    }
+
     /// `showCommandPalette`: an empty query, the commands by menu.
     fn palette_open(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
@@ -4059,6 +4162,8 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            "menu_open_dashboard" => self.open_dashboard(),
+            "dashboard_download_confirmed" => self.download_dashboard(),
             // `runSpeedTests` with `testCurrent`: the running connection.
             "actionSpeedtest_Current" => {
                 let ctl = self.begin_test(crate::data_view::TestKind::Speed, 1);
@@ -4596,7 +4701,6 @@ pub(crate) fn unported(action: &str) -> Option<&'static str> {
         "menu_find_warp_endpoint" => "The WARP endpoint finder",
         "menu_download_route" => "Downloading routing profiles",
         "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
-        "menu_open_dashboard" => "The web dashboard",
         _ => return None,
     })
 }

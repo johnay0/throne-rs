@@ -195,6 +195,7 @@ impl Args {
             launch.core_path = core.clone();
         }
         launch.asset_dir = data_dir.to_path_buf();
+        launch.work_dir = Some(data_dir.to_path_buf());
         launch.debug = self.debug;
         Ok(launch)
     }

@@ -741,6 +741,18 @@ msgstr "核心不应答"
 msgid "Failed to resolve %1: %2"
 msgstr "未能解析 %1: %2"
 
+msgid "The sing-box API is disabled. Set a listen port in Settings > Integration Settings > Core APIs."
+msgstr "sing-box API 被禁用。在“设置 > 集成设置 > 核心 API” 中设置一个监听端口。"
+
+msgid "Start a profile first; the dashboard is served by the running core."
+msgstr "首先启动一个配置档； 该仪表盘由正在运行的核心提供服务。"
+
+msgid "The dashboard is not installed yet. Download it now?"
+msgstr "仪表盘未安装。立即下载吗?"
+
+msgid "The core did not answer."
+msgstr "核心不应答。"
+
 msgid "Select a routing profile to test."
 msgstr "选择要测试的路由配置档。"
 

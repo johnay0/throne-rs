@@ -741,6 +741,18 @@ msgstr "ядро не ответило"
 msgid "Failed to resolve %1: %2"
 msgstr "Не удалось разрешить %1: %2"
 
+msgid "The sing-box API is disabled. Set a listen port in Settings > Integration Settings > Core APIs."
+msgstr "API sing-box отключен. Укажите прослушиваемый порт в разделе Настройки > Настройки интеграции > API ядра."
+
+msgid "Start a profile first; the dashboard is served by the running core."
+msgstr "Сначала запустите профиль; веб-панель обслуживается запущенным ядром."
+
+msgid "The dashboard is not installed yet. Download it now?"
+msgstr "Веб-панель ещё не установлена. Загрузить сейчас?"
+
+msgid "The core did not answer."
+msgstr "Ядро не ответило."
+
 msgid "Select a routing profile to test."
 msgstr "Выберите профиль маршрутизации для проверки."
 

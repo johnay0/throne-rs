@@ -28,6 +28,9 @@ pub struct CoreLaunch {
     pub debug: bool,
     /// `THRONE_GUARD=1`; set while the kill switch is on.
     pub kill_switch: bool,
+    /// The core's working directory: 1.4.5 runs it in the config directory (`OpenDataDir` sets the
+    /// current directory), where sing-box keeps `cache.db` and the dashboards. `None`: the core's own.
+    pub work_dir: Option<PathBuf>,
 }
 
 impl CoreLaunch {
@@ -40,6 +43,7 @@ impl CoreLaunch {
             asset_dir: dir.join("config"),
             debug: false,
             kill_switch: false,
+            work_dir: None,
         })
     }
 }
@@ -81,7 +85,7 @@ impl CoreProcess {
         if launch.kill_switch {
             cmd.env("THRONE_GUARD", "1");
         }
-        if let Some(dir) = launch.core_path.parent() {
+        if let Some(dir) = launch.work_dir.as_deref().or(launch.core_path.parent()) {
             cmd.current_dir(dir);
         }
         // Keep terminal signals aimed at the app away from the core; the app stops it explicitly.

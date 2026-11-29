@@ -10,6 +10,7 @@ mod autoselector;
 mod backup;
 mod backup_api;
 mod controller;
+mod dashboard;
 mod data_view;
 mod dump;
 mod headless;
@@ -128,6 +129,10 @@ fn main() -> Result<()> {
     if let Some(which) = &args.sub_update {
         return sub::update(&mut db, &data_dir, which);
     }
+
+    // `EngineHost`: the dashboards the core serves.
+    dashboard::seed_clash_ui(&data_dir);
+    dashboard::seed_api(&data_dir);
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
