@@ -577,6 +577,7 @@ impl Router {
             ("DELETE", "/v1/groups/{id}") => self.delete_group(id).await,
             ("DELETE", "/v1/profiles") => self.delete_profiles(r).await,
             ("GET", "/v1/profiles/{id}/config") => self.get_profile_config(id),
+            ("PUT", "/v1/profiles/{id}/config") => self.put_profile_config(id, r).await,
             ("POST", "/v1/shutdown") => self.post_exit(r, false).await,
             ("POST", "/v1/restart") => self.post_exit(r, true).await,
             ("GET", "/v1/routes/schema") => self.get_route_schema(),
@@ -2574,6 +2575,8 @@ impl Router {
             .ok()
             .flatten()
             .ok_or_else(|| Response::not_found(format!("Unknown profile {id}")))?;
+        // `profileServiceForeignReason`: why only Throne's window may edit it.
+        let reason = throne_model::diag::config::foreign_reason(&p).map_err(refusal_response)?;
         // `ExportToJson`: an empty name is left out (Tailscale writes its tag always); an auto selector writes
         // every setting, normalized.
         let mut outbound = match throne_model::autoselector::settings_of(&p) {
@@ -2592,9 +2595,110 @@ impl Router {
             "name": p.name(),
             "outbound": outbound,
             "link": throne_model::export_link(&p.outbound).unwrap_or_default(),
-            "editable": true,
-            "reason": "",
+            "editable": reason.is_empty(),
+            "reason": reason,
         })))
+    }
+
+    /// `putProfileConfig`: `ProfileService::CheckConfigEdit`, then `ApplyConfig` (parse into a fresh outbound,
+    /// validate, save) and `{profile, warnings, restart_needed}`.
+    async fn put_profile_config(&self, id: i64, r: &Request) -> Result<Response, Response> {
+        use throne_model::diag::config::{self as cfg, ConfigInput};
+        let body = body_object(r, true)?;
+        let link = read_str(&body, "link")?.map(str::to_owned);
+        let outbound_given = present(&body, "outbound");
+        if outbound_given == link.is_some() {
+            return Err(Response::bad_request(
+                "Send exactly one of \"outbound\" and \"link\"",
+            ));
+        }
+        let input = match link {
+            Some(l) => ConfigInput::Link(l),
+            None => match body.get("outbound") {
+                Some(Value::Object(o)) => ConfigInput::Outbound(o.clone()),
+                _ => return Err(Response::bad_request("\"outbound\" must be an object")),
+            },
+        };
+        let check = |db: &throne_db::Database| -> Result<throne_model::Profile, Response> {
+            let p = db
+                .profile(id)
+                .ok()
+                .flatten()
+                .ok_or_else(|| Response::not_found(format!("Unknown profile {id}")))?;
+            cfg::check_edit(&p).map_err(refusal_response)?;
+            Ok(p)
+        };
+        check(&self.db()?)?;
+        // The start and test workers read profiles off the main thread.
+        if !matches!(
+            self.engine.state(),
+            ConnectionState::Idle | ConnectionState::Running
+        ) {
+            return Err(Response::error(
+                409,
+                "busy",
+                "A profile is starting or stopping",
+            ));
+        }
+        if self.jobs.lock().await.iter().any(|j| j.state == "running") {
+            return Err(Response::error(409, "busy", "A test is running"));
+        }
+        let running = self.engine.running_profile().await;
+        let (saved, warnings, used_by_running) = {
+            let _guard = self.db_lock.lock().await;
+            let db = self.db()?;
+            let mut profile = check(&db)?;
+            let env =
+                throne_model::diag::validate::Env::from_settings(&crate::assemble::settings(&db));
+            let hop = |hop_id: i64| {
+                db.profile(hop_id)
+                    .ok()
+                    .flatten()
+                    .map(|p| p.profile_type.clone())
+            };
+            let (outbound, warnings) =
+                throne_model::diag::validate::with_env(env, || cfg::apply(&profile, &input, &hop))
+                    .map_err(refusal_response)?;
+            profile.outbound = outbound;
+            db.save_profile(&profile)
+                .map_err(|e| Response::error(500, "internal", e.to_string()))?;
+            // `RunningUsesProfile`: the started profile itself or a hop of the started chain.
+            let used = running.is_some_and(|run| {
+                run == id
+                    || db.profile(run).ok().flatten().is_some_and(|p| {
+                        p.profile_type == "chain"
+                            && p.outbound
+                                .json()
+                                .get("list")
+                                .and_then(Value::as_array)
+                                .is_some_and(|l| l.iter().any(|h| h.as_i64() == Some(id)))
+                    })
+            });
+            let saved = db.profile(id).ok().flatten().ok_or_else(|| {
+                Response::not_found(format!("Profile {id} was deleted meanwhile"))
+            })?;
+            (saved, warnings, used)
+        };
+        if used_by_running {
+            self.restart_pending
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.note_changed(T_PROFILES);
+        Ok(Response::ok(json!({
+            "profile": self.profile_json(&saved).await,
+            "warnings": warnings,
+            "restart_needed": self.restart_pending.load(std::sync::atomic::Ordering::SeqCst),
+        })))
+    }
+}
+
+/// A profile-config refusal as the API answers it.
+fn refusal_response(r: throne_model::diag::config::Refusal) -> Response {
+    match r {
+        throne_model::diag::config::Refusal::Status(status, code, message) => {
+            Response::error(status, code, message)
+        }
+        throne_model::diag::config::Refusal::NotPorted(what) => Response::not_ported(&what),
     }
 }
 

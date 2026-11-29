@@ -520,6 +520,14 @@ impl XrayVless {
     }
 }
 
+/// Whether `xrayVless::StripForeignState` would remove anything from a stored bean.
+pub(crate) fn strips_foreign_state(bean: &Obj) -> bool {
+    let mut v = XrayVless::load(bean);
+    let before = v.export();
+    v.strip_foreign_state();
+    v.export() != before
+}
+
 /// `profiles.type` of a stored bean: Xray-format beans carry `protocol` where sing-box ones carry `type`.
 pub fn is_xray_bean(o: &Obj) -> bool {
     !o.contains_key("type") && o.get("protocol").and_then(Value::as_str) == Some("vless")

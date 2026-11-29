@@ -6,6 +6,7 @@
 
 pub mod autoselector;
 mod clash;
+pub mod diag;
 pub mod dnstunnel;
 pub mod export;
 pub mod import;

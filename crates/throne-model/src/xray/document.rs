@@ -475,7 +475,7 @@ pub(crate) fn strip_stream_key_log(stream: &mut Obj) -> bool {
 }
 
 /// `stripXrayOutbound`.
-fn strip_outbound(outbound: &mut Obj) -> bool {
+pub(crate) fn strip_outbound(outbound: &mut Obj) -> bool {
     let a = edit_objects(outbound, "settings", &mut |settings| {
         strip_named(settings, "reverse")
     });
@@ -484,7 +484,7 @@ fn strip_outbound(outbound: &mut Obj) -> bool {
 }
 
 /// `stripXrayExposure`: what would open ports, write files or reach out on the sender's behalf.
-fn strip_exposure(root: &mut Obj) -> bool {
+pub(crate) fn strip_exposure(root: &mut Obj) -> bool {
     let mut removed = false;
     for name in ["inbounds", "api", "metrics", "reverse", "env", "geodata"] {
         removed |= strip_named(root, name);
