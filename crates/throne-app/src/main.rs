@@ -14,6 +14,7 @@ mod conn_tree;
 mod controller;
 mod dashboard;
 mod data_view;
+mod db_notices;
 mod diagnostics;
 mod dump;
 mod edit_locks;
@@ -97,6 +98,7 @@ fn main() -> Result<()> {
     // Client modes answer on stdout for scripts; stderr carries only problems.
     let client = args.check || args.health || args.print_connection;
     logging::init(args.log_format, if client { "warn" } else { "info" });
+    db_notices::install();
     if args.version {
         println!("Throne (throne-rs) {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -397,6 +399,7 @@ fn main() -> Result<()> {
     startup::gui(&data_dir, &db, args.appdata.as_ref().map(|_| wd.as_path()));
     drop(db);
     let ui = MainWindow::new()?;
+    db_notices::attach_window(&ui);
     let app = controller::App::new(data_dir, core, rt.handle().clone(), &ui)?;
     startup::gui_ready(&ui, rt.handle());
     // `InstanceServer`: a second launch's link and files arrive here, and the window comes forward.

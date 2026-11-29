@@ -490,7 +490,7 @@ impl Ctx {
         {
             settings.pinned_id = -1;
             p.outbound = throne_model::Outbound::from_json(settings.export());
-            if let Err(e) = db.save_profile(&p) {
+            if let Err(e) = throne_db::health::notify("save_profile", db.save_profile(&p)) {
                 self.log(format!("[{}] {e}", p.name()));
             }
         }

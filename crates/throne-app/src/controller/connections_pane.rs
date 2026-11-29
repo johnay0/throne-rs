@@ -856,7 +856,7 @@ impl Ctx {
         if changes.is_empty() {
             return;
         }
-        if let Err(e) = db.save_route_draft(&route) {
+        if let Err(e) = throne_db::health::notify("save_route_draft", db.save_route_draft(&route)) {
             return self.log(format!(
                 "{}: {e}",
                 tr("Failed to save routing rule: %1").replace("%1", "")

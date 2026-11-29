@@ -225,13 +225,17 @@ impl Builder for DbBuilder {
             .collect();
         let profiles: Vec<(i64, i64, i64)> =
             rows.iter().copied().filter(|(id, ..)| *id >= 0).collect();
-        if let Err(e) = db.add_profile_traffic(&profiles) {
+        if let Err(e) =
+            throne_db::health::notify("add_profile_traffic", db.add_profile_traffic(&profiles))
+        {
             tracing::warn!("saving traffic: {e}");
         }
         // At the save cadence rather than every tick, so a traffic-sorted list moves at most every few seconds.
         let ids: Vec<i64> = profiles.iter().map(|(id, ..)| *id).collect();
-        if let Err(e) = db.reposition_profiles(&ids, throne_model::group_order::SortInput::Traffic)
-        {
+        if let Err(e) = throne_db::health::notify(
+            "reposition_profiles",
+            db.reposition_profiles(&ids, throne_model::group_order::SortInput::Traffic),
+        ) {
             tracing::warn!("sorting by traffic: {e}");
         }
         if Self::aggregation_disabled(&db) {
@@ -331,7 +335,9 @@ impl Builder for DbBuilder {
         }
         paths.push(path.to_owned());
         let stored = serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into());
-        if let Err(e) = db.set_setting("extra_core_paths", &stored) {
+        if let Err(e) =
+            throne_db::health::notify("set_setting", db.set_setting("extra_core_paths", &stored))
+        {
             tracing::warn!("saving extra_core_paths: {e}");
         }
         true

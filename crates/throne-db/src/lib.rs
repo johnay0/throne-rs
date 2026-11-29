@@ -31,6 +31,7 @@ pub type Result<T> = std::result::Result<T, DbError>;
 pub type GroupIds = (i64, Vec<i64>);
 
 pub mod backup;
+pub mod health;
 mod ip_lists;
 mod ip_scans;
 pub mod maintenance;
@@ -307,6 +308,15 @@ pub struct HopReference {
     pub group_name: String,
     pub front: bool,
     pub profile_id: i64,
+}
+
+impl Drop for Database {
+    /// `maybeCheckpoint`: the rows this connection changed count towards the file's WAL checkpoint.
+    fn drop(&mut self) {
+        if let Some(warning) = health::connection_closing(&self.conn) {
+            health::warn(warning);
+        }
+    }
 }
 
 impl Database {

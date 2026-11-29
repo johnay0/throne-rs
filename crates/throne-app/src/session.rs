@@ -106,7 +106,7 @@ pub fn persist_modes(db_path: &Path, tun: bool, system_proxy: bool) {
         ("tun_mode_enabled", tun),
         ("system_proxy_enabled", system_proxy),
     ] {
-        if let Err(e) = db.set_setting(k, b(v)) {
+        if let Err(e) = throne_db::health::notify("set_setting", db.set_setting(k, b(v))) {
             tracing::warn!("saving {k}: {e}");
         }
     }

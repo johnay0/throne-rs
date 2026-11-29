@@ -2382,7 +2382,7 @@ impl Ctx {
         let Some(db) = self.db() else { return };
         let changed = self.settings_effects_before(dialog, changed);
         for (key, value) in &changed {
-            if let Err(e) = db.set_setting(key, value) {
+            if let Err(e) = throne_db::health::notify("set_setting", db.set_setting(key, value)) {
                 self.message(format!("Could not save {key}: {e}"));
                 return;
             }
@@ -2448,7 +2448,7 @@ impl Ctx {
 
     /// Deletes profiles, logging the groups that lose a front or landing proxy.
     fn delete_profiles(&self, db: &mut Database, ids: &[i64]) {
-        if let Err(e) = db.delete_profiles(ids) {
+        if let Err(e) = throne_db::health::notify("delete_profiles", db.delete_profiles(ids)) {
             self.log(e.to_string());
         }
         for line in db.take_hop_log() {
@@ -2684,7 +2684,7 @@ impl Ctx {
         if let Some(endpoint) = endpoint {
             profile.endpoint = endpoint;
         }
-        if let Err(e) = db.save_profile(&profile) {
+        if let Err(e) = throne_db::health::notify("save_profile", db.save_profile(&profile)) {
             return ui.set_form_error(e.to_string().into());
         }
         let _ = db.reposition_profiles(&[profile_id], throne_model::group_order::SortInput::Config);
@@ -2861,7 +2861,7 @@ impl Ctx {
         let mut warnings = warnings;
         self.vpn
             .editor_accepted(&mut profile.outbound, &mut warnings);
-        if let Err(e) = db.save_profile(&profile) {
+        if let Err(e) = throne_db::health::notify("save_profile", db.save_profile(&profile)) {
             return ui.set_editor_error(e.to_string().into());
         }
         // `Configs::RepositionLater(.., SortInput::Config)`: a sorted group moves the edited row.
@@ -2931,7 +2931,10 @@ impl Ctx {
                 else {
                     return;
                 };
-                if let Err(e) = db.set_route_order(&crate::otp_view::moved(&ids, from, to)) {
+                if let Err(e) = throne_db::health::notify(
+                    "set_route_order",
+                    db.set_route_order(&crate::otp_view::moved(&ids, from, to)),
+                ) {
                     self.log(format!("[ERROR] {e}"));
                 }
                 self.render_routes();
@@ -3657,7 +3660,9 @@ impl Ctx {
         let Some(&column) = shown.get(column) else {
             return;
         };
-        if let Err(e) = db.sort_group_by_column(gid, column) {
+        if let Err(e) =
+            throne_db::health::notify("sort_group_by_column", db.sort_group_by_column(gid, column))
+        {
             self.message(e.to_string());
         }
         self.reload_profiles();
@@ -4005,7 +4010,7 @@ impl Ctx {
         {
             self.rt.block_on(self.engine.stop());
         }
-        if let Err(e) = db.delete_group(gid) {
+        if let Err(e) = throne_db::health::notify("delete_group", db.delete_group(gid)) {
             self.message(e.to_string());
         }
         for line in db.take_hop_log() {
@@ -4555,7 +4560,7 @@ impl Ctx {
         profile.test_country.clear();
         profile.ip_out.clear();
         profile.service_checks.clear();
-        if let Err(e) = db.save_profile(&profile) {
+        if let Err(e) = throne_db::health::notify("save_profile", db.save_profile(&profile)) {
             return self.message(e.to_string());
         }
         self.note_profile_edited(id);
@@ -6326,7 +6331,7 @@ impl Ctx {
                 let Some(db) = self.db() else { return };
                 let current = crate::assemble::settings(&db).current_route_id;
                 let running = self.rt.block_on(self.engine.running_profile());
-                if let Err(e) = db.delete_route_draft(id, current) {
+                if let Err(e) = throne_db::health::notify("delete_route_draft", db.delete_route_draft(id, current)) {
                     return self.message(e.to_string());
                 }
                 if running.is_some() && current == id {

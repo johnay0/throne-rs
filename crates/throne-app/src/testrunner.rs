@@ -59,7 +59,7 @@ fn reposition_tested(
     inputs: &[throne_model::group_order::SortInput],
 ) {
     for input in inputs {
-        if let Err(e) = db.reposition(tested, *input) {
+        if let Err(e) = throne_db::health::notify("reposition", db.reposition(tested, *input)) {
             crate::logbuf::push(&e.to_string());
         }
     }
