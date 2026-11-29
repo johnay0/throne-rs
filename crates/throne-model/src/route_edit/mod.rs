@@ -5,6 +5,7 @@
 pub(crate) mod checks;
 pub mod editor;
 pub(crate) mod regex;
+pub mod toggle;
 
 use serde_json::{Map, Value, json};
 
