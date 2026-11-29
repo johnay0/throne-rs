@@ -24,6 +24,7 @@ pub fn request_state() -> RequestState {
             running: matches!(e.state(), ConnectionState::Running),
             system_proxy: e.system_proxy(),
             tun: e.tun(),
+            guarded: throne_engine::killswitch::blocks_app_traffic(),
         })
 }
 
@@ -463,5 +464,32 @@ mod tests {
             ..idle
         };
         assert!(throne_sub::request_route(&s, false, sp).is_err());
+        // An armed kill switch sends every request through the profile, and refuses it while none runs.
+        let guarded = RequestState {
+            guarded: true,
+            ..idle
+        };
+        assert_eq!(
+            throne_sub::request_route(&s, false, guarded).unwrap_err(),
+            "The kill switch blocks this request while no profile is running."
+        );
+        let guarded = RequestState {
+            running: true,
+            ..guarded
+        };
+        assert!(matches!(
+            throne_sub::request_route(&s, false, guarded),
+            Ok(Some(_))
+        ));
+        s.disable_mixed_inbound = true;
+        assert!(throne_sub::request_route(&s, false, guarded).is_err());
+        let tun = RequestState {
+            tun: true,
+            ..guarded
+        };
+        assert!(matches!(
+            throne_sub::request_route(&s, false, tun),
+            Ok(None)
+        ));
     }
 }

@@ -6,6 +6,7 @@
 //! database and the generator.
 
 pub mod connections;
+pub mod killswitch;
 pub mod selector;
 pub mod supervisor;
 pub mod traffic;
@@ -19,6 +20,7 @@ use throne_proto as pb;
 use tokio::sync::{Mutex, broadcast, watch};
 
 pub use connections::{AppDelta, Connection};
+pub use killswitch::{GuardInputs, KillSwitch};
 pub use selector::{Prepare, SelectorInfo, SelectorView};
 pub use supervisor::{CoreState, Supervisor};
 pub use traffic::{Deltas, LiveRates, TrafficGroup};
@@ -45,6 +47,10 @@ pub enum StartOutcome {
     StrictRouteUnavailable(String),
     StartFailed(String),
     Exiting,
+    /// The kill switch is on but not working (`KillSwitchInactive`): its `failureText`.
+    KillSwitchInactive(String),
+    /// The kill switch could not allow the profile's extra core (`ExtraCoreBlocked`).
+    ExtraCoreBlocked,
 }
 
 impl StartOutcome {
@@ -61,6 +67,8 @@ impl StartOutcome {
             Self::StrictRouteUnavailable(_) => "strict_route_unavailable",
             Self::StartFailed(_) => "start_failed",
             Self::Exiting => "exiting",
+            Self::KillSwitchInactive(_) => "kill_switch_inactive",
+            Self::ExtraCoreBlocked => "kill_switch_blocked",
         }
     }
 }
@@ -145,7 +153,63 @@ pub trait Builder: Send + Sync + 'static {
 
     /// What the core measured of an auto selector's members: (profile id, latency) (`PersistHealth`).
     fn selector_health(&self, _latencies: Vec<(i64, i64)>) {}
+
+    /// The settings the kill switch reads (`kill_switch` and the Tun's); off by default.
+    fn guard_inputs(&self) -> GuardInputs {
+        GuardInputs::default()
+    }
+
+    /// `AddExtraCorePath` + `Save` (the Windows kill switch's permit); false when it was listed already.
+    fn add_extra_core_path(&self, _path: &str) -> bool {
+        false
+    }
+
+    /// `requestStart`'s first refusals, before the kill switch: the profile is missing or its group archived.
+    fn available(&self, _profile_id: i64) -> Result<(), StartOutcome> {
+        Ok(())
+    }
+
+    /// `DisplayTypeAndName` of a profile, for the log.
+    fn profile_name(&self, profile_id: i64) -> String {
+        profile_id.to_string()
+    }
 }
+
+/// The builder as the kill switch sees it.
+struct GuardHostOf(Arc<dyn Builder>);
+
+impl killswitch::GuardHost for GuardHostOf {
+    fn inputs(&self) -> GuardInputs {
+        self.0.guard_inputs()
+    }
+
+    fn add_extra_core_path(&self, path: &str) -> bool {
+        self.0.add_extra_core_path(path)
+    }
+}
+
+/// The kill switch as the core's launch sees it.
+struct CoreGuardOf {
+    builder: Arc<dyn Builder>,
+    kill_switch: KillSwitch,
+}
+
+impl supervisor::CoreGuard for CoreGuardOf {
+    fn wants_identity(&self) -> bool {
+        self.builder.guard_inputs().kill_switch && !self.kill_switch.identity_unsupported()
+    }
+
+    fn identity_unsupported(&self) -> bool {
+        self.kill_switch.identity_unsupported()
+    }
+
+    fn note_identity_unsupported(&self, detail: String) {
+        self.kill_switch.note_identity_unsupported(detail);
+    }
+}
+
+/// `kGuardRestartWindowMs`: how long a core restart for the guard counts as pending.
+const GUARD_RESTART_WINDOW: Duration = Duration::from_secs(15);
 
 /// What the engine reports as it runs.
 #[derive(Debug, Clone)]
@@ -160,6 +224,12 @@ pub enum Notice {
     ResumeDeclined,
     /// The current rates, every second while a profile runs.
     Traffic(LiveRates),
+    /// A line of Throne's own for the log view (`MW_show_log`).
+    Log(String),
+    /// The kill switch changed (`KillSwitch::stateChanged`).
+    KillSwitch(killswitch::Status),
+    /// A start was asked for this existing profile (`lastTarget`), whether or not it starts.
+    Target(i64),
 }
 
 struct Shared {
@@ -178,6 +248,12 @@ pub struct Engine {
     ops: Arc<Mutex<()>>,
     notices: broadcast::Sender<Notice>,
     core_up: watch::Receiver<bool>,
+    core_up_tx: Arc<watch::Sender<bool>>,
+    kill_switch: KillSwitch,
+    /// `kill_switch_privilege` of the connected core's privilege probe; `None` until one answered.
+    kill_switch_privilege: Arc<std::sync::Mutex<Option<Option<bool>>>>,
+    /// `m_pending.guardWindow`: when the core was last restarted for the guard.
+    guard_restart: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     /// `spmode_system_proxy`.
     system_proxy: Arc<AtomicBool>,
     /// `spmode_vpn`.
@@ -218,14 +294,29 @@ pub enum TunError {
 impl Engine {
     /// Starts the core; `resume` starts once it connects (the profile running at the last exit).
     pub fn new(launch: CoreLaunch, builder: Arc<dyn Builder>, resume: Option<i64>) -> Self {
-        let (supervisor, mut events) = Supervisor::spawn(launch, resume);
+        let (notices, _) = broadcast::channel(1024);
+        let kill_switch = {
+            let notices: broadcast::Sender<Notice> = notices.clone();
+            KillSwitch::new(
+                launch.core_path.clone(),
+                Arc::new(GuardHostOf(builder.clone())),
+                Arc::new(move |line| {
+                    let _ = notices.send(Notice::Log(line));
+                }),
+            )
+        };
+        let guard: Arc<dyn supervisor::CoreGuard> = Arc::new(CoreGuardOf {
+            builder: builder.clone(),
+            kill_switch: kill_switch.clone(),
+        });
+        let (supervisor, mut events) = Supervisor::spawn(launch, resume, Some(guard));
         let shared = Arc::new(Mutex::new(Shared {
             client: None,
             running: None,
         }));
         let (state, _) = watch::channel(ConnectionState::Idle);
-        let (notices, _) = broadcast::channel(1024);
         let (core_up_tx, core_up) = watch::channel(false);
+        let core_up_tx = Arc::new(core_up_tx);
         let engine = Self {
             supervisor,
             shared,
@@ -234,6 +325,10 @@ impl Engine {
             ops: Arc::new(Mutex::new(())),
             notices,
             core_up,
+            core_up_tx: core_up_tx.clone(),
+            kill_switch,
+            kill_switch_privilege: Arc::default(),
+            guard_restart: Arc::default(),
             system_proxy: Arc::new(AtomicBool::new(false)),
             tun: Arc::new(AtomicBool::new(false)),
             privileged: Arc::new(AtomicBool::new(false)),
@@ -251,8 +346,18 @@ impl Engine {
                         client,
                         resume,
                         privileged,
+                        kill_switch_privilege,
                     } => {
                         e.privileged.store(privileged, Ordering::SeqCst);
+                        *e.kill_switch_privilege.lock().expect("privilege") =
+                            Some(kill_switch_privilege);
+                        // `noteCoreUp`.
+                        e.guard_restart.lock().expect("guard restart").take();
+                        // The core may just have been given root, which the guard needs too.
+                        if e.kill_switch.applied() && e.kill_switch.status().failed_for_privileges()
+                        {
+                            e.kill_switch.apply();
+                        }
                         if !privileged && e.tun.swap(false, Ordering::SeqCst) {
                             let _ = e.notices.send(Notice::CoreLog(
                                 "[Tun] The remembered Tun mode could not be restored: the core runs without the privileges Tun needs."
@@ -292,10 +397,114 @@ impl Engine {
                     supervisor::Event::Log(LogLine { text, .. }) => {
                         let _ = e.notices.send(Notice::CoreLog(text));
                     }
+                    supervisor::Event::Message(text) => {
+                        let _ = e.notices.send(Notice::Log(text));
+                    }
+                }
+            }
+        });
+        // `onKillSwitchStateChanged`: the notice, and the core restart an armed guard needs.
+        let e = engine.clone();
+        tokio::spawn(async move {
+            let mut status = e.kill_switch.watch();
+            let mut was_armed = false;
+            while status.changed().await.is_ok() {
+                let now = status.borrow_and_update().clone();
+                let armed = now.state == killswitch::State::Armed;
+                let entered_armed = armed && !was_armed;
+                was_armed = armed;
+                let _ = e.notices.send(Notice::KillSwitch(now));
+                if entered_armed {
+                    e.on_guard_armed().await;
                 }
             }
         });
         engine
+    }
+
+    /// The kill switch (`Sys::KillSwitch::instance()`).
+    pub fn kill_switch(&self) -> &KillSwitch {
+        &self.kill_switch
+    }
+
+    /// `kill_switch_privilege` of the connected core's privilege probe: `None` before any core answered,
+    /// `Some(None)` when it did not say.
+    pub fn core_kill_switch_privilege(&self) -> Option<Option<bool>> {
+        *self.kill_switch_privilege.lock().expect("privilege")
+    }
+
+    fn guard_restart_pending(&self) -> bool {
+        self.guard_restart
+            .lock()
+            .expect("guard restart")
+            .is_some_and(|t| t.elapsed() < GUARD_RESTART_WINDOW)
+    }
+
+    /// `onGuardArmed`: a core started without the guard identity would have its own traffic blocked.
+    async fn on_guard_armed(&self) {
+        if self.guard_restart_pending() || !self.supervisor.running_without_guard_identity() {
+            return;
+        }
+        let resume = self.shared.lock().await.running;
+        self.restart_core_for_guard(resume).await;
+    }
+
+    /// `restartForGuard`: the running profile goes down with the core and `resume` starts on the next one.
+    async fn restart_core_for_guard(&self, resume: Option<i64>) {
+        *self.guard_restart.lock().expect("guard restart") = Some(std::time::Instant::now());
+        let _ = self.notices.send(Notice::Log(
+            "[Kill switch] Restarting the core so that its own traffic passes the kill switch..."
+                .into(),
+        ));
+        self.restart_core(resume).await;
+    }
+
+    /// Restarts the core (`killForPrivilegeChange`): the running profile goes down with it, `resume` starts on the
+    /// next one, and nothing waits on the old core meanwhile.
+    pub async fn restart_core(&self, resume: Option<i64>) {
+        let was_running = {
+            let mut s = self.shared.lock().await;
+            s.client = None;
+            s.running.take()
+        };
+        let _ = self.core_up_tx.send(false);
+        if was_running.is_some() {
+            self.stop_traffic();
+            self.set_state(ConnectionState::Idle);
+            let _ = self.notices.send(Notice::Running(None));
+        }
+        self.supervisor.restart(resume);
+    }
+
+    /// `StartCoordinator::requestStart`'s kill switch part: waits while it arms, refuses while it is not working,
+    /// and restarts a core that lacks the guard identity first.
+    async fn kill_switch_gate(&self, profile_id: i64) -> Option<StartOutcome> {
+        for _ in 0..2 {
+            self.kill_switch.when_settled().await;
+            let status = self.kill_switch.status();
+            if !status.allows_start() {
+                let name = self.builder.profile_name(profile_id);
+                let _ = self.notices.send(Notice::Log(if status.failed_for_identity() {
+                    format!(
+                        "[Kill switch] Not starting {name}: profiles are refused while the core cannot adopt the kill-switch group (the kill switch keeps blocking)."
+                    )
+                } else {
+                    format!("[Kill switch] Not starting {name}: the kill switch is not active.")
+                }));
+                return Some(StartOutcome::KillSwitchInactive(status.failure_text()));
+            }
+            let needs_restart = status.state == killswitch::State::Armed
+                && self.supervisor.running_without_guard_identity();
+            if !needs_restart && !self.guard_restart_pending() {
+                return None;
+            }
+            if needs_restart && !self.guard_restart_pending() {
+                self.restart_core_for_guard(None).await;
+            }
+            // Waits for the restarted core; the identity it may lack shows in the kill switch next round.
+            self.client(supervisor::CONNECT_TIMEOUT).await?;
+        }
+        None
     }
 
     fn set_state(&self, s: ConnectionState) {
@@ -554,6 +763,13 @@ impl Engine {
 
     /// `requestStart`: builds the profile and starts it, replacing the running one.
     pub async fn start(&self, profile_id: i64) -> StartOutcome {
+        if let Err(refused) = self.builder.available(profile_id) {
+            return refused;
+        }
+        let _ = self.notices.send(Notice::Target(profile_id));
+        if let Some(refused) = self.kill_switch_gate(profile_id).await {
+            return refused;
+        }
         // Ranking an auto selector's pool runs URL tests, so it comes before the start claims the engine.
         self.builder.prepare(self, profile_id, Prepare::Start).await;
         let _op = self.ops.lock().await;
@@ -564,6 +780,15 @@ impl Engine {
             Built::Request(req, info) => (req, *info),
             Built::Refused(outcome) => return outcome,
         };
+        if req.need_extra_process() && !req.extra_process_path().is_empty() {
+            let path = req.extra_process_path().to_owned();
+            if !self.kill_switch.permit_extra_core(&path).await {
+                let _ = self.notices.send(Notice::Log(format!(
+                    "[Kill switch] The extra core {path} could not be allowed through the kill switch."
+                )));
+                return StartOutcome::ExtraCoreBlocked;
+            }
+        }
         let Some(client) = self.client(supervisor::CONNECT_TIMEOUT).await else {
             let reason = self.supervisor.last_core_error();
             return StartOutcome::CoreUnavailable(reason);
@@ -641,8 +866,12 @@ impl Engine {
         self.supervisor.core_pid()
     }
 
+    /// `ExitController::shutdown`'s order: the profile, the core, then the kill switch, which keeps blocking
+    /// whatever would leak around the dying tunnel until the core is gone.
     pub async fn shutdown(&self) {
+        self.kill_switch.note_exiting();
         self.stop().await;
         self.supervisor.shutdown().await;
+        self.kill_switch.shutdown().await;
     }
 }

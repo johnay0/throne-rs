@@ -276,6 +276,8 @@ impl App {
             );
             // At once: the core's first lines (its versions) come while the window is still being set up.
             let early_notices = engine.subscribe();
+            // Before the core can resume a profile (`EngineHost::construct`).
+            engine.kill_switch().apply();
             engine.restore_modes(boot.tun, boot.system_proxy);
             crate::net::register(&engine);
             let last_target = crate::session::persist_starts(&engine, db_path.clone());
@@ -401,6 +403,7 @@ impl App {
             rt.spawn(async move {
                 let mut samples: u64 = 0;
                 let mut runs: u64 = 0;
+                let mut ks_failed = false;
                 let mut is_running = false;
                 while let Ok(n) = notices.recv().await {
                     if let Notice::Running(running) = &n {
@@ -413,8 +416,24 @@ impl App {
                             crate::net::spawn_exit_lookup(&db_path, id, runs, ctx2.ui.clone());
                         }
                     }
+                    // `onKillSwitchStateChanged`: the problem box on entering Failed, closed once it is not.
+                    if let Notice::KillSwitch(st) = &n {
+                        let failed = st.state == throne_engine::killswitch::State::Failed;
+                        let what = match (failed, ks_failed) {
+                            (true, false) => Some("kill_switch_problem"),
+                            (false, _) => Some("kill_switch_resolved"),
+                            _ => None,
+                        };
+                        ks_failed = failed;
+                        let _ = ctx2.ui.upgrade_in_event_loop(move |ui| {
+                            if let Some(what) = what {
+                                ui.invoke_action(what.into());
+                            }
+                            ui.invoke_action("refresh_labels".into());
+                        });
+                    }
                     let line = match &n {
-                        Notice::CoreLog(l) => Some(l.clone()),
+                        Notice::CoreLog(l) | Notice::Log(l) => Some(l.clone()),
                         Notice::CoreGaveUp(r) => Some(format!("[ERROR] {r}")),
                         Notice::ResumeDeclined => Some("[ERROR] Core exits too frequently, stop automatic restart this profile.".into()),
                         _ => None,
@@ -823,6 +842,8 @@ impl App {
 
     /// `persistSessionState`, then stops the profile and the core before the runtime goes away.
     pub async fn shutdown(&self) {
+        // `prepare_exit`: the guard is not re-armed for the API port the stop below gives up.
+        self.engine.kill_switch().note_exiting();
         let api = self.api.borrow_mut().take();
         if let Some(api) = api {
             api.stop().await;
@@ -1307,6 +1328,10 @@ impl Ctx {
             (true, true) => tooltip.push("[Tun+System proxy]".to_owned()),
             _ => {}
         }
+        tooltip.extend(crate::kill_switch::tray_line(
+            settings.kill_switch,
+            &self.engine.kill_switch().status(),
+        ));
         tooltip.push("Throne".to_owned());
         if !route_name.is_empty() && route_name != "Default" {
             tooltip.push(format!("[{route_name}]"));
@@ -1458,9 +1483,26 @@ impl Ctx {
         }
         self.rt.spawn(async move {
             let outcome = engine.start(id).await;
+            let ks = engine.kill_switch().state();
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_busy(false);
-                if outcome != StartOutcome::Started {
+                // `killSwitchProblem` / `extraCoreNotPermitted` instead of the start failure.
+                if let StartOutcome::KillSwitchInactive(_) | StartOutcome::ExtraCoreBlocked = outcome {
+                    if outcome == StartOutcome::ExtraCoreBlocked
+                        && !matches!(ks, throne_engine::killswitch::State::Failed)
+                    {
+                        ui.set_message(
+                            format!(
+                                "{}\n\n{}",
+                                crate::i18n::tr("Kill switch"),
+                                crate::i18n::tr("The kill switch could not be updated to allow this profile's extra core, so the profile was not started. See the log for details.")
+                            )
+                            .into(),
+                        );
+                    } else {
+                        ui.invoke_action("kill_switch_problem".into());
+                    }
+                } else if outcome != StartOutcome::Started {
                     let why = match &outcome {
                         StartOutcome::BuildFailed(e)
                         | StartOutcome::StartFailed(e)
@@ -2335,6 +2377,13 @@ impl Ctx {
         }
         if changed.iter().any(|(k, _)| k.starts_with("remote_api_")) {
             self.restart_api();
+        }
+        // `SettingsSchema::KillSwitch`.
+        if changed
+            .iter()
+            .any(|(k, _)| throne_engine::killswitch::SETTING_KEYS.contains(k))
+        {
+            self.engine.kill_switch().apply();
         }
         if restart && self.rt.block_on(self.engine.running_profile()).is_some() {
             self.set_restart_reasons(vec!["Settings"]);
@@ -5309,6 +5358,10 @@ impl Ctx {
             state.scanner = m.scanner_panel();
         }
         state.vpn_endpoint = self.vpn.trouble();
+        state.kill_switch = crate::kill_switch::data_view_line(
+            &self.engine.kill_switch().status(),
+            self.engine.tun() && self.rt.block_on(self.engine.running_profile()).is_some(),
+        );
         let content = dv::build(&state);
         let lines: Vec<DataLine> = content
             .lines
@@ -5343,6 +5396,12 @@ impl Ctx {
 
     fn action(&self, name: &str) {
         if (name.starts_with("vpn_auth_") || name.starts_with("url_test_")) && self.vpn.action(name)
+        {
+            return;
+        }
+        if name.starts_with("kill_switch_")
+            && let Some(ui) = self.ui.upgrade()
+            && crate::kill_switch::gui_action(&ui, &self.engine, &self.rt, &self.db_path, name)
         {
             return;
         }

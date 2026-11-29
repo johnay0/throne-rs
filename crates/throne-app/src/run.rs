@@ -294,6 +294,64 @@ impl Builder for DbBuilder {
         crate::autoselector::persist_health(&self.db_path, &latencies);
     }
 
+    fn guard_inputs(&self) -> throne_engine::GuardInputs {
+        let Ok(db) = throne_db::Database::open(&self.db_path) else {
+            return throne_engine::GuardInputs::default();
+        };
+        let s = db.settings().unwrap_or_default();
+        throne_engine::GuardInputs {
+            kill_switch: s.kill_switch,
+            disable_private_range_bypass: s.disable_private_range_bypass,
+            vpn_tun_ipv4_cidr: s.vpn_tun_ipv4_cidr,
+            vpn_tun_ipv6_cidr: s.vpn_tun_ipv6_cidr,
+            vpn_l3_bridge: s.vpn_l3_bridge,
+            extra_core_paths: extra_core_paths(&db),
+        }
+    }
+
+    fn add_extra_core_path(&self, path: &str) -> bool {
+        let Ok(db) = throne_db::Database::open(&self.db_path) else {
+            return false;
+        };
+        let mut paths = extra_core_paths(&db);
+        if paths.iter().any(|p| p == path) {
+            return false;
+        }
+        paths.push(path.to_owned());
+        let stored = serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into());
+        if let Err(e) = db.set_setting("extra_core_paths", &stored) {
+            tracing::warn!("saving extra_core_paths: {e}");
+        }
+        true
+    }
+
+    fn available(&self, profile_id: i64) -> Result<(), StartOutcome> {
+        let db = throne_db::Database::open(&self.db_path)
+            .map_err(|e| StartOutcome::BuildFailed(e.to_string()))?;
+        let Ok(Some(profile)) = db.profile(profile_id) else {
+            return Err(StartOutcome::NotFound);
+        };
+        if db
+            .group(profile.gid)
+            .ok()
+            .flatten()
+            .is_none_or(|g| g.archive)
+        {
+            return Err(StartOutcome::GroupUnavailable);
+        }
+        Ok(())
+    }
+
+    fn profile_name(&self, profile_id: i64) -> String {
+        throne_db::Database::open(&self.db_path)
+            .ok()
+            .and_then(|db| db.profile(profile_id).ok().flatten())
+            .map_or_else(
+                || profile_id.to_string(),
+                |p| throne_model::endpoint::display_type_and_name(&p),
+            )
+    }
+
     fn stats_enabled(&self) -> bool {
         throne_db::Database::open(&self.db_path)
             .map(|db| crate::assemble::settings(&db).enable_stats)
@@ -324,6 +382,15 @@ impl Builder for DbBuilder {
     }
 }
 
+/// `GetExtraCorePaths`: a JSON array of program paths.
+fn extra_core_paths(db: &throne_db::Database) -> Vec<String> {
+    db.setting("extra_core_paths")
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
+        .unwrap_or_default()
+}
+
 pub async fn run(
     core: CoreLaunch,
     db_path: PathBuf,
@@ -346,6 +413,7 @@ pub async fn run(
         while let Ok(n) = notices.recv().await {
             match n {
                 Notice::CoreLog(line) => println!("core: {line}"),
+                Notice::Log(line) => println!("log: {line}"),
                 other => println!("engine: {other:?}"),
             }
         }

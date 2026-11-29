@@ -24,6 +24,7 @@ mod hotkeys;
 mod i18n;
 mod import;
 mod instance;
+mod kill_switch;
 mod lan;
 mod live_chart;
 mod logbuf;
@@ -321,7 +322,13 @@ fn main() -> Result<()> {
             allow,
             source,
         };
-        let restart = rt.block_on(headless::run(core, data_dir, api, !args.no_resume))?;
+        let restart = rt.block_on(headless::run(
+            core,
+            data_dir,
+            api,
+            !args.no_resume,
+            args.no_kill_switch,
+        ))?;
         if restart {
             drop(rt);
             std::process::exit(restart::perform(args.restart_mode));

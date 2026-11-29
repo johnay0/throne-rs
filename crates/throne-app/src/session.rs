@@ -86,6 +86,10 @@ pub fn persist_starts(engine: &Engine, db_path: PathBuf) -> LastTarget {
     let mut notices = engine.subscribe();
     tokio::spawn(async move {
         while let Ok(n) = notices.recv().await {
+            // `lastTarget`: set by every start of an existing profile, refused or not.
+            if let Notice::Target(id) = n {
+                target.store(id, std::sync::atomic::Ordering::Relaxed);
+            }
             if let Notice::Running(Some(id)) = n {
                 target.store(id, std::sync::atomic::Ordering::Relaxed);
                 let db_path = db_path.clone();

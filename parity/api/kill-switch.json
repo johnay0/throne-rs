@@ -1,0 +1,19 @@
+{
+ "description": "The kill switch with a core that is not root: the guard refuses (privilege), so the status reports it failed and degraded, starts are refused with its failure text, a Tun setting re-applies it, and turning it off lets profiles start again.",
+ "calls": [
+  ["GET", "/v1/status", null],
+  ["POST", "/v1/import", {"as": "profiles", "text": "socks5://127.0.0.1:1080#a\n"}],
+  ["PUT", "/v1/settings", {"settings": {"kill_switch": true}}],
+  ["SLEEP", 1500],
+  ["GET", "/v1/status", null],
+  ["PUT", "/v1/connection", {"profile": 1}],
+  ["PUT", "/v1/settings", {"settings": {"tun_ipv4_cidr": "172.20.0.1/24"}}],
+  ["SLEEP", 1500],
+  ["GET", "/v1/status", null],
+  ["PUT", "/v1/settings", {"settings": {"kill_switch": false}}],
+  ["SLEEP", 500],
+  ["GET", "/v1/status", null],
+  ["PUT", "/v1/connection", {"profile": 1}],
+  ["DELETE", "/v1/connection", null]
+ ]
+}

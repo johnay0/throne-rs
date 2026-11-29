@@ -28,12 +28,24 @@ pub enum CoreState {
     ShuttingDown,
 }
 
+/// The kill switch as the core's launch sees it (`CoreProcess::Start`, `CoreSupervisor::onCoreExited`).
+pub trait CoreGuard: Send + Sync + 'static {
+    /// `guard_identity`: start the next core with `THRONE_GUARD=1` (kill_switch on, the identity not known to fail).
+    fn wants_identity(&self) -> bool;
+    /// `identityUnsupported`.
+    fn identity_unsupported(&self) -> bool;
+    /// `noteIdentityUnsupported`: a core exited with `kCoreIdentityExitCode` before it connected.
+    fn note_identity_unsupported(&self, detail: String);
+}
+
 /// What the supervisor tells the engine.
 pub enum Event {
     /// A verified core connected and answered the privilege probe. `resume`: the profile to start again.
     Started {
         client: CoreClient,
         privileged: bool,
+        /// `kill_switch_privilege`: Linux euid 0 with CAP_NET_ADMIN, macOS euid 0; unset on Windows.
+        kill_switch_privilege: Option<bool>,
         resume: Option<i64>,
     },
     /// The core exited unexpectedly.
@@ -45,6 +57,8 @@ pub enum Event {
     /// "Core exits too frequently": the profile is not resumed again.
     ResumeDeclined,
     Log(LogLine),
+    /// A line of Throne's own for the log view.
+    Message(String),
 }
 
 enum Command {
@@ -61,6 +75,9 @@ pub struct Supervisor {
     last_error: Arc<Mutex<String>>,
     /// The running core's process id, 0 while none runs.
     core_pid: Arc<std::sync::atomic::AtomicU32>,
+    /// The running core was started with `THRONE_GUARD=1`.
+    guard_identity: Arc<std::sync::atomic::AtomicBool>,
+    guard: Option<Arc<dyn CoreGuard>>,
 }
 
 impl Supervisor {
@@ -68,14 +85,18 @@ impl Supervisor {
     pub fn spawn(
         launch: CoreLaunch,
         resume: Option<i64>,
+        guard: Option<Arc<dyn CoreGuard>>,
     ) -> (Self, mpsc::UnboundedReceiver<Event>) {
         let (commands, rx) = mpsc::unbounded_channel();
         let (events, events_rx) = mpsc::unbounded_channel();
         let (state_tx, state) = watch::channel(CoreState::NotStarted);
         let last_error = Arc::new(Mutex::new(String::new()));
         let core_pid = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let guard_identity = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let task = Task {
             core_pid: core_pid.clone(),
+            guard_identity: guard_identity.clone(),
+            guard: guard.clone(),
             launch,
             commands: rx,
             events,
@@ -93,6 +114,8 @@ impl Supervisor {
                 state,
                 last_error,
                 core_pid,
+                guard_identity,
+                guard,
             },
             events_rx,
         )
@@ -109,6 +132,22 @@ impl Supervisor {
     /// `corePid`: the running core's process id, if one runs.
     pub fn core_pid(&self) -> Option<u32> {
         Some(self.core_pid.load(std::sync::atomic::Ordering::Relaxed)).filter(|p| *p != 0)
+    }
+
+    /// `runningWithoutGuardIdentity`: a connected core started without `THRONE_GUARD`, whose own traffic an armed
+    /// guard would block. Always false on Windows, where the guard knows the core by its executable.
+    pub fn running_without_guard_identity(&self) -> bool {
+        if cfg!(windows) {
+            return false;
+        }
+        // A restart for the guard could never give it the identity here.
+        if self.guard.as_ref().is_none_or(|g| g.identity_unsupported()) {
+            return false;
+        }
+        self.state() == CoreState::Connected
+            && !self
+                .guard_identity
+                .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// `lastCoreError`: what the last core that exited said about it, one line.
@@ -251,6 +290,8 @@ struct Task {
     state: watch::Sender<CoreState>,
     last_error: Arc<Mutex<String>>,
     core_pid: Arc<std::sync::atomic::AtomicU32>,
+    guard_identity: Arc<std::sync::atomic::AtomicBool>,
+    guard: Option<Arc<dyn CoreGuard>>,
     /// `m_startWhenUp`.
     resume: Option<i64>,
     failures: u32,
@@ -268,6 +309,8 @@ enum Ended {
     Restart {
         resume: Option<i64>,
     },
+    /// It exited with `kCoreIdentityExitCode`: not a failure; the next core starts without `THRONE_GUARD`.
+    Identity,
     Shutdown(tokio::sync::oneshot::Sender<()>),
 }
 
@@ -312,6 +355,12 @@ impl Task {
                     self.set_state(CoreState::ShuttingDown);
                     let _ = done.send(());
                     return;
+                }
+                Ended::Identity => {
+                    let _ = self
+                        .events
+                        .send(Event::Message("[Warn] Restarting the core ...".into()));
+                    delay = INTENT_RESTART_DELAY;
                 }
                 Ended::Restart { resume } => {
                     // Not a core failure: it leaves the counters and any give-up.
@@ -411,8 +460,12 @@ impl Task {
                 };
             }
         };
-        let (mut process, mut logs) = match CoreProcess::spawn(&self.launch, &listener.full_name())
-        {
+        // `guard_identity`: never inherited, decided for each core.
+        let mut launch = self.launch.clone();
+        launch.kill_switch = self.guard.as_ref().is_some_and(|g| g.wants_identity());
+        self.guard_identity
+            .store(launch.kill_switch, std::sync::atomic::Ordering::SeqCst);
+        let (mut process, mut logs) = match CoreProcess::spawn(&launch, &listener.full_name()) {
             Ok(p) => p,
             Err(e) => {
                 self.note_error(one_line(&format!("failed to start the core: {e}")));
@@ -448,8 +501,12 @@ impl Task {
                 line = logs.recv() => if let Some(line) = line {
                     self.forward(&line, &mut tail);
                 },
-                _ = process.wait() => {
+                status = process.wait() => {
                     self.drain(&mut logs, &mut tail).await;
+                    let code = status.ok().and_then(|s| s.code());
+                    if let Some(end) = self.identity_exit(code, &tail) {
+                        return end;
+                    }
                     self.note_error(tail.cause());
                     return Ended::Exit { was_connected: false, connected_at: None };
                 }
@@ -478,17 +535,16 @@ impl Task {
         };
 
         let client = CoreClient::new(stream);
-        let privileged = client
-            .is_privileged(&pb::EmptyReq {})
-            .await
-            .map(|r| r.has_privilege())
-            .unwrap_or(false);
+        let probe = client.is_privileged(&pb::EmptyReq {}).await.ok();
+        let privileged = probe.as_ref().is_some_and(|r| r.has_privilege());
+        let kill_switch_privilege = probe.as_ref().and_then(|r| r.kill_switch_privilege);
         let connected_at = Instant::now();
         self.start_failures = 0;
         self.set_state(CoreState::Connected);
         let _ = self.events.send(Event::Started {
             client,
             privileged,
+            kill_switch_privilege,
             resume: self.resume.take(),
         });
         loop {
@@ -510,6 +566,27 @@ impl Task {
                 }
             }
         }
+    }
+
+    /// `onCoreExited`'s identity case: a core that never connected and could not adopt the guard group. Not a
+    /// start failure: the kill switch fails closed instead, and the next core starts without `THRONE_GUARD`.
+    fn identity_exit(&self, code: Option<i32>, tail: &StderrTail) -> Option<Ended> {
+        let guard = self.guard.as_ref()?;
+        if code != Some(crate::killswitch::CORE_IDENTITY_EXIT_CODE) || guard.identity_unsupported()
+        {
+            return None;
+        }
+        let cause = tail.cause();
+        let detail = if cause.is_empty() {
+            "kill switch: cannot adopt the guard group".to_owned()
+        } else {
+            cause
+        };
+        tracing::warn!(
+            "[Core] The core cannot adopt the kill-switch group ({detail}); restarting it without the guard identity"
+        );
+        guard.note_identity_unsupported(detail);
+        Some(Ended::Identity)
     }
 
     fn on_command(&mut self, cmd: Option<Command>) -> Option<Ended> {

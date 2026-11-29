@@ -131,11 +131,11 @@ pub struct ProxyInputs<'a> {
 }
 
 pub fn mixed_inbound(p: &ProxyInputs<'_>) -> Result<Option<String>, String> {
-    // The kill switch (`BlocksAppTraffic`) is not ported.
     let state = throne_sub::RequestState {
         running: p.running,
         system_proxy: p.system_proxy,
         tun: p.tun,
+        guarded: throne_engine::killswitch::blocks_app_traffic(),
     };
     let Some(proxy) =
         throne_sub::request_route(p.settings, p.use_proxy, state).map_err(|e| tr(&e))?

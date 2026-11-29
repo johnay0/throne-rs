@@ -26,6 +26,8 @@ pub struct RequestState {
     pub system_proxy: bool,
     /// `spmode_vpn`.
     pub tun: bool,
+    /// `KillSwitch::BlocksAppTraffic`: a guard is armed or arming, so a direct request would be dropped.
+    pub guarded: bool,
 }
 
 /// `RequestUsesMixedInbound` with `MixedInboundProxy`: `Ok(Some)` through the running profile's mixed inbound,
@@ -36,11 +38,15 @@ pub fn request_route(
     use_proxy: bool,
     state: RequestState,
 ) -> Result<Option<MixedProxy>, String> {
-    if !settings.net_use_proxy && !state.system_proxy && !use_proxy {
+    if !settings.net_use_proxy && !state.system_proxy && !use_proxy && !state.guarded {
         return Ok(None);
     }
     if !state.running {
-        return Err("Request with proxy but no profile started.".into());
+        return Err(if state.guarded {
+            "The kill switch blocks this request while no profile is running.".into()
+        } else {
+            "Request with proxy but no profile started.".into()
+        });
     }
     if settings.disable_mixed_inbound {
         if state.tun {
