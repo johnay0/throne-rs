@@ -500,7 +500,7 @@ impl App {
                 let double = matches!(ctx.view.borrow().last_click,
                     Some((r, at)) if r == row && now.duration_since(at) < std::time::Duration::from_millis(400));
                 ctx.view.borrow_mut().last_click = if double { None } else { Some((row, now)) };
-                if double {
+                if double && !ctx.select_pick_row(row as usize) {
                     ctx.action("menu_edit");
                 }
             });
@@ -567,6 +567,9 @@ impl App {
                 let Some(seq) = crate::shortcuts::from_event(&text, ctrl, alt, shift, meta) else {
                     return false;
                 };
+                if seq == "Escape" && ctx.select_cancel() {
+                    return true;
+                }
                 let table = ctx
                     .db()
                     .and_then(|db| db.setting("shortcuts").ok().flatten())
@@ -1300,6 +1303,7 @@ impl Ctx {
         if now() - self.view.borrow().last_test_time > 2 {
             ui.set_running_label(label.into());
         }
+        self.select_status(&ui);
         let host = &settings.inbound_address;
         let mut address = if host.contains(':') {
             format!("[{host}]:{}", settings.inbound_socks_port)
@@ -1417,6 +1421,9 @@ impl Ctx {
             .map(|(_, n)| n.clone())
             .unwrap_or_default();
         let mut tooltip = Vec::new();
+        if self.selecting() {
+            tooltip.push(format!("[{}]", crate::i18n::tr("Select")));
+        }
         match (tun, proxy) {
             (true, false) => tooltip.push("[Tun]".to_owned()),
             (false, true) => tooltip.push("[System proxy]".to_owned()),
@@ -1570,7 +1577,7 @@ impl Ctx {
         let Some(id) = self.view.borrow().profiles.get(row as usize).map(|p| p.id) else {
             return;
         };
-        self.start(id);
+        self.profile_start(Some(id));
     }
 
     fn start(&self, id: i64) {
@@ -2484,6 +2491,9 @@ impl Ctx {
     /// The profile editor, on the link when the type has one.
     /// `DialogEditProfile`: the type's form, or the link/JSON editor for a type without one.
     fn open_form_or_editor(&self, p: &Profile) {
+        if p.profile_type == "chain" {
+            return self.open_chain(p);
+        }
         let Some(form) = crate::profile_form::form_for(&p.profile_type) else {
             return self.open_editor(p);
         };
@@ -5376,11 +5386,7 @@ impl Ctx {
                 self.close_connections(ids);
             }
 
-            "menu_start" => {
-                if let Some(p) = self.current_profile() {
-                    self.start(p.id);
-                }
-            }
+            "menu_start" => self.profile_start(self.current_profile().map(|p| p.id)),
             "menu_stop" => self.stop(),
             "menu_add_from_input" => self.prompt("new_profile", "New profile", "Share link or subscription body", ""),
             "actionAdd_profile_from_File" => self.prompt("import_file", "Import from file", "File path", ""),
@@ -6311,6 +6317,7 @@ impl Ctx {
             }
             "editor_accept" => self.editor_accepted(),
             cmd if cmd.starts_with("rshare:") => self.route_share_action(&cmd["rshare:".len()..]),
+            cmd if cmd.starts_with("chain:") => self.chain_action(&cmd["chain:".len()..]),
             cmd if cmd.starts_with("routes_clicked:") => {
                 if let Some((what, id)) = cmd["routes_clicked:".len()..].split_once(':') {
                     self.routes_clicked(what, id.parse().unwrap_or(-1));
@@ -6463,8 +6470,8 @@ impl Ctx {
             "tray_connect" => {
                 if self.rt.block_on(self.engine.running_profile()).is_some() {
                     self.stop();
-                } else if let Some(id) = self.profile_to_start() {
-                    self.start(id);
+                } else {
+                    self.profile_start(self.profile_to_start());
                 }
             }
             "tray_system_proxy" => {
@@ -6584,9 +6591,7 @@ impl Ctx {
                 let _ = slint::quit_event_loop();
             }
             tray if tray.starts_with("tray_profile:") => {
-                if let Ok(id) = tray["tray_profile:".len()..].parse() {
-                    self.start(id);
-                }
+                self.profile_start(tray["tray_profile:".len()..].parse().ok());
             }
             tray if tray.starts_with("tray_route:") => {
                 let Ok(id) = tray["tray_route:".len()..].parse::<i64>() else { return };
@@ -6719,6 +6724,7 @@ fn display_time(secs: i64) -> String {
 
 use crate::data_view::readable_size;
 
+mod chain;
 mod route_share;
 mod services_gui;
 

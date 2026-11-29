@@ -86,6 +86,15 @@ fn now() -> i64 {
 
 /// `testRunnerBatchRpcTimeoutMs`.
 fn batch_timeout(settings: &throne_model::Settings, tags: usize) -> Duration {
+    batch_timeout_with(settings, tags, 0)
+}
+
+/// `testRunnerBatchRpcTimeoutMs` with two requests per tag and a DNS tunnel's startup allowance.
+pub fn batch_timeout_with(
+    settings: &throne_model::Settings,
+    tags: usize,
+    startup_allowance_ms: i64,
+) -> Duration {
     let mut concurrency = settings.test_concurrent;
     if concurrency <= 0 || concurrency >= 500 {
         concurrency = CORE_MAX_CONCURRENCY;
@@ -96,7 +105,9 @@ fn batch_timeout(settings: &throne_model::Settings, tags: usize) -> Duration {
         CORE_DEFAULT_TIMEOUT_MS
     };
     let rounds = (tags.max(1) as i64 + concurrency - 1) / concurrency;
-    let total = rounds * (TUNNEL_HANDSHAKE_MS + 2 * timeout + TUNNEL_STARTUP_MS) + RPC_SLACK_MS;
+    let total = rounds
+        * (TUNNEL_HANDSHAKE_MS + 2 * timeout + TUNNEL_STARTUP_MS + startup_allowance_ms)
+        + RPC_SLACK_MS;
     Duration::from_millis(total.max(0) as u64)
 }
 

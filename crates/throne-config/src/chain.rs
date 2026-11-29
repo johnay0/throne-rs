@@ -375,7 +375,7 @@ fn unwrap_chain(env: &ChainEnv, id: i64) -> Vec<i64> {
     }
 }
 
-fn is_vpn_endpoint(o: &Outbound) -> bool {
+pub(crate) fn is_vpn_endpoint(o: &Outbound) -> bool {
     matches!(o.kind(), "openvpn" | "openconnect")
 }
 

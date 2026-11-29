@@ -1,0 +1,196 @@
+// 1.4.5's chain editor (`DialogEditProfile` with `EditChain`): the name, the hop list read top to bottom, each hop
+// a `ProxyItem` (name with Change and Remove; effective address and test result; type and traffic), the checks of
+// the list, the hop-by-hop test's status, "Select profile" and "Test hops". Qt drags the rows; here each row has
+// Up and Down instead. Every button reports a `chain:` action.
+import { Button, LineEdit, ListView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export struct ChainHopRow {
+    kind: string,
+    name: string,
+    address: string,
+    traffic: string,
+    result: string,
+    // The step test's explanation, shown while the result is hovered.
+    result-tip: string,
+    // "", muted, success or danger (`ProxyItem::setColorRole`).
+    result-role: string,
+}
+
+export struct ChainView {
+    title: string,
+    name: string,
+    rows: [ChainHopRow],
+    // The "Hops" checks: an error stops OK, a warning does not.
+    error: string,
+    warning: string,
+    // `step_status`, hidden when empty.
+    status: string,
+    status-role: string,
+    testing: bool,
+    // A refusal on save.
+    save-error: string,
+}
+
+// ThemeManager's colour roles.
+component RoleText inherits Text {
+    in property <string> role;
+    property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    color: role == "danger" ? (dark ? #ef5350 : #c62828)
+        : role == "success" ? (dark ? #66bb6a : #2e7d32)
+        : role == "tag" ? (dark ? #fb7299 : #c2185b)
+        : role == "muted" ? Palette.foreground.mix(Palette.background, 0.38)
+        : Palette.foreground;
+}
+
+// A role-coloured label whose tool tip shows below it while hovered.
+component TipLabel inherits Rectangle {
+    in property <string> text;
+    in property <string> role;
+    in property <string> tool-tip;
+    min-width: label.min-width;
+    preferred-width: label.preferred-width;
+    min-height: label.min-height;
+    label := RoleText {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        role: root.role;
+        horizontal-alignment: right;
+        overflow: elide;
+    }
+    TouchArea {
+        changed has-hover => {
+            if (self.has-hover && root.tool-tip != "") {
+                tip.show();
+            } else {
+                tip.close();
+            }
+        }
+    }
+    tip := PopupWindow {
+        x: root.width - 320px;
+        y: root.height + 2px;
+        width: 320px;
+        close-policy: no-auto-close;
+        Rectangle {
+            background: Palette.alternate-background;
+            border-color: Palette.border;
+            border-width: 1px;
+            border-radius: 4px;
+            VerticalLayout {
+                padding: 6px;
+                Text { text: root.tool-tip; font-size: 12px; wrap: word-wrap; }
+            }
+        }
+    }
+}
+
+export component ChainEditor inherits Rectangle {
+    in property <ChainView> view;
+    callback action(string);
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(640px, parent.width - 40px);
+        height: parent.height - 40px;
+        background: Palette.background;
+        border-radius: 6px;
+        VerticalBox {
+            Text { text: root.view.title; font-weight: 700; }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: @tr("Name"); vertical-alignment: center; min-width: 80px; }
+                LineEdit {
+                    text: root.view.name;
+                    horizontal-stretch: 1;
+                    edited(t) => { root.action("chain:name:" + t); }
+                }
+            }
+            Text { text: @tr("Traffic order is from top to bottom"); }
+            Rectangle {
+                vertical-stretch: 1;
+                border-color: Palette.border;
+                border-width: 1px;
+                ListView {
+                    for hop[i] in root.view.rows: Rectangle {
+                        background: Math.mod(i, 2) == 1 ? Palette.alternate-background : transparent;
+                        VerticalLayout {
+                            padding: 6px;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: hop.name;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Button {
+                                    text: "↑";
+                                    enabled: i > 0;
+                                    clicked => { root.action("chain:up:" + i); }
+                                }
+                                Button {
+                                    text: "↓";
+                                    enabled: i < root.view.rows.length - 1;
+                                    clicked => { root.action("chain:down:" + i); }
+                                }
+                                Button { text: @tr("Change"); clicked => { root.action("chain:change:" + i); } }
+                                Button { text: @tr("Remove"); clicked => { root.action("chain:remove:" + i); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                RoleText {
+                                    text: hop.address;
+                                    role: "muted";
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                TipLabel {
+                                    text: hop.result;
+                                    role: hop.result-role;
+                                    tool-tip: hop.result-tip;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                RoleText {
+                                    text: hop.kind;
+                                    role: "tag";
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Text { text: hop.traffic; horizontal-alignment: right; }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.view.error != "": Text { text: root.view.error; color: #d32f2f; wrap: word-wrap; }
+            if root.view.warning != "": Text { text: root.view.warning; color: #e08600; wrap: word-wrap; }
+            if root.view.status != "": RoleText {
+                text: root.view.status;
+                role: root.view.status-role;
+                wrap: word-wrap;
+            }
+            HorizontalBox {
+                padding: 0;
+                Button { text: @tr("Select profile"); clicked => { root.action("chain:select"); } }
+                Button {
+                    text: @tr("Test hops");
+                    enabled: !root.view.testing;
+                    clicked => { root.action("chain:test"); }
+                }
+            }
+            if root.view.save-error != "": Text { text: root.view.save-error; color: #d32f2f; wrap: word-wrap; }
+            HorizontalBox {
+                padding: 0;
+                Button { text: @tr("Edit JSON"); clicked => { root.action("chain:json"); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: @tr("Cancel"); clicked => { root.action("chain:cancel"); } }
+                Button { text: @tr("OK"); primary: true; clicked => { root.action("chain:ok"); } }
+            }
+        }
+    }
+}

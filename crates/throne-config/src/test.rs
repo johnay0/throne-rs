@@ -103,8 +103,29 @@ fn classify(
     })
 }
 
+/// `TestBuildOptions`: the tag prefix of each built chain and whether the group's front and landing proxies wrap it.
+pub(crate) struct TestOptions<'a> {
+    pub chain_prefix: &'a str,
+    pub group_hops: bool,
+}
+
 /// `BuildTestConfig(profiles)`.
 pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
+    build_test_with(
+        input,
+        &TestOptions {
+            chain_prefix: tags::PROXY,
+            group_hops: true,
+        },
+    )
+}
+
+/// `buildTestConfigImpl`. Without `validate` 1.4.5 stops at the first profile that fails to build; the caller
+/// reads that from `skipped`.
+pub(crate) fn build_test_with(
+    input: &TestInput,
+    options: &TestOptions,
+) -> Result<TestOutput, BuildError> {
     let TestInput {
         settings,
         profiles,
@@ -192,8 +213,14 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
                 vec![Hop::XrayFull(p.outbound.clone())],
             )
         } else {
-            let hop_ids = main_hop_ids(p.id, p.outbound, p.group);
-            let prefix = format!("{}-{suffix}", tags::PROXY);
+            let no_group_hops = Group::default();
+            let hop_group = if options.group_hops {
+                p.group
+            } else {
+                &no_group_hops
+            };
+            let hop_ids = main_hop_ids(p.id, p.outbound, hop_group);
+            let prefix = format!("{}-{suffix}", options.chain_prefix);
             suffix += 1;
             // A batch marks a profile that fails to build as failed and tests the rest.
             match resolve_hops(&env, &hop_ids, settings) {
