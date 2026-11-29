@@ -28,7 +28,9 @@ mod palette;
 mod paths;
 mod profile_columns;
 mod profile_endpoint;
+mod profile_filter;
 mod profile_form;
+mod profile_selection;
 mod qr_scan;
 mod restart;
 mod route_lookup;
@@ -45,11 +47,13 @@ mod settings_api;
 mod settings_dialog;
 mod shortcuts;
 mod smoke;
+mod stats_guard;
 mod sub;
 mod sub_card;
 mod testrunner;
 mod theme;
 mod traffic_graph;
+mod traffic_view;
 mod tray;
 mod update;
 mod validity;
@@ -68,7 +72,14 @@ fn main() -> Result<()> {
         )
         .init();
 
-    let args = paths::Args::parse(std::env::args().skip(1))?;
+    // `ExitCode::Usage`: a bad option, option value or environment value.
+    let args = match paths::Args::parse(std::env::args().skip(1)) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e:#}");
+            std::process::exit(64);
+        }
+    };
     if args.version {
         println!("Throne (throne-rs) {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -209,18 +220,56 @@ fn main() -> Result<()> {
     };
     if args.headless {
         drop(db);
-        let listen = headless::parse_listen(
+        let listen = match headless::parse_listen(
             args.api_listen
                 .as_deref()
                 .unwrap_or(headless::DEFAULT_LISTEN),
-        )?;
-        let restart = rt.block_on(headless::run(
-            core,
-            data_dir,
+        ) {
+            Ok(l) => l,
+            Err(e) => {
+                let origin = match args.api_source {
+                    "env" => "THRONE_API_LISTEN",
+                    _ => "--api-listen",
+                };
+                eprintln!("{origin}: {e:#}");
+                std::process::exit(64);
+            }
+        };
+        // `CheckExplicitKeyFile`: a named key file must hold a key (`ExitCode::Config`).
+        let key_file = match &args.api_key_file {
+            Some(f) if listen.is_some() => {
+                let path = std::path::absolute(f).unwrap_or_else(|_| f.clone());
+                let read = std::fs::read_to_string(&path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| {
+                        throne_api::protocol::key_from_text(&t)
+                            .ok_or_else(|| "it holds no Throne API key".to_owned())
+                    });
+                match read {
+                    Ok(key) => Some((key, path)),
+                    Err(why) => {
+                        eprintln!(
+                            "The API key file {0} is not usable: {why}. Create one with: thronectl keygen -o {0}",
+                            path.display()
+                        );
+                        std::process::exit(78);
+                    }
+                }
+            }
+            _ => None,
+        };
+        let api = headless::ApiOptions {
             listen,
-            args.api_admin_lan,
-            !args.no_resume,
-        ))?;
+            admin_lan: args.api_admin_lan,
+            key_file,
+            allow: args
+                .api_allow
+                .as_deref()
+                .map(headless::parse_allow_list)
+                .unwrap_or_default(),
+            source: args.api_source,
+        };
+        let restart = rt.block_on(headless::run(core, data_dir, api, !args.no_resume))?;
         if restart {
             drop(rt);
             std::process::exit(restart::perform(args.restart_mode));

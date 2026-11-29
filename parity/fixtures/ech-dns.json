@@ -1,0 +1,17 @@
+{
+  "description": "ECH without a static config: the HTTPS query names go to dns-direct, ECH resolvers get their own dns-ech-N servers (test boxes too). Ids: 1 vless ECH by SNI, 2 trojan ECH with query_server_name and a DoH resolver, 3 ECH with a dhcp resolver (falls back to dns-direct), 4 ECH with a static config (nothing), 5 ECH on an IP without SNI (nothing), 6 hysteria2 ECH with a resolver on a second name, 7 chain of 2 and 1, 8 anytls ECH sharing the name of 2 with another resolver (the first one wins), 9 ECH with an unparsable resolver.",
+  "settings": {"remote_dns": "tls://8.8.8.8", "direct_dns": "1.1.1.1 , 9.9.9.9"},
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "vless", "tag": "v", "server": "v.example.com", "server_port": 443, "uuid": "11111111-2222-3333-4444-555555555555", "tls": {"enabled": true, "server_name": "sni.example.com", "ech": {"enabled": true}}},
+      {"type": "trojan", "tag": "t", "server": "t.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "t.example.com", "ech": {"enabled": true, "query_server_name": "public.example.net", "resolver": "https://1.1.1.1/dns-query"}}},
+      {"type": "trojan", "tag": "t dhcp", "server": "d.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "ech": {"enabled": true, "resolver": "dhcp://auto"}}},
+      {"type": "trojan", "tag": "t static", "server": "st.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "ech": {"enabled": true, "config": ["-----BEGIN ECH CONFIGS-----", "AEX+DQBBpQAgACB/", "-----END ECH CONFIGS-----"]}}},
+      {"type": "trojan", "tag": "t ip", "server": "192.0.2.50", "server_port": 443, "password": "pw", "tls": {"enabled": true, "ech": {"enabled": true}}},
+      {"type": "hysteria2", "tag": "hy", "server": "hy.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "Hy.Example.com", "ech": {"enabled": true, "resolver": "tls://9.9.9.9"}}},
+      {"type": "chain", "tag": "ech chain", "name": "ech chain", "list": [2, 1]},
+      {"type": "anytls", "tag": "a", "server": "a.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "x", "ech": {"enabled": true, "query_server_name": "public.example.net", "resolver": "8.8.4.4"}}},
+      {"type": "trojan", "tag": "t badres", "server": "b.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "b.example.com", "ech": {"enabled": true, "resolver": "ftp://nope"}}}
+    ]}
+  ]
+}

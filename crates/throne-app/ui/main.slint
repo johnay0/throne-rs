@@ -10,13 +10,14 @@ import { TrafficGraph, GraphLine } from "traffic_graph.slint";
 import { ProfileEditor } from "profile_editor.slint";
 import { RoutesManager, RouteRow } from "routes_manager.slint";
 import { RuntimeStats, StatRow, StatServices } from "runtime_stats.slint";
-import { ProfilesTable, ProfileRow } from "profiles_table.slint";
+import { ProfilesTable, ProfileRow, ProfilesTableState } from "profiles_table.slint";
+import { TipArea } from "service_icons.slint";
 import { QrDialog } from "qr_dialog.slint";
 import { BackupDialog, BackupParts } from "backup_dialog.slint";
 import { WebDavOverlay, WebDavForm } from "webdav_dialog.slint";
 import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
 import { VpnAuthDialog, VpnAuthView, VpnAuthField } from "vpn_auth_dialog.slint";
-import { TrafficStats } from "traffic_stats.slint";
+import { TrafficStats, TrafficBar } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
 import { TextViewer } from "text_viewer.slint";
@@ -31,7 +32,7 @@ import { ChainEditor, ChainView, ChainHopRow } from "chain_editor.slint";
 import { RouteEditorDialog, RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow } from "route_editor.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow }
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
@@ -114,12 +115,16 @@ export component MainWindow inherits Window {
     // The profiles table's shown columns (the group's `visible_columns`) and where Exit IP is among them.
     in-out property <[TableColumn]> profile-columns: [
         { title: @tr("Type"), min-width: 90px },
-        { title: @tr("Address"), min-width: 190px },
-        { title: @tr("Name"), min-width: 240px },
+        { title: @tr("Address"), min-width: 120px, horizontal-stretch: 1 },
+        { title: @tr("Name"), min-width: 140px, horizontal-stretch: 1 },
         { title: @tr("Latency"), min-width: 90px },
         { title: @tr("Traffic"), min-width: 100px },
     ];
     in property <int> profile-services-column: -1;
+    // The profiles table's selection count, drag state, header menu and filter fields (`profiles_table`).
+    in property <ProfilesTableState> profile-table;
+    // `get_profile_to_start` finds a profile: one selected, or none selected and a fallback.
+    in property <bool> can-start: true;
     // The Connections tab: rows, and the bottom tab shown (1 = Connections), so they refresh only while seen.
     in property <[[StandardListViewItem]]> connections;
     in-out property <int> bottom-tab;
@@ -269,6 +274,10 @@ export component MainWindow inherits Window {
     in property <[[StandardListViewItem]]> stats-profiles;
     in property <[[StandardListViewItem]]> stats-apps;
     in property <string> stats-note;
+    in property <[TrafficBar]> stats-bars;
+    in property <[string]> stats-grid;
+    in property <string> stats-summary;
+    in-out property <int> stats-tab: 0;
     // The OTP manager.
     in-out property <bool> otp-open: false;
     in property <[OtpRow]> otp-rows;
@@ -307,6 +316,7 @@ export component MainWindow inherits Window {
     in-out property <string> filter-type;
     in-out property <string> filter-address;
     in-out property <string> filter-name;
+    in-out property <string> filter-test;
     callback filter-changed();
     // The Runtime Stats tab.
     in property <[StatRow]> stat-rows;
@@ -413,8 +423,6 @@ export component MainWindow inherits Window {
 
     callback action(string);
     callback group-selected(int);
-    callback profile-activated(int);
-    callback profile-clicked(int);
     callback start-stop();
     callback tun-toggled(bool);
     callback system-proxy-toggled(bool);
@@ -576,7 +584,7 @@ export component MainWindow inherits Window {
                 Button {
                     text: root.running ? @tr("Stop") : @tr("Start");
                     primary: true;
-                    enabled: !root.busy && (root.running || root.current-profile >= 0);
+                    enabled: !root.busy && (root.running || root.can-start);
                     clicked => { root.start-stop(); }
                 }
             }
@@ -608,6 +616,7 @@ export component MainWindow inherits Window {
                             root.filter-type = "";
                             root.filter-address = "";
                             root.filter-name = "";
+                            root.filter-test = "";
                             root.filter-changed();
                         }
                     }
@@ -619,12 +628,17 @@ export component MainWindow inherits Window {
                 clicked(what) => { root.action("sub_" + what); }
             }
 
-            // `ProfilesTableFilterHeader`: Type, Address (or port=N, port=min:max) and Name.
+            // `ProfilesTableFilterHeader`: Type, Address (or port=N, port=min:max), Name and the test results,
+            // each while its column shows.
             if root.filter-open: HorizontalBox {
                 padding: 0;
-                LineEdit { placeholder-text: @tr("Type"); text <=> root.filter-type; edited => { root.filter-changed(); } }
-                LineEdit { placeholder-text: @tr("Address, port=443 or port=1000:2000"); text <=> root.filter-address; edited => { root.filter-changed(); } }
-                LineEdit { placeholder-text: @tr("Name"); text <=> root.filter-name; edited => { root.filter-changed(); } }
+                if root.profile-table.filter-fields[0]: LineEdit { placeholder-text: @tr("Type"); text <=> root.filter-type; edited => { root.filter-changed(); } }
+                if root.profile-table.filter-fields[1]: LineEdit { placeholder-text: @tr("Address, port=443 or port=1000:2000"); text <=> root.filter-address; edited => { root.filter-changed(); } }
+                if root.profile-table.filter-fields[2]: LineEdit { placeholder-text: @tr("Name"); text <=> root.filter-name; edited => { root.filter-changed(); } }
+                if root.profile-table.filter-fields[3]: TipArea {
+                    tip: @tr("Countries or working services, e.g. \"!RU gemini+US\" (Gemini sees US); \"!netflix\" finds refusals.");
+                    LineEdit { width: 100%; placeholder-text: @tr("Filter by country or service..."); text <=> root.filter-test; edited => { root.filter-changed(); } }
+                }
             }
 
             // The profiles table and its Profile menu.
@@ -674,19 +688,11 @@ export component MainWindow inherits Window {
                     sort-ascending(column) => { root.sort-column(column); }
                     sort-descending(column) => { root.sort-column(column); }
                     current-row <=> root.current-profile;
-                    row-pointer-event(row, e, p) => {
-                        if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
-                            root.current-profile = row;
-                            root.action("refresh_sort_state");
-                            profile-area.show({ x: p.x, y: p.y });
-                        }
-                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down && e.modifiers.control) {
-                            root.profile-activated(row);
-                        }
-                        // A double click opens the editor (`on_profilesTableView_doubleClicked`).
-                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && !e.modifiers.control) {
-                            root.profile-clicked(row);
-                        }
+                    state: root.profile-table;
+                    table-action(a) => { root.action("table:" + a); }
+                    context-menu(p) => {
+                        root.action("refresh_sort_state");
+                        profile-area.show(p);
                     }
                 }
             }
@@ -943,6 +949,10 @@ export component MainWindow inherits Window {
         profiles: root.stats-profiles;
         apps: root.stats-apps;
         note: root.stats-note;
+        bars: root.stats-bars;
+        grid: root.stats-grid;
+        summary: root.stats-summary;
+        tab <=> root.stats-tab;
         refresh => { root.action("traffic_stats_refresh"); }
         closed => { root.stats-open = false; }
     }

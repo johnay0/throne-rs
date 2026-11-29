@@ -30,6 +30,7 @@ pub type Result<T> = std::result::Result<T, DbError>;
 pub mod backup;
 mod ip_lists;
 mod ip_scans;
+pub mod maintenance;
 mod order;
 pub mod otp;
 mod routes;
@@ -299,6 +300,11 @@ pub struct HopReference {
 }
 
 impl Database {
+    /// `Database::RunMaintenance`: the WAL checkpoint and, with enough free pages, a VACUUM.
+    pub fn run_maintenance(&self) -> Vec<String> {
+        maintenance::run(&self.conn)
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         Self::init(Connection::open(path)?)
     }
@@ -737,6 +743,39 @@ impl Database {
         self.conn.execute(
             "UPDATE groups SET visible_columns = ? WHERE id = ?",
             params![bits, id],
+        )?;
+        Ok(())
+    }
+
+    /// `Group::show_services`: the header menu's Exit IP › Include: Services.
+    pub fn set_show_services(&self, id: i64, show: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE groups SET show_services = ? WHERE id = ?",
+            params![i64::from(show), id],
+        )?;
+        Ok(())
+    }
+
+    /// `Group::column_width` as stored (`column_width_json`, a JSON array; empty when never sized).
+    pub fn column_widths(&self, id: i64) -> Result<String> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT column_width_json FROM groups WHERE id = ?",
+                [id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .unwrap_or_default())
+    }
+
+    /// Stores `Group::column_width`: the widths as a JSON array, empty for the fitted widths.
+    pub fn set_column_widths(&self, id: i64, widths: &[i64]) -> Result<()> {
+        let json = Value::from(widths.to_vec()).to_string();
+        self.conn.execute(
+            "UPDATE groups SET column_width_json = ? WHERE id = ?",
+            params![json, id],
         )?;
         Ok(())
     }
@@ -1363,6 +1402,14 @@ mod tests {
         db.set_visible_columns(g, 0x5F).unwrap();
         assert_eq!(db.group_columns(g).unwrap(), Some((true, 0x5F)));
         assert_eq!(db.group_columns(g + 1000).unwrap(), None);
+        db.set_show_services(g, false).unwrap();
+        assert_eq!(db.group_columns(g).unwrap(), Some((false, 0x5F)));
+        assert_eq!(db.column_widths(g).unwrap(), "");
+        db.set_column_widths(g, &[90, 200, 0, 0, 0, 0, 100])
+            .unwrap();
+        assert_eq!(db.column_widths(g).unwrap(), "[90,200,0,0,0,0,100]");
+        db.set_column_widths(g, &[]).unwrap();
+        assert_eq!(db.column_widths(g).unwrap(), "[]");
     }
 
     #[test]

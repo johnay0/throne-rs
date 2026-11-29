@@ -305,6 +305,19 @@ mod tests {
         }
     }
 
+    /// name, type, action, outbound_id, domain_suffix_json, rule_set_json, port_json, reject_method, disabled.
+    type StoredRule = (
+        String,
+        i64,
+        String,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        i64,
+    );
+
     /// The routing-profile editor's Save writes the columns 1.4.5's `RoutesRepo` writes for the same edits.
     #[test]
     fn editor_save_writes_1_4_5_columns() {
@@ -322,7 +335,7 @@ mod tests {
         ed::set_value(e.rule_mut(key).unwrap(), "method", "reply");
         let (mut route, _) = e.accept(&env);
         let id = db.add_route_draft(&mut route).unwrap();
-        let rows: Vec<(String, i64, String, i64, String, String, String, String, i64)> = db
+        let rows: Vec<StoredRule> = db
             .conn
             .prepare(
                 "SELECT name, type, action, outbound_id, domain_suffix_json, rule_set_json, port_json,

@@ -199,7 +199,7 @@ fn debug_set(env: &Env, field: &str, value: &str) {
         "stop" => ui.set_si_stop_after(value.into()),
         "conc" => ui.set_si_concurrency(value.into()),
         "base" => ui.set_si_base_index(value.parse().unwrap_or(0)),
-        "profile_row" => ui.set_current_profile(value.parse().unwrap_or(-1)),
+        "profile_row" => ui.invoke_action(format!("table:select:{value}").into()),
         _ => {}
     }
 }

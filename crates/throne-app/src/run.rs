@@ -50,33 +50,33 @@ impl DbBuilder {
         if Self::aggregation_disabled(db) {
             return;
         }
-        let Ok(stats) = throne_db::stats::StatsDb::open(&self.stats_path()) else {
-            return;
-        };
         let now = Self::now();
-        let _ = stats.upsert_config_meta(
-            throne_engine::traffic::DIRECT_STAT_PROFILE_ID,
-            "Direct",
-            "",
-            "direct",
-            "",
-            now,
-        );
-        let group_name = |gid: i64| db.group(gid).ok().flatten().map(|g| g.name);
-        db.with_endpoints(|endpoints| {
-            for id in ids {
-                if let Ok(Some(p)) = db.profile(*id) {
-                    let group = group_name(p.gid).unwrap_or_default();
-                    let _ = stats.upsert_config_meta(
-                        p.id,
-                        &throne_model::subscription::display_name(&p.outbound),
-                        &group,
-                        &p.profile_type,
-                        &endpoints.display_effective_address(&p, &group_name),
-                        now,
-                    );
+        crate::stats_guard::guarded(&self.stats_path(), "UpsertConfigMeta", |stats| {
+            stats.upsert_config_meta(
+                throne_engine::traffic::DIRECT_STAT_PROFILE_ID,
+                "Direct",
+                "",
+                "direct",
+                "",
+                now,
+            )?;
+            let group_name = |gid: i64| db.group(gid).ok().flatten().map(|g| g.name);
+            db.with_endpoints(|endpoints| {
+                for id in ids {
+                    if let Ok(Some(p)) = db.profile(*id) {
+                        let group = group_name(p.gid).unwrap_or_default();
+                        stats.upsert_config_meta(
+                            p.id,
+                            &throne_model::subscription::display_name(&p.outbound),
+                            &group,
+                            &p.profile_type,
+                            &endpoints.display_effective_address(&p, &group_name),
+                            now,
+                        )?;
+                    }
                 }
-            }
+                Ok(())
+            })
         });
     }
 }
@@ -205,13 +205,10 @@ impl Builder for DbBuilder {
         if Self::aggregation_disabled(&db) {
             return;
         }
-        let Ok(mut stats) = throne_db::stats::StatsDb::open(&self.stats_path()) else {
-            return;
-        };
         let now = Self::now();
-        if let Err(e) = stats.add_config_minute(throne_db::stats::align_minute(now), &rows) {
-            tracing::warn!("saving traffic statistics: {e}");
-        }
+        crate::stats_guard::guarded(&self.stats_path(), "UpsertConfigMinuteBatch", |stats| {
+            stats.add_config_minute(throne_db::stats::align_minute(now), &rows)
+        });
         let mut last = self.last_rollup.lock().expect("rollup");
         if last.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(600)) {
             *last = Some(std::time::Instant::now());
@@ -222,8 +219,10 @@ impl Builder for DbBuilder {
                 .and_then(|v| v.trim().parse::<i64>().ok())
                 .unwrap_or(90)
                 .max(1);
-            let _ = stats.rollup_minute_to_hour(now - throne_db::stats::MINUTE_WINDOW_SECS);
-            let _ = stats.prune_hour(now - days * 86400);
+            crate::stats_guard::guarded(&self.stats_path(), "RollupMinuteToHour", |stats| {
+                stats.rollup_minute_to_hour(now - throne_db::stats::MINUTE_WINDOW_SECS)?;
+                stats.prune_hour(now - days * 86400)
+            });
         }
     }
 
@@ -235,17 +234,17 @@ impl Builder for DbBuilder {
         if Self::aggregation_disabled(&db) {
             return;
         }
-        let Ok(stats) = throne_db::stats::StatsDb::open(&self.stats_path()) else {
-            return;
-        };
         let now = Self::now();
         let bucket = throne_db::stats::align_minute(now);
-        for (name, path, up, down) in deltas {
-            let _ = stats.add_app_minute(bucket, &name, up, down);
-            if !path.is_empty() {
-                let _ = stats.upsert_app_meta(&name, &path, now);
+        crate::stats_guard::guarded(&self.stats_path(), "UpsertAppMinuteBatch", |stats| {
+            for (name, path, up, down) in deltas {
+                stats.add_app_minute(bucket, &name, up, down)?;
+                if !path.is_empty() {
+                    stats.upsert_app_meta(&name, &path, now)?;
+                }
             }
-        }
+            Ok(())
+        });
     }
 
     fn prepare<'a>(

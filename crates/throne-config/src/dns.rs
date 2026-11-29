@@ -475,6 +475,20 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
             "disable_cache": true,
         }));
     }
+    // Without a static config the core fetches a hop's ECH list over DNS first; via dns-remote that would
+    // dial the same hop.
+    if full && !ctx.ech_query_names.is_empty() {
+        let mut conditions = Map::new();
+        conditions.insert("domain".into(), json!(ctx.ech_query_names));
+        conditions.insert("query_type".into(), json!(["HTTPS"]));
+        append_dns_route(
+            &mut head_rules,
+            &conditions,
+            tags::DNS_DIRECT,
+            false,
+            &mut race,
+        );
+    }
     // `collectDnsTunnelDomains`: a DNS tunnel's own queries must not loop back into it.
     let mut tunnel_domains: Vec<String> = Vec::new();
     for hop in &ctx.route_outbounds {
@@ -524,6 +538,22 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
             head_rules
                 .push(json!({"preferred_by": [dns_tag], "action": "route", "server": dns_tag}));
         }
+    }
+
+    // The extra core's own lookups go out direct.
+    if full && !ctx.extra_core_path.is_empty() {
+        let mut conditions = Map::new();
+        conditions.insert(
+            "process_path".into(),
+            crate::extra_core_process_paths(&ctx.extra_core_path),
+        );
+        append_dns_route(
+            &mut rules,
+            &conditions,
+            tags::DNS_DIRECT,
+            dns.direct_dns_disable_ipv6,
+            &mut race,
+        );
     }
 
     let mut independent_cache = false;
@@ -582,6 +612,19 @@ pub(crate) fn build_dns_section(ctx: &Ctx) -> Value {
     let mut local = build_dns_obj(ctx, local_address);
     local.insert("tag".into(), tags::DNS_LOCAL.into());
     servers.push(local.into());
+
+    // A hop's own ECH resolver answers its HTTPS query; each rule goes in front of the head rules.
+    for (idx, (name, resolver)) in ctx.ech_resolvers.iter().enumerate() {
+        let tag = format!("dns-ech-{idx}");
+        let mut obj = build_dns_obj(ctx, resolver);
+        obj.insert("tag".into(), tag.clone().into());
+        obj.insert("domain_resolver".into(), tags::DNS_LOCAL.into());
+        servers.push(obj.into());
+        head_rules.insert(
+            0,
+            json!({"domain": [name], "query_type": ["HTTPS"], "action": "route", "server": tag}),
+        );
+    }
 
     head_rules.extend(rules);
     let mut obj = json!({

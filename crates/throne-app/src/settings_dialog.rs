@@ -121,10 +121,10 @@ pub enum Rule {
     WarpEndpoint,
     /// `manageRoutesWarpField(List(Comma, Cidr(Any, bare IP allowed)))`.
     WarpAddresses,
+    /// `C_EDIT_JSON_ALLOW_EMPTY`: a JSON object, or nothing.
+    JsonObjectOptional,
     /// `manageRoutesPredefinedError`: one hosts-file line of the predefined answers.
     Predefined,
-    /// `Rules::JsonObject()`: the DNS object, empty allowed.
-    JsonObject,
 }
 
 pub struct Field {
@@ -401,6 +401,16 @@ pub fn fields() -> Vec<Field> {
             "false",
             true,
             "",
+        ),
+        f(
+            "Connection",
+            "Local Proxy",
+            "Custom Inbound",
+            "custom_inbound",
+            Lines(JsonObjectOptional),
+            "{\"inbounds\": []}",
+            true,
+            "A sing-box config whose \"inbounds\" are added to the core's own.",
         ),
         f(
             "Connection",
@@ -1621,7 +1631,7 @@ pub fn routing_fields() -> Vec<Field> {
             "DNS Object",
             "Edit DNS Object",
             "dns_object",
-            Lines(JsonObject),
+            Lines(JsonObjectOptional),
             "",
             true,
             "https://sing-box.sagernet.org/configuration/dns/",
@@ -2207,6 +2217,12 @@ fn elide(text: &str, max: usize) -> String {
 
 /// `linesMessage`: the first bad line, and how many more there are.
 fn lines_problem(rule: Rule, text: &str) -> Option<String> {
+    // The whole text is one document.
+    if let Rule::JsonObjectOptional = rule {
+        return (!text.trim().is_empty())
+            .then(|| throne_model::qtjson::object_problem(text))
+            .flatten();
+    }
     let mut first = None;
     let mut count = 0;
     for (n, line) in text.split('\n').enumerate() {
@@ -2401,6 +2417,7 @@ fn rule_problem(rule: Rule, text: &str) -> Option<String> {
     let t = text.trim();
     match rule {
         Rule::Any => None,
+        Rule::JsonObjectOptional => lines_problem(rule, text),
         Rule::Ip if t.is_empty() => Some(validation::REQUIRED.into()),
         Rule::Ip if t.contains('%') && validation::is_ipv6(t) => {
             Some("An IPv6 zone (the part starting with %) is not allowed here.".into())
@@ -2408,8 +2425,6 @@ fn rule_problem(rule: Rule, text: &str) -> Option<String> {
         Rule::Ip if validation::is_ipv4(t) || validation::is_ipv6(t) => None,
         Rule::Ip => Some("Not a valid IP address.".into()),
         Rule::Predefined => predefined_problem(text),
-        Rule::JsonObject if t.is_empty() => None,
-        Rule::JsonObject => throne_model::qtjson::object_problem(text),
         Rule::Port => port_problem(t, true),
         Rule::Int(min, max) => int_problem(t, min, max),
         Rule::Url { required } => validation::url(t, &["http", "https"], required),
@@ -2605,7 +2620,6 @@ pub fn problems(
             // buildDNSSection would emit an unparsable object as "dns": {}, dropping every DNS setting.
             ("use_dns_object", _) => dns_object_problem(v("use_dns_object"), v("dns_object")),
             (_, Kind::Text(rule)) => rule_problem(rule, text),
-            (_, Kind::Lines(Rule::JsonObject)) => rule_problem(Rule::JsonObject, text),
             (_, Kind::Lines(rule)) => lines_problem(rule, text),
             (_, Kind::KeySeq { global: true }) => global_hotkey_problem(text.trim()),
             _ => None,
@@ -3012,5 +3026,29 @@ mod tests {
                 .any(|(k, v)| *k == "hk_startstop" && v == "Ctrl+Alt+T")
         );
         assert!(!saved.iter().any(|(k, _)| k.starts_with("shortcut:")));
+    }
+
+    #[test]
+    fn custom_inbound() {
+        let fields = fields();
+        let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();
+        let at = fields
+            .iter()
+            .position(|f| f.key == "custom_inbound")
+            .unwrap();
+        assert_eq!(problems(&fields, &values, &[])[at], None);
+        values[at] = String::new();
+        assert_eq!(problems(&fields, &values, &[])[at], None);
+        values[at] = "{\n  \"inbounds\": [1,]\n}".into();
+        assert!(
+            problems(&fields, &values, &[])[at]
+                .as_deref()
+                .is_some_and(|p| p.starts_with("Not valid JSON:") && p.contains("(line 2,"))
+        );
+        values[at] = "[]".into();
+        assert_eq!(
+            problems(&fields, &values, &[])[at].as_deref(),
+            Some("Must be a JSON object.")
+        );
     }
 }
