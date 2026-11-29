@@ -212,13 +212,14 @@ where
                 return None;
             }
         };
+        let pipe = name.clone();
         rt.spawn(async move {
             loop {
                 if server.connect().await.is_err() {
                     break;
                 }
                 let connected = server;
-                server = match ServerOptions::new().create(&name) {
+                server = match ServerOptions::new().create(&pipe) {
                     Ok(s) => s,
                     Err(_) => break,
                 };
