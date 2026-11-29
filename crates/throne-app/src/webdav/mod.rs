@@ -131,41 +131,30 @@ pub struct ProxyInputs<'a> {
 }
 
 pub fn mixed_inbound(p: &ProxyInputs<'_>) -> Result<Option<String>, String> {
-    let s = p.settings;
     // The kill switch (`BlocksAppTraffic`) is not ported.
-    if !s.net_use_proxy && !p.system_proxy && !p.use_proxy {
+    let state = throne_sub::RequestState {
+        running: p.running,
+        system_proxy: p.system_proxy,
+        tun: p.tun,
+    };
+    let Some(proxy) =
+        throne_sub::request_route(p.settings, p.use_proxy, state).map_err(|e| tr(&e))?
+    else {
         return Ok(None);
-    }
-    if !p.running {
-        return Err(tr("Request with proxy but no profile started."));
-    }
-    if !s.disable_mixed_inbound {
-        // `LocalNetwork::InboundConnectHost`.
-        let host = match s.inbound_address.trim() {
-            "" | "0.0.0.0" | "::" => "127.0.0.1".to_owned(),
-            h if h.contains(':') => format!("[{h}]"),
-            h => h.to_owned(),
-        };
-        let creds = if s.inbound_auth {
-            format!(
-                "{}:{}@",
-                throne_model::export::to_percent_encoding(&s.inbound_user),
-                throne_model::export::to_percent_encoding(&s.inbound_pass)
-            )
-        } else {
-            String::new()
-        };
-        return Ok(Some(format!(
-            "http://{creds}{host}:{}",
-            s.inbound_socks_port
-        )));
-    }
-    if !p.tun {
-        return Err(tr(
-            "Request with proxy but the mixed inbound is disabled and Tun mode is off.",
-        ));
-    }
-    Ok(None)
+    };
+    let host = if proxy.host.contains(':') {
+        format!("[{}]", proxy.host)
+    } else {
+        proxy.host
+    };
+    let creds = proxy.auth.map_or_else(String::new, |(user, pass)| {
+        format!(
+            "{}:{}@",
+            throne_model::export::to_percent_encoding(&user),
+            throne_model::export::to_percent_encoding(&pass)
+        )
+    });
+    Ok(Some(format!("http://{creds}{host}:{}", proxy.port)))
 }
 
 /// `FromSettings` (the caller adds the proxy): the saved settings and this device's identity (generated on
