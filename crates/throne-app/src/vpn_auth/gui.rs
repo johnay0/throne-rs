@@ -1,18 +1,16 @@
 //! The window's side of the sign-in controller (`MainWindow`'s `EnginePolicy` VPN calls and `DialogVpnAuth`):
 //! the prompt, the "VPN sign-in refused" question, the data view's endpoint panel and the running label's exit
-//! state, plus `url_test_current`, whose failed probe shows the VPN exit's state instead of "Unavailable".
+//! state, and the OTP row of the OpenVPN/OpenConnect JSON editor.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
-use throne_engine::Engine;
 use throne_model::vpn_auth::{Answer, Challenge, Field};
-use throne_proto as pb;
 use tokio::runtime::Handle;
 
 use super::{Controller, Event};
@@ -62,7 +60,6 @@ struct Prompt {
 pub struct Gui {
     ui: Weak<MainWindow>,
     rt: Handle,
-    engine: Engine,
     db_path: PathBuf,
     ctl: Arc<Controller>,
     queue: Arc<Mutex<VecDeque<Event>>>,
@@ -72,8 +69,6 @@ pub struct Gui {
     serial: Cell<u64>,
     /// `setVpnEndpointStatus`: summary, detail, problem.
     trouble: RefCell<Option<(String, String, bool)>>,
-    /// `last_test_time`: the running label keeps a test's text for 2 s.
-    last_test: Cell<Option<Instant>>,
     /// The editor's OTP row: the entry id of each item.
     editor_otp: RefCell<Vec<i64>>,
     /// Prompts that arrived while another one showed.
@@ -85,7 +80,6 @@ impl Gui {
     pub fn new(
         ui: &MainWindow,
         rt: Handle,
-        engine: &Engine,
         db_path: PathBuf,
         (ctl, mut rx): (Arc<Controller>, tokio::sync::mpsc::UnboundedReceiver<Event>),
     ) -> Rc<Self> {
@@ -106,7 +100,6 @@ impl Gui {
         Rc::new(Self {
             ui: ui.as_weak(),
             rt,
-            engine: engine.clone(),
             db_path,
             ctl,
             queue,
@@ -115,7 +108,6 @@ impl Gui {
             deadline_timer: slint::Timer::default(),
             serial: Cell::new(0),
             trouble: RefCell::new(None),
-            last_test: Cell::new(None),
             editor_otp: RefCell::default(),
             deferred: RefCell::default(),
         })
@@ -131,14 +123,7 @@ impl Gui {
         self.trouble.borrow().clone()
     }
 
-    /// Whether a current-profile test's text still holds the running label.
-    pub fn label_held(&self) -> bool {
-        self.last_test
-            .get()
-            .is_some_and(|t| t.elapsed() <= Duration::from_secs(2))
-    }
-
-    /// The `vpn_auth_*` actions and `url_test_current`; false for another action.
+    /// The `vpn_auth_*` actions; false for another action.
     pub fn action(self: &Rc<Self>, name: &str) -> bool {
         match name {
             "vpn_auth_event" => self.drain(),
@@ -147,18 +132,11 @@ impl Gui {
             "vpn_auth_dismiss" => self.dismiss(),
             "vpn_auth_open_url" => self.open_url(),
             "vpn_auth_tick" => self.tick(),
-            "url_test_current" => self.url_test_current(),
             a if a.starts_with("vpn_auth_answered:") => {
                 let (serial, error) = a["vpn_auth_answered:".len()..]
                     .split_once(':')
                     .unwrap_or_default();
                 self.answered(serial.parse().unwrap_or(0), error);
-            }
-            a if a.starts_with("url_test_result:") => {
-                if let Some(ui) = self.ui.upgrade() {
-                    self.last_test.set(Some(Instant::now()));
-                    ui.set_running_label(a["url_test_result:".len()..].into());
-                }
             }
             a if a.starts_with("vpn_auth_demo_") => self.demo(&a["vpn_auth_demo_".len()..]),
             _ => return false,
@@ -546,55 +524,6 @@ impl Gui {
         self.set_view(|v| {
             v.busy = false;
             v.status = error.into();
-        });
-    }
-
-    /// `url_test_current`: a URL test through the running profile; a failed one shows the VPN exit's state.
-    fn url_test_current(&self) {
-        let Some(ui) = self.ui.upgrade() else { return };
-        let running = self.rt.block_on(self.engine.running_profile());
-        if running.is_none() {
-            return;
-        }
-        self.last_test.set(Some(Instant::now()));
-        ui.set_running_label(tr("Testing").into());
-        let url = throne_db::Database::open(&self.db_path)
-            .map(|db| crate::assemble::settings(&db).test_latency_url)
-            .unwrap_or_default();
-        let (engine, db_path, weak) = (self.engine.clone(), self.db_path.clone(), self.ui.clone());
-        self.rt.spawn(async move {
-            let Some(client) = engine.client(Duration::from_secs(2)).await else {
-                return;
-            };
-            let req = pb::TestReq {
-                test_current: Some(true),
-                url: Some(url),
-                ..Default::default()
-            };
-            let Ok(resp) = client.test(&req).await else {
-                return;
-            };
-            let Some(r) = resp.results.first() else {
-                return;
-            };
-            if !r.error().is_empty() {
-                crate::logbuf::push(&format!("URL test error: {}", r.error()));
-            }
-            let latency = r.latency_ms();
-            let text = if latency > 0 {
-                format!("{latency} ms")
-            } else {
-                let vpn = super::live_state_text(&engine, &db_path, false).await;
-                if vpn.is_empty() {
-                    tr("Unavailable")
-                } else {
-                    vpn
-                }
-            };
-            let label = format!("{}: {text}", tr("Test Result"));
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.invoke_action(format!("url_test_result:{label}").into());
-            });
         });
     }
 

@@ -306,7 +306,11 @@ fn describe(e: &reqwest::Error, host: &str) -> String {
     if all.contains("dns error") || all.contains("failed to lookup address") {
         return format!("Host {host} not found");
     }
-    if all.contains("connection refused") {
+    // Windows words it "…actively refused it" (os error 10061); Qt says "Connection refused" everywhere.
+    if all.contains("connection refused")
+        || all.contains("actively refused")
+        || all.contains("os error 10061")
+    {
         return "Connection refused".into();
     }
     let last = chain.last().cloned().unwrap_or_default();

@@ -256,13 +256,14 @@ fn point_warp_at(outbound: &mut Outbound, address: &str, port: i32) {
 /// HTTP/2 fallback (unless it is on HTTP/2 alone) the run needed. False for a non-WARP profile or an entry
 /// that is not one address.
 ///
-/// TODO(endpoint sources): 1.4.5 also switches an endpoint source that would replace the address to Own;
-/// throne-rs does not load `profiles.endpoint_json` yet, so that part is not ported.
+/// `overridden`: the profile's endpoint source supplies an address
+/// (`ResolveEndpointSource(EffectiveEndpointSource(profile))`), so it switches to Own and dials the endpoint.
 pub fn apply_warp_endpoint(
     profile: &mut Profile,
     entry: &IpListEntry,
     junk: bool,
     http2: bool,
+    overridden: bool,
 ) -> bool {
     if !is_warp_scan_profile(profile) {
         return false;
@@ -285,6 +286,9 @@ pub fn apply_warp_endpoint(
             set_http_version(&mut profile.outbound, 0);
         }
         _ => {}
+    }
+    if overridden {
+        profile.endpoint.mode = crate::endpoint::EndpointMode::Own;
     }
     true
 }
@@ -435,6 +439,7 @@ mod tests {
             &mut p,
             &IpListEntry::new("162.159.192.7/32", 500),
             true,
+            false,
             false
         ));
         let bean = p.outbound.json();
@@ -446,6 +451,7 @@ mod tests {
             &mut p,
             &IpListEntry::new("1.1.1.0/24", 0),
             false,
+            false,
             false
         ));
 
@@ -454,6 +460,7 @@ mod tests {
             &mut own,
             &IpListEntry::new("2606:4700:d0::5", 0),
             true,
+            false,
             false
         ));
         // Its own AmneziaWG stays.
@@ -472,8 +479,11 @@ mod tests {
             &mut m,
             &IpListEntry::new("162.159.198.2", 8443),
             false,
+            true,
             true
         ));
+        // A source that would replace the address gives way to the endpoint.
+        assert_eq!(m.endpoint.mode, crate::endpoint::EndpointMode::Own);
         let bean = m.outbound.json();
         assert_eq!(bean["server"], "162.159.198.2");
         assert_eq!(bean["server_port"], 8443);

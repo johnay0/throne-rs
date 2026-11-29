@@ -2,6 +2,7 @@
 // (Program, Settings, Groups, Routing, Tools), Start/Stop and the Tun / System proxy switches; group tabs
 // over the profiles table; Logs / Connections / Traffic Graph / Runtime Stats below; the status labels last.
 // Every menu item reports its 1.4.5 action name (menu_start, actionUrl_Test_Selected, …) through `action`.
+import { TipText } from "tip_text.slint";
 import { GroupDialog, GroupDialogData } from "group_dialog.slint";
 import { SettingsDialog, SettingRow } from "settings_dialog.slint";
 import { ManageGroups, ManagedGroup } from "manage_groups.slint";
@@ -114,6 +115,8 @@ export component MainWindow inherits Window {
     in property <[string]> logs;
     in property <string> running-label: "";
     in property <string> inbound-label: "";
+    // `label_inbound`'s tool tip: the wildcard address it listens on.
+    in property <string> inbound-tip: "";
     in property <string> speed-label: "";
     in property <bool> running: false;
     in property <bool> busy: false;
@@ -749,14 +752,18 @@ export component MainWindow inherits Window {
             // label_running, label_inbound, label_speed.
             HorizontalBox {
                 padding: 0;
+                // A click tests the running connection; the Mixed label opens Basic Settings.
                 Text {
                     text: root.running-label;
                     overflow: elide;
                     horizontal-stretch: 1;
-                    // `url_test_current` on a click.
-                    TouchArea { clicked => { root.action("url_test_current"); } }
+                    TouchArea { clicked => { root.action("label_running_clicked"); } }
                 }
-                Text { text: root.inbound-label; }
+                TipText {
+                    text: root.inbound-label;
+                    tool-tip: root.inbound-tip;
+                    clicked => { root.action("menu_basic_settings"); }
+                }
                 Text { text: root.speed-label; }
             }
         }

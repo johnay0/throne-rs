@@ -1,7 +1,121 @@
-//! Advanced Group Settings (`DialogEditGroupAdvanced`): a subscription's request identity, filters and
-//! update rules (`SubscriptionOptions`). The Server Address box (endpoint sources) is not ported.
+//! Advanced Group Settings (`DialogEditGroupAdvanced`): the address the group's profiles dial (Server
+//! Address, an `EndpointSource`), and a subscription's request identity, filters and update rules
+//! (`SubscriptionOptions`).
 
+use throne_model::endpoint::{EndpointMode, EndpointResolution, EndpointSource};
 use throne_model::subscription::SubscriptionOptions;
+
+/// `loadEndpoint`'s combo boxes: the modes offered and the IP lists, a gone list as "Missing list".
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EndpointChoices {
+    pub modes: Vec<EndpointMode>,
+    pub list_ids: Vec<i64>,
+    pub list_names: Vec<String>,
+}
+
+/// `loadEndpoint`: the modes and lists for `source` given the IP lists (`GetAllIpLists`), and the mode and
+/// list indexes it selects. With no list at all the IP list mode is not offered.
+pub fn endpoint_choices(
+    source: &EndpointSource,
+    lists: &[(i64, String)],
+) -> (EndpointChoices, i32, i32) {
+    let mut c = EndpointChoices {
+        list_ids: lists.iter().map(|(id, _)| *id).collect(),
+        list_names: lists.iter().map(|(_, n)| n.clone()).collect(),
+        ..Default::default()
+    };
+    let mut list = 0;
+    if source.mode == EndpointMode::IpList {
+        // A gone list stays selected, so saving never points the group at another list by itself.
+        if !c.list_ids.contains(&source.ip_list_id) {
+            c.list_ids.insert(0, source.ip_list_id);
+            c.list_names.insert(0, "Missing list".to_owned());
+        }
+        list = c
+            .list_ids
+            .iter()
+            .position(|id| *id == source.ip_list_id)
+            .unwrap_or(0) as i32;
+    }
+    c.modes = vec![EndpointMode::Inherit, EndpointMode::Address];
+    if !c.list_ids.is_empty() {
+        c.modes.push(EndpointMode::IpList);
+    }
+    let mode = c.modes.iter().position(|m| *m == source.mode).unwrap_or(0) as i32;
+    (c, mode, list)
+}
+
+/// The mode items' texts.
+pub fn endpoint_mode_label(mode: EndpointMode) -> &'static str {
+    match mode {
+        EndpointMode::Inherit => "Profiles' own addresses",
+        EndpointMode::Address => "Fixed address",
+        EndpointMode::IpList => "IP list",
+        EndpointMode::Own => "Own address",
+    }
+}
+
+/// `endpointMode` and the list the form picks.
+fn endpoint_mode(f: &crate::GroupAdvancedForm, c: &EndpointChoices) -> EndpointMode {
+    c.modes
+        .get(usize::try_from(f.endpoint_mode).unwrap_or(0))
+        .copied()
+        .unwrap_or_default()
+}
+
+/// The fixed address's rule (`Validation::Host`, then `groupEndpointHost`), while that mode is picked.
+pub fn endpoint_address_problem(
+    f: &crate::GroupAdvancedForm,
+    c: &EndpointChoices,
+) -> Option<String> {
+    if endpoint_mode(f, c) != EndpointMode::Address {
+        return None;
+    }
+    let text = f.endpoint_address.trim();
+    if text.is_empty() {
+        return Some(throne_model::validation::REQUIRED.to_owned());
+    }
+    if let Some(p) = throne_model::validation::host_problem(text) {
+        return Some(p.to_owned());
+    }
+    throne_model::endpoint::group_endpoint_host(text)
+        .is_empty()
+        .then(|| "Enter a host name or an IP address, without a port.".to_owned())
+}
+
+/// `accept`'s source: the fixed address as `groupEndpointHost` keeps it, or the picked list.
+pub fn endpoint_source(f: &crate::GroupAdvancedForm, c: &EndpointChoices) -> EndpointSource {
+    match endpoint_mode(f, c) {
+        EndpointMode::Address => EndpointSource::fixed(
+            &throne_model::endpoint::group_endpoint_host(&f.endpoint_address),
+        ),
+        EndpointMode::IpList => EndpointSource::ip_list(
+            c.list_ids
+                .get(usize::try_from(f.endpoint_list).unwrap_or(0))
+                .copied()
+                .unwrap_or(-1),
+        ),
+        _ => EndpointSource::default(),
+    }
+}
+
+/// `syncEndpoint`'s hint for an IP list: where profiles connect, or why they use their own addresses.
+pub fn endpoint_hint(resolution: &EndpointResolution) -> String {
+    if !resolution.address.is_empty() {
+        format!(
+            "Profiles connect to {} ({}).",
+            resolution.display_target(),
+            resolution.origin
+        )
+    } else if !resolution.problem.is_empty() {
+        format!(
+            "{}, so profiles use their own addresses.",
+            resolution.problem
+        )
+    } else {
+        String::new()
+    }
+}
 
 /// `FilterProtocols()` in `filterRank` order: the protocol id and its label.
 pub const PROTOCOLS: &[(&str, &str)] = &[
@@ -147,6 +261,9 @@ pub fn load(o: &SubscriptionOptions) -> crate::GroupAdvancedForm {
         name_filter: o.name_filter.clone().into(),
         name_exclude: o.name_exclude.clone().into(),
         country_filter: o.country_filter.clone().into(),
+        endpoint_mode: 0,
+        endpoint_address: Default::default(),
+        endpoint_list: 0,
     }
 }
 
