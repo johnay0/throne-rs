@@ -149,14 +149,19 @@ pub fn header_value_problem(text: &str) -> Option<String> {
         .then(|| "Must be shorter than 1000 characters, on a single line.".to_owned())
 }
 
-/// `NamePatternProblem` (the error's character offset is not reported).
+/// `NamePatternProblem`: PCRE2's message and the character it points at, counted in the untrimmed field.
 pub fn name_pattern_problem(pattern: &str) -> Option<String> {
-    throne_model::validation::regex(pattern).map(|m| {
-        let detail = m
-            .trim_start_matches("Invalid regular expression: ")
-            .trim_end_matches('.');
-        format!("Not a valid regular expression: {detail}.")
-    })
+    let (message, offset) = throne_model::validation::regex_error(pattern)?;
+    let leading: usize = pattern
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .map(char::len_utf16)
+        .sum();
+    Some(
+        crate::i18n::tr("Not a valid regular expression: %1 (at character %2).")
+            .replace("%1", &message)
+            .replace("%2", &(leading + offset + 1).to_string()),
+    )
 }
 
 /// `CountryRulesProblem`.
@@ -356,7 +361,16 @@ mod tests {
             country_hint("HK,!RU", 3).starts_with("Keeps Hong Kong. Removes Russian Federation.")
         );
         assert!(header_value_problem("a\nb").is_some());
-        assert!(name_pattern_problem("(").is_some());
+        assert_eq!(
+            name_pattern_problem("  HK|(Hong").as_deref(),
+            Some("Not a valid regular expression: missing closing parenthesis (at character 11).")
+        );
+        assert_eq!(
+            name_pattern_problem("*HK").as_deref(),
+            Some(
+                "Not a valid regular expression: quantifier does not follow a repeatable item (at character 1)."
+            )
+        );
         assert!(name_pattern_problem("HK|Hong Kong").is_none());
         let mut o = SubscriptionOptions {
             tls_version: Some(1),

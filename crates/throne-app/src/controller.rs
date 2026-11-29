@@ -5616,6 +5616,15 @@ impl Ctx {
             "palette_open" => self.palette_open(),
             "ga_edited" => self.render_group_advanced(),
             "group_advanced_debug" if cfg!(debug_assertions) => self.group_dialog_button("advanced"),
+            // Screenshots: `ga_name_filter_debug:<pattern>`.
+            f if cfg!(debug_assertions) && f.starts_with("ga_name_filter_debug:") => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let mut form = ui.get_ga_form();
+                    form.name_filter = f["ga_name_filter_debug:".len()..].into();
+                    ui.set_ga_form(form);
+                }
+                self.render_group_advanced();
+            }
             "ga_ok" => self.group_advanced_accepted(),
             // `HandleLaunchLine`: a `throne://` link, or a file to import.
             l if l.starts_with("launch_line:") => {
