@@ -2,8 +2,8 @@
 //!
 //! The DDL below is copied from `src/database/{DatabaseManager,ProfilesRepo,GroupsRepo,SettingsRepo}.cpp`
 //! so a database created by either app opens in the other. Only the tables throne-rs uses so far are
-//! created here (IP lists with their default seeds, read by resolver IP lists); tables it does not know yet
-//! (OTP, IP scans, ...) are left untouched.
+//! created here (IP lists with their default seeds, IP scans); tables it does not know yet are left
+//! untouched.
 
 use std::path::Path;
 
@@ -32,6 +32,7 @@ pub type Result<T> = std::result::Result<T, DbError>;
 
 pub mod backup;
 mod ip_lists;
+mod ip_scans;
 mod order;
 pub mod otp;
 mod routes;
@@ -374,7 +375,8 @@ impl Database {
     }
 
     /// The one-shot data migrations of `DatabaseManager::applyMigrations` that touch tables throne-rs owns.
-    /// Ones on tables it does not have yet (IP scans) stay unmarked, so Throne still runs them.
+    /// The IP scan ones run with that table (`init_ip_scans`); ones on tables throne-rs does not have yet stay
+    /// unmarked, so Throne still runs them.
     fn apply_migrations(&self) -> Result<()> {
         // Markers::TunPrivateRangesIPv6: older lists lack the IPv6 private ranges.
         const TUN_PRIVATE_RANGES_IPV6: &str = "migration.tun_private_ranges_ipv6";
