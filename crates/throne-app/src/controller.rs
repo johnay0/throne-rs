@@ -2148,7 +2148,10 @@ impl Ctx {
         }
         set_max_log_lines(&db);
         // `RemoteApi::Server::applyConfig` on any change of the API's settings.
-        if changed.iter().any(|(k, _)| *k == "theme") {
+        if changed
+            .iter()
+            .any(|(k, _)| matches!(*k, "theme" | "font" | "font_size"))
+        {
             self.apply_theme();
         }
         if changed.iter().any(|(k, _)| k.starts_with("remote_api_")) {
@@ -4188,6 +4191,14 @@ impl Ctx {
         let theme = db.setting("theme").ok().flatten().unwrap_or_default();
         ui.set_theme(crate::theme::slint_theme(&theme));
         ui.invoke_apply_theme();
+        let font = db.setting("font").ok().flatten().unwrap_or_default();
+        let size = db
+            .setting("font_size")
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .unwrap_or(0);
+        ui.invoke_apply_font(font.trim().into(), size);
     }
 
     /// `showCommandPalette`: an empty query, the commands by menu.

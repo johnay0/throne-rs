@@ -154,6 +154,16 @@ const EXIT_PROVIDER_IDS: &[&str] = &[
     "cloudflare",
 ];
 
+/// `font_size`: 0 keeps the default, else 7–26 points as 1.4.5 lists them.
+const FONT_SIZES: &[&str] = &[
+    "0", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21",
+    "22", "23", "24", "25", "26",
+];
+const FONT_SIZES_SHOWN: &[&str] = &[
+    "Default", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
+    "21", "22", "23", "24", "25", "26",
+];
+
 pub const TABS: &[&str] = &[
     "General",
     "Appearance",
@@ -298,6 +308,26 @@ pub fn fields() -> Vec<Field> {
             "true",
             false,
             NOT_ACTED_ON,
+        ),
+        f(
+            "Appearance",
+            "Font",
+            "Font",
+            "font",
+            Text(Any),
+            "",
+            false,
+            "A font family installed on this system; empty for the default.",
+        ),
+        f(
+            "Appearance",
+            "Font",
+            "Font Size",
+            "font_size",
+            Choice(FONT_SIZES_SHOWN, Some(FONT_SIZES)),
+            "0",
+            false,
+            "",
         ),
         f(
             "Appearance",

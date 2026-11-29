@@ -1023,6 +1023,12 @@ msgstr "启用自定义图标"
 msgid "Follow status icon in taskbar"
 msgstr "任务栏图标跟随状态"
 
+msgid "Font"
+msgstr "字体"
+
+msgid "Font Size"
+msgstr "字体大小"
+
 msgid "Profile List"
 msgstr "配置列表"
 

@@ -1023,6 +1023,12 @@ msgstr "Включить пользовательские иконки"
 msgid "Follow status icon in taskbar"
 msgstr "Показывать иконку статуса на панели задач"
 
+msgid "Font"
+msgstr "Шрифт"
+
+msgid "Font Size"
+msgstr "Размер шрифта"
+
 msgid "Profile List"
 msgstr "Список профилей"
 

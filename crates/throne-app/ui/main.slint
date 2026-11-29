@@ -186,6 +186,11 @@ export component MainWindow inherits Window {
         Palette.color-scheme = !root.theme.custom ? root.system-scheme : root.theme.dark ? ColorScheme.dark : ColorScheme.light;
     }
     background: root.theme.custom ? root.theme.background : Palette.background;
+    // `font` / `font_size` (points): only what is set replaces the style's default.
+    public function apply-font(family: string, points: int) {
+        if (family != "") { root.default-font-family = family; }
+        if (points > 0) { root.default-font-size = points * 4px / 3; }
+    }
     // The command palette.
     in-out property <bool> palette-open: false;
     in property <[PaletteRow]> palette-rows;
