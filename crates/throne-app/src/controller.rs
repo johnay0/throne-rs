@@ -124,6 +124,8 @@ fn set_max_log_lines(db: &Database) {
 struct View {
     /// Counts the runs; an exit lookup answers for the run it was started for.
     run_serial: u64,
+    /// The global hotkeys registered with the desktop (`globalHotkeys`).
+    hotkeys: Option<crate::hotkeys::Hotkeys>,
     /// `last_test_time`: a test result holds the running label for 2 s.
     last_test_time: i64,
     /// The Runtime Stats tab showed at the last render.
@@ -296,18 +298,20 @@ impl App {
         let boot = Database::open(&db_path)
             .map(|db| crate::session::gui_boot(&db))
             .unwrap_or_default();
-        let (engine, last_target, vpn) = {
+        let (engine, last_target, vpn, early_notices) = {
             let _guard = rt.enter();
             let engine = Engine::new(
                 core.clone(),
                 Arc::new(crate::run::DbBuilder::new(db_path.clone())),
                 boot.resume,
             );
+            // At once: the core's first lines (its versions) come while the window is still being set up.
+            let early_notices = engine.subscribe();
             engine.restore_modes(boot.tun, boot.system_proxy);
             crate::net::register(&engine);
             let last_target = crate::session::persist_starts(&engine, db_path.clone());
             let vpn = crate::vpn_auth::install(&engine, db_path.clone());
-            (engine, last_target, vpn)
+            (engine, last_target, vpn, early_notices)
         };
         let setting_on = |key: &str| {
             Database::open(&db_path)
@@ -408,6 +412,8 @@ impl App {
                 let _ = weak.upgrade_in_event_loop(move |ui| show_log_lines(&ui, &lines, &filter));
             });
         }
+        // After the log sink, so its failures reach the log.
+        ctx.register_hotkeys(false);
         if !core.core_path.exists() {
             ctx.log(format!(
                 "ThroneCore not found at {} (use --core PATH)",
@@ -419,7 +425,7 @@ impl App {
 
         // Engine notices: state, running profile, core log lines.
         {
-            let mut notices = engine.subscribe();
+            let mut notices = early_notices;
             let ctx2 = ctx.clone_sendable();
             let graph = ctx.graph.clone();
             let db_path = ctx.db_path.clone();
@@ -2082,6 +2088,10 @@ impl Ctx {
     /// `DialogBasicSettings`: every field loaded from the settings table.
     fn open_settings(&self, dialog: crate::settings_dialog::Dialog) {
         let Some(db) = self.db() else { return };
+        // The hotkeys let go while their keys are recorded.
+        if dialog == crate::settings_dialog::Dialog::Integration {
+            self.register_hotkeys(true);
+        }
         let fields = dialog.fields();
         let loaded = crate::settings_dialog::load(&db, &fields);
         self.view.borrow_mut().settings = Some(SettingsState {
@@ -2365,12 +2375,32 @@ impl Ctx {
         if let Some(ui) = self.ui.upgrade() {
             ui.set_settings_title("".into());
         }
-        self.view.borrow_mut().settings = None;
+        let integration = self
+            .view
+            .borrow_mut()
+            .settings
+            .take()
+            .is_some_and(|st| st.dialog == crate::settings_dialog::Dialog::Integration);
         let Some(db) = self.db() else { return };
         for (key, value) in &changed {
             if let Err(e) = db.set_setting(key, value) {
                 self.message(format!("Could not save {key}: {e}"));
                 return;
+            }
+        }
+        if integration {
+            let failures = self.register_hotkeys(false);
+            let supported = self
+                .view
+                .borrow()
+                .hotkeys
+                .as_ref()
+                .is_some_and(|h| h.supported());
+            if !failures.is_empty() && supported {
+                self.message(format!(
+                    "Hotkey\n\nThese global hotkeys could not be registered:\n\n{}",
+                    failures.join("\n")
+                ));
             }
         }
         set_max_log_lines(&db);
@@ -2390,6 +2420,26 @@ impl Ctx {
             self.set_restart_reasons(vec!["Settings"]);
         }
         self.refresh_labels();
+    }
+
+    /// `RegisterHotkey`: the saved global hotkeys, or none (`unregister`); the ones that failed, each logged.
+    fn register_hotkeys(&self, unregister: bool) -> Vec<String> {
+        let db = if unregister { None } else { self.db() };
+        let stored = |key: &str| {
+            db.as_ref()
+                .and_then(|db| db.setting(key).ok().flatten())
+                .unwrap_or_default()
+        };
+        let mut view = self.view.borrow_mut();
+        let hotkeys = view
+            .hotkeys
+            .get_or_insert_with(|| crate::hotkeys::Hotkeys::new(self.ui.clone()));
+        let failures = hotkeys.set(&stored);
+        drop(view);
+        for line in &failures {
+            self.log(format!("Global hotkey not registered: {line}"));
+        }
+        failures
     }
 
     /// Deletes profiles, logging the groups that lose a front or landing proxy.
@@ -6382,6 +6432,27 @@ impl Ctx {
             }
             "actionHide_window" => {
                 self.message("There is no tray icon to bring the window back from, so it stays open.")
+            }
+            "settings_closed" => {
+                let integration = self
+                    .view
+                    .borrow_mut()
+                    .settings
+                    .take()
+                    .is_some_and(|st| st.dialog == crate::settings_dialog::Dialog::Integration);
+                if integration {
+                    self.register_hotkeys(false);
+                }
+            }
+            // `HotkeyEvent` for the ones that open a window part: shown first, as it may be in the tray.
+            show if show.starts_with("hotkey_show:") => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let _ = ui.show();
+                }
+                let action = &show["hotkey_show:".len()..];
+                if !action.is_empty() {
+                    self.action(action);
+                }
             }
             // `trayClickEvent`.
             "tray_toggle_window" => {

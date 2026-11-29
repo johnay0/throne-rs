@@ -16,6 +16,7 @@ mod dump;
 mod group_advanced;
 mod headless;
 mod headless_instance;
+mod hotkeys;
 mod i18n;
 mod import;
 mod instance;

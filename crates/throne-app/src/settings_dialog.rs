@@ -1717,7 +1717,7 @@ fn hotkey_fields() -> Vec<Field> {
 }
 
 /// `integrationGlobalHotkeyError`.
-fn global_hotkey_problem(seq: &str) -> Option<String> {
+pub(crate) fn global_hotkey_problem(seq: &str) -> Option<String> {
     if seq.is_empty() {
         return None;
     }

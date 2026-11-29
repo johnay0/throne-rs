@@ -1009,7 +1009,10 @@ export component MainWindow inherits Window {
         toggled(i, on) => { root.settings-toggled(i, on); }
         chosen(i, c) => { root.settings-chosen(i, c); }
         accepted => { root.settings-accepted(); }
-        cancelled => { root.settings-title = ""; }
+        cancelled => {
+            root.settings-title = "";
+            root.action("settings_closed");
+        }
         extra-buttons: root.settings-extra-buttons;
         extra(b) => { root.action("settings_extra:" + b); }
         service-toggled(id, on) => { root.action("settings_service:" + (on ? "1:" : "0:") + id); }

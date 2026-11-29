@@ -45,6 +45,7 @@ futures-core = "0.3"
 roxmltree = "0.21.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 if-addrs = "0.15"
+global-hotkey = "0.10"
 
 [lints]
 workspace = true
