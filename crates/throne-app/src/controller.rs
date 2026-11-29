@@ -3171,23 +3171,44 @@ impl Ctx {
             .iter()
             .map(|p| p.id)
             .collect();
-        let refs = db.hop_references(&owned, gid).unwrap_or_default();
-        let mut text = format!("Remove {}?", group.name);
-        if !refs.is_empty() {
-            text += "\n\nThese groups use a profile being deleted as their front or landing proxy. It will be removed from them, so they will connect without it:";
-            for r in refs.iter().take(5) {
-                let role = if r.front {
-                    "front proxy"
-                } else {
-                    "landing proxy"
-                };
-                text += &format!("\n{} ({role})", r.group_name);
-            }
-            if refs.len() > 5 {
-                text += &format!("\n…and {} more", refs.len() - 5);
+        let text = format!("Remove {}?", group.name) + &hop_warning(&db, &owned, gid);
+        self.confirm(&text, &format!("delete_group:{gid}"));
+    }
+
+    /// The deletes 1.4.5 asks about first, unless `skip_delete_confirmation`: "Confirmation" with `question`.
+    fn confirm_delete(&self, question: String, ids: &[i64], stop_running: bool) {
+        if ids.is_empty() {
+            return;
+        }
+        let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let action = format!("delete_ids:{}:{list}", u8::from(stop_running));
+        let skip = self
+            .db()
+            .and_then(|db| db.setting("skip_delete_confirmation").ok().flatten())
+            .is_some_and(|v| v == "true");
+        if skip {
+            self.action(&action);
+        } else {
+            self.confirm(&question, &action);
+        }
+    }
+
+    /// `ProfileService::Delete`: with `stop_running` the running profile stops first; without, it is kept.
+    fn delete_ids(&self, stop_running: bool, mut ids: Vec<i64>) {
+        let running = self.rt.block_on(self.engine.running_profile());
+        if let Some(r) = running
+            && ids.contains(&r)
+        {
+            if stop_running {
+                self.stop();
+            } else {
+                ids.retain(|i| *i != r);
             }
         }
-        self.confirm(&text, &format!("delete_group:{gid}"));
+        if let Some(mut db) = self.db() {
+            self.delete_profiles(&mut db, &ids);
+        }
+        self.reload_profiles();
     }
 
     /// `delete_group`: the running profile stops first when it belongs to the group.
@@ -3726,6 +3747,65 @@ impl Ctx {
         }
         self.note_profile_edited(id);
         self.reload_profiles();
+    }
+
+    /// `on_menu_remove_invalid_triggered`: every profile of the group the core would refuse.
+    fn remove_invalid(&self) {
+        let Some(gid) = self.current_gid() else {
+            return;
+        };
+        let (engine, weak, db_path) = (self.engine.clone(), self.ui.clone(), self.db_path.clone());
+        self.rt.spawn(async move {
+            let (rows, settings, members) = {
+                let Ok(db) = Database::open(&db_path) else {
+                    return;
+                };
+                (
+                    crate::validity::Rows::load(&db),
+                    crate::assemble::settings(&db),
+                    db.profiles_in_group(gid).unwrap_or_default(),
+                )
+            };
+            let Some(client) = engine.client(std::time::Duration::from_secs(2)).await else {
+                crate::logbuf::push("Failed to Call the Core: IPC error");
+                return;
+            };
+            let mut doomed = Vec::new();
+            let mut unreachable = false;
+            for p in members {
+                if !crate::validity::is_valid(&rows, &settings, &client, &p, &mut unreachable).await
+                {
+                    doomed.push(p);
+                }
+            }
+            let Ok(db) = Database::open(&db_path) else {
+                return;
+            };
+            let mut preview = String::new();
+            for (i, p) in doomed.iter().enumerate() {
+                preview += &format!("{}\n", throne_model::subscription::display_type_and_name(p));
+                if i + 1 == REMOVE_PREVIEW_LIMIT {
+                    preview += "...";
+                    break;
+                }
+            }
+            let ids: Vec<i64> = doomed.iter().map(|p| p.id).collect();
+            let question = format!("Remove {} Invalid item(s) ?\n{preview}", ids.len())
+                + &hop_warning(&db, &ids.iter().copied().collect(), -1);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if ids.is_empty() {
+                    return;
+                }
+                let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+                ui.invoke_action(
+                    format!(
+                        "confirm_delete:{}:{list}",
+                        question.replace(':', "\u{F8FF}")
+                    )
+                    .into(),
+                );
+            });
+        });
     }
 
     /// `showCommandPalette`: an empty query, the commands by menu.
@@ -4369,37 +4449,84 @@ impl Ctx {
                 }
                 self.reload_profiles();
             }
+            // From a background check: the question (its colons masked) and the ids, stopping the running one.
+            q if q.starts_with("confirm_delete:") => {
+                let rest = &q["confirm_delete:".len()..];
+                if let Some((question, list)) = rest.rsplit_once(':') {
+                    let ids: Vec<i64> = list.split(',').filter_map(|i| i.parse().ok()).collect();
+                    self.confirm_delete(question.replace('\u{F8FF}', ":"), &ids, true);
+                }
+            }
+            ids if ids.starts_with("delete_ids:") => {
+                let mut parts = ids["delete_ids:".len()..].splitn(2, ':');
+                let stop = parts.next() == Some("1");
+                let ids = parts
+                    .next()
+                    .unwrap_or_default()
+                    .split(',')
+                    .filter_map(|i| i.parse().ok())
+                    .collect();
+                self.delete_ids(stop, ids);
+            }
             "menu_delete" => {
                 let Some(p) = self.current_profile() else { return };
-                if self.rt.block_on(self.engine.running_profile()) == Some(p.id) {
-                    self.stop();
-                }
-                if let Some(mut db) = self.db() {
-                    self.delete_profiles(&mut db, &[p.id]);
-                }
-                self.reload_profiles();
+                let Some(db) = self.db() else { return };
+                let warning = hop_warning(&db, &[p.id].into_iter().collect(), -1);
+                self.confirm_delete(format!("Remove {} item(s) ?", 1) + &warning, &[p.id], true);
             }
-            "menu_delete_repeat" | "menu_remove_unavailable" => {
+            "menu_delete_repeat" => {
                 let profiles = self.view.borrow().profiles.clone();
                 let mut doomed = Vec::new();
-                if name == "menu_delete_repeat" {
-                    let mut seen = std::collections::HashSet::new();
-                    for p in &profiles {
-                        let mut bean = p.outbound.json().clone();
-                        bean.remove("tag");
-                        if !seen.insert(serde_json::Value::Object(bean).to_string()) {
-                            doomed.push(p.id);
-                        }
+                let mut seen = std::collections::HashSet::new();
+                for p in &profiles {
+                    let mut bean = p.outbound.json().clone();
+                    bean.remove("tag");
+                    if !seen.insert(serde_json::Value::Object(bean).to_string()) {
+                        doomed.push(p.clone());
                     }
-                } else {
-                    doomed = self.unavailable(&profiles);
                 }
-                if let Some(mut db) = self.db() {
-                    self.delete_profiles(&mut db, &doomed);
+                if doomed.is_empty() {
+                    return;
                 }
-                self.log(format!("Removed {} profiles.", doomed.len()));
-                self.reload_profiles();
+                let mut preview = String::new();
+                for (i, p) in doomed.iter().take(REMOVE_PREVIEW_LIMIT).enumerate() {
+                    preview += &format!("{} \n ", throne_model::subscription::display_type_and_name(p));
+                    if i + 1 == REMOVE_PREVIEW_LIMIT {
+                        preview += " ... ";
+                    }
+                }
+                let ids: Vec<i64> = doomed.iter().map(|p| p.id).collect();
+                let Some(db) = self.db() else { return };
+                let warning = hop_warning(&db, &ids.iter().copied().collect(), -1);
+                self.confirm_delete(
+                    format!("Remove {} item(s) ?\n{preview}{warning}", ids.len()),
+                    &ids,
+                    true,
+                );
             }
+            "menu_remove_unavailable" => {
+                let profiles = self.view.borrow().profiles.clone();
+                let doomed = self.unavailable(&profiles);
+                let mut preview = String::new();
+                for (i, id) in doomed.iter().enumerate() {
+                    if i + 1 == REMOVE_PREVIEW_LIMIT {
+                        preview += "...";
+                    } else if i + 1 < REMOVE_PREVIEW_LIMIT
+                        && let Some(p) = profiles.iter().find(|p| p.id == *id)
+                    {
+                        preview += &format!("{}\n", throne_model::subscription::display_type_and_name(p));
+                    }
+                }
+                let Some(db) = self.db() else { return };
+                let warning = hop_warning(&db, &doomed.iter().copied().collect(), -1);
+                // Never the running profile, which the delete would refuse.
+                self.confirm_delete(
+                    format!("Remove {} Unavailable item(s) ?\n{preview}{warning}", doomed.len()),
+                    &doomed,
+                    false,
+                );
+            }
+            "menu_remove_invalid" => self.remove_invalid(),
             "menu_reset_traffic" => {
                 if let (Some(db), Some(mut p)) = (self.db(), self.current_profile()) {
                     p.traffic_dl = 0;
@@ -5044,13 +5171,39 @@ fn autorun_launch() -> throne_sys::autorun::Launch {
     }
 }
 
+/// `removeListPreviewLimit`.
+const REMOVE_PREVIEW_LIMIT: usize = 20;
+
+/// `HopReferenceWarning`: the groups that lose a front or landing proxy to this delete.
+fn hop_warning(db: &Database, ids: &std::collections::HashSet<i64>, deleted_group: i64) -> String {
+    let refs = db.hop_references(ids, deleted_group).unwrap_or_default();
+    if refs.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from(
+        "\n\nThese groups use a profile being deleted as their front or landing proxy. It will be removed from them, so they will connect without it:",
+    );
+    for r in refs.iter().take(5) {
+        let role = if r.front {
+            "front proxy"
+        } else {
+            "landing proxy"
+        };
+        text += &format!("\n{} ({role})", r.group_name);
+    }
+    if refs.len() > 5 {
+        text += &format!("\n…and {} more", refs.len() - 5);
+    }
+    text
+}
+
 /// The window actions throne-rs does not do yet, by what each would do.
 pub(crate) fn unported(action: &str) -> Option<&'static str> {
     Some(match action {
         "menu_scan_qr" => "Scanning QR codes",
         "actionCheck_For_Update" => "The updater",
         "menu_download_route" => "Downloading routing profiles",
-        "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
+        "menu_remove_insecure" => "This clean-up",
         _ => return None,
     })
 }
