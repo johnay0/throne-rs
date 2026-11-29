@@ -167,6 +167,7 @@ export component MainWindow inherits Window {
     in-out property <GroupAdvancedForm> ga-form;
     in property <GroupAdvancedView> ga-view;
     in-out property <[GroupAdvancedType]> ga-types;
+    in property <[string]> settings-extra-buttons;
     // The update offer.
     in-out property <string> update-title: "";
     in property <string> update-heading;
@@ -935,6 +936,8 @@ export component MainWindow inherits Window {
         chosen(i, c) => { root.settings-chosen(i, c); }
         accepted => { root.settings-accepted(); }
         cancelled => { root.settings-title = ""; }
+        extra-buttons: root.settings-extra-buttons;
+        extra(b) => { root.action("settings_extra:" + b); }
     }
 
     if root.group-dialog-open: GroupDialog {

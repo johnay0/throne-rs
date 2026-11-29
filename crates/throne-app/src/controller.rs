@@ -1968,6 +1968,12 @@ impl Ctx {
                     .collect::<Vec<_>>(),
             )));
             ui.set_settings_title(crate::i18n::tr(dialog.title()).into());
+            let extra: Vec<SharedString> = if dialog == crate::settings_dialog::Dialog::Tun {
+                vec!["Restore default ranges".into(), "Restart core".into()]
+            } else {
+                Vec::new()
+            };
+            ui.set_settings_extra_buttons(ModelRc::new(VecModel::from(extra)));
         }
         self.settings_tab(0);
     }
@@ -5864,11 +5870,30 @@ impl Ctx {
                     self.set_tun(on);
                 }
             }
+            // `CoreSupervisor::resetCore`: the running profile stops, nothing resumes, a new core starts.
             "actionRestart_Proxy" => {
-                if let Some(id) = self.rt.block_on(self.engine.running_profile()) {
-                    self.start(id);
-                }
+                self.log("[Warn] Restarting the core ...".into());
+                self.rt.block_on(self.engine.stop());
+                self.engine.supervisor().restart(None);
+                self.refresh_labels();
             }
+            b if b.starts_with("settings_extra:") => match &b["settings_extra:".len()..] {
+                "Restart core" => self.action("actionRestart_Proxy"),
+                // `on_restore_default_ranges_clicked`.
+                "Restore default ranges" => {
+                    let row = {
+                        let view = self.view.borrow();
+                        view.settings.as_ref().and_then(|st| {
+                            let f = st.fields.iter().position(|f| f.key == "vpn_private_ranges")?;
+                            st.row_fields.iter().position(|r| *r == Some(f))
+                        })
+                    };
+                    if let Some(row) = row {
+                        self.settings_set(row, throne_model::settings::default_tun_private_ranges().join("\n"));
+                    }
+                }
+                _ => {}
+            },
             "actionRestart_Program" => {
                 self.restart.set(true);
                 let _ = slint::quit_event_loop();

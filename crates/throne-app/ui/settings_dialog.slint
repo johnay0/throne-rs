@@ -28,6 +28,9 @@ export component SettingsDialog inherits Rectangle {
     callback chosen(int, int);
     callback accepted();
     callback cancelled();
+    // Buttons of the dialog's own, left of Cancel (Tun Settings' Restore default ranges and Restart core).
+    in property <[string]> extra-buttons;
+    callback extra(string);
 
     background: #00000080;
     TouchArea { }
@@ -99,8 +102,9 @@ export component SettingsDialog inherits Rectangle {
                 }
             }
             HorizontalBox {
-                alignment: end;
                 padding: 0;
+                for b in root.extra-buttons: Button { text: b; clicked => { root.extra(b); } }
+                Rectangle { horizontal-stretch: 1; }
                 Button { text: @tr("Cancel"); clicked => { root.cancelled(); } }
                 Button { text: @tr("OK"); primary: true; clicked => { root.accepted(); } }
             }
