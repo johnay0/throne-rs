@@ -2907,6 +2907,30 @@ pub async fn run(
         ),
         None => None,
     };
+    // `SupervisorLink`: READY once the API listens and the core is up (or has given up), STATUS after.
+    {
+        let (ready_tx, ready_rx) = watch::channel(false);
+        crate::sd_notify::start(ready_rx);
+        let engine = engine.clone();
+        tokio::spawn(async move {
+            let mut core = engine.supervisor().state_watch();
+            let state = core
+                .wait_for(|s| {
+                    matches!(
+                        s,
+                        throne_engine::CoreState::Connected | throne_engine::CoreState::GaveUp
+                    )
+                })
+                .await
+                .map(|s| *s);
+            let status = match state {
+                Ok(throne_engine::CoreState::GaveUp) => "Ready (the core is not running)",
+                _ => "Ready",
+            };
+            crate::sd_notify::ready(status);
+            let _ = ready_tx.send(true);
+        });
+    }
     let mut stop = shutdown_rx.clone();
     // SIGHUP restarts, as in 1.4.5's headless runtime.
     #[cfg(unix)]
@@ -2930,6 +2954,8 @@ pub async fn run(
     };
     crate::logbuf::push(message);
     tracing::info!("{message}");
+    // Under systemd a restart exits (code 75) and the unit starts again, so this process always stops.
+    crate::sd_notify::stopping(if restart { "Restarting" } else { "Stopping" });
     let _ = router.shutdown.send(true);
     engine.shutdown().await;
     if let Some(s) = server {

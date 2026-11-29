@@ -52,10 +52,23 @@ pub struct Args {
     pub dump_configs: Option<PathBuf>,
     /// `-appdata DIR`: the data dir's parent; the database lives in `DIR/config` (Throne's layout).
     pub appdata: Option<PathBuf>,
+    /// `-appdata` given, with or without a directory.
+    pub use_appdata: bool,
+    /// `-tray`: start with the window hidden in the tray.
+    pub tray: bool,
 }
 
 impl Args {
-    pub fn parse(mut it: impl Iterator<Item = String>) -> Result<Self> {
+    pub fn parse(it: impl Iterator<Item = String>) -> Result<Self> {
+        // `--name=value` is `--name value`, as Qt's command-line parser reads it.
+        let mut it = it
+            .flat_map(|arg| match arg.split_once('=') {
+                Some((name, value)) if arg.starts_with('-') && !name.is_empty() => {
+                    vec![name.to_owned(), value.to_owned()]
+                }
+                _ => vec![arg],
+            })
+            .peekable();
         let mut a = Self::default();
         let mut explicit_restart_mode = false;
         while let Some(arg) = it.next() {
@@ -112,7 +125,16 @@ impl Args {
                 "-dump-configs" | "--dump-configs" => {
                     a.dump_configs = Some(value("-dump-configs")?.into())
                 }
-                "-appdata" | "--appdata" => a.appdata = Some(value("-appdata")?.into()),
+                // `-appdata [DIR]`: the per-user data directory, or DIR (`ResolveDataDir`).
+                "-appdata" | "--appdata" => {
+                    a.use_appdata = true;
+                    if it.peek().is_some_and(|next| !next.starts_with('-')) {
+                        a.appdata = it.next().map(PathBuf::from);
+                    }
+                }
+                // 1.4.5's other launch flags: start in the tray, allow several instances, restart Tun after an update.
+                "-tray" | "--tray" => a.tray = true,
+                "-many" | "--many" | "-flag_restart_tun_on" => {}
                 "-debug" | "--debug" => a.debug = true,
                 "--version" | "-v" => a.version = true,
                 other => bail!(
@@ -142,8 +164,10 @@ impl Args {
         Ok(a)
     }
 
-    /// `--data-dir`, then `-appdata DIR` (`DIR/config`), then `THRONE_DATA_DIR`, then portable
-    /// `<app dir>/config` like Throne's default.
+    /// `--data-dir`, then `-appdata [DIR]` (`DIR/config`, or the per-user location), then `THRONE_DATA_DIR`,
+    /// then portable `<app dir>/config` like Throne's default (`Bootstrap::ResolveDataDir`). Packaged macOS
+    /// builds always use the per-user location (`NKR_CPP_USE_APPDATA`); elsewhere an install directory that
+    /// cannot be written falls back to it (`AdoptUserConfigDir`).
     pub fn data_dir(&self) -> Result<PathBuf> {
         // 1.4.5's --data-dir names the directory holding config/.
         if let Some(d) = &self.data_dir {
@@ -155,11 +179,13 @@ impl Args {
         if let Some(d) = std::env::var_os("THRONE_DATA_DIR").filter(|d| !d.is_empty()) {
             return Ok(d.into());
         }
+        if self.use_appdata || cfg!(target_os = "macos") {
+            return Ok(app_config_location().join("config"));
+        }
         let exe = std::env::current_exe()?;
-        Ok(exe
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_default()
+        let install = exe.parent().map(PathBuf::from).unwrap_or_default();
+        Ok(adopt_user_config_dir(&install)
+            .unwrap_or(install)
             .join("config"))
     }
 
@@ -174,9 +200,110 @@ impl Args {
     }
 }
 
+/// `QStandardPaths::AppConfigLocation` for an application named Throne.
+pub fn app_config_location() -> PathBuf {
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    if cfg!(windows) {
+        return env("LOCALAPPDATA").unwrap_or_default().join("Throne");
+    }
+    let home = env("HOME").unwrap_or_default();
+    if cfg!(target_os = "macos") {
+        return home.join("Library/Preferences/Throne");
+    }
+    env("XDG_CONFIG_HOME")
+        .unwrap_or_else(|| home.join(".config"))
+        .join("Throne")
+}
+
+/// `ConfigDirIsUsable`: writable, and its database (if any) opens for writing.
+fn config_dir_usable(dir: &std::path::Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(".throne-write-test");
+    if std::fs::write(&probe, b"").is_err() {
+        return false;
+    }
+    let _ = std::fs::remove_file(&probe);
+    let db = dir.join("throne.db");
+    !db.exists()
+        || std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&db)
+            .is_ok()
+}
+
+/// `AdoptUserConfigDir`: the per-user directory when the install directory's config cannot be written,
+/// remembered with a marker so later starts keep using it; the existing config is copied over once.
+fn adopt_user_config_dir(install: &std::path::Path) -> Option<PathBuf> {
+    let user = app_config_location();
+    let marker = user.join("config/.install-dir-unwritable");
+    if std::fs::read_to_string(&marker).is_ok_and(|m| m.trim() == install.to_string_lossy()) {
+        return Some(user);
+    }
+    let install_config = install.join("config");
+    if config_dir_usable(&install_config) {
+        return None;
+    }
+    let user_config = user.join("config");
+    std::fs::create_dir_all(&user_config).ok()?;
+    if !user_config.join("throne.db").exists() && install_config.join("throne.db").exists() {
+        if let Ok(entries) = std::fs::read_dir(&install_config) {
+            for e in entries.flatten() {
+                if e.path().is_file() {
+                    let _ = std::fs::copy(e.path(), user_config.join(e.file_name()));
+                }
+            }
+        }
+        tracing::warn!("copied existing config from {}", install_config.display());
+    }
+    let _ = std::fs::write(&marker, install.to_string_lossy().as_bytes());
+    tracing::warn!(
+        "{} is not writable, using {}",
+        install_config.display(),
+        user_config.display()
+    );
+    Some(user)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_equals_value() {
+        let a = Args::parse(
+            ["--headless", "--data-dir=/var/lib/throne"]
+                .map(String::from)
+                .into_iter(),
+        )
+        .unwrap();
+        assert!(a.headless);
+        assert_eq!(
+            a.data_dir().unwrap(),
+            PathBuf::from("/var/lib/throne/config")
+        );
+    }
+
+    #[test]
+    fn appdata_without_a_directory() {
+        let a = Args::parse(["-appdata", "--debug"].map(String::from).into_iter()).unwrap();
+        assert!(a.use_appdata && a.appdata.is_none() && a.debug);
+        assert!(a.data_dir().unwrap().ends_with("Throne/config"));
+        let a = Args::parse(
+            ["-appdata", "/x", "-tray", "-many"]
+                .map(String::from)
+                .into_iter(),
+        )
+        .unwrap();
+        assert_eq!(a.data_dir().unwrap(), PathBuf::from("/x/config"));
+        assert!(a.tray);
+    }
 
     #[test]
     fn parses_flags() {

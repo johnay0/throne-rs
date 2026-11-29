@@ -89,16 +89,14 @@ the legacy cores use MetaCubeX/go's rolling `build` release, which is not pinned
   sing-box)" instead of "Qt based …", and the maintainer is throne-rs (override with `THRONE_MAINTAINER`).
 - *Package versions.* A Cargo pre-release such as `1.0.0-rc.1` becomes `1.0.0~rc.1` inside the deb and rpm, so
   that it sorts before `1.0.0`; 1.4.5 used the tag as is. File names keep the Cargo version.
-- *Launcher command.* `Throne.desktop` keeps 1.4.5's name, path, icon (`/opt/Throne/Throne.png`) and categories, but
-  runs `Throne --data-dir $HOME/.config/Throne` instead of `Throne -appdata`: throne-rs's `-appdata` takes a
-  directory, while 1.4.5's bare `-appdata` meant Qt's AppConfigLocation (`~/.config/Throne`, the same directory).
-  The `$` signs are escaped as the desktop entry spec asks (`desktop-file-validate` rejects 1.4.5's line), and the
-  deb's postinst writes them literally (1.4.5's wrote root's `PATH` into the file at install time). Revert to
-  1.4.5's command once throne-rs accepts a bare `-appdata`.
-- *`throne.service`* is `Type=exec` without `NotifyAccess=` and `WatchdogSec=`, because throne-rs headless does not
-  send sd_notify `READY=1`/`WATCHDOG=1` yet; 1.4.5's `Type=notify` unit would be killed after `TimeoutStartSec`.
-  `throne-web.service` and both env files are 1.4.5's. Of the variables in `throne.env`, throne-rs reads only
-  `THRONE_RESUME` and `THRONE_RESTART_MODE` so far; the API listener defaults to `127.0.0.1:9095` as in 1.4.5.
+- *Launcher command.* `Throne.desktop` keeps 1.4.5's name, path, icon (`/opt/Throne/Throne.png`), categories and
+  `Throne -appdata` command (the per-user `~/.config/Throne`). The `$` signs are escaped as the desktop entry spec asks
+  (`desktop-file-validate` rejects 1.4.5's line), and the deb's postinst writes them literally (1.4.5's wrote root's
+  `PATH` into the file at install time).
+- *`throne.service`* is 1.4.5's unit unchanged (`Type=notify`, `WatchdogSec=60`): throne-rs headless sends `READY=1`,
+  `EXTEND_TIMEOUT_USEC` while starting, `WATCHDOG=1` and `STOPPING=1`. `throne-web.service` and both env files are
+  1.4.5's. Of the variables in `throne.env`, throne-rs reads only `THRONE_RESUME` and `THRONE_RESTART_MODE` so far; the
+  API listener defaults to `127.0.0.1:9095` as in 1.4.5.
 - *Windows build.* The static CRT keeps `Throne.exe` free of the Visual C++ redistributable, as 1.4.5's is.
 - *macOS `Info.plist`* has 1.4.5's keys (bundle id `moe.Throne.macosx`, `throne://` URL scheme, document types) with
   the real version (1.4.5's says `0.1`) and `LSMinimumSystemVersion` 14.4 (10.15 for the legacy zip). Signed ad hoc
@@ -106,15 +104,11 @@ the legacy cores use MetaCubeX/go's rolling `build` release, which is not pinned
 
 **App gaps the packaging cannot hide** (the fixes belong in the app crates):
 
-- `Throne -appdata` without a directory fails (see the launcher above).
-- No sd_notify in headless mode (see `throne.service`).
-- `Throne.exe` is a console-subsystem program without an icon or version resource: it opens a console window, and
-  Explorer shows a generic icon. 1.4.5's is a GUI program with `res/Throne.ico`.
-- On macOS the data directory defaults to `<exe dir>/config`, which is inside `Throne.app`; 1.4.5's macOS build
-  uses `~/Library/Preferences/Throne`. Writing into the bundle breaks its signature and fails for users who cannot
-  write to `/Applications`.
 - The installer's uninstall step runs `Throne.exe --elevated-helper uninstall`, which throne-rs does not know yet;
   Inno Setup ignores its exit code, and the step starts working once the flag is ported.
+
+`Throne.exe` is a GUI-subsystem program with 1.4.5's icon and a version resource (command-line runs attach to the
+shell's console), and macOS builds keep their data in `~/Library/Preferences/Throne` as 1.4.5's do.
 
 **Not covered here** (release channels and CI jobs of 1.4.5, not release assets): the AUR package, the Homebrew
 cask, the ghcr.io Docker image, the package repositories, the Android AAR, the debug-symbols artifact, and 1.4.5's

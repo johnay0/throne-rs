@@ -1,3 +1,5 @@
+// No console window for the GUI on Windows; command-line runs attach to their shell's console.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! Throne (Rust). Ships as `Throne`/`Throne.exe` next to `ThroneCore`: release cores only
 //! accept a parent with that name in their own directory.
 
@@ -14,6 +16,7 @@ mod paths;
 mod restart;
 mod run;
 mod runtime_stats;
+mod sd_notify;
 mod services;
 mod session;
 mod settings_api;
@@ -29,6 +32,7 @@ use anyhow::{Context, Result};
 slint::include_modules!();
 
 fn main() -> Result<()> {
+    throne_sys::console::attach_parent_console();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -159,7 +163,8 @@ fn main() -> Result<()> {
     drop(db);
     let ui = MainWindow::new()?;
     let app = controller::App::new(data_dir, core, rt.handle().clone(), &ui)?;
-    if !app.start_hidden() {
+    // `-tray` (`flag_tray`) and `start_minimal` start in the tray, when there is one.
+    if !(app.start_hidden() || (args.tray && app.has_tray())) {
         ui.show()?;
     }
     // The window may hide to the tray; the loop ends on Exit (or on close when there is no tray).

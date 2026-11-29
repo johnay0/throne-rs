@@ -1,6 +1,3 @@
-# Throne 1.4.5's dist/linux/throne.service, except Type=exec instead of Type=notify, and no NotifyAccess= or
-# WatchdogSec=: throne-rs headless does not send sd_notify READY=1 or WATCHDOG=1 yet, so systemd would kill it after
-# TimeoutStartSec=. Switch back to 1.4.5's unit once sd_notify is ported (docs/RELEASING.md).
 [Unit]
 Description=Throne proxy manager (headless)
 Documentation=https://throneproj.github.io/headless/
@@ -9,7 +6,8 @@ After=network-online.target time-sync.target
 StartLimitIntervalSec=0
 
 [Service]
-Type=exec
+Type=notify
+NotifyAccess=main
 ExecStart=/opt/Throne/Throne --headless --data-dir=%S/throne
 EnvironmentFile=-/etc/throne/throne.env
 Environment=HOME=%S/throne
@@ -23,6 +21,7 @@ RestartPreventExitStatus=3 64 78
 KillMode=mixed
 TimeoutStartSec=90
 TimeoutStopSec=45
+WatchdogSec=60
 # No PrivateTmp/NoNewPrivileges/PrivateDevices/ProtectKernel*/RestrictAddressFamilies/SystemCallFilter:
 # the core needs netlink/nftables, /dev/net/tun and /proc/sys writes, and a setuid core must keep working.
 

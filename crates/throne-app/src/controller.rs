@@ -179,6 +179,7 @@ pub struct App {
     _periodic_timer: slint::Timer,
     restart: Rc<std::cell::Cell<bool>>,
     start_hidden: bool,
+    has_tray: bool,
     api: Rc<RefCell<Option<crate::headless::GuiApi>>>,
 }
 
@@ -564,6 +565,7 @@ impl App {
             _periodic_timer: periodic_timer,
             restart: ctx.restart.clone(),
             start_hidden,
+            has_tray: ctx.tray.is_some(),
             api: ctx.api.clone(),
         })
     }
@@ -571,6 +573,11 @@ impl App {
     /// `start_minimal`, when a tray can bring the window back.
     pub fn start_hidden(&self) -> bool {
         self.start_hidden
+    }
+
+    /// Whether the window can hide to a tray (`-tray` needs one).
+    pub fn has_tray(&self) -> bool {
+        self.has_tray
     }
 
     /// "Restart Program" ended the event loop.
