@@ -6,6 +6,7 @@
 
 pub mod autoselector;
 mod clash;
+pub mod diag;
 pub mod dnstunnel;
 pub mod export;
 pub mod import;
@@ -38,6 +39,30 @@ pub mod validation {
 
     /// `Validation::Required`.
     pub const REQUIRED: &str = "This field is required.";
+
+    /// `Validation::IntOrRange(text, min, max)`: empty allowed, no reversed ranges.
+    pub fn int_or_range(text: &str, min: i64, max: i64) -> Option<String> {
+        crate::diag::rules::int_or_range(text, min, max, crate::diag::rules::Empty::Allowed, false)
+    }
+
+    /// `Validation::Duration(text)` with the default rule.
+    pub fn duration(text: &str) -> Option<String> {
+        crate::diag::rules::duration(text)
+    }
+
+    /// `Validation::MemoryBytes(text, allow_bare_integer)`, empty allowed.
+    pub fn memory_bytes(text: &str, allow_bare_integer: bool) -> Option<String> {
+        crate::diag::rules::memory_bytes(
+            text,
+            allow_bare_integer,
+            crate::diag::rules::Empty::Allowed,
+        )
+    }
+
+    /// `Validation::OneOf(text, allowed)`.
+    pub fn one_of(text: &str, allowed: &[&str]) -> Option<String> {
+        crate::diag::rules::one_of(text, allowed)
+    }
 
     /// `validationUrlPort`: the port text of `scheme://[user@]host:port/…`, empty when none.
     fn url_port(t: &str) -> &str {

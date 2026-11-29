@@ -20,6 +20,7 @@ mod settings_dialog;
 mod smoke;
 mod sub;
 mod testrunner;
+mod traffic_graph;
 mod tray;
 
 use anyhow::{Context, Result};

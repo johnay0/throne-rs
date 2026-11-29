@@ -9,13 +9,13 @@ pub(crate) enum Family {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum IpKind {
+pub(crate) enum IpKind {
     Invalid,
     V4,
     V6,
 }
 
-fn all_digits(s: &[char]) -> bool {
+pub(crate) fn all_digits(s: &[char]) -> bool {
     !s.is_empty() && s.iter().all(char::is_ascii_digit)
 }
 
@@ -133,7 +133,7 @@ fn ipv6(input: &[char]) -> Option<bool> {
 }
 
 /// `validationParseIp`: Go netip.ParseAddr dispatches on the first '.' or ':'.
-fn parse_ip(s: &[char]) -> (IpKind, bool) {
+pub(crate) fn parse_ip(s: &[char]) -> (IpKind, bool) {
     for c in s {
         match c {
             '.' => {
@@ -159,7 +159,7 @@ fn parse_ip(s: &[char]) -> (IpKind, bool) {
     (IpKind::Invalid, false)
 }
 
-fn ip_message(family: Family) -> String {
+pub(crate) fn ip_message(family: Family) -> String {
     match family {
         Family::V4 => {
             "Not a valid IPv4 address (four numbers from 0 to 255 separated by dots).".into()
@@ -169,7 +169,7 @@ fn ip_message(family: Family) -> String {
     }
 }
 
-fn check_ip(ip: (IpKind, bool), family: Family) -> Option<String> {
+pub(crate) fn check_ip(ip: (IpKind, bool), family: Family) -> Option<String> {
     if ip.0 == IpKind::Invalid
         || (family == Family::V4 && ip.0 != IpKind::V4)
         || (family == Family::V6 && ip.0 != IpKind::V6)
@@ -245,14 +245,14 @@ fn hex_or(c: char, extra: &[char]) -> bool {
 }
 
 /// `validationZoneHasColon`.
-fn zone_has_colon(s: &[char]) -> bool {
+pub(crate) fn zone_has_colon(s: &[char]) -> bool {
     s.iter()
         .position(|c| *c == '%')
         .is_some_and(|pct| s[pct + 1..].contains(&':'))
 }
 
 /// `validationIpv6Like`.
-fn ipv6_like(s: &[char]) -> bool {
+pub(crate) fn ipv6_like(s: &[char]) -> bool {
     let address = match s.iter().position(|c| *c == '%') {
         Some(pct) => &s[..pct],
         None => s,
@@ -376,7 +376,7 @@ pub(crate) fn port(text: &str) -> Option<String> {
 }
 
 /// `validationParseUint16`: decimal digits only, leading zeros allowed.
-fn parse_u16(s: &[char]) -> Option<u32> {
+pub(crate) fn parse_u16(s: &[char]) -> Option<u32> {
     if !all_digits(s) {
         return None;
     }
@@ -468,7 +468,7 @@ pub(crate) fn duration(text: &str) -> Option<String> {
 }
 
 /// `validationShort`.
-fn short(text: &str) -> String {
+pub(crate) fn short(text: &str) -> String {
     if text.chars().count() > 40 {
         text.chars().take(40).collect::<String>() + "\u{2026}"
     } else {

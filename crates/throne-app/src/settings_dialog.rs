@@ -25,6 +25,10 @@ pub enum Dialog {
     Basic,
     /// `DialogVPNSettings`.
     Tun,
+    /// `DialogPresetSettings`.
+    Preset,
+    /// `DialogManageRoutes`' Routing and DNS settings.
+    Routing,
 }
 
 impl Dialog {
@@ -32,6 +36,8 @@ impl Dialog {
         match self {
             Dialog::Basic => "Basic Settings",
             Dialog::Tun => "Tun Settings",
+            Dialog::Preset => "Preset Settings",
+            Dialog::Routing => "Routing Settings",
         }
     }
 
@@ -39,6 +45,8 @@ impl Dialog {
         match self {
             Dialog::Basic => TABS,
             Dialog::Tun => &["Tun"],
+            Dialog::Preset => &["Multiplex", "TLS", "HTTP/2 & QUIC"],
+            Dialog::Routing => &["Routing", "DNS"],
         }
     }
 
@@ -46,6 +54,8 @@ impl Dialog {
         match self {
             Dialog::Basic => fields(),
             Dialog::Tun => tun_fields(),
+            Dialog::Preset => preset_fields(),
+            Dialog::Routing => routing_fields(),
         }
     }
 }
@@ -76,6 +86,22 @@ pub enum Rule {
     Cidr(u8),
     /// A private range to bypass: a CIDR that is not a default route.
     PrivateRange,
+    /// `Rules::Int(min, max)` with an empty value allowed.
+    IntOptional(i64, i64),
+    /// `Checks::TlsFragmentSize`.
+    FragmentSize,
+    /// `Checks::TlsFragmentSleep`.
+    FragmentSleep,
+    /// `Rules::Duration()`.
+    Duration,
+    /// `Rules::MemoryBytes(true)`.
+    MemoryBytes,
+    /// `Checks::QuicInitialPacketSize`.
+    QuicInitialPacketSize,
+    /// `DnsAddressListProblem`: one or more DNS addresses.
+    DnsList,
+    /// `manageRoutesLocalDnsProblem`: the resolver for DNS server names must be an IP.
+    LocalDns,
 }
 
 pub struct Field {
@@ -879,6 +905,611 @@ pub fn tun_fields() -> Vec<Field> {
     list
 }
 
+/// `DialogPresetSettings`: the multiplex, TLS and HTTP/2 / QUIC presets profiles fall back to.
+pub fn preset_fields() -> Vec<Field> {
+    use Kind::*;
+    use Rule::*;
+    const MAX: i64 = i32::MAX as i64;
+    let f = |tab, section, label, key, kind, default, tip| Field {
+        tab,
+        section,
+        label,
+        key,
+        kind,
+        default,
+        restart: true,
+        tip,
+    };
+    let fingerprints: &'static [&'static str] = &[
+        "",
+        "chrome",
+        "firefox",
+        "edge",
+        "safari",
+        "360",
+        "qq",
+        "ios",
+        "android",
+        "random",
+        "randomized",
+        "unsafe",
+    ];
+    let spoof_methods: &'static [&'static str] = &[
+        "",
+        "wrong-sequence",
+        "wrong-checksum",
+        "wrong-ack",
+        "wrong-md5",
+        "wrong-timestamp",
+    ];
+    vec![
+        f(
+            "Multiplex",
+            "Sing-box",
+            "Protocol",
+            "mux_protocol",
+            Choice(
+                &["smux", "yamux", "h2mux"],
+                Some(&["smux", "yamux", "h2mux"]),
+            ),
+            "smux",
+            "",
+        ),
+        f(
+            "Multiplex",
+            "Sing-box",
+            "Mode",
+            "mux_mode",
+            Choice(
+                &["Max streams", "Max connections"],
+                Some(&["max_streams", "max_connections"]),
+            ),
+            "max_streams",
+            "Cap streams per connection, or the number of connections.",
+        ),
+        f(
+            "Multiplex",
+            "Sing-box",
+            "Max Streams",
+            "mux_concurrency",
+            Text(Int(1, MAX)),
+            "8",
+            "",
+        ),
+        f(
+            "Multiplex",
+            "Sing-box",
+            "Max Connections",
+            "mux_max_connections",
+            Text(Int(1, MAX)),
+            "4",
+            "",
+        ),
+        f(
+            "Multiplex",
+            "Sing-box",
+            "Min Streams",
+            "mux_min_streams",
+            Text(IntOptional(0, MAX)),
+            "4",
+            "",
+        ),
+        f(
+            "Multiplex",
+            "Sing-box",
+            "Padding",
+            "mux_padding",
+            Check,
+            "false",
+            "",
+        ),
+        f(
+            "Multiplex",
+            "Sing-box",
+            "TCP Brutal",
+            "mux_brutal",
+            Check,
+            "false",
+            "Use TCP Brutal at the speeds below; the server must support it.",
+        ),
+        f(
+            "Multiplex",
+            "Sing-box",
+            "Upload (Mb/s)",
+            "mux_brutal_up_mbps",
+            Text(Int(1, MAX)),
+            "0",
+            "",
+        ),
+        f(
+            "Multiplex",
+            "Sing-box",
+            "Download (Mb/s)",
+            "mux_brutal_down_mbps",
+            Text(Int(1, MAX)),
+            "0",
+            "",
+        ),
+        f(
+            "Multiplex",
+            "Sing-box",
+            "Default on",
+            "mux_default_on",
+            Check,
+            "false",
+            "",
+        ),
+        f(
+            "Multiplex",
+            "Xray",
+            "Concurrency",
+            "xray_mux_concurrency",
+            Text(Int(-1, 32767)),
+            "8",
+            "Streams per connection. 0: Xray's default 8; -1: TCP skips the mux.",
+        ),
+        f(
+            "Multiplex",
+            "Xray",
+            "Max Connections",
+            "xray_mux_max_connections",
+            Text(IntOptional(0, 32767)),
+            "0",
+            "Most connections for TCP and for XUDP each. Empty: no limit.",
+        ),
+        f(
+            "Multiplex",
+            "Xray",
+            "XUDP Concurrency",
+            "xray_mux_xudp_concurrency",
+            Text(Int(-1, 32767)),
+            "16",
+            "UDP streams per XUDP connection. 0: use TCP connections; -1: skip the mux.",
+        ),
+        f(
+            "Multiplex",
+            "Xray",
+            "UDP/443",
+            "xray_mux_xudp_proxy_udp443",
+            Choice(
+                &["Reject", "Allow", "Skip"],
+                Some(&["reject", "allow", "skip"]),
+            ),
+            "reject",
+            "How the mux handles UDP to port 443 (QUIC). Default: Reject.",
+        ),
+        f(
+            "Multiplex",
+            "Xray",
+            "Multiplex by default",
+            "xray_mux_default_on",
+            Check,
+            "false",
+            "",
+        ),
+        f(
+            "TLS",
+            "TLS Fragment",
+            "Implementation",
+            "fragment_implementation",
+            Choice(&["built-in", "custom"], Some(&["built-in", "custom"])),
+            "built-in",
+            "TLS fragmentation used by profiles: built-in (sing-box) or custom (Hiddify).",
+        ),
+        f(
+            "TLS",
+            "TLS Fragment",
+            "Size",
+            "fragment_size",
+            Text(FragmentSize),
+            "10-100",
+            "Custom only: bytes per ClientHello fragment, as min-max (e.g. 10-100).",
+        ),
+        f(
+            "TLS",
+            "TLS Fragment",
+            "Sleep",
+            "fragment_sleep",
+            Text(FragmentSleep),
+            "2-5",
+            "Custom only: milliseconds between fragment bursts, as min-max (e.g. 2-5).",
+        ),
+        f(
+            "TLS",
+            "TLS Fragment",
+            "Default on",
+            "fragment_default_on",
+            Check,
+            "false",
+            "Fragment profiles whose Fragment setting is left on \"Keep default\".",
+        ),
+        f(
+            "TLS",
+            "TLS Tricks",
+            "Default on",
+            "tls_tricks_default_on",
+            Check,
+            "false",
+            "Use mixed-case SNI where TLS Tricks is left on \"Keep default\".",
+        ),
+        f(
+            "TLS",
+            "uTLS",
+            "Default Fingerprint",
+            "utlsFingerprint",
+            Choice(fingerprints, Some(fingerprints)),
+            "",
+            "",
+        ),
+        f(
+            "TLS",
+            "TLS Spoof",
+            "Spoof SNI",
+            "tls_spoof",
+            Text(Any),
+            "",
+            "",
+        ),
+        f(
+            "TLS",
+            "TLS Spoof",
+            "Method",
+            "tls_spoof_method",
+            Choice(spoof_methods, Some(spoof_methods)),
+            "",
+            "How the forged ClientHello is made invalid. Empty: core default.",
+        ),
+        f(
+            "TLS",
+            "TLS Spoof",
+            "Default on",
+            "tls_spoof_default_on",
+            Check,
+            "false",
+            "Spoof profiles whose TLS Spoof setting is left on \"Keep default\".",
+        ),
+        f(
+            "HTTP/2 & QUIC",
+            "HTTP/2 Parameters",
+            "Idle Timeout",
+            "h2_idle_timeout",
+            Text(Duration),
+            "",
+            "HTTP/2 parameters also apply to Hysteria, Hysteria2 and TUIC. Empty keeps the core's default.",
+        ),
+        f(
+            "HTTP/2 & QUIC",
+            "HTTP/2 Parameters",
+            "Keep Alive Period",
+            "h2_keep_alive_period",
+            Text(Duration),
+            "",
+            "",
+        ),
+        f(
+            "HTTP/2 & QUIC",
+            "HTTP/2 Parameters",
+            "Stream Receive Window",
+            "h2_stream_receive_window",
+            Text(MemoryBytes),
+            "",
+            "",
+        ),
+        f(
+            "HTTP/2 & QUIC",
+            "HTTP/2 Parameters",
+            "Connection Receive Window",
+            "h2_connection_receive_window",
+            Text(MemoryBytes),
+            "",
+            "",
+        ),
+        f(
+            "HTTP/2 & QUIC",
+            "HTTP/2 Parameters",
+            "Max Concurrent Streams",
+            "h2_max_concurrent_streams",
+            Text(IntOptional(0, MAX)),
+            "0",
+            "",
+        ),
+        f(
+            "HTTP/2 & QUIC",
+            "QUIC Parameters",
+            "Initial Packet Size",
+            "quic_initial_packet_size",
+            Text(QuicInitialPacketSize),
+            "0",
+            "",
+        ),
+        f(
+            "HTTP/2 & QUIC",
+            "QUIC Parameters",
+            "Disable Path MTU Discovery",
+            "quic_disable_path_mtu_discovery",
+            Check,
+            "false",
+            "",
+        ),
+    ]
+}
+
+/// `DialogManageRoutes`: domain strategies, routing-profile updates, the rule-set mirror and the DNS tab
+/// with its Advanced DNS Settings.
+pub fn routing_fields() -> Vec<Field> {
+    use Kind::*;
+    use Rule::*;
+    const MAX: i64 = i32::MAX as i64;
+    const STRATEGIES: &[&str] = &["", "ipv4_only", "ipv6_only", "prefer_ipv4", "prefer_ipv6"];
+    const MIRRORS: &[&str] = &[
+        "GitHub",
+        "jsDelivr(Cloudflare)",
+        "jsDelivr(Gcore)",
+        "jsDelivr(Quantil)",
+        "jsDelivr(Fastly)",
+        "jsDelivr(CDN)",
+    ];
+    let f = |tab, section, label, key, kind, default, restart, tip| Field {
+        tab,
+        section,
+        label,
+        key,
+        kind,
+        default,
+        restart,
+        tip,
+    };
+    vec![
+        f(
+            "Routing",
+            "Domain Strategy",
+            "Default Domain Strategy",
+            "outbound_domain_strategy",
+            Choice(STRATEGIES, Some(STRATEGIES)),
+            "",
+            true,
+            "Strategy for resolving the domains of servers and DNS servers.",
+        ),
+        f(
+            "Routing",
+            "Domain Strategy",
+            "Resolve Domain Strategy",
+            "domain_strategy",
+            Choice(STRATEGIES, Some(STRATEGIES)),
+            "",
+            true,
+            "Resolve request domains with this strategy. Empty: off.",
+        ),
+        f(
+            "Routing",
+            "Updates",
+            "Routing profiles auto update",
+            "route_auto_update_enable",
+            Check,
+            "false",
+            false,
+            "",
+        ),
+        f(
+            "Routing",
+            "Updates",
+            "Interval (minute, invalid if less than 30)",
+            "route_auto_update",
+            Text(Int(30, 525_600)),
+            "1440",
+            false,
+            "",
+        ),
+        f(
+            "Routing",
+            "Updates",
+            "Remote Rule-set Mirror",
+            "ruleset_mirror",
+            Choice(MIRRORS, None),
+            "1",
+            true,
+            "",
+        ),
+        f(
+            "DNS",
+            "Servers",
+            "Remote DNS",
+            "remote_dns",
+            Text(DnsList),
+            "https://8.8.8.8/dns-query",
+            true,
+            "Remote DNS servers, e.g. tls://8.8.8.8 or https://domain/path.",
+        ),
+        f(
+            "DNS",
+            "Servers",
+            "Disable IPv6 for Remote DNS",
+            "remote_dns_disable_ipv6",
+            Check,
+            "false",
+            true,
+            "Answer AAAA queries sent to this server with an empty result.",
+        ),
+        f(
+            "DNS",
+            "Servers",
+            "Direct DNS",
+            "direct_dns",
+            Text(DnsList),
+            "localhost",
+            true,
+            "DNS servers for direct traffic. Default: localhost.",
+        ),
+        f(
+            "DNS",
+            "Servers",
+            "Disable IPv6 for Direct DNS",
+            "direct_dns_disable_ipv6",
+            Check,
+            "false",
+            true,
+            "Answer AAAA queries sent to this server with an empty result.",
+        ),
+        f(
+            "DNS",
+            "Servers",
+            "Default DNS server",
+            "dns_final_out",
+            Choice(&["remote", "direct"], Some(&["remote", "direct"])),
+            "remote",
+            true,
+            "",
+        ),
+        f(
+            "DNS",
+            "Servers",
+            "Resolver for DNS server names",
+            "core_box_underlying_dns",
+            Text(LocalDns),
+            "",
+            true,
+            "IP of the DNS server that resolves DNS server hostnames.",
+        ),
+        f(
+            "DNS",
+            "Resolution",
+            "Enable DNS routing",
+            "enable_dns_routing",
+            Check,
+            "true",
+            true,
+            "Domains sent direct are resolved with the direct DNS too.",
+        ),
+        f(
+            "DNS",
+            "Resolution",
+            "Respect hosts file",
+            "dns_use_hosts",
+            Check,
+            "false",
+            true,
+            "Answer A/AAAA queries from the system hosts file first.",
+        ),
+        f(
+            "DNS",
+            "FakeIP",
+            "Enable FakeIP",
+            "fakedns",
+            Check,
+            "false",
+            true,
+            "",
+        ),
+        f(
+            "DNS",
+            "FakeIP",
+            "Disable IPv6 for FakeIP",
+            "fakeip_disable_ipv6",
+            Check,
+            "false",
+            true,
+            "Hand out no fake IPv6 addresses; AAAA queries are answered empty.",
+        ),
+        f(
+            "DNS",
+            "Advanced DNS Settings",
+            "Cache Capacity",
+            "dns_cache_capacity",
+            Text(IntOptional(0, MAX)),
+            "65536",
+            true,
+            "Empty or 0: the default, 65536.",
+        ),
+        f(
+            "DNS",
+            "Advanced DNS Settings",
+            "Query Timeout",
+            "dns_query_timeout",
+            Text(Duration),
+            "",
+            true,
+            "Empty: 10s (the default).",
+        ),
+        f(
+            "DNS",
+            "Advanced DNS Settings",
+            "Optimistic cache",
+            "dns_optimistic",
+            Check,
+            "false",
+            true,
+            "Serve expired answers while refreshing them in the background.",
+        ),
+        f(
+            "DNS",
+            "Advanced DNS Settings",
+            "Optimistic Timeout",
+            "dns_optimistic_timeout",
+            Text(Duration),
+            "",
+            true,
+            "Empty: 3d (the default).",
+        ),
+        f(
+            "DNS",
+            "Advanced DNS Settings",
+            "Disable cache",
+            "dns_disable_cache",
+            Check,
+            "false",
+            true,
+            "",
+        ),
+        f(
+            "DNS",
+            "Advanced DNS Settings",
+            "Disable expire",
+            "dns_disable_expire",
+            Check,
+            "false",
+            true,
+            "",
+        ),
+        f(
+            "DNS",
+            "Advanced DNS Settings",
+            "Save cache to file",
+            "dns_persist_cache",
+            Check,
+            "false",
+            true,
+            "Keep cached DNS answers and FakeIP mappings across restarts.",
+        ),
+        f(
+            "DNS",
+            "Advanced DNS Settings",
+            "Reverse mapping",
+            "dns_reverse_mapping",
+            Check,
+            "false",
+            true,
+            "",
+        ),
+    ]
+}
+
+/// Intervals stored as minutes, negative while off (`S_LOAD_INT_ENABLE`): (switch, interval, stored default).
+const SIGNED_INTERVALS: &[(&str, &str, &str)] = &[
+    ("sub_auto_update_enable", "sub_auto_update", "-30"),
+    ("route_auto_update_enable", "route_auto_update", "-1440"),
+];
+
+/// Numbers shown blank when not positive (`muxPositiveText`, `LoadOptionalInt`), and stored as 0 when blank.
+const POSITIVE_TEXT: &[&str] = &[
+    "mux_concurrency",
+    "mux_max_connections",
+    "mux_brutal_up_mbps",
+    "mux_brutal_down_mbps",
+    "xray_mux_max_connections",
+    "h2_max_concurrent_streams",
+    "quic_initial_packet_size",
+];
+
 /// `defaultTunPrivateRanges`, as stored.
 const DEFAULT_PRIVATE_RANGES: &str = r#"["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16","224.0.0.0/4","fc00::/7","fe80::/10","ff00::/8"]"#;
 
@@ -905,15 +1536,24 @@ pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
             .flatten()
             .unwrap_or_else(|| default.to_owned())
     };
-    let auto_update: i64 = stored("sub_auto_update", "-30")
-        .trim()
-        .parse()
-        .unwrap_or(-30);
+    let signed = |key: &str| {
+        SIGNED_INTERVALS
+            .iter()
+            .find(|(sw, iv, _)| *sw == key || *iv == key)
+            .map(|(_, iv, default)| {
+                let d: i64 = default.parse().unwrap_or(0);
+                stored(iv, default).trim().parse::<i64>().unwrap_or(d)
+            })
+    };
     fields
         .iter()
         .map(|f| match f.key {
-            "sub_auto_update_enable" => (auto_update > 0).to_string(),
-            "sub_auto_update" => auto_update.abs().to_string(),
+            key if SIGNED_INTERVALS.iter().any(|(sw, _, _)| *sw == key) => {
+                (signed(key).unwrap_or(0) > 0).to_string()
+            }
+            key if SIGNED_INTERVALS.iter().any(|(_, iv, _)| *iv == key) => {
+                signed(key).unwrap_or(0).abs().to_string()
+            }
             "log_exclude_regex" => serde_json::from_str::<Vec<String>>(&stored(f.key, "[]"))
                 .unwrap_or_default()
                 .join("|"),
@@ -926,6 +1566,16 @@ pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
                 .map(|r| with_prefix_length(r))
                 .collect::<Vec<_>>()
                 .join("\n"),
+            key if POSITIVE_TEXT.contains(&key) => {
+                let v = stored(key, f.default).trim().parse::<i64>().unwrap_or(0);
+                if v > 0 { v.to_string() } else { String::new() }
+            }
+            "mux_min_streams" => stored(f.key, f.default)
+                .trim()
+                .parse::<i64>()
+                .unwrap_or(0)
+                .max(0)
+                .to_string(),
             key => {
                 let v = stored(key, f.default);
                 match f.kind {
@@ -949,21 +1599,33 @@ pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
 /// The stored text of each field (`accept`): trimmed text, the auto-update sign, the regex list. The
 /// private ranges are left out while their bypass is off (the list is disabled, so neither checked nor saved).
 pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)> {
-    let enabled = value(fields, values, "sub_auto_update_enable") == "true";
     let bypass_off = value(fields, values, "private_range_bypass") == "false";
     fields
         .iter()
         .zip(values)
-        .filter(|(f, _)| f.key != "sub_auto_update_enable")
+        .filter(|(f, _)| !SIGNED_INTERVALS.iter().any(|(sw, _, _)| *sw == f.key))
         .filter(|(f, _)| !(bypass_off && f.key == "vpn_private_ranges"))
         .map(|(f, v)| {
             let v = v.trim();
             let text = match f.key {
-                "sub_auto_update" => {
+                key if SIGNED_INTERVALS.iter().any(|(_, iv, _)| *iv == key) => {
+                    let switch = SIGNED_INTERVALS
+                        .iter()
+                        .find(|(_, iv, _)| *iv == key)
+                        .map_or("", |(sw, _, _)| *sw);
                     let n: i64 = v.parse().unwrap_or(30);
-                    (if enabled { n } else { -n }).to_string()
+                    let on = value(fields, values, switch) == "true";
+                    (if on { n } else { -n }).to_string()
                 }
+                // `cache_capacity`: empty and 0 mean the default.
+                "dns_cache_capacity" => match v.parse::<i64>().unwrap_or(0) {
+                    0 => "65536".to_owned(),
+                    n => n.to_string(),
+                },
                 "log_exclude_regex" if v.is_empty() => "[]".to_owned(),
+                key if POSITIVE_TEXT.contains(&key) || key == "mux_min_streams" => {
+                    v.parse::<i64>().unwrap_or(0).to_string()
+                }
                 "log_exclude_regex" => serde_json::to_string(&[v]).unwrap_or_default(),
                 "vpn_private_ranges" => serde_json::to_string(
                     &v.lines()
@@ -1020,6 +1682,12 @@ fn cidr_problem(t: &str, family: u8) -> Option<String> {
     None
 }
 
+/// `outboundFragmentMax`: the upper end of a fragment size or range.
+fn fragment_max(spec: &str) -> i64 {
+    let t = spec.trim();
+    to_int(t.split_once('-').map_or(t, |(_, hi)| hi)).unwrap_or(0)
+}
+
 /// `formElide`.
 fn elide(text: &str, max: usize) -> String {
     if text.chars().count() > max {
@@ -1067,6 +1735,18 @@ pub fn warnings(fields: &[Field], values: &[String]) -> Vec<Option<String>> {
             "vpn_mtu" if v("vpn_ipv6") == "true" => to_int(v("vpn_mtu"))
                 .filter(|m| (1000..1280).contains(m))
                 .map(|_| "IPv6 needs an MTU of at least 1280; below that the system may drop IPv6 from the Tun.".into()),
+            // `TlsFragmentSizeLarge` (`kFragmentSafeChunk`), only where the size is checked.
+            "fragment_size" if v("fragment_implementation") == "custom" => {
+                let t = v("fragment_size");
+                (rule_problem(Rule::FragmentSize, t).is_none() && fragment_max(t) > 400).then(|| {
+                    "Fragments above 400 bytes can fail the connection when the ClientHello is very large; a maximum of 400 or less is always safe.".into()
+                })
+            }
+                        "dns_cache_capacity" => to_int(v("dns_cache_capacity"))
+                .filter(|n| (1..1024).contains(n))
+                .map(|_| "The core raises values below 1024 to 1024.".into()),
+            // `Rules::Host(Empty::Allowed)` as a warning.
+            "tls_spoof" => host_problem(v("tls_spoof")),
             _ => None,
         })
         .collect()
@@ -1192,6 +1872,43 @@ fn rule_problem(rule: Rule, text: &str) -> Option<String> {
         Rule::Host => host_problem(t),
         Rule::NtpPort if to_int(t) == Some(0) => None,
         Rule::NtpPort => port_problem(t, false),
+        Rule::IntOptional(_, _) if t.is_empty() => None,
+        Rule::IntOptional(min, max) => int_problem(t, min, max),
+        // `kFragmentMaxChunk`.
+        Rule::FragmentSize => validation::int_or_range(t, 0, 1019).or_else(|| {
+            (!t.is_empty() && fragment_max(t) == 0)
+                .then(|| "The largest fragment must be at least 1 byte, for example 10-100.".into())
+        }),
+        Rule::FragmentSleep => validation::int_or_range(t, 0, i64::MAX),
+        Rule::Duration => validation::duration(t),
+        Rule::MemoryBytes => validation::memory_bytes(t, true),
+        Rule::QuicInitialPacketSize => {
+            let v = to_int(t);
+            (!(t.is_empty() || v == Some(0) || v.is_some_and(|v| (1200..=1452).contains(&v))))
+                .then(|| "Must be 0 (the default) or from 1200 to 1452.".into())
+        }
+                Rule::DnsList => {
+            let addresses = throne_config::split_dns_addresses(t);
+            if addresses.is_empty() {
+                return Some("The DNS address is empty.".into());
+            }
+            addresses.iter().enumerate().find_map(|(i, a)| {
+                let why = throne_config::parse_dns_address(a).err()?;
+                Some(if addresses.len() == 1 {
+                    why
+                } else {
+                    format!("Server {} (\"{a}\"): {why}", i + 1)
+                })
+            })
+        }
+        Rule::LocalDns if text.is_empty() => None,
+        Rule::LocalDns => match throne_config::parse_dns_address(text) {
+            Err(why) => Some(why),
+            Ok(a) if a.kind == "local" || a.kind == "dhcp" || validation::is_ipv4(&a.server) || validation::is_ipv6(&a.server) => None,
+            Ok(_) => Some(
+                "Use an IP address, for example 223.5.5.5 or tls://1.1.1.1: this server resolves the names of the others.".into(),
+            ),
+        },
         Rule::Cidr(_) if t.is_empty() => Some(validation::REQUIRED.into()),
         Rule::Cidr(family) => cidr_problem(t, family),
         Rule::PrivateRange => cidr_problem(t, 0).or_else(|| {
@@ -1216,7 +1933,19 @@ pub fn problems(
         .map(|(f, text)| match (f.key, f.kind) {
             ("simple_dl_url", _) if v("speed_test_mode") != "3" => None,
             ("sub_auto_update", _) if v("sub_auto_update_enable") != "true" => None,
+            ("route_auto_update", _) if v("route_auto_update_enable") != "true" => None,
             ("vpn_private_ranges", _) if v("private_range_bypass") == "false" => None,
+            // Hidden or disabled widgets are not checked (`updateControls`, `syncFragParams`).
+            ("mux_concurrency", _) if v("mux_mode") == "max_connections" => None,
+            ("mux_max_connections" | "mux_min_streams", _)
+                if v("mux_mode") != "max_connections" =>
+            {
+                None
+            }
+            ("mux_brutal_up_mbps" | "mux_brutal_down_mbps", _) if v("mux_brutal") != "true" => None,
+            ("fragment_size" | "fragment_sleep", _) if v("fragment_implementation") != "custom" => {
+                None
+            }
             (_, Kind::Text(rule)) => rule_problem(rule, text),
             (_, Kind::Lines(rule)) => lines_problem(rule, text),
             _ => None,
@@ -1337,6 +2066,67 @@ mod tests {
         values[at("private_range_bypass")] = "true".into();
         let s = stored(&fields, &values);
         assert!(s.contains(&("vpn_private_ranges", "[\"10.0.0.0/8\",\"fd00::/8\"]".into())));
+    }
+
+    #[test]
+    fn preset_rules() {
+        let fields = preset_fields();
+        let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();
+        let at = |k: &str| fields.iter().position(|f| f.key == k).unwrap();
+        // Brutal speeds are hidden (and unchecked) until TCP Brutal is on.
+        values[at("mux_brutal_up_mbps")] = String::new();
+        assert!(problems(&fields, &values, &[])[at("mux_brutal_up_mbps")].is_none());
+        values[at("mux_brutal")] = "true".into();
+        assert_eq!(
+            problems(&fields, &values, &[])[at("mux_brutal_up_mbps")].as_deref(),
+            Some(validation::REQUIRED)
+        );
+        values[at("fragment_implementation")] = "custom".into();
+        values[at("fragment_size")] = "10-1020".into();
+        assert!(problems(&fields, &values, &[])[at("fragment_size")].is_some());
+        values[at("fragment_size")] = "10-500".into();
+        assert!(problems(&fields, &values, &[])[at("fragment_size")].is_none());
+        assert!(warnings(&fields, &values)[at("fragment_size")].is_some());
+        values[at("fragment_size")] = "0-0".into();
+        assert_eq!(
+            problems(&fields, &values, &[])[at("fragment_size")].as_deref(),
+            Some("The largest fragment must be at least 1 byte, for example 10-100.")
+        );
+        values[at("quic_initial_packet_size")] = "1000".into();
+        assert_eq!(
+            problems(&fields, &values, &[])[at("quic_initial_packet_size")].as_deref(),
+            Some("Must be 0 (the default) or from 1200 to 1452.")
+        );
+        // Blank positives store as 0.
+        values[at("xray_mux_max_connections")] = String::new();
+        let s = stored(&fields, &values);
+        assert!(s.contains(&("xray_mux_max_connections", "0".into())));
+    }
+
+    #[test]
+    fn routing_rules() {
+        let fields = routing_fields();
+        let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();
+        let at = |k: &str| fields.iter().position(|f| f.key == k).unwrap();
+        assert!(problems(&fields, &values, &[]).iter().all(Option::is_none));
+        values[at("core_box_underlying_dns")] = "tls://dns.google".into();
+        assert_eq!(
+            problems(&fields, &values, &[])[at("core_box_underlying_dns")].as_deref(),
+            Some(
+                "Use an IP address, for example 223.5.5.5 or tls://1.1.1.1: this server resolves the names of the others."
+            )
+        );
+        values[at("remote_dns")] = "".into();
+        assert_eq!(
+            problems(&fields, &values, &[])[at("remote_dns")].as_deref(),
+            Some("The DNS address is empty.")
+        );
+        values[at("dns_cache_capacity")] = "".into();
+        values[at("route_auto_update_enable")] = "true".into();
+        values[at("route_auto_update")] = "60".into();
+        let s = stored(&fields, &values);
+        assert!(s.contains(&("dns_cache_capacity", "65536".into())));
+        assert!(s.contains(&("route_auto_update", "60".into())));
     }
 
     #[test]

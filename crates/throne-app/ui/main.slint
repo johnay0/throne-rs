@@ -5,7 +5,10 @@
 import { GroupDialog, GroupDialogData } from "group_dialog.slint";
 import { SettingsDialog, SettingRow } from "settings_dialog.slint";
 import { ManageGroups, ManagedGroup } from "manage_groups.slint";
-export { GroupDialogData, SettingRow, ManagedGroup }
+import { TrafficGraph, GraphLine } from "traffic_graph.slint";
+import { ProfileEditor } from "profile_editor.slint";
+import { RoutesManager, RouteRow } from "routes_manager.slint";
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -95,6 +98,26 @@ export component MainWindow inherits Window {
     callback group-dialog-accepted();
     callback group-dialog-button(string);
     callback group-dialog-url-edited(string);
+    // The Traffic Graph tab.
+    in property <[string]> graph-paths: ["", "", "", ""];
+    in property <[GraphLine]> graph-grid;
+    in property <[string]> graph-current: ["", "", "", ""];
+    in property <bool> graph-empty: true;
+    in-out property <int> graph-range: 1;
+    out property <float> graph-plot-width: graph.plot-width;
+    out property <float> graph-plot-height: graph.plot-height;
+    // The profile editor; closed when `editor-title` is empty.
+    in-out property <string> editor-title: "";
+    in property <[string]> editor-modes;
+    in-out property <int> editor-mode;
+    in-out property <string> editor-text;
+    in property <string> editor-error;
+    callback editor-mode-chosen(int);
+    callback editor-accepted();
+    // Routing Settings' profile list.
+    in-out property <bool> routes-open: false;
+    in property <[RouteRow]> route-rows;
+    callback routes-clicked(string, int);
     // Manage Groups.
     in-out property <bool> manage-groups-open: false;
     in property <[ManagedGroup]> managed-groups;
@@ -120,6 +143,7 @@ export component MainWindow inherits Window {
     callback action(string);
     callback group-selected(int);
     callback profile-activated(int);
+    callback profile-clicked(int);
     callback start-stop();
     callback tun-toggled(bool);
     callback system-proxy-toggled(bool);
@@ -209,6 +233,7 @@ export component MainWindow inherits Window {
                 routing-menu := ContextMenuArea {
                     Menu {
                         MenuItem { title: "Routing Settings"; activated => { root.action("menu_routing_settings"); } }
+                        MenuItem { title: "Routing Profiles"; activated => { root.action("menu_routing_profiles"); } }
                     }
                 }
             }
@@ -321,6 +346,10 @@ export component MainWindow inherits Window {
                     if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down && e.modifiers.control) {
                         root.profile-activated(row);
                     }
+                    // A double click opens the editor (`on_profilesTableView_doubleClicked`).
+                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && !e.modifiers.control) {
+                        root.profile-clicked(row);
+                    }
                 }
             }
         }
@@ -384,7 +413,16 @@ export component MainWindow inherits Window {
             }
             Tab {
                 title: "Traffic Graph";
-                Text { text: "The traffic graph is not supported by throne-rs yet."; color: Palette.foreground; }
+                graph := TrafficGraph {
+                    paths: root.graph-paths;
+                    grid: root.graph-grid;
+                    current: root.graph-current;
+                    empty: root.graph-empty;
+                    range-index <=> root.graph-range;
+                    range-chosen(i) => { root.action("graph_range:" + i); }
+                    
+                    
+                }
             }
             Tab {
                 title: "Runtime Stats";
@@ -443,6 +481,23 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.routes-open: RoutesManager {
+        routes: root.route-rows;
+        clicked(what, id) => { root.routes-clicked(what, id); }
+        closed => { root.routes-open = false; }
+    }
+
+    if root.editor-title != "": ProfileEditor {
+        title: root.editor-title;
+        modes: root.editor-modes;
+        mode <=> root.editor-mode;
+        text <=> root.editor-text;
+        error: root.editor-error;
+        mode-chosen(m) => { root.editor-mode-chosen(m); }
+        accepted => { root.editor-accepted(); }
+        cancelled => { root.editor-title = ""; }
     }
 
     if root.manage-groups-open: ManageGroups {

@@ -17,7 +17,7 @@ use crate::singbox::{
 
 /// What a Clash document produced: one entry per proxy, or a reason the whole document was refused.
 pub(crate) enum Document {
-    Proxies(Vec<(String, Entry)>),
+    Proxies(Vec<(String, Entry, crate::import::ItemDiag)>),
     Refused(String),
 }
 
@@ -60,7 +60,8 @@ pub(crate) fn document(text: &str) -> Document {
                     } else {
                         format!("Clash proxy \"{name}\"")
                     };
-                    (source, proxy(node))
+                    let (entry, diag) = crate::import::scoped(|| proxy(node));
+                    (source, entry, diag)
                 })
                 .collect(),
         ),
@@ -319,6 +320,8 @@ fn proxy(node: &Yaml) -> Entry {
         return Entry::Refused(format!("Could not be read: {reason}"));
     }
     let kind = string(h, "type");
+    // `ParseFromClash`'s own reports (smux, client-fingerprint, reality-opts, …) are not ported.
+    crate::diag::note_type("clash");
     let parsed = match kind.as_str() {
         "socks5" => socks(h),
         "http" => http(h),
@@ -326,6 +329,7 @@ fn proxy(node: &Yaml) -> Entry {
         "trojan" => trojan(h),
         "vmess" => vmess(h),
         "vless" if uses_xray_vless(h) => {
+            crate::diag::note_type("xrayvless");
             return match crate::xray::clash::Proxy::read(h) {
                 Ok(p) => crate::xray::clash::proxy(&p),
                 Err(Unreadable(reason)) => Entry::Refused(format!("Could not be read: {reason}")),
@@ -340,9 +344,9 @@ fn proxy(node: &Yaml) -> Entry {
         "wireguard" => wireguard(h),
         "snell" => snell(h),
         "masque" => masque(h),
-        "" => return Entry::Refused("Missing \"type\".".into()),
+        "" => return refused_warning("Missing \"type\".".into()),
         k if is_infra(k) => return Entry::Skip,
-        k => return Entry::Refused(format!("Unsupported Clash type \"{k}\".")),
+        k => return refused_warning(format!("Unsupported Clash type \"{k}\".")),
     };
     let checked = parsed.and_then(|out| validate(&out).map(|()| out));
     match checked {
@@ -350,6 +354,12 @@ fn proxy(node: &Yaml) -> Entry {
         Err(Problem::Refused(reason)) => Entry::Refused(reason),
         Err(Problem::Unported(what)) => Entry::Unported(crate::registry_id(&kind).into(), what),
     }
+}
+
+/// A refusal 1.4.5 reports as a warning (an unknown or missing type).
+pub(crate) fn refused_warning(message: String) -> Entry {
+    crate::diag::warn("", message.clone(), "");
+    Entry::Refused(message)
 }
 
 /// `clashUsesXrayVless` with the default VLESS preference (xhttp and REALITY on Xray).

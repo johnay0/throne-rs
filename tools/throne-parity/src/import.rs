@@ -76,6 +76,12 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
             .with_context(|| format!("{name}: reference"))?;
         let candidate = import_candidate(&o.candidate, &file, &dir.join("candidate"))
             .with_context(|| format!("{name}: candidate"))?;
+        for (side, report) in [("reference", &reference), ("candidate", &candidate)] {
+            std::fs::write(
+                dir.join(side).join("report.json"),
+                serde_json::to_string_pretty(&report.report)?,
+            )?;
+        }
         reports.push(Report {
             fixture: name,
             items: compare(&reference, &candidate),
@@ -290,6 +296,30 @@ fn compare(r: &Side, c: &Side) -> Vec<Item> {
         key: "report".into(),
         outcome,
     });
+    // The diagnostics (warned, grouped issues) when both imported; types whose diagnostics throne-rs does not
+    // port yet are gaps.
+    if err(&r.report).is_none()
+        && err(&c.report).is_none()
+        && whole_document_gap(&c.report).is_none()
+    {
+        let pick = |v: &Value| json!({"warned": v["warned"], "issues": v["issues"]});
+        let mut d = Vec::new();
+        diff("", &pick(&r.report), &pick(&c.report), &mut d);
+        let unported = c.report["diagnostics_unported"]
+            .as_array()
+            .filter(|a| !a.is_empty());
+        items.push(Item {
+            key: "report/issues".into(),
+            outcome: match (d.is_empty(), unported) {
+                (true, _) => Outcome::Match,
+                (false, Some(kinds)) => Outcome::Gap(format!(
+                    "import diagnostics of {}",
+                    Value::Array(kinds.clone())
+                )),
+                (false, None) => Outcome::Mismatch(d),
+            },
+        });
+    }
     // Rows are paired in order by name, so one side skipping a profile does not shift every later pair.
     let name = |v: &Value| v["name"].as_str().unwrap_or_default().to_owned();
     let mut ci = 0;

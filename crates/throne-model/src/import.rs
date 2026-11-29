@@ -12,6 +12,8 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
 use crate::Outbound;
+use crate::diag::report::ParseReport;
+use crate::diag::{Issue, Scope};
 use crate::links::{LinkError, parse_link};
 use crate::{clash, singbox};
 
@@ -23,6 +25,77 @@ pub struct ImportOutcome {
     pub failed: Vec<(String, String)>,
     /// Entries Throne imports that throne-rs cannot yet: (profile type, name, what).
     pub unported: Vec<(String, String, String)>,
+    /// `ParseReport`s, in document order: every refused item and every imported one with issues.
+    pub reports: Vec<ParseReport>,
+    /// Profile types met whose import diagnostics throne-rs does not port: their issues may be missing.
+    pub diagnostics_unported: Vec<String>,
+}
+
+/// What a diagnostics scope gathered around one item.
+pub(crate) struct ItemDiag {
+    pub issues: Vec<Issue>,
+    /// Whether `Validate` ran (a refusal before it is a parse failure).
+    pub validated: bool,
+    pub unported: Vec<String>,
+    pub bean: Option<serde_json::Map<String, Value>>,
+}
+
+impl ItemDiag {
+    pub(crate) fn of(scope: &Scope) -> Self {
+        Self {
+            issues: scope.issues(),
+            validated: scope.validated(),
+            unported: scope.unported(),
+            bean: scope.bean(),
+        }
+    }
+
+    fn none() -> Self {
+        Self {
+            issues: Vec::new(),
+            validated: false,
+            unported: Vec::new(),
+            bean: None,
+        }
+    }
+}
+
+/// Runs `parse` under its own diagnostics scope.
+pub(crate) fn scoped<T>(parse: impl FnOnce() -> T) -> (T, ItemDiag) {
+    let scope = Scope::new();
+    let result = parse();
+    let diag = ItemDiag::of(&scope);
+    (result, diag)
+}
+
+impl ImportOutcome {
+    fn note(&mut self, diag: &ItemDiag) {
+        for kind in &diag.unported {
+            if !self.diagnostics_unported.contains(kind) {
+                self.diagnostics_unported.push(kind.clone());
+            }
+        }
+    }
+
+    /// `Parser::report`.
+    fn report(&mut self, source: String, imported: bool, issues: Vec<Issue>) {
+        self.reports.push(ParseReport {
+            source,
+            imported,
+            issues,
+            document: false,
+        });
+    }
+
+    /// `Parser::reportDocument`.
+    fn report_document(&mut self, source: String, issues: Vec<Issue>) {
+        self.reports.push(ParseReport {
+            source,
+            imported: false,
+            issues,
+            document: true,
+        });
+    }
 }
 
 const MAX_DEPTH: usize = 8;
@@ -170,7 +243,14 @@ fn document(
 fn json(out: &mut ImportOutcome, doc: &Value, text: &str) {
     if let Some(sub) = crate::xray::document::sub_type(doc) {
         for (source, name, entry) in crate::xray::document::entries(doc, sub) {
-            accept(out, entry, source, name);
+            let mut diag = ItemDiag::none();
+            diag.unported.push(match &entry {
+                singbox::Entry::Profile(o) if crate::xray::is_xray_bean(o.json()) => {
+                    "xrayvless".into()
+                }
+                _ => "custom".into(),
+            });
+            accept(out, entry, source, name, diag);
         }
         return;
     }
@@ -187,12 +267,9 @@ fn json(out: &mut ImportOutcome, doc: &Value, text: &str) {
         }
         Value::Object(o) if o.contains_key("type") => {
             let source = sing_box_source(false, singbox_tag(doc), 1);
-            accept(
-                out,
-                singbox::custom_outbound(text, o),
-                source,
-                String::new(),
-            );
+            let (entry, mut diag) = scoped(|| singbox::custom_outbound(text, o));
+            diag.unported.push("custom".into());
+            accept(out, entry, source, String::new(), diag);
         }
         Value::Array(a) if a.first().is_some_and(|f| f.get("type").is_some()) => {
             sing_box(out, a, false);
@@ -201,6 +278,12 @@ fn json(out: &mut ImportOutcome, doc: &Value, text: &str) {
             if text.contains("version") && text.contains("servers") {
                 out.unported
                     .push(("json".into(), String::new(), "SIP008 JSON documents".into()));
+                out.note(&ItemDiag {
+                    issues: Vec::new(),
+                    validated: false,
+                    unported: vec!["shadowsocks".into()],
+                    bean: None,
+                });
             }
         }
     }
@@ -225,14 +308,37 @@ fn sing_box(out: &mut ImportOutcome, items: &[Value], endpoint: bool) {
     for (index, item) in items.iter().enumerate() {
         let tag = singbox_tag(item).to_owned();
         let source = sing_box_source(endpoint, &tag, index + 1);
-        accept(out, singbox::entry(item), source, tag);
+        let (entry, diag) = scoped(|| singbox::entry(item));
+        accept(out, entry, source, tag, diag);
     }
 }
 
-fn accept(out: &mut ImportOutcome, entry: singbox::Entry, source: String, name: String) {
+/// `Parser::accept`: an Error refuses the item, warnings travel with an imported one.
+fn accept(
+    out: &mut ImportOutcome,
+    entry: singbox::Entry,
+    source: String,
+    name: String,
+    diag: ItemDiag,
+) {
+    out.note(&diag);
+    let mut issues = diag.issues;
     match entry {
-        singbox::Entry::Profile(o) => out.outbounds.push(o),
-        singbox::Entry::Refused(reason) => out.failed.push((source, reason)),
+        singbox::Entry::Profile(o) => {
+            if !issues.is_empty() {
+                out.report(source, true, issues);
+            }
+            out.outbounds.push(o);
+        }
+        singbox::Entry::Refused(reason) => {
+            // A reason 1.4.5 reports itself (an empty object, an unknown type) is already in the list.
+            let reported = issues.iter().any(|i| i.message == reason);
+            if !reported && !crate::diag::has_error(&issues) {
+                issues.push(Issue::error("", reason.clone()));
+            }
+            out.report(source.clone(), false, issues);
+            out.failed.push((source, reason));
+        }
         singbox::Entry::Unported(kind, what) => out.unported.push((kind, name, what)),
         singbox::Entry::Skip => {}
     }
@@ -252,21 +358,24 @@ fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: u
     if text.contains("proxies:") {
         match clash::document(text) {
             clash::Document::Proxies(items) => {
-                for (source, entry) in items {
+                for (source, entry, diag) in items {
                     let name = match &entry {
                         singbox::Entry::Unported(..) => clash_name(&source),
                         _ => String::new(),
                     };
-                    accept(out, entry, source, name);
+                    accept(out, entry, source, name, diag);
                 }
             }
-            clash::Document::Refused(reason) => out.failed.push((String::new(), reason)),
+            clash::Document::Refused(reason) => {
+                out.report_document(String::new(), vec![Issue::error("", reason.clone())]);
+                out.failed.push((String::new(), reason));
+            }
         }
         return;
     }
     if crate::wireguard::has_sections(text) {
         // Parser::wireguardFile: the whole text is one configuration.
-        let entry = match crate::wireguard::parse_conf(text, "") {
+        let (entry, diag) = scoped(|| match crate::wireguard::parse_conf(text, "") {
             Ok(bean) => {
                 let json = bean.export();
                 match singbox::validate(&json) {
@@ -278,30 +387,42 @@ fn document_body(out: &mut ImportOutcome, text: &str, need_parse: bool, depth: u
                 }
             }
             Err(reason) => singbox::Entry::Refused(reason),
-        };
-        accept(out, entry, "WireGuard config".into(), String::new());
+        });
+        accept(out, entry, "WireGuard config".into(), String::new(), diag);
         return;
     }
     // Parser::openVpnFile: the whole text is one configuration.
     if crate::vpn::looks_like_ovpn_config(text) {
+        let mut diag = ItemDiag::none();
+        diag.unported.push("openvpn".into());
         accept(
             out,
             vpn_entry(crate::vpn::import_ovpn(text)),
             "OpenVPN config".into(),
             String::new(),
+            diag,
         );
         return;
     }
     // Parser::openConnectProfile: an AnyConnect XML profile gives a profile per host; a document problem
     // is no failed entry.
     if crate::vpn::looks_like_openconnect_profile(text) {
+        out.note(&ItemDiag {
+            issues: Vec::new(),
+            validated: false,
+            unported: vec!["openconnect".into()],
+            bean: None,
+        });
         if let Ok(entries) = crate::vpn::import_openconnect(text) {
             for entry in entries {
+                let mut diag = ItemDiag::none();
+                diag.unported.push("openconnect".into());
                 accept(
                     out,
                     vpn_entry(entry),
                     "OpenConnect profile".into(),
                     String::new(),
+                    diag,
                 );
             }
         }
@@ -390,19 +511,150 @@ fn link(out: &mut ImportOutcome, line: &str) {
         if lower.starts_with(prefix) {
             out.unported
                 .push((String::new(), String::new(), what.into()));
+            out.note(&ItemDiag {
+                issues: Vec::new(),
+                validated: false,
+                unported: vec![prefix.trim_end_matches('/').to_owned()],
+                bean: None,
+            });
             return;
         }
     }
-    match parse_link(line) {
-        Ok(outbound) => out.outbounds.push(outbound),
+    let (parsed, diag) = scoped(|| parse_link(line));
+    match parsed {
+        Ok(outbound) => {
+            let source = link_source(line, Some(outbound.json()));
+            accept(
+                out,
+                singbox::Entry::Profile(outbound),
+                source,
+                String::new(),
+                diag,
+            );
+        }
         Err(LinkError::NoScheme) => {}
         Err(LinkError::RoutingLink) => {}
         Err(LinkError::Unported { kind, name }) => {
+            out.note(&diag);
             out.unported
                 .push((kind.clone(), name, format!("{kind} links")))
         }
-        Err(e) => out.failed.push((line.to_owned(), e.to_string())),
+        Err(LinkError::Unsupported(scheme)) if !scheme.contains(' ') => {
+            // `Parser::link`: an unknown scheme is refused with a warning.
+            let lower = scheme.to_lowercase();
+            let known = lower == "json" || crate::links::is_link_scheme(&format!("{lower}://"));
+            let message = if known {
+                format!("Write the link type in lower case: \"{lower}://\", not \"{scheme}://\".")
+            } else {
+                format!("Unsupported link type \"{scheme}://\".")
+            };
+            out.report(
+                link_source(line, None),
+                false,
+                vec![Issue::warning("", message)],
+            );
+            out.failed.push((
+                line.to_owned(),
+                format!("Unsupported link type \"{scheme}://\"."),
+            ));
+        }
+        Err(e) => {
+            let mut reason = match &e {
+                LinkError::Invalid(r) => r.clone(),
+                other => other.to_string(),
+            };
+            // A ported type refused before `Validate` failed its parse: 1.4.5 says so in these words.
+            if crate::links::link_kind(line).is_some_and(crate::diag::validate::ported)
+                && !diag.validated
+                && !crate::diag::has_error(&diag.issues)
+            {
+                reason = "Could not be parsed.".into();
+            }
+            let source = link_source(line, diag.bean.as_ref());
+            accept(
+                out,
+                singbox::Entry::Refused(reason),
+                source,
+                String::new(),
+                diag,
+            );
+        }
     }
+}
+
+/// `parserElide`: trimmed, at most 64 characters.
+pub(crate) fn elide(text: &str) -> String {
+    let t = text.trim();
+    if t.chars().count() > 64 {
+        t.chars().take(64).collect::<String>() + "\u{2026}"
+    } else {
+        t.to_owned()
+    }
+}
+
+/// `linkSource`: "scheme://host:port #name", never the raw link; the address from the parsed bean when there is one.
+pub(crate) fn link_source(link: &str, bean: Option<&serde_json::Map<String, Value>>) -> String {
+    let mut label = match link.find("://") {
+        Some(sep) if sep > 0 => format!("{}://", link[..sep].to_lowercase()),
+        _ => String::new(),
+    };
+    let s = |k: &str| {
+        bean.and_then(|b| b.get(k))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mut host = s("server").trim().to_owned();
+    let mut port = bean
+        .and_then(|b| b.get("server_port"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let mut name = bean
+        .map(|b| {
+            b.get("tag")
+                .or_else(|| b.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .unwrap_or_default();
+    if host.is_empty() || name.trim().is_empty() {
+        let url = url::Url::parse(link).ok();
+        if host.is_empty()
+            && let Some(u) = &url
+            && let (Some(h), Some(p)) = (u.host_str(), u.port())
+            && p > 0
+            && !h.is_empty()
+        {
+            host = h.trim_start_matches('[').trim_end_matches(']').to_owned();
+            port = i64::from(p);
+        }
+        if name.trim().is_empty() {
+            name = link
+                .split_once('#')
+                .map(|(_, f)| {
+                    percent_encoding::percent_decode_str(f)
+                        .decode_utf8_lossy()
+                        .into_owned()
+                })
+                .unwrap_or_default();
+        }
+    }
+    if !host.is_empty() {
+        label += &if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host
+        };
+        if port > 0 {
+            label += &format!(":{port}");
+        }
+    }
+    let shown = elide(&name);
+    if !shown.is_empty() {
+        label += &format!(" #{shown}");
+    }
+    label
 }
 
 #[cfg(test)]

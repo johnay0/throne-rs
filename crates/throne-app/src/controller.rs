@@ -15,7 +15,10 @@ use throne_ipc::CoreLaunch;
 use throne_model::{Group, Profile};
 use tokio::runtime::Handle;
 
-use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, SettingRow};
+use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, RouteRow, SettingRow};
+
+/// The Traffic Graph's time ranges, in seconds.
+const GRAPH_RANGES: [usize; 4] = [60, 120, 300, 600];
 
 /// `max_log_line`: the Logs tab keeps this many lines.
 static MAX_LOG_LINES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(500);
@@ -46,6 +49,26 @@ struct View {
     restart_reasons: Vec<&'static str>,
     /// The open Basic Settings dialog.
     settings: Option<SettingsState>,
+    /// The open profile editor.
+    editor: Option<EditorState>,
+    /// The last left click on a profile row, for double clicks.
+    last_click: Option<(i32, std::time::Instant)>,
+}
+
+/// What the editor edits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditTarget {
+    Profile(i64),
+    Route(i64),
+    NewRoute,
+}
+
+/// The profile being edited, as a link and as JSON.
+struct EditorState {
+    target: EditTarget,
+    /// Empty for a type without a share link.
+    link: String,
+    json: String,
 }
 
 struct SettingsState {
@@ -86,6 +109,10 @@ struct Ctx {
     ui: Weak<MainWindow>,
     tray: Rc<Option<crate::tray::Handle>>,
     last_target: crate::session::LastTarget,
+    /// The Traffic Graph's samples, fed by the engine's notices.
+    graph: Arc<std::sync::Mutex<crate::traffic_graph::Graph>>,
+    /// `traffic_graph_seconds`.
+    graph_seconds: Rc<std::cell::Cell<usize>>,
     /// "Restart Program": main restarts once the event loop ends.
     restart: Rc<std::cell::Cell<bool>>,
 }
@@ -144,6 +171,8 @@ impl App {
             ui: ui.as_weak(),
             tray: Rc::new(tray),
             last_target,
+            graph: Arc::default(),
+            graph_seconds: Rc::new(std::cell::Cell::new(120)),
             restart: Rc::new(std::cell::Cell::new(false)),
         };
         {
@@ -170,6 +199,7 @@ impl App {
         {
             let mut notices = engine.subscribe();
             let ctx2 = ctx.clone_sendable();
+            let graph = ctx.graph.clone();
             rt.spawn(async move {
                 let mut samples: u64 = 0;
                 while let Ok(n) = notices.recv().await {
@@ -184,6 +214,9 @@ impl App {
                     let speed = match &n {
                         Notice::Traffic(r) => {
                             samples += 1;
+                            if let Ok(mut g) = graph.lock() {
+                                g.push([r.proxy_down, r.proxy_up, r.direct_down, r.direct_up]);
+                            }
                             Some(format!(
                                 "Proxy: {}↑ {}↓\nDirect: {}↑ {}↓",
                                 readable_size(r.proxy_up as i64),
@@ -220,6 +253,30 @@ impl App {
         {
             let ctx = ctx.clone();
             ui.on_profile_activated(move |row| ctx.start_row(row));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_profile_clicked(move |row| {
+                let now = std::time::Instant::now();
+                let double = matches!(ctx.view.borrow().last_click,
+                    Some((r, at)) if r == row && now.duration_since(at) < std::time::Duration::from_millis(400));
+                ctx.view.borrow_mut().last_click = if double { None } else { Some((row, now)) };
+                if double {
+                    ctx.action("menu_edit");
+                }
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_editor_mode_chosen(move |mode| ctx.editor_mode(mode));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_editor_accepted(move || ctx.editor_accepted());
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_routes_clicked(move |what, id| ctx.routes_clicked(what.as_str(), i64::from(id)));
         }
         {
             let ctx = ctx.clone();
@@ -307,6 +364,15 @@ impl App {
         }
         if let Some(db) = ctx.db() {
             set_max_log_lines(&db);
+            let seconds = db
+                .setting("traffic_graph_seconds")
+                .ok()
+                .flatten()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .filter(|s| *s > 0)
+                .unwrap_or(120);
+            ctx.graph_seconds.set(seconds);
+            ui.set_graph_range(GRAPH_RANGES.iter().position(|r| *r == seconds).unwrap_or(1) as i32);
         }
         // Debug builds: run window actions at startup (`THRONE_GUI_ACTION=a,b`), for screenshots in tests.
         if cfg!(debug_assertions)
@@ -336,7 +402,10 @@ impl App {
             connections_timer.start(
                 slint::TimerMode::Repeated,
                 std::time::Duration::from_secs(1),
-                move || ctx.render_connections(),
+                move || {
+                    ctx.render_connections();
+                    ctx.render_graph();
+                },
             );
         }
         Ok(Self {
@@ -1489,6 +1558,308 @@ impl Ctx {
         }
     }
 
+    /// The Traffic Graph tab, while it shows.
+    fn render_graph(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_bottom_tab() != 2 {
+            return;
+        }
+        let Ok(graph) = self.graph.lock() else { return };
+        let view = graph.view(
+            self.graph_seconds.get(),
+            f64::from(ui.get_graph_plot_width()),
+            f64::from(ui.get_graph_plot_height()),
+        );
+        drop(graph);
+        let strings =
+            |v: [String; 4]| ModelRc::new(VecModel::from(v.map(SharedString::from).to_vec()));
+        ui.set_graph_paths(strings(view.paths));
+        ui.set_graph_current(strings(view.current));
+        ui.set_graph_grid(ModelRc::new(VecModel::from(
+            view.grid
+                .into_iter()
+                .map(|(y, text)| crate::GraphLine {
+                    y,
+                    text: text.into(),
+                })
+                .collect::<Vec<_>>(),
+        )));
+        ui.set_graph_empty(view.empty);
+    }
+
+    /// The profile editor, on the link when the type has one.
+    fn open_editor(&self, p: &Profile) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        // `ExportToJson`: an empty name is left out (Tailscale writes its tag always).
+        let mut outbound = p.outbound.json().clone();
+        if p.outbound.kind() != "tailscale"
+            && outbound.get("tag").and_then(serde_json::Value::as_str) == Some("")
+        {
+            outbound.remove("tag");
+        }
+        let json =
+            serde_json::to_string_pretty(&serde_json::Value::Object(outbound)).unwrap_or_default();
+        let link = throne_model::export_link(&p.outbound).unwrap_or_default();
+        let modes: Vec<SharedString> = if link.is_empty() {
+            vec!["JSON".into()]
+        } else {
+            vec!["Link".into(), "JSON".into()]
+        };
+        ui.set_editor_modes(ModelRc::new(VecModel::from(modes)));
+        ui.set_editor_mode(0);
+        ui.set_editor_text(
+            if link.is_empty() {
+                json.clone()
+            } else {
+                link.clone()
+            }
+            .into(),
+        );
+        ui.set_editor_error("".into());
+        ui.set_editor_title(format!("Edit {} profile: {}", p.profile_type, p.name()).into());
+        self.view.borrow_mut().editor = Some(EditorState {
+            target: EditTarget::Profile(p.id),
+            link,
+            json,
+        });
+    }
+
+    /// Switching between the link and the JSON keeps what was typed in the other.
+    fn editor_mode(&self, mode: i32) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let mut view = self.view.borrow_mut();
+        let Some(st) = view.editor.as_mut() else {
+            return;
+        };
+        let text = ui.get_editor_text().to_string();
+        let has_link = !st.link.is_empty();
+        let showing_json = mode == 1 || !has_link;
+        if showing_json {
+            st.link = text;
+            ui.set_editor_text(st.json.as_str().into());
+        } else {
+            st.json = text;
+            ui.set_editor_text(st.link.as_str().into());
+        }
+        ui.set_editor_error("".into());
+    }
+
+    /// `ApplyConfig`: parsed, checked and saved; refusals stay in the editor.
+    fn editor_accepted(&self) {
+        use throne_model::diag::config::{ConfigInput, Refusal, apply};
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some(target) = self.view.borrow().editor.as_ref().map(|e| e.target) else {
+            return;
+        };
+        let profile_id = match target {
+            EditTarget::Profile(id) => id,
+            EditTarget::Route(_) | EditTarget::NewRoute => {
+                return self.route_editor_accepted(target);
+            }
+        };
+        let Some(db) = self.db() else { return };
+        let Some(mut profile) = db.profile(profile_id).ok().flatten() else {
+            ui.set_editor_title("".into());
+            self.message("This profile was deleted while you were editing it.");
+            return;
+        };
+        let text = ui.get_editor_text().to_string();
+        let has_link = self
+            .view
+            .borrow()
+            .editor
+            .as_ref()
+            .is_some_and(|e| !e.link.is_empty());
+        let input = if has_link && ui.get_editor_mode() == 0 {
+            ConfigInput::Link(text)
+        } else {
+            match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(serde_json::Value::Object(o)) => ConfigInput::Outbound(o),
+                Ok(_) => return ui.set_editor_error("The outbound must be a JSON object.".into()),
+                Err(e) => return ui.set_editor_error(format!("Not valid JSON: {e}").into()),
+            }
+        };
+        let env = throne_model::diag::validate::Env::from_settings(&crate::assemble::settings(&db));
+        let hop = |id: i64| {
+            db.profile(id)
+                .ok()
+                .flatten()
+                .map(|p| p.profile_type.clone())
+        };
+        let result = throne_model::diag::validate::with_env(env, || apply(&profile, &input, &hop));
+        let (outbound, warnings) = match result {
+            Ok(r) => r,
+            Err(Refusal::Status(_, _, message)) => return ui.set_editor_error(message.into()),
+            Err(Refusal::NotPorted(what)) => {
+                return ui
+                    .set_editor_error(format!("{what} is not supported by throne-rs yet.").into());
+            }
+        };
+        profile.outbound = outbound;
+        if let Err(e) = db.save_profile(&profile) {
+            return ui.set_editor_error(e.to_string().into());
+        }
+        for w in warnings {
+            self.log(format!("[{}] {w}", profile.name()));
+        }
+        ui.set_editor_title("".into());
+        self.view.borrow_mut().editor = None;
+        // The started profile, or a hop of the started chain, runs the old config until restarted.
+        if let Some(run) = self.rt.block_on(self.engine.running_profile()) {
+            let used = run == profile_id
+                || db.profile(run).ok().flatten().is_some_and(|p| {
+                    p.profile_type == "chain"
+                        && p.outbound
+                            .json()
+                            .get("list")
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(|l| l.iter().any(|h| h.as_i64() == Some(profile_id)))
+                });
+            if used {
+                self.set_restart_reasons(vec!["Profile"]);
+            }
+        }
+        self.reload_profiles();
+    }
+
+    /// The Routing Profiles list.
+    fn render_routes(&self) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let current = crate::assemble::settings(&db).current_route_id;
+        let rows: Vec<RouteRow> = db
+            .route_summaries()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| RouteRow {
+                id: r.id as i32,
+                name: r.name.into(),
+                kind: if r.is_raw {
+                    "Raw"
+                } else if r.is_remote {
+                    "Remote"
+                } else {
+                    "Rules"
+                }
+                .into(),
+                active: r.id == current,
+            })
+            .collect();
+        ui.set_route_rows(ModelRc::new(VecModel::from(rows)));
+    }
+
+    fn routes_clicked(&self, what: &str, id: i64) {
+        match what {
+            "use" => self.action(&format!("tray_route:{id}")),
+            "delete" => {
+                let Some(db) = self.db() else { return };
+                if db.route_profile_ids_in_order().map(|v| v.len()).unwrap_or(0) <= 1 {
+                    return self.message(
+                        "Throne needs at least one routing profile; add another one before deleting this one",
+                    );
+                }
+                let name = db.route_draft(id).ok().flatten().map(|r| r.name).unwrap_or_default();
+                self.confirm(&format!("Remove {name}?"), &format!("delete_route:{id}"));
+            }
+            "edit" => {
+                let Some(db) = self.db() else { return };
+                let Some(route) = db.route_draft(id).ok().flatten() else { return };
+                let env = crate::headless::RouteEnv::new(&db, &self.db_path);
+                let detail = throne_model::route_edit::detail_json(&env, &route);
+                // The fields `update` reads for this kind.
+                let keys: &[&str] = match throne_model::route_edit::kind_of(&route) {
+                    "raw" => &["raw_route", "prevent_modifications", "custom_dns", "dns"],
+                    "remote" => &["remote_url", "auto_update", "custom_dns", "dns"],
+                    _ => &["default_outbound", "rules", "endpoints", "inner_hop_endpoints", "custom_dns", "dns"],
+                };
+                let mut body = serde_json::Map::new();
+                body.insert("name".into(), route.name.clone().into());
+                for k in keys {
+                    if let Some(v) = detail.get(*k) {
+                        body.insert((*k).into(), v.clone());
+                    }
+                }
+                self.open_json_editor(
+                    EditTarget::Route(id),
+                    format!("Edit routing profile: {}", route.name),
+                    &serde_json::Value::Object(body),
+                );
+            }
+            "new" => self.open_json_editor(
+                EditTarget::NewRoute,
+                "New routing profile".into(),
+                &serde_json::json!({"name": "New routing profile", "kind": "rules", "default_outbound": -1, "rules": []}),
+            ),
+            _ => {}
+        }
+    }
+
+    /// The editor on a JSON object only.
+    fn open_json_editor(&self, target: EditTarget, title: String, value: &serde_json::Value) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let json = serde_json::to_string_pretty(value).unwrap_or_default();
+        ui.set_editor_modes(ModelRc::new(VecModel::from(vec![SharedString::from(
+            "JSON",
+        )])));
+        ui.set_editor_mode(0);
+        ui.set_editor_text(json.as_str().into());
+        ui.set_editor_error("".into());
+        ui.set_editor_title(title.into());
+        self.view.borrow_mut().editor = Some(EditorState {
+            target,
+            link: String::new(),
+            json,
+        });
+    }
+
+    /// `RouteService` create or update, with its 400/422 texts kept in the editor.
+    fn route_editor_accepted(&self, target: EditTarget) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some(db) = self.db() else { return };
+        let body = match serde_json::from_str::<serde_json::Value>(&ui.get_editor_text()) {
+            Ok(serde_json::Value::Object(o)) => o,
+            Ok(_) => {
+                return ui.set_editor_error("The routing profile must be a JSON object.".into());
+            }
+            Err(e) => return ui.set_editor_error(format!("Not valid JSON: {e}").into()),
+        };
+        let env = crate::headless::RouteEnv::new(&db, &self.db_path);
+        let result = match target {
+            EditTarget::Route(id) => {
+                let Some(stored) = db.route_draft(id).ok().flatten() else {
+                    ui.set_editor_title("".into());
+                    return self.message("The routing profile was deleted meanwhile");
+                };
+                throne_model::route_edit::update(&env, &stored, &body)
+                    .map(|(route, notes)| (db.save_route_draft(&route).map(|()| id), notes))
+            }
+            _ => throne_model::route_edit::create(&env, &body)
+                .map(|(mut route, notes)| (db.add_route_draft(&mut route), notes)),
+        };
+        let (saved, notes) = match result {
+            Ok(r) => r,
+            Err(e) => return ui.set_editor_error(e.message.into()),
+        };
+        let id = match saved {
+            Ok(id) => id,
+            Err(e) => return ui.set_editor_error(e.to_string().into()),
+        };
+        for n in notes {
+            self.log(format!("[Routing] {n}"));
+        }
+        ui.set_editor_title("".into());
+        self.view.borrow_mut().editor = None;
+        // `noteRestartNeeded(Routing)` when the running profile uses this routing profile.
+        if self.rt.block_on(self.engine.running_profile()).is_some()
+            && crate::assemble::settings(&db).current_route_id == id
+        {
+            self.set_restart_reasons(vec!["Routing"]);
+        }
+        self.render_routes();
+        self.refresh_labels();
+    }
+
     /// `QMessageBox::question`: Yes runs `action`.
     fn confirm(&self, text: &str, action: &str) {
         if let Some(ui) = self.ui.upgrade() {
@@ -1860,8 +2231,72 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            "menu_routing_profiles" => {
+                self.render_routes();
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_routes_open(true);
+                }
+            }
+            id if id.starts_with("delete_route:") => {
+                let Ok(id) = id["delete_route:".len()..].parse::<i64>() else { return };
+                let Some(db) = self.db() else { return };
+                let current = crate::assemble::settings(&db).current_route_id;
+                let running = self.rt.block_on(self.engine.running_profile());
+                if let Err(e) = db.delete_route_draft(id, current) {
+                    return self.message(e.to_string());
+                }
+                if running.is_some() && current == id {
+                    self.set_restart_reasons(vec!["Routing"]);
+                }
+                self.render_routes();
+                self.refresh_labels();
+            }
+            "menu_edit" => {
+                if let Some(p) = self.current_profile() {
+                    self.open_editor(&p);
+                }
+            }
             "menu_vpn_settings" => self.open_settings(crate::settings_dialog::Dialog::Tun),
+                        "menu_preset_settings" => self.open_settings(crate::settings_dialog::Dialog::Preset),
+            "menu_routing_settings" => self.open_settings(crate::settings_dialog::Dialog::Routing),
             "settings_accept" => self.settings_accepted(),
+            // "Graph options" > Time range: 1, 2, 5 or 10 minutes.
+            range if range.starts_with("graph_range:") => {
+                let Some(seconds) = range["graph_range:".len()..]
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| GRAPH_RANGES.get(i).copied())
+                else {
+                    return;
+                };
+                self.graph_seconds.set(seconds);
+                if let Some(db) = self.db() {
+                    let _ = db.set_setting("traffic_graph_seconds", &seconds.to_string());
+                }
+                self.render_graph();
+            }
+            "editor_accept" => self.editor_accepted(),
+            cmd if cmd.starts_with("routes_clicked:") => {
+                if let Some((what, id)) = cmd["routes_clicked:".len()..].split_once(':') {
+                    self.routes_clicked(what, id.parse().unwrap_or(-1));
+                }
+            }
+            "editor_json" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_editor_mode(1);
+                }
+                self.editor_mode(1);
+            }
+            row if row.starts_with("select_profile_") => {
+                if let (Some(ui), Ok(i)) = (self.ui.upgrade(), row["select_profile_".len()..].parse()) {
+                    ui.set_current_profile(i);
+                }
+            }
+            tab if tab.starts_with("bottom_tab_") => {
+                if let (Some(ui), Ok(i)) = (self.ui.upgrade(), tab["bottom_tab_".len()..].parse()) {
+                    ui.set_bottom_tab(i);
+                }
+            }
             tab if tab.starts_with("settings_tab_") => {
                 if let Ok(i) = tab["settings_tab_".len()..].parse() {
                     self.settings_tab(i);
@@ -1930,6 +2365,7 @@ impl Ctx {
                 if let Some(running) = self.rt.block_on(self.engine.running_profile()) {
                     self.start(running);
                 }
+                self.render_routes();
                 self.refresh_labels();
             }
             other => self.not_ported(match other {
@@ -1937,9 +2373,7 @@ impl Ctx {
                 "menu_scan_qr" | "menu_qr" => "QR codes",
                 "actionStart_with_system" => "Start with system",
                 "actionCheck_For_Update" => "The updater",
-                "menu_routing_settings" | "menu_preset_settings"
-                | "menu_integration_settings" => "The settings dialogs",
-                "menu_edit" => "The profile editor",
+                                "menu_integration_settings" => "The settings dialogs",
                 "menu_find_warp_endpoint" => "The WARP endpoint finder",
                 "actionSpeedtest_Current" => "Testing the running connection's speed",
                 "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",

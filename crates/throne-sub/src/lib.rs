@@ -50,6 +50,10 @@ pub struct UpdateOutcome {
     pub log: Vec<String>,
     /// Entries refused while parsing: (source, reason).
     pub failed: Vec<(String, String)>,
+    /// `ImportReport`: the parse's grouped diagnostics (refused items, warnings).
+    pub report: throne_model::diag::report::ImportReport,
+    /// Profile types whose import diagnostics throne-rs does not port (the report may lack their issues).
+    pub diagnostics_unported: Vec<String>,
 }
 
 impl UpdateOutcome {
@@ -216,6 +220,10 @@ fn apply_refresh(
 
     let parsed = parse_subscription(&String::from_utf8_lossy(&fetched.body));
     result.failed = parsed.failed.clone();
+    for r in &parsed.reports {
+        result.report.add(r);
+    }
+    result.diagnostics_unported = parsed.diagnostics_unported.clone();
     if !parsed.unported.is_empty() {
         // Updating without them would delete profiles 1.4.5 keeps: refuse the whole refresh instead.
         let what: Vec<String> = parsed
@@ -374,6 +382,7 @@ fn apply_refresh(
         entries.push(entry);
         fresh.push(p);
     }
+    result.report.imported = entries.len();
     let ids = db.add_profiles(gid, &mut fresh)?;
     for (k, id) in fresh_entry.iter().zip(ids) {
         entries[*k].id = id;
@@ -536,6 +545,16 @@ fn apply_refresh(
     db.save_group_subscription(&group)?;
     result.log.push(format!("Change of {}:", group.name));
     result.log.extend(change);
+    // `logImportReport`.
+    if result.report.has_problems() {
+        let mut text = result.report.summary();
+        let details = result.report.details(50);
+        if !details.is_empty() {
+            text += "\n";
+            text += &details;
+        }
+        result.log.push(text);
+    }
     Ok(())
 }
 

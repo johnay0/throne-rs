@@ -68,6 +68,19 @@ const SCHEMES: &[(&str, &str)] = &[
     ("stormdns://", "masterdns"),
 ];
 
+/// The profile type a link's scheme imports as (`Protocols::ForLink`).
+pub(crate) fn link_kind(link: &str) -> Option<&'static str> {
+    SCHEMES
+        .iter()
+        .find(|(p, _)| link.trim().starts_with(p))
+        .map(|(_, k)| *k)
+}
+
+/// Whether `link` starts with a scheme `Protocols::ForLink` knows.
+pub(crate) fn is_link_scheme(link: &str) -> bool {
+    SCHEMES.iter().any(|(p, _)| link.starts_with(p))
+}
+
 /// The name a link carries in its fragment.
 fn link_name(link: &str) -> String {
     link.split_once('#')
@@ -103,14 +116,19 @@ pub fn parse_link(link: &str) -> Result<Outbound, LinkError> {
             name: link_name(link),
         })
     };
+    let xray = *prefix == "vless://" && use_xray_vless(link);
+    crate::diag::note_type(if xray { "xrayvless" } else { kind });
+    if !xray {
+        crate::diag::parse::link(kind, link);
+    }
     match (*prefix, *kind) {
-        ("vless://", _) if use_xray_vless(link) => crate::xray::parse_link(link),
-        (_, "socks") => parse_socks(link),
-        (_, "http") => parse_http(link),
-        (_, "shadowsocks") => parse_shadowsocks(link),
-        (_, "trojan") => parse_trojan(link),
-        (_, "vless") => parse_vless(link),
-        (_, "vmess") => parse_vmess(link),
+        ("vless://", _) if xray => crate::xray::parse_link(link),
+        (_, "socks") => parse_socks(link).and_then(checked),
+        (_, "http") => parse_http(link).and_then(checked),
+        (_, "shadowsocks") => parse_shadowsocks(link).and_then(checked),
+        (_, "trojan") => parse_trojan(link).and_then(checked),
+        (_, "vless") => parse_vless(link).and_then(checked),
+        (_, "vmess") => parse_vmess(link).and_then(checked),
         (_, "hysteria") => crate::links2::parse_hysteria(link),
         (_, "tuic") => crate::links2::parse_tuic(link),
         (_, "anytls") => crate::links2::parse_anytls(link),
@@ -123,6 +141,40 @@ pub fn parse_link(link: &str) -> Result<Outbound, LinkError> {
         (_, "trusttunnel") => crate::links2::parse_trusttunnel(link),
         (_, kind @ ("dnstt" | "masterdns")) => crate::dnstunnel::parse_link(link, kind),
         (_, kind) => unported(kind),
+    }
+}
+
+/// `outbound->ParseFromLink(link)` of a profile of type `kind`, whatever the link's scheme (the API's
+/// config edit), then the import's `Validate()`.
+pub(crate) fn parse_link_as(kind: &str, link: &str) -> Result<Outbound, LinkError> {
+    crate::diag::note_type(kind);
+    crate::diag::parse::link(kind, link);
+    match kind {
+        "socks" => parse_socks(link).and_then(checked),
+        "http" => parse_http(link).and_then(checked),
+        "shadowsocks" => parse_shadowsocks(link).and_then(checked),
+        "trojan" => parse_trojan(link).and_then(checked),
+        "vless" => parse_vless(link).and_then(checked),
+        "vmess" => parse_vmess(link).and_then(checked),
+        "tuic" => crate::links2::parse_tuic(link),
+        "anytls" => crate::links2::parse_anytls(link),
+        "shadowtls" => crate::links2::parse_shadowtls(link),
+        other => Err(LinkError::Unported {
+            kind: other.to_owned(),
+            name: link_name(link),
+        }),
+    }
+}
+
+/// The import's `Validate()` after a link parse: an Error refuses the profile.
+fn checked(o: Outbound) -> Result<Outbound, LinkError> {
+    match crate::singbox::validate(o.json()) {
+        Ok(()) => Ok(o),
+        Err(crate::singbox::Problem::Refused(reason)) => Err(LinkError::Invalid(reason)),
+        Err(crate::singbox::Problem::Unported(_)) => Err(LinkError::Unported {
+            kind: crate::registry_id(o.kind()).to_owned(),
+            name: o.name().to_owned(),
+        }),
     }
 }
 
@@ -261,30 +313,13 @@ impl Parsed {
     fn base(&self, kind: &str, default_port: Option<u16>) -> Result<Outbound, LinkError> {
         let mut o = Outbound::new(kind);
         o.set_name(&self.name());
-        o.set("server", checked_server(&self.host()?)?);
-        o.set("server_port", self.port(default_port)?);
+        o.set("server", self.host()?);
+        o.json_mut().insert(
+            "server_port".into(),
+            self.port(default_port).unwrap_or(0).into(),
+        );
         Ok(o)
     }
-}
-
-/// The server check of `outbound::Validate`: something that looks like IPv4 has to be one.
-fn checked_server(host: &str) -> Result<String, LinkError> {
-    if !host.is_empty() && host.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
-        let octets: Vec<&str> = host.split('.').collect();
-        let canonical = octets.len() == 4
-            && octets.iter().all(|o| {
-                !o.is_empty()
-                    && o.len() <= 3
-                    && !(o.len() > 1 && o.starts_with('0'))
-                    && o.parse::<u16>().is_ok_and(|v| v <= 255)
-            });
-        if !canonical {
-            return Err(LinkError::Invalid(
-                "Not a valid IPv4 address (four numbers from 0 to 255 separated by dots).".into(),
-            ));
-        }
-    }
-    Ok(host.to_owned())
 }
 
 fn truthy(v: &str) -> bool {
@@ -404,12 +439,59 @@ fn parse_socks(link: &str) -> Result<Outbound, LinkError> {
     Ok(o)
 }
 
+/// `vmess::ParseFromLink`'s standard URL form: `vmess://uuid@host:port?encryption=…&security=…`.
+fn parse_vmess_url(link: &str) -> Result<Outbound, LinkError> {
+    let p = Parsed::new(link)?;
+    let mut o = p.base("vmess", Some(443))?;
+    let uuid = p.user();
+    o.set("uuid", uuid.as_str());
+    let security = p.q("encryption").unwrap_or_default().trim().to_lowercase();
+    if crate::diag::validate::VMESS_SECURITY.contains(&security.as_str()) && security != "auto" {
+        o.set("security", security);
+    }
+    if let Some(aid) = p.q("alterId") {
+        o.set("alter_id", aid.trim().parse::<i64>().unwrap_or(0).max(0));
+    }
+    if p.q("globalPadding").as_deref() == Some("true") {
+        o.set("global_padding", true);
+    }
+    if p.q("authenticatedLength").as_deref() == Some("true") {
+        o.set("authenticated_length", true);
+    }
+    let encoding = match p.q("packetEncoding") {
+        None => "xudp".to_owned(),
+        Some(e) => packet_encoding(&e),
+    };
+    o.json_mut()
+        .insert("packet_encoding".into(), encoding.into());
+    o.set("transport", transport_from_query(&p)?);
+    o.set("tls", tls_from_query(&p, false)?);
+    if uuid.is_empty() || o.server().is_empty() {
+        return Err(LinkError::Invalid("Could not be parsed.".into()));
+    }
+    Ok(o)
+}
+
 fn parse_http(link: &str) -> Result<Outbound, LinkError> {
     let p = Parsed::new(link)?;
     let https = p.url.scheme().eq_ignore_ascii_case("https");
     let mut o = p.base("http", Some(if https { 443 } else { 80 }))?;
-    o.set("username", p.user());
-    o.set("password", p.password().unwrap_or_default());
+    let (mut user, mut pass) = (p.user(), p.password().unwrap_or_default());
+    // v2rayN base64s "user:pass" into the user name.
+    if pass.is_empty()
+        && !user.is_empty()
+        && let Some((u, pw)) = decode_b64(&user)
+            .and_then(|d| d.split_once(':').map(|(a, b)| (a.to_owned(), b.to_owned())))
+    {
+        user = u;
+        pass = pw;
+    }
+    // Some providers set only the password (http://:token@host); the user name must equal it.
+    if user.is_empty() && !pass.is_empty() {
+        user = pass.clone();
+    }
+    o.set("username", user);
+    o.set("password", pass);
     let mut tls = tls_from_query(&p, https)?;
     if https && tls.is_empty() {
         tls.insert("enabled".into(), true.into());
@@ -445,8 +527,9 @@ fn parse_shadowsocks(link: &str) -> Result<Outbound, LinkError> {
     let p = Parsed::new(&normalized)?;
     let mut o = Outbound::new("shadowsocks");
     o.set_name(&frag.map(decode).unwrap_or_default());
-    o.set("server", checked_server(&p.host()?)?);
-    o.set("server_port", p.port(None)?);
+    o.set("server", p.host()?);
+    o.json_mut()
+        .insert("server_port".into(), p.port(None).unwrap_or(0).into());
     let (method, password) = match p.password() {
         Some(pass) => (p.user(), pass),
         None => {
@@ -459,9 +542,6 @@ fn parse_shadowsocks(link: &str) -> Result<Outbound, LinkError> {
         }
     };
     let method = method.trim().to_ascii_lowercase();
-    if let Some(problem) = shadowsocks_2022_key_problem(&method, &password) {
-        return Err(LinkError::Invalid(problem));
-    }
     o.set("method", method);
     o.set("password", password);
     if let Some(plugin) = p.qf("plugin") {
@@ -521,9 +601,7 @@ fn parse_vless(link: &str) -> Result<Outbound, LinkError> {
     let p = Parsed::new(link)?;
     let mut o = p.base("vless", Some(443))?;
     o.set("uuid", p.user());
-    if let Some(flow) = p.q("flow").filter(|f| !f.is_empty() && f != "none") {
-        o.set("flow", flow);
-    }
+    let flow = p.q("flow").unwrap_or_default().trim().to_lowercase();
     // `vless::ParseFromLink`: absent means xudp; `none` (Throne's own links) and unknown values mean none.
     // Stored even when empty, as `ExportToJson` does.
     let enc = match p.q("packetEncoding").map(|e| e.trim().to_owned()) {
@@ -532,17 +610,34 @@ fn parse_vless(link: &str) -> Result<Outbound, LinkError> {
         Some(e) => packet_encoding(&e),
     };
     o.json_mut().insert("packet_encoding".into(), enc.into());
-    o.set("tls", tls_from_query(&p, false)?);
-    o.set("transport", transport_from_query(&p)?);
+    let tls = tls_from_query(&p, false)?;
+    let transport = transport_from_query(&p)?;
+    // `dropUnusableVlessFlow`: an unknown flow, or Vision off TLS-over-TCP, is dropped.
+    let tls_on = tls.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    let transport_type = transport
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if flow != "none"
+        && (flow == "xtls-rprx-vision-udp443"
+            || crate::diag::validate::vless_flow(&flow, tls_on, transport_type).is_none())
+    {
+        o.set("flow", flow);
+    }
+    o.set("tls", tls);
+    o.set("transport", transport);
     Ok(o)
 }
 
 fn parse_vmess(link: &str) -> Result<Outbound, LinkError> {
     let payload = link.split_once("://").map(|x| x.1).unwrap_or_default();
-    let decoded = decode_b64(payload.split('#').next().unwrap_or_default())
-        .ok_or_else(|| LinkError::Unsupported("non-v2rayN vmess".into()))?;
-    let v: Value = serde_json::from_str(&decoded)
-        .map_err(|e| LinkError::Invalid(format!("vmess json: {e}")))?;
+    // v2rayN JSON when the payload decodes to a non-empty object, else the standard URL form.
+    let v = match decode_b64(payload.split('#').next().unwrap_or_default())
+        .and_then(|d| serde_json::from_str::<Value>(&d).ok())
+    {
+        Some(v @ Value::Object(_)) if v.as_object().is_some_and(|o| !o.is_empty()) => v,
+        _ => return parse_vmess_url(link),
+    };
     let s = |k: &str| match v.get(k) {
         Some(Value::String(s)) => s.trim().to_owned(),
         Some(Value::Number(n)) => n.to_string(),

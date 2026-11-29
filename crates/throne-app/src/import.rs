@@ -46,25 +46,34 @@ pub fn import_text(db: &mut Database, text: &str, group: Option<i64>) -> Result<
         .iter()
         .map(|(kind, name, what)| json!({"type": kind, "name": name, "what": what}))
         .collect();
-    let report = if ids.is_empty() && unported.is_empty() {
-        // `ImportReport::summary`, with the fatal reason `GroupUpdater` adds when nothing else went wrong.
-        let failed = outcome.failed.len();
-        let mut summary = "Imported 0 profile(s).".to_owned();
-        if failed > 0 {
-            summary += &format!(" {failed} could not be imported.");
-        } else {
-            summary += "\nNo profiles were found.";
+    let mut diag = throne_model::diag::report::ImportReport::default();
+    for r in &outcome.reports {
+        diag.add(r);
+    }
+    diag.imported = ids.len();
+    let mut report = if ids.is_empty() && unported.is_empty() {
+        // `GroupUpdater::importDocuments` and `importFailure`: the summary with the fatal reason added when
+        // nothing else went wrong, then the first grouped issues.
+        if diag.failed == 0 && diag.warned == 0 && diag.fatal.is_empty() && diag.lines().is_empty()
+        {
+            diag.add_fatal("No profiles were found.");
         }
-        json!({"error": "nothing_imported", "failed": failed, "message": summary})
+        let mut message = diag.summary().trim().to_owned();
+        let details = diag.details(5);
+        if !details.trim().is_empty() {
+            message += "\n";
+            message += details.trim();
+        }
+        json!({"error": "nothing_imported", "failed": diag.failed, "message": message})
     } else {
         let mut r = json!({
             "group": gid,
             "imported": ids.len(),
             "profile_ids": ids,
-            "failed": outcome.failed.len(),
-            "warned": 0,
-            "issues": [],
-            "errors": [],
+            "failed": diag.failed,
+            "warned": diag.warned,
+            "issues": diag.issues_json(),
+            "errors": diag.fatal,
         });
         // throne-rs only, when non-empty: entries 1.4.5 imports that throne-rs cannot yet.
         if !unported.is_empty() {
@@ -72,5 +81,10 @@ pub fn import_text(db: &mut Database, text: &str, group: Option<i64>) -> Result<
         }
         r
     };
+    // throne-rs only, when non-empty: profile types whose import diagnostics are not ported, so `issues`
+    // and `warned` may lack what 1.4.5 reports for them.
+    if !outcome.diagnostics_unported.is_empty() {
+        report["diagnostics_unported"] = outcome.diagnostics_unported.clone().into();
+    }
     Ok(report)
 }
