@@ -1,0 +1,18 @@
+{
+ "description": "Country rules on a subscription whose members have no exit country yet: the update queues the exit-country test, which finds none (the served proxy refuses every lookup provider, the others are down), so afterCountryTest keeps them all for the next update and starts the URL test, which removes the unavailable ones.",
+ "serve": {
+  "/sub": "socks5://127.0.0.1:1#dead one\n{serve}#live\nsocks5://127.0.0.1:2#dead two\n",
+  "/generate_204": ""
+ },
+ "sql": [
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('test_url', '{serve}/generate_204')",
+  "UPDATE groups SET url = '{serve}/sub', sub_options_json = '{\"country_filter\":\"DE\",\"url_test\":true,\"remove_unavailable\":true}' WHERE id = 1"
+ ],
+ "calls": [
+  ["POST", "/v1/groups/1/update", null],
+  ["SLEEP", 12000],
+  ["GET", "/v1/groups", null],
+  ["GET", "/v1/profiles", null]
+ ],
+ "mask": ["latency_ms", "updated_at"]
+}

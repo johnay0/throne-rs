@@ -2354,10 +2354,12 @@ impl Router {
         Ok(Response::ok(report))
     }
 
-    /// `GroupUpdater::refresh` on a blocking thread: the download uses a blocking HTTP client.
+    /// `GroupUpdater::refresh` on a blocking thread: the download uses a blocking HTTP client. The tests
+    /// that follow it run on afterwards, as 1.4.5 queues them.
     async fn refresh(&self, gid: i64) -> throne_sub::UpdateOutcome {
         let (db_path, data_dir) = (self.db_path.clone(), self.data_dir.clone());
         let running = self.engine.running_profile().await;
+        let engine = self.engine.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut db = match throne_db::Database::open(&db_path) {
                 Ok(db) => db,
@@ -2375,12 +2377,15 @@ impl Router {
                 }
             };
             let settings = crate::assemble::settings(&db);
+            let validator = crate::subpost::validator(engine, db_path.clone());
             let ctx = throne_sub::Context {
                 settings: &settings,
                 config_dir: &data_dir,
                 request: crate::net::request_state(),
                 running_profile: running,
                 now: now(),
+                validator: Some(&validator),
+                country_tester: true,
             };
             let before = crate::autoselector::snapshot_group(&db, gid);
             let mut outcome = throne_sub::refresh(&mut db, &ctx, gid);
@@ -2389,6 +2394,7 @@ impl Router {
                 &db_path,
                 &mut outcome,
                 running,
+                false,
             );
             let restart = if outcome.ok() {
                 crate::autoselector::after_refresh(&db, gid, &before, running)
@@ -2399,7 +2405,7 @@ impl Router {
         })
         .await
         .unwrap_or_default();
-        let (outcome, restart, routing) = result;
+        let (mut outcome, restart, routing) = result;
         if routing {
             self.restart_pending
                 .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2407,6 +2413,27 @@ impl Router {
         if let Some(id) = restart {
             let engine = self.engine.clone();
             tokio::spawn(async move { engine.start(id).await });
+        }
+        for line in &outcome.log {
+            crate::logbuf::push(line);
+        }
+        if !outcome.ok() {
+            crate::logbuf::push(&format!("[ERROR] {}", outcome.error));
+        }
+        if outcome.ok() && !outcome.post.is_empty() {
+            let feeds = self.feeds.clone();
+            tokio::spawn(crate::subpost::run(
+                self.engine.clone(),
+                self.db_path.clone(),
+                gid,
+                std::mem::take(&mut outcome.post),
+                move |lines| {
+                    for line in &lines {
+                        crate::logbuf::push(line);
+                    }
+                    note_changed(&feeds, T_GROUPS | T_PROFILES);
+                },
+            ));
         }
         outcome
     }
@@ -2462,7 +2489,8 @@ impl Router {
         ))
     }
 
-    async fn post_group_update(&self, gid: i64) -> Result<Response, Response> {
+    /// `GroupService::Update`'s checks, then the refresh.
+    async fn group_update_outcome(&self, gid: i64) -> Result<throne_sub::UpdateOutcome, Response> {
         let _guard = self.db_lock.lock().await;
         let db = self.db()?;
         let group = db
@@ -2485,12 +2513,47 @@ impl Router {
             ));
         }
         drop(db);
-        let outcome = self.refresh(gid).await;
-        let mut row = json!({"id": gid});
-        if let (Value::Object(r), Value::Object(u)) = (&mut row, Self::update_json(&outcome)) {
-            r.extend(u);
+        Ok(self.refresh(gid).await)
+    }
+
+    async fn post_group_update(&self, gid: i64) -> Result<Response, Response> {
+        let outcome = self.group_update_outcome(gid).await?;
+        if !outcome.ok() {
+            return Err(Self::update_failure(&outcome));
         }
-        Ok(Response::ok(json!({"results": [row]})))
+        let group = self
+            .db()?
+            .group(gid)
+            .ok()
+            .flatten()
+            .map_or(Value::Null, |g| Self::group_json(&g));
+        Ok(Response::ok(
+            json!({"group": group, "update": Self::update_json(&outcome)}),
+        ))
+    }
+
+    /// `RouterManageImpl::updateFailure` with `failureText`.
+    fn update_failure(o: &throne_sub::UpdateOutcome) -> Response {
+        use throne_sub::Failure;
+        let message = if o.error.is_empty() {
+            match o.failure {
+                Some(Failure::NoGroup) => "The group no longer exists or is archived",
+                Some(Failure::Fetch) => "The download failed",
+                Some(Failure::Empty) => "No usable profile was found",
+                Some(Failure::Database) => "Throne could not save the result",
+                _ => "The update failed",
+            }
+            .to_owned()
+        } else {
+            o.error.clone()
+        };
+        match o.failure {
+            Some(Failure::Fetch) => Response::error(502, "fetch_failed", message),
+            Some(Failure::Empty) => Response::error(422, "nothing_imported", message),
+            Some(Failure::NoGroup) => Response::error(404, "not_found", message),
+            Some(Failure::NotPorted) => Response::not_ported(&message),
+            _ => Response::error(500, "internal", message),
+        }
     }
 
     async fn post_groups_update(&self, r: &Request) -> Result<Response, Response> {
@@ -2508,9 +2571,15 @@ impl Router {
         };
         let mut results = Vec::new();
         for gid in ids {
-            match self.post_group_update(gid).await {
-                Ok(resp) => {
-                    results.extend(resp.body["results"].as_array().cloned().unwrap_or_default())
+            match self.group_update_outcome(gid).await {
+                Ok(outcome) => {
+                    let mut row = json!({"id": gid});
+                    if let (Value::Object(r), Value::Object(u)) =
+                        (&mut row, Self::update_json(&outcome))
+                    {
+                        r.extend(u);
+                    }
+                    results.push(row);
                 }
                 Err(e) => results.push(json!({"id": gid, "ok": false, "error": e.error_message})),
             }
@@ -2972,13 +3041,7 @@ pub async fn run(
                 };
                 for gid in due {
                     let _guard = router.db_lock.lock().await;
-                    let outcome = router.refresh(gid).await;
-                    for line in &outcome.log {
-                        crate::logbuf::push(line);
-                    }
-                    if !outcome.ok() {
-                        crate::logbuf::push(&format!("[ERROR] {}", outcome.error));
-                    }
+                    router.refresh(gid).await;
                 }
                 // "routing profiles": the remote ones set to auto update.
                 if router
@@ -2991,7 +3054,7 @@ pub async fn run(
                         (router.db_path.clone(), router.restart_pending.clone());
                     tokio::spawn(async move {
                         let batch = tokio::task::spawn_blocking(move || {
-                            crate::routes_remote::update_all(&db_path, true, running)
+                            crate::routes_remote::update_all(&db_path, true, running, &|| false)
                         })
                         .await
                         .unwrap_or_default();

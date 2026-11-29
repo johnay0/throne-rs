@@ -1,0 +1,18 @@
+{
+ "description": "A subscription asking for the URL test after its update (url_test, remove_unavailable, sort_by_latency): POST /v1/groups/{id}/update answers at once, the test runs on, then the profiles it found unavailable go and the group is sorted by latency. The served proxy reaches only the served test URL.",
+ "serve": {
+  "/sub": "socks5://127.0.0.1:1#dead one\n{serve}#live\nsocks5://127.0.0.1:2#dead two\n",
+  "/generate_204": ""
+ },
+ "sql": [
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('test_url', '{serve}/generate_204')",
+  "UPDATE groups SET url = '{serve}/sub', sub_options_json = '{\"url_test\":true,\"remove_unavailable\":true,\"sort_by_latency\":true}' WHERE id = 1"
+ ],
+ "calls": [
+  ["POST", "/v1/groups/1/update", null],
+  ["SLEEP", 8000],
+  ["GET", "/v1/groups", null],
+  ["GET", "/v1/profiles", null]
+ ],
+ "mask": ["latency_ms", "updated_at"]
+}

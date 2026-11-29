@@ -10,6 +10,67 @@ use throne_sub::{Context, UpdateOutcome};
 
 use crate::paths::Args;
 
+/// A core started on first need, for `IsValid` ("remove invalid"); the tests after a refresh need the running
+/// app and are not run here.
+struct Checks {
+    core: throne_ipc::CoreLaunch,
+    db_path: std::path::PathBuf,
+    started: std::cell::OnceCell<Option<(tokio::runtime::Runtime, throne_engine::Engine)>>,
+}
+
+impl Checks {
+    fn new(core: &throne_ipc::CoreLaunch, data_dir: &Path) -> Self {
+        Self {
+            core: core.clone(),
+            db_path: data_dir.join("throne.db"),
+            started: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn invalid(
+        &self,
+        profiles: &[throne_model::Profile],
+    ) -> Option<std::collections::HashSet<i64>> {
+        let (rt, engine) = self
+            .started
+            .get_or_init(|| {
+                let rt = tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .worker_threads(2)
+                    .build()
+                    .ok()?;
+                let engine = {
+                    let _entered = rt.enter();
+                    throne_engine::Engine::new(
+                        self.core.clone(),
+                        std::sync::Arc::new(crate::run::DbBuilder::new(self.db_path.clone())),
+                        None,
+                    )
+                };
+                Some((rt, engine))
+            })
+            .as_ref()?;
+        rt.block_on(crate::subpost::invalid_profiles(
+            engine,
+            &self.db_path,
+            profiles,
+        ))
+    }
+
+    fn stop(self) {
+        if let Some(Some((rt, engine))) = self.started.into_inner() {
+            rt.block_on(engine.shutdown());
+        }
+    }
+}
+
+/// The tests a refresh asks for, which `--sub-update` leaves to the running app.
+fn note_post(o: &UpdateOutcome) {
+    if o.ok() && !o.post.is_empty() {
+        eprintln!("The tests after the update need the running app; they were not run.");
+    }
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -42,14 +103,24 @@ fn log(o: &UpdateOutcome) {
     }
 }
 
-pub fn add(db: &mut Database, data_dir: &Path, url: &str, args: &Args) -> Result<()> {
+pub fn add(
+    db: &mut Database,
+    data_dir: &Path,
+    core: &throne_ipc::CoreLaunch,
+    url: &str,
+    args: &Args,
+) -> Result<()> {
     let settings = db.settings()?;
+    let checks = Checks::new(core, data_dir);
+    let validator = |p: &[throne_model::Profile]| checks.invalid(p);
     let ctx = Context {
         settings: &settings,
         config_dir: data_dir,
         request: Default::default(),
         running_profile: None,
         now: now(),
+        validator: Some(&validator),
+        country_tester: true,
     };
     let name = match &args.sub_name {
         Some(n) => n.clone(),
@@ -66,9 +137,17 @@ pub fn add(db: &mut Database, data_dir: &Path, url: &str, args: &Args) -> Result
     .map_err(anyhow::Error::msg)?;
     let mut outcome = outcome;
     if let Some(o) = &mut outcome {
-        crate::routes_remote::import_subscription_route(db, &data_dir.join("throne.db"), o, None);
+        crate::routes_remote::import_subscription_route(
+            db,
+            &data_dir.join("throne.db"),
+            o,
+            None,
+            false,
+        );
         log(o);
+        note_post(o);
     }
+    checks.stop();
     let report = json!({
         "group": group_json(db, gid)?,
         "update": outcome.as_ref().map_or(Value::Null, update_json),
@@ -77,14 +156,23 @@ pub fn add(db: &mut Database, data_dir: &Path, url: &str, args: &Args) -> Result
     Ok(())
 }
 
-pub fn update(db: &mut Database, data_dir: &Path, which: &str) -> Result<()> {
+pub fn update(
+    db: &mut Database,
+    data_dir: &Path,
+    core: &throne_ipc::CoreLaunch,
+    which: &str,
+) -> Result<()> {
     let settings = db.settings()?;
+    let checks = Checks::new(core, data_dir);
+    let validator = |p: &[throne_model::Profile]| checks.invalid(p);
     let ctx = Context {
         settings: &settings,
         config_dir: data_dir,
         request: Default::default(),
         running_profile: None,
         now: now(),
+        validator: Some(&validator),
+        country_tester: true,
     };
     let ids: Vec<i64> = if which == "all" {
         db.groups()?
@@ -109,11 +197,13 @@ pub fn update(db: &mut Database, data_dir: &Path, which: &str) -> Result<()> {
             &data_dir.join("throne.db"),
             &mut outcome,
             None,
+            false,
         );
         if outcome.ok() {
             crate::autoselector::after_refresh(db, gid, &before, None);
         }
         log(&outcome);
+        note_post(&outcome);
         failed |= !outcome.ok();
         let mut row = json!({"id": gid});
         if let (Value::Object(r), Value::Object(u)) = (&mut row, update_json(&outcome)) {
@@ -121,6 +211,7 @@ pub fn update(db: &mut Database, data_dir: &Path, which: &str) -> Result<()> {
         }
         results.push(row);
     }
+    checks.stop();
     // `POST /v1/groups/update`'s answer, as `thronectl --json sub update` prints it.
     println!(
         "{}",

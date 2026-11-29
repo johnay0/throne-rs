@@ -13,6 +13,10 @@ use throne_proto as pb;
 
 const BATCH_SIZE: usize = 100;
 
+/// `TestRunner::session_`: one URL or exit-IP test at a time, as the core's partial results are shared. The
+/// tests after a subscription refresh wait here for the one running (`waitForSession`).
+static SESSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// What a running test shares with whoever started it: the stop request (`stopRequested_`), the profiles done
 /// so far (`testProgressed`) and the speed test's live result (`speedTestProgress`). Clones share all three.
 #[derive(Default, Clone)]
@@ -127,6 +131,7 @@ pub async fn url_test_cancellable(
     ids: &[i64],
     ctl: &Control,
 ) -> Result<Vec<(i64, UrlResult)>> {
+    let _session = SESSION.lock().await;
     let db = throne_db::Database::open(db_path)?;
     let settings = crate::assemble::settings(&db);
     let client = engine
@@ -325,6 +330,7 @@ pub async fn ip_test_cancellable(
     ids: &[i64],
     ctl: &Control,
 ) -> Result<usize> {
+    let _session = SESSION.lock().await;
     let db = throne_db::Database::open(db_path)?;
     let settings = crate::assemble::settings(&db);
     let provider = db

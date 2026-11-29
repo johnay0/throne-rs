@@ -17,8 +17,10 @@
 //! - `"dump": true`: both apps dump every config they would build (`-dump-configs`) and the dumps are
 //!   compared file by file (`dump:*` items), as `throne-parity run` does for fixtures.
 //! - `"serve": {"/path": BODY, ...}`: a local HTTP server answers those paths with those bodies (a string,
-//!   or JSON sent compact) and 404 elsewhere; `{serve}` in `"sql"` is its `http://127.0.0.1:PORT`, for remote
-//!   routing profiles the apps download. A `remote_last_update` set within the last day reads `<recent>` in
+//!   or JSON sent compact) and 404 elsewhere; `{serve}` in `"sql"` and in a body is its
+//!   `http://127.0.0.1:PORT`, for remote routing profiles and subscriptions the apps download. It is an HTTP
+//!   proxy to 127.0.0.1 too (`CONNECT` elsewhere is refused), so a profile `{serve}` passes a latency test to
+//!   a served path while an exit-IP lookup through it reaches nothing. A `remote_last_update` set within the last day reads `<recent>` in
 //!   the `db:*` items.
 
 use std::path::{Path, PathBuf};
@@ -167,7 +169,9 @@ fn mask(v: &mut Value, keys: &[String]) {
     }
 }
 
-/// `"serve"`: a static HTTP server on a free port; its base URL.
+/// `"serve"`: a static HTTP server on a free port; its base URL. `{serve}` in a body is that URL. It is also
+/// an HTTP proxy that tunnels `CONNECT` to 127.0.0.1 only (a profile tests through it without reaching any
+/// other host; the rest is refused).
 fn serve(files: &serde_json::Map<String, Value>) -> Result<String> {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -176,43 +180,74 @@ fn serve(files: &serde_json::Map<String, Value>) -> Result<String> {
         .iter()
         .map(|(k, v)| {
             let body = match v {
-                Value::String(s) => s.clone().into_bytes(),
+                Value::String(s) => s.replace("{serve}", &base).into_bytes(),
                 other => other.to_string().into_bytes(),
             };
             (k.clone(), body)
         })
         .collect();
+    let files = std::sync::Arc::new(files);
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
-            let mut reader = BufReader::new(match stream.try_clone() {
-                Ok(s) => s,
-                Err(_) => continue,
-            });
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_err() {
-                continue;
-            }
-            let path = line
-                .split_whitespace()
-                .nth(1)
-                .unwrap_or_default()
-                .to_owned();
-            loop {
-                let mut h = String::new();
-                if reader.read_line(&mut h).map_or(true, |n| n == 0) || h.trim().is_empty() {
-                    break;
+            let files = files.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(match stream.try_clone() {
+                    Ok(s) => s,
+                    Err(_) => return,
+                });
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_err() {
+                    return;
                 }
-            }
-            let (status, body) = match files.get(&path) {
-                Some(b) => ("200 OK", b.clone()),
-                None => ("404 Not Found", b"not found".to_vec()),
-            };
-            let _ = write!(
-                stream,
-                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(&body);
+                let mut words = line.split_whitespace();
+                let method = words.next().unwrap_or_default().to_owned();
+                let path = words.next().unwrap_or_default().to_owned();
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).map_or(true, |n| n == 0) || h.trim().is_empty() {
+                        break;
+                    }
+                }
+                if method == "CONNECT" {
+                    let target = path
+                        .strip_prefix("127.0.0.1:")
+                        .and_then(|p| p.parse::<u16>().ok())
+                        .and_then(|p| std::net::TcpStream::connect(("127.0.0.1", p)).ok());
+                    let Some(target) = target else {
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"
+                        );
+                        return;
+                    };
+                    if write!(stream, "HTTP/1.1 200 Connection established\r\n\r\n").is_err() {
+                        return;
+                    }
+                    let (Ok(mut up), Ok(mut down)) = (target.try_clone(), stream.try_clone())
+                    else {
+                        return;
+                    };
+                    let mut from_client = reader;
+                    let mut target = target;
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut from_client, &mut up);
+                        let _ = up.shutdown(std::net::Shutdown::Write);
+                    });
+                    let _ = std::io::copy(&mut target, &mut down);
+                    let _ = down.shutdown(std::net::Shutdown::Both);
+                    return;
+                }
+                let (status, body) = match files.get(&path) {
+                    Some(b) => ("200 OK", b.clone()),
+                    None => ("404 Not Found", b"not found".to_vec()),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&body);
+            });
         }
     });
     Ok(base)
