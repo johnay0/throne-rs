@@ -217,6 +217,8 @@ pub struct App {
 #[derive(Clone)]
 struct Ctx {
     engine: Engine,
+    /// `mw_sub_updating` for domain resolving: one run at a time.
+    resolving: Rc<std::cell::Cell<bool>>,
     rt: Handle,
     db_path: PathBuf,
     data_dir: PathBuf,
@@ -292,6 +294,7 @@ impl App {
             .map_or_else(|| data_dir.clone(), std::path::Path::to_path_buf);
         let ctx = Ctx {
             engine: engine.clone(),
+            resolving: Rc::default(),
             rt: rt.clone(),
             db_path: db_path.clone(),
             data_dir,
@@ -3243,6 +3246,101 @@ impl Ctx {
         self.render_data_view();
     }
 
+    /// `resolve_profile_domains`: each domain server address replaced by its first resolved address.
+    fn resolve_domains(&self, profiles: Vec<Profile>) {
+        if self.resolving.replace(true) {
+            return;
+        }
+        let pending: Vec<Profile> = profiles
+            .into_iter()
+            .filter(|p| {
+                let a = p.outbound.get_address();
+                !a.is_empty() && a.parse::<std::net::IpAddr>().is_err()
+            })
+            .collect();
+        let mut domains: Vec<String> = pending.iter().map(|p| p.outbound.get_address()).collect();
+        domains.dedup();
+        let mut seen = std::collections::HashSet::new();
+        domains.retain(|d| seen.insert(d.clone()));
+        let Some(db) = self.db() else {
+            return self.resolving.set(false);
+        };
+        if pending.is_empty() {
+            return self.resolving.set(false);
+        }
+        let settings = crate::assemble::settings(&db);
+        let config = match crate::assemble::build_test(&db, &settings, &[]) {
+            Ok(b) => b.config.to_string(),
+            Err(e) => {
+                self.log(
+                    crate::i18n::tr("Failed to resolve domains: %1").replace("%1", &e.to_string()),
+                );
+                return self.resolving.set(false);
+            }
+        };
+        let (engine, weak, db_path) = (self.engine.clone(), self.ui.clone(), self.db_path.clone());
+        self.rt.spawn(async move {
+            // The core may start a probe box first, then runs 16 lookups at a time with 5 s each.
+            let timeout = std::time::Duration::from_millis(
+                30_000 + domains.len().div_ceil(16) as u64 * 5_000,
+            );
+            let req = throne_proto::ResolveDomainsRequest {
+                domains: domains.clone(),
+                config: Some(config),
+            };
+            let reply = match engine.client(std::time::Duration::from_secs(2)).await {
+                Some(c) => c
+                    .call::<_, throne_proto::ResolveDomainsResponse>(
+                        "ResolveDomains",
+                        &req,
+                        timeout,
+                    )
+                    .await
+                    .map_err(|e| e.to_string()),
+                None => Err(crate::i18n::tr("the core did not answer")),
+            };
+            let mut lines = Vec::new();
+            let mut resolved = std::collections::HashMap::new();
+            match reply {
+                Err(e) => {
+                    lines.push(crate::i18n::tr("Failed to resolve domains: %1").replace("%1", &e))
+                }
+                Ok(r) => {
+                    for d in &r.results {
+                        match d.addresses.first() {
+                            Some(a) => {
+                                resolved.insert(d.domain().to_owned(), a.clone());
+                            }
+                            None => lines.push(
+                                crate::i18n::tr("Failed to resolve %1: %2")
+                                    .replacen("%1", d.domain(), 1)
+                                    .replacen("%2", d.error(), 1),
+                            ),
+                        }
+                    }
+                }
+            }
+            if let Ok(db) = Database::open(&db_path) {
+                for p in pending {
+                    let Some(address) = resolved.get(&p.outbound.get_address()) else {
+                        continue;
+                    };
+                    // Saved over the stored row, so an edit made meanwhile keeps everything else.
+                    if let Ok(Some(mut current)) = db.profile(p.id) {
+                        current.outbound.set_address(address);
+                        let _ = db.save_profile(&current);
+                    }
+                }
+            }
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                for l in lines {
+                    push_log(&ui, l);
+                }
+                ui.invoke_action("resolve_done".into());
+            });
+        });
+    }
+
     /// `showCommandPalette`: an empty query, the commands by menu.
     fn palette_open(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
@@ -3947,6 +4045,27 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            "menu_resolve_selected" => {
+                if let Some(p) = self.current_profile() {
+                    self.resolve_domains(vec![p]);
+                }
+            }
+            "menu_resolve_domain" => {
+                if !self.view.borrow().profiles.is_empty() {
+                    self.confirm(
+                        "Replace domain server addresses with their resolved IPs?",
+                        "resolve_group_confirmed",
+                    );
+                }
+            }
+            "resolve_done" => {
+                self.resolving.set(false);
+                self.reload_profiles();
+            }
+            "resolve_group_confirmed" => {
+                let profiles = self.view.borrow().profiles.clone();
+                self.resolve_domains(profiles);
+            }
             // `on_menu_export_config_triggered`: the selected profile's configs, read-only.
             "menu_export_config" => {
                 let (Some(ui), Some(db), Some(p)) = (self.ui.upgrade(), self.db(), self.current_profile()) else {
@@ -4419,7 +4538,6 @@ pub(crate) fn unported(action: &str) -> Option<&'static str> {
         "actionUpdate_Rule_Sets" => "Updating rule-sets from the window",
         "menu_download_route" => "Downloading routing profiles",
         "actionSpeedtest_Current" => "Testing the running connection's speed",
-        "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
         "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
         "menu_open_dashboard" => "The web dashboard",
         _ => return None,

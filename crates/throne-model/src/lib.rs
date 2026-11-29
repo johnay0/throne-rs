@@ -271,6 +271,50 @@ impl Outbound {
         self.set("tag", name);
     }
 
+    /// `GetAddress`: the server host (a WireGuard peer's, a Tailscale control URL, a custom outbound's).
+    pub fn get_address(&self) -> String {
+        let str_of = |o: &Map<String, Value>, k: &str| {
+            o.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        match self.kind() {
+            "wireguard" => self
+                .json
+                .get("peers")
+                .and_then(Value::as_array)
+                .and_then(|p| p.first())
+                .and_then(Value::as_object)
+                .map(|p| str_of(p, "address"))
+                .unwrap_or_default(),
+            "tailscale" => str_of(&self.json, "control_url"),
+            // Only a plain custom outbound has a server of its own to rewrite.
+            "custom" => String::new(),
+            _ => str_of(&self.json, "server"),
+        }
+    }
+
+    /// `SetAddress`: the field `get_address` reads.
+    pub fn set_address(&mut self, address: &str) {
+        match self.kind() {
+            "wireguard" => {
+                if let Some(peer) = self
+                    .json
+                    .get_mut("peers")
+                    .and_then(Value::as_array_mut)
+                    .and_then(|p| p.first_mut())
+                    .and_then(Value::as_object_mut)
+                {
+                    peer.insert("address".into(), address.into());
+                }
+            }
+            "tailscale" => self.set("control_url", address),
+            "custom" => {}
+            _ => self.set("server", address),
+        }
+    }
+
     /// `host:port`, bracketing IPv6 literals.
     /// `DisplayAddress()`: `host:port` (IPv6 in brackets), empty without either; per type where 1.4.5 overrides it.
     pub fn address(&self) -> String {

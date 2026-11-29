@@ -732,6 +732,15 @@ msgstr "Удалить %1?"
 msgid "Update all subscriptions?"
 msgstr "Обновить все подписки?"
 
+msgid "Failed to resolve domains: %1"
+msgstr "Не удалось разрешить домены: %1"
+
+msgid "the core did not answer"
+msgstr "ядро не ответило"
+
+msgid "Failed to resolve %1: %2"
+msgstr "Не удалось разрешить %1: %2"
+
 msgid "Select a routing profile to test."
 msgstr "Выберите профиль маршрутизации для проверки."
 
@@ -747,11 +756,11 @@ msgstr "Нет профиля, с которым можно собрать ко�
 msgid "Testing…"
 msgstr "Проверка…"
 
-msgid "the core did not answer"
-msgstr "ядро не ответило"
-
 msgid "The test failed: %1"
 msgstr "Проверка не удалась: %1"
+
+msgid "Replace domain server addresses with their resolved IPs?"
+msgstr "Заменить домены в адресах серверов на их разрешённые IP-адреса?"
 
 msgid "Export Config"
 msgstr "Экспортировать конфиг"

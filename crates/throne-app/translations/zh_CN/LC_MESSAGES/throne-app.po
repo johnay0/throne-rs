@@ -732,6 +732,15 @@ msgstr "删除 %1 吗?"
 msgid "Update all subscriptions?"
 msgstr "更新所有订阅吗？"
 
+msgid "Failed to resolve domains: %1"
+msgstr "解析域名失败: %1"
+
+msgid "the core did not answer"
+msgstr "核心不应答"
+
+msgid "Failed to resolve %1: %2"
+msgstr "未能解析 %1: %2"
+
 msgid "Select a routing profile to test."
 msgstr "选择要测试的路由配置档。"
 
@@ -747,11 +756,11 @@ msgstr "没有配置档可用于构建路由配置：先添加一个代理配置
 msgid "Testing…"
 msgstr "正在测试..."
 
-msgid "the core did not answer"
-msgstr "核心不应答"
-
 msgid "The test failed: %1"
 msgstr "该测试失败: %1"
+
+msgid "Replace domain server addresses with their resolved IPs?"
+msgstr "替换域名服务器地址为其解析后的 IP 地址吗？"
 
 msgid "Export Config"
 msgstr "导出配置"
