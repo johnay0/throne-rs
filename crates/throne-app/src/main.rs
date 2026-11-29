@@ -15,6 +15,7 @@ mod headless;
 mod i18n;
 mod import;
 mod logbuf;
+mod palette;
 mod paths;
 mod profile_form;
 mod restart;

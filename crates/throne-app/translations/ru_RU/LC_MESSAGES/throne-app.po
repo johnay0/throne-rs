@@ -291,6 +291,9 @@ msgstr "Профили маршрутизации"
 msgid "Tools"
 msgstr "Утилиты"
 
+msgid "Search Settings"
+msgstr "Поиск настроек"
+
 msgid "Open web dashboard"
 msgstr "Открыть веб-панель"
 
@@ -2438,3 +2441,9 @@ msgstr "Проверяется текущая конфигурация."
 
 msgid "Streaming"
 msgstr "Стриминг"
+
+msgid "Commands"
+msgstr "Команды"
+
+msgid "Nothing found"
+msgstr "Ничего не найдено"

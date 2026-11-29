@@ -1,0 +1,97 @@
+// The command palette (`CommandPalette`): a search field over menu commands and settings, the matches below
+// it under their headings; Up/Down move, Enter runs, Escape closes.
+import { LineEdit, ListView, Palette } from "std-widgets.slint";
+
+export struct PaletteRow {
+    header: bool,
+    // The label around the part the query matched.
+    before: string,
+    matched: string,
+    after: string,
+    path: string,
+    // Why the entry cannot run now; empty when it can.
+    blocked: string,
+}
+
+export component CommandPaletteDialog inherits Rectangle {
+    in property <[PaletteRow]> rows;
+    in-out property <string> query;
+    in-out property <int> current: -1;
+    callback edited(string);
+    callback moved(int);
+    callback activated(int);
+    callback closed();
+
+    background: #00000060;
+    TouchArea { clicked => { root.closed(); } }
+    Rectangle {
+        y: 60px;
+        width: min(640px, parent.width - 40px);
+        height: min(460px, parent.height - 100px);
+        background: Palette.background;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Palette.border;
+        TouchArea { }
+        keys := FocusScope {
+            key-pressed(e) => {
+                if (e.text == Key.Escape) { root.closed(); return accept; }
+                if (e.text == Key.UpArrow) { root.moved(-1); return accept; }
+                if (e.text == Key.DownArrow) { root.moved(1); return accept; }
+                reject
+            }
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                search := LineEdit {
+                    text <=> root.query;
+                    placeholder-text: @tr("Search commands and settings  (> commands, @ settings)");
+                    edited(t) => { root.edited(t); }
+                    accepted => { root.activated(root.current); }
+                }
+                list := ListView {
+                    for row[i] in root.rows: Rectangle {
+                        height: row.header ? 26px : 34px;
+                        background: i == root.current ? Palette.selection-background : transparent;
+                        border-radius: 4px;
+                        if row.header: Text {
+                            x: 6px;
+                            text: row.before;
+                            font-weight: 700;
+                            font-size: 11px;
+                            color: Palette.foreground.transparentize(0.4);
+                            vertical-alignment: center;
+                        }
+                        if !row.header: HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 0px;
+                            // The label keeps its width; the path gives way.
+                            HorizontalLayout {
+                                spacing: 0px;
+                                horizontal-stretch: 0;
+                                if row.before != "": Text { text: row.before; vertical-alignment: center; color: row.blocked != "" ? Palette.foreground.transparentize(0.5) : (i == root.current ? Palette.selection-foreground : Palette.foreground); }
+                                if row.matched != "": Text { text: row.matched; font-weight: 700; vertical-alignment: center; color: row.blocked != "" ? Palette.foreground.transparentize(0.5) : (i == root.current ? Palette.selection-foreground : Palette.foreground); }
+                                if row.after != "": Text { text: row.after; vertical-alignment: center; color: row.blocked != "" ? Palette.foreground.transparentize(0.5) : (i == root.current ? Palette.selection-foreground : Palette.foreground); }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: row.blocked != "" ? row.blocked : row.path;
+                                font-size: 11px;
+                                overflow: elide;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                color: (i == root.current ? Palette.selection-foreground : Palette.foreground).transparentize(0.4);
+                            }
+                        }
+                        if !row.header: TouchArea {
+                            clicked => { root.activated(i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    init => { search.focus(); }
+}

@@ -15,9 +15,10 @@ import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
 import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
+import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow }
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -113,6 +114,14 @@ export component MainWindow inherits Window {
     in property <string> qr-link;
     in-out property <bool> qr-deep;
     callback qr-deep-toggled(bool);
+    // The command palette.
+    in-out property <bool> palette-open: false;
+    in property <[PaletteRow]> palette-rows;
+    in-out property <string> palette-query;
+    in-out property <int> palette-current: -1;
+    callback palette-edited(string);
+    callback palette-moved(int);
+    callback palette-activated(int);
     // Route Lookup.
     in-out property <bool> rt-open: false;
     in property <bool> rt-running;
@@ -241,341 +250,353 @@ export component MainWindow inherits Window {
     callback prompt-accepted(string, string, string);
     callback log-filter(string);
 
-    VerticalBox {
-        // Toolbar.
-        HorizontalBox {
-            padding: 0;
-            spacing: 4px;
-            program := MenuButton {
-                text: @tr("Program");
-                open(p) => { program-menu.show(p); }
-                program-menu := ContextMenuArea {
-                    Menu {
-                        MenuItem { title: @tr("Hide window"); activated => { root.action("actionHide_window"); } }
-                        MenuSeparator { }
-                        MenuItem { title: @tr("New profile"); activated => { root.action("menu_add_from_input"); } }
-                        MenuItem { title: @tr("Paste from clipboard"); activated => { root.action("menu_add_from_clipboard"); } }
-                        MenuItem { title: @tr("Import from file"); activated => { root.action("actionAdd_profile_from_File"); } }
-                        MenuItem { title: @tr("Scan QR code"); activated => { root.action("menu_scan_qr"); } }
-                        MenuSeparator { }
-                        MenuItem { title: @tr("Start with system"); activated => { root.action("actionStart_with_system"); } }
-                        MenuItem { title: root.remember-last ? "✓ " + @tr("Remember last profile") : @tr("Remember last profile"); activated => { root.action("actionRemember_last_proxy"); } }
-                        MenuItem { title: root.allow-lan ? "✓ " + @tr("Allow other devices to connect") : @tr("Allow other devices to connect"); activated => { root.action("actionAllow_LAN"); } }
-                        MenuSeparator { }
-                        MenuItem { title: @tr("Check for updates"); activated => { root.action("actionCheck_For_Update"); } }
-                        MenuItem { title: @tr("About"); activated => { root.action("actionAbout"); } }
-                        MenuSeparator { }
-                        MenuItem { title: @tr("Quit"); activated => { root.action("menu_exit"); } }
-                    }
-                }
+    // Ctrl+K: Search Settings (`commandPaletteAction`), from wherever the focus is.
+    FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "k" || e.text == "K")) {
+                root.action("palette_open");
+                return accept;
             }
-            settings := MenuButton {
-                text: @tr("Settings");
-                open(p) => { settings-menu.show(p); }
-                settings-menu := ContextMenuArea {
-                    Menu {
-                        MenuItem { title: @tr("Basic Settings"); activated => { root.action("menu_basic_settings"); } }
-                        MenuItem { title: @tr("Routing Settings"); activated => { root.action("menu_routing_settings"); } }
-                        MenuItem { title: @tr("Tun Settings"); activated => { root.action("menu_vpn_settings"); } }
-                        MenuItem { title: @tr("Preset Settings"); activated => { root.action("menu_preset_settings"); } }
-                        MenuItem { title: @tr("Integration Settings"); activated => { root.action("menu_integration_settings"); } }
-                        MenuItem { title: @tr("Backup"); activated => { root.action("menu_backup"); } }
-                        MenuItem { title: @tr("Open config folder"); activated => { root.action("menu_open_config_folder"); } }
-                    }
-                }
-            }
-            testing := MenuButton {
-                text: @tr("Groups");
-                open(p) => { groups-menu.show(p); }
-                groups-menu := ContextMenuArea {
-                    Menu {
-                        MenuItem { title: @tr("New group"); activated => { root.action("actionAdd_New_Group"); } }
-                        MenuItem { title: @tr("Edit group"); activated => { root.action("actionEdit_Group"); } }
-                        MenuItem { title: @tr("Delete group"); activated => { root.action("actionDelete_Group"); } }
+            reject
+        }
+        VerticalBox {
+            // Toolbar.
+            HorizontalBox {
+                padding: 0;
+                spacing: 4px;
+                program := MenuButton {
+                    text: @tr("Program");
+                    open(p) => { program-menu.show(p); }
+                    program-menu := ContextMenuArea {
                         Menu {
-                            title: @tr("Test");
-                            MenuItem { title: @tr("URL test"); activated => { root.action("actionUrl_Test_Group"); } }
-                            MenuItem { title: @tr("Speed test"); activated => { root.action("actionSpeedtest_Group"); } }
-                            MenuItem { title: @tr("Service check"); activated => { root.action("actionService_Check_Group"); } }
-                            MenuItem { title: @tr("Exit IP"); activated => { root.action("actionResolve_Out_IP"); } }
-                            MenuItem { title: @tr("Resolve domains"); activated => { root.action("menu_resolve_domain"); } }
+                            MenuItem { title: @tr("Hide window"); activated => { root.action("actionHide_window"); } }
                             MenuSeparator { }
-                            MenuItem { title: @tr("Stop testing"); activated => { root.action("menu_stop_testing"); } }
-                            MenuItem { title: @tr("Clear results"); activated => { root.action("menu_clear_test_result"); } }
+                            MenuItem { title: @tr("New profile"); activated => { root.action("menu_add_from_input"); } }
+                            MenuItem { title: @tr("Paste from clipboard"); activated => { root.action("menu_add_from_clipboard"); } }
+                            MenuItem { title: @tr("Import from file"); activated => { root.action("actionAdd_profile_from_File"); } }
+                            MenuItem { title: @tr("Scan QR code"); activated => { root.action("menu_scan_qr"); } }
+                            MenuSeparator { }
+                            MenuItem { title: @tr("Start with system"); activated => { root.action("actionStart_with_system"); } }
+                            MenuItem { title: root.remember-last ? "✓ " + @tr("Remember last profile") : @tr("Remember last profile"); activated => { root.action("actionRemember_last_proxy"); } }
+                            MenuItem { title: root.allow-lan ? "✓ " + @tr("Allow other devices to connect") : @tr("Allow other devices to connect"); activated => { root.action("actionAllow_LAN"); } }
+                            MenuSeparator { }
+                            MenuItem { title: @tr("Check for updates"); activated => { root.action("actionCheck_For_Update"); } }
+                            MenuItem { title: @tr("About"); activated => { root.action("actionAbout"); } }
+                            MenuSeparator { }
+                            MenuItem { title: @tr("Quit"); activated => { root.action("menu_exit"); } }
                         }
+                    }
+                }
+                settings := MenuButton {
+                    text: @tr("Settings");
+                    open(p) => { settings-menu.show(p); }
+                    settings-menu := ContextMenuArea {
                         Menu {
-                            title: @tr("Clean up");
-                            MenuItem { title: @tr("Remove duplicates"); activated => { root.action("menu_delete_repeat"); } }
-                            MenuItem { title: @tr("Remove unavailable"); activated => { root.action("menu_remove_unavailable"); } }
-                            MenuItem { title: @tr("Remove invalid"); activated => { root.action("menu_remove_invalid"); } }
-                            MenuItem { title: @tr("Remove insecure profiles"); activated => { root.action("menu_remove_insecure"); } }
+                            MenuItem { title: @tr("Basic Settings"); activated => { root.action("menu_basic_settings"); } }
+                            MenuItem { title: @tr("Routing Settings"); activated => { root.action("menu_routing_settings"); } }
+                            MenuItem { title: @tr("Tun Settings"); activated => { root.action("menu_vpn_settings"); } }
+                            MenuItem { title: @tr("Preset Settings"); activated => { root.action("menu_preset_settings"); } }
+                            MenuItem { title: @tr("Integration Settings"); activated => { root.action("menu_integration_settings"); } }
+                            MenuItem { title: @tr("Backup"); activated => { root.action("menu_backup"); } }
+                            MenuItem { title: @tr("Open config folder"); activated => { root.action("menu_open_config_folder"); } }
                         }
-                        MenuSeparator { }
-                        MenuItem { title: @tr("Update subscription"); activated => { root.action("menu_update_subscription"); } }
-                        MenuItem { title: @tr("Update all subscriptions"); activated => { root.action("actionUpdate_All_Subscriptions"); } }
-                        MenuSeparator { }
-                        MenuItem { title: @tr("Add subscription"); activated => { root.action("menu_add_subscription"); } }
-                        MenuItem { title: @tr("Manage groups"); activated => { root.action("menu_manage_groups"); } }
                     }
                 }
-            }
-            routing := MenuButton {
-                text: @tr("Routing");
-                open(p) => { routing-menu.show(p); }
-                routing-menu := ContextMenuArea {
-                    Menu {
-                        MenuItem { title: @tr("Routing Settings"); activated => { root.action("menu_routing_settings"); } }
-                        MenuItem { title: @tr("Edit"); activated => { root.action("menu_edit_route"); } }
+                testing := MenuButton {
+                    text: @tr("Groups");
+                    open(p) => { groups-menu.show(p); }
+                    groups-menu := ContextMenuArea {
                         Menu {
-                            title: @tr("Exit through");
-                            MenuItem { title: (root.exit-warp ? "" : "✓ ") + @tr("Selected profile"); activated => { root.action("menu_exit_server"); } }
-                            MenuItem { title: (root.exit-warp ? "✓ " : "") + @tr("WARP"); activated => { root.action("menu_exit_warp"); } }
+                            MenuItem { title: @tr("New group"); activated => { root.action("actionAdd_New_Group"); } }
+                            MenuItem { title: @tr("Edit group"); activated => { root.action("actionEdit_Group"); } }
+                            MenuItem { title: @tr("Delete group"); activated => { root.action("actionDelete_Group"); } }
+                            Menu {
+                                title: @tr("Test");
+                                MenuItem { title: @tr("URL test"); activated => { root.action("actionUrl_Test_Group"); } }
+                                MenuItem { title: @tr("Speed test"); activated => { root.action("actionSpeedtest_Group"); } }
+                                MenuItem { title: @tr("Service check"); activated => { root.action("actionService_Check_Group"); } }
+                                MenuItem { title: @tr("Exit IP"); activated => { root.action("actionResolve_Out_IP"); } }
+                                MenuItem { title: @tr("Resolve domains"); activated => { root.action("menu_resolve_domain"); } }
+                                MenuSeparator { }
+                                MenuItem { title: @tr("Stop testing"); activated => { root.action("menu_stop_testing"); } }
+                                MenuItem { title: @tr("Clear results"); activated => { root.action("menu_clear_test_result"); } }
+                            }
+                            Menu {
+                                title: @tr("Clean up");
+                                MenuItem { title: @tr("Remove duplicates"); activated => { root.action("menu_delete_repeat"); } }
+                                MenuItem { title: @tr("Remove unavailable"); activated => { root.action("menu_remove_unavailable"); } }
+                                MenuItem { title: @tr("Remove invalid"); activated => { root.action("menu_remove_invalid"); } }
+                                MenuItem { title: @tr("Remove insecure profiles"); activated => { root.action("menu_remove_insecure"); } }
+                            }
+                            MenuSeparator { }
+                            MenuItem { title: @tr("Update subscription"); activated => { root.action("menu_update_subscription"); } }
+                            MenuItem { title: @tr("Update all subscriptions"); activated => { root.action("actionUpdate_All_Subscriptions"); } }
+                            MenuSeparator { }
+                            MenuItem { title: @tr("Add subscription"); activated => { root.action("menu_add_subscription"); } }
+                            MenuItem { title: @tr("Manage groups"); activated => { root.action("menu_manage_groups"); } }
                         }
-                        MenuItem { title: (root.adblock ? "✓ " : "") + @tr("Block ads"); activated => { root.action("actionAdblock"); } }
-                        MenuSeparator { }
-                        MenuItem { title: @tr("Choose profile:"); enabled: false; }
-                        for r in root.route-rows: MenuItem {
-                            title: (r.active ? "✓ " : "") + r.name;
-                            activated => { root.action("tray_route:" + r.id); }
+                    }
+                }
+                routing := MenuButton {
+                    text: @tr("Routing");
+                    open(p) => { routing-menu.show(p); }
+                    routing-menu := ContextMenuArea {
+                        Menu {
+                            MenuItem { title: @tr("Routing Settings"); activated => { root.action("menu_routing_settings"); } }
+                            MenuItem { title: @tr("Edit"); activated => { root.action("menu_edit_route"); } }
+                            Menu {
+                                title: @tr("Exit through");
+                                MenuItem { title: (root.exit-warp ? "" : "✓ ") + @tr("Selected profile"); activated => { root.action("menu_exit_server"); } }
+                                MenuItem { title: (root.exit-warp ? "✓ " : "") + @tr("WARP"); activated => { root.action("menu_exit_warp"); } }
+                            }
+                            MenuItem { title: (root.adblock ? "✓ " : "") + @tr("Block ads"); activated => { root.action("actionAdblock"); } }
+                            MenuSeparator { }
+                            MenuItem { title: @tr("Choose profile:"); enabled: false; }
+                            for r in root.route-rows: MenuItem {
+                                title: (r.active ? "✓ " : "") + r.name;
+                                activated => { root.action("tray_route:" + r.id); }
+                            }
+                            MenuSeparator { }
+                            MenuItem { title: @tr("Route lookup"); activated => { root.action("actionRule_Tester"); } }
+                            MenuItem { title: @tr("Update rule-sets"); activated => { root.action("actionUpdate_Rule_Sets"); } }
+                            MenuItem { title: @tr("Download routing profile"); activated => { root.action("menu_download_route"); } }
+                            MenuItem { title: @tr("Routing Profiles"); activated => { root.action("menu_routing_profiles"); } }
                         }
-                        MenuSeparator { }
-                        MenuItem { title: @tr("Route lookup"); activated => { root.action("actionRule_Tester"); } }
-                        MenuItem { title: @tr("Update rule-sets"); activated => { root.action("actionUpdate_Rule_Sets"); } }
-                        MenuItem { title: @tr("Download routing profile"); activated => { root.action("menu_download_route"); } }
-                        MenuItem { title: @tr("Routing Profiles"); activated => { root.action("menu_routing_profiles"); } }
+                    }
+                }
+                tools := MenuButton {
+                    text: @tr("Tools");
+                    open(p) => { tools-menu.show(p); }
+                    tools-menu := ContextMenuArea {
+                        Menu {
+                            MenuItem { title: @tr("Search Settings"); activated => { root.action("palette_open"); } }
+                            MenuSeparator { }
+                            if root.as-available: MenuItem { title: @tr("Auto Selector Stats"); activated => { root.action("actionAuto_Selector"); } }
+                            MenuItem { title: @tr("Open web dashboard"); activated => { root.action("menu_open_dashboard"); } }
+                            MenuItem { title: @tr("Speed test current connection"); activated => { root.action("actionSpeedtest_Current"); } }
+                            MenuSeparator { }
+                            MenuItem { title: @tr("OTP Manager"); activated => { root.action("menu_otp_manager"); } }
+                            MenuSeparator { }
+                            MenuItem { title: @tr("Traffic Statistics"); activated => { root.action("actionTraffic_Stats"); } }
+                        }
+                    }
+                }
+                DataView {
+                    horizontal-stretch: 1;
+                    lines: root.data-lines;
+                    tool-tip: root.data-tip;
+                    activated(what) => { root.action(what); }
+                }
+                CheckBox {
+                    text: @tr("Tun Mode");
+                    checked <=> root.tun;
+                    toggled => { root.tun-toggled(self.checked); }
+                }
+                CheckBox {
+                    text: @tr("System Proxy");
+                    checked <=> root.system-proxy;
+                    toggled => { root.system-proxy-toggled(self.checked); }
+                }
+                Button {
+                    text: root.running ? @tr("Stop") : @tr("Start");
+                    primary: true;
+                    enabled: !root.busy && (root.running || root.current-profile >= 0);
+                    clicked => { root.start-stop(); }
+                }
+            }
+
+            // Group tabs.
+            HorizontalBox {
+                padding: 0;
+                spacing: 2px;
+                for g[i] in root.groups: GroupTab {
+                    text: g.subscription ? g.name + " ⟳" : g.name;
+                    selected: i == root.current-group;
+                    clicked => {
+                        root.current-group = i;
+                        root.group-selected(i);
+                    }
+                    context(p) => {
+                        root.current-group = i;
+                        root.group-selected(i);
+                        groups-menu.show({ x: self.x + p.x, y: self.y + p.y });
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                // The filter button in the tab strip's corner ("Enable Filter").
+                Button {
+                    text: root.filter-open ? @tr("Filter ✕") : @tr("Filter");
+                    clicked => {
+                        root.filter-open = !root.filter-open;
+                        if (!root.filter-open) {
+                            root.filter-type = "";
+                            root.filter-address = "";
+                            root.filter-name = "";
+                            root.filter-changed();
+                        }
                     }
                 }
             }
-            tools := MenuButton {
-                text: @tr("Tools");
-                open(p) => { tools-menu.show(p); }
-                tools-menu := ContextMenuArea {
-                    Menu {
-                        if root.as-available: MenuItem { title: @tr("Auto Selector Stats"); activated => { root.action("actionAuto_Selector"); } }
-                        MenuItem { title: @tr("Open web dashboard"); activated => { root.action("menu_open_dashboard"); } }
-                        MenuItem { title: @tr("Speed test current connection"); activated => { root.action("actionSpeedtest_Current"); } }
-                        MenuSeparator { }
-                        MenuItem { title: @tr("OTP Manager"); activated => { root.action("menu_otp_manager"); } }
-                        MenuSeparator { }
-                        MenuItem { title: @tr("Traffic Statistics"); activated => { root.action("actionTraffic_Stats"); } }
-                    }
-                }
-            }
-            DataView {
-                horizontal-stretch: 1;
-                lines: root.data-lines;
-                tool-tip: root.data-tip;
-                activated(what) => { root.action(what); }
-            }
-            CheckBox {
-                text: @tr("Tun Mode");
-                checked <=> root.tun;
-                toggled => { root.tun-toggled(self.checked); }
-            }
-            CheckBox {
-                text: @tr("System Proxy");
-                checked <=> root.system-proxy;
-                toggled => { root.system-proxy-toggled(self.checked); }
-            }
-            Button {
-                text: root.running ? @tr("Stop") : @tr("Start");
-                primary: true;
-                enabled: !root.busy && (root.running || root.current-profile >= 0);
-                clicked => { root.start-stop(); }
-            }
-        }
 
-        // Group tabs.
-        HorizontalBox {
-            padding: 0;
-            spacing: 2px;
-            for g[i] in root.groups: GroupTab {
-                text: g.subscription ? g.name + " ⟳" : g.name;
-                selected: i == root.current-group;
-                clicked => {
-                    root.current-group = i;
-                    root.group-selected(i);
-                }
-                context(p) => {
-                    root.current-group = i;
-                    root.group-selected(i);
-                    groups-menu.show({ x: self.x + p.x, y: self.y + p.y });
-                }
+            // `ProfilesTableFilterHeader`: Type, Address (or port=N, port=min:max) and Name.
+            if root.filter-open: HorizontalBox {
+                padding: 0;
+                LineEdit { placeholder-text: @tr("Type"); text <=> root.filter-type; edited => { root.filter-changed(); } }
+                LineEdit { placeholder-text: @tr("Address, port=443 or port=1000:2000"); text <=> root.filter-address; edited => { root.filter-changed(); } }
+                LineEdit { placeholder-text: @tr("Name"); text <=> root.filter-name; edited => { root.filter-changed(); } }
             }
-            Rectangle { horizontal-stretch: 1; }
-            // The filter button in the tab strip's corner ("Enable Filter").
-            Button {
-                text: root.filter-open ? @tr("Filter ✕") : @tr("Filter");
-                clicked => {
-                    root.filter-open = !root.filter-open;
-                    if (!root.filter-open) {
-                        root.filter-type = "";
-                        root.filter-address = "";
-                        root.filter-name = "";
-                        root.filter-changed();
-                    }
-                }
-            }
-        }
 
-        // `ProfilesTableFilterHeader`: Type, Address (or port=N, port=min:max) and Name.
-        if root.filter-open: HorizontalBox {
-            padding: 0;
-            LineEdit { placeholder-text: @tr("Type"); text <=> root.filter-type; edited => { root.filter-changed(); } }
-            LineEdit { placeholder-text: @tr("Address, port=443 or port=1000:2000"); text <=> root.filter-address; edited => { root.filter-changed(); } }
-            LineEdit { placeholder-text: @tr("Name"); text <=> root.filter-name; edited => { root.filter-changed(); } }
-        }
-
-        // The profiles table and its Profile menu.
-        profile-area := ContextMenuArea {
-            vertical-stretch: 3;
-            Menu {
-                MenuItem { title: @tr("Start"); activated => { root.action("menu_start"); } }
-                MenuItem { title: @tr("Stop"); activated => { root.action("menu_stop"); } }
-                MenuItem { title: @tr("Edit"); activated => { root.action("menu_edit"); } }
-                MenuItem { title: @tr("Find WARP endpoint"); activated => { root.action("menu_find_warp_endpoint"); } }
-                MenuSeparator { }
+            // The profiles table and its Profile menu.
+            profile-area := ContextMenuArea {
+                vertical-stretch: 3;
                 Menu {
-                    title: @tr("Test");
-                    MenuItem { title: @tr("URL test"); activated => { root.action("actionUrl_Test_Selected"); } }
-                    MenuItem { title: @tr("Speed test"); activated => { root.action("actionSpeedtest_Selected"); } }
-                    MenuItem { title: @tr("Service check"); activated => { root.action("actionService_Check_Selected"); } }
-                    MenuItem { title: @tr("Exit IP"); activated => { root.action("actionResolve_Selected_Out_IP"); } }
-                    MenuItem { title: @tr("Resolve domain"); activated => { root.action("menu_resolve_selected"); } }
+                    MenuItem { title: @tr("Start"); activated => { root.action("menu_start"); } }
+                    MenuItem { title: @tr("Stop"); activated => { root.action("menu_stop"); } }
+                    MenuItem { title: @tr("Edit"); activated => { root.action("menu_edit"); } }
+                    MenuItem { title: @tr("Find WARP endpoint"); activated => { root.action("menu_find_warp_endpoint"); } }
                     MenuSeparator { }
-                    MenuItem { title: @tr("Stop testing"); activated => { root.action("menu_stop_testing"); } }
-                    MenuItem { title: @tr("Clear results"); activated => { root.action("actionClear_Test_Result"); } }
-                }
-                Menu {
-                    title: @tr("Share");
-                    MenuItem { title: @tr("QR code and link"); activated => { root.action("menu_qr"); } }
-                    MenuItem { title: @tr("Copy link"); activated => { root.action("menu_copy_links"); } }
-                    MenuItem { title: @tr("Copy deep link"); activated => { root.action("menu_copy_links_nkr"); } }
-                    MenuItem { title: @tr("Copy test result"); activated => { root.action("actionCopy_Test_Result"); } }
-                    MenuSeparator { }
-                    MenuItem { title: @tr("Export config"); activated => { root.action("menu_export_config"); } }
-                }
-                MenuItem { title: @tr("Clone"); activated => { root.action("menu_clone"); } }
-                MenuSeparator { }
-                MenuItem { title: @tr("Reset traffic"); activated => { root.action("menu_reset_traffic"); } }
-                MenuItem { title: @tr("Delete"); activated => { root.action("menu_delete"); } }
-                MenuItem { title: root.current-pinned ? @tr("Unpin") : @tr("Pin to top"); activated => { root.action("menu_pin"); } }
-                if root.group-sorted: MenuItem { title: @tr("Restore original order"); activated => { root.action("restore_original_order"); } }
-            }
-            table := StandardTableView {
-                width: 100%;
-                height: 100%;
-                columns: [
-                    { title: @tr("Type"), min-width: 90px },
-                    { title: @tr("Address"), min-width: 190px },
-                    { title: @tr("Name"), min-width: 240px },
-                    { title: @tr("Latency"), min-width: 90px },
-                    { title: @tr("Traffic"), min-width: 100px },
-                ];
-                rows: root.profiles;
-                // `sectionClicked`: the group keeps the sort; clicking the same column again flips it.
-                sort-ascending(column) => { root.sort-column(column); }
-                sort-descending(column) => { root.sort-column(column); }
-                current-row <=> root.current-profile;
-                row-pointer-event(row, e, p) => {
-                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
-                        root.current-profile = row;
-                        root.action("refresh_sort_state");
-                        profile-area.show({ x: p.x, y: p.y });
-                    }
-                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down && e.modifiers.control) {
-                        root.profile-activated(row);
-                    }
-                    // A double click opens the editor (`on_profilesTableView_doubleClicked`).
-                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && !e.modifiers.control) {
-                        root.profile-clicked(row);
-                    }
-                }
-            }
-        }
-
-        // Logs, Connections, Traffic Graph, Runtime Stats.
-        TabWidget {
-            vertical-stretch: 1;
-            current-index <=> root.bottom-tab;
-            Tab {
-                title: @tr("Logs");
-                VerticalBox {
-                    padding: 0;
-                    LineEdit {
-                        placeholder-text: @tr("Search logs");
-                        edited(text) => { root.log-filter(text); }
-                    }
-                    log-list := ListView {
-                        property <bool> at-end: true;
-                        scrolled => { self.at-end = self.viewport-y <= self.visible-height - self.viewport-height + 20px; }
-                        changed viewport-height => {
-                            if (self.at-end) { self.viewport-y = min(0px, self.visible-height - self.viewport-height); }
-                        }
-                        for line in root.logs: Text {
-                            text: line;
-                            font-family: "monospace";
-                            font-size: 12px;
-                            wrap: no-wrap;
-                            overflow: elide;
-                        }
-                    }
-                }
-            }
-            Tab {
-                title: @tr("Connections");
-                connections-area := ContextMenuArea {
                     Menu {
-                        MenuItem { title: @tr("Close connection"); activated => { root.action("close_connection"); } }
-                        MenuItem { title: @tr("Close all connections"); activated => { root.action("close_all_connections"); } }
+                        title: @tr("Test");
+                        MenuItem { title: @tr("URL test"); activated => { root.action("actionUrl_Test_Selected"); } }
+                        MenuItem { title: @tr("Speed test"); activated => { root.action("actionSpeedtest_Selected"); } }
+                        MenuItem { title: @tr("Service check"); activated => { root.action("actionService_Check_Selected"); } }
+                        MenuItem { title: @tr("Exit IP"); activated => { root.action("actionResolve_Selected_Out_IP"); } }
+                        MenuItem { title: @tr("Resolve domain"); activated => { root.action("menu_resolve_selected"); } }
+                        MenuSeparator { }
+                        MenuItem { title: @tr("Stop testing"); activated => { root.action("menu_stop_testing"); } }
+                        MenuItem { title: @tr("Clear results"); activated => { root.action("actionClear_Test_Result"); } }
                     }
-                    StandardTableView {
-                        width: 100%;
-                        height: 100%;
-                        columns: [
-                            { title: @tr("Process / Destination"), min-width: 260px },
-                            { title: @tr("Source"), min-width: 90px },
-                            { title: @tr("Protocol"), min-width: 80px },
-                            { title: @tr("Outbound"), min-width: 140px },
-                            { title: @tr("Traffic"), min-width: 140px },
-                            { title: @tr("Speed"), min-width: 140px },
-                        ];
-                        rows: root.connections;
-                        current-row <=> root.current-connection;
-                        row-pointer-event(row, e, p) => {
-                            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
-                                root.current-connection = row;
-                                connections-area.show({ x: p.x, y: p.y });
+                    Menu {
+                        title: @tr("Share");
+                        MenuItem { title: @tr("QR code and link"); activated => { root.action("menu_qr"); } }
+                        MenuItem { title: @tr("Copy link"); activated => { root.action("menu_copy_links"); } }
+                        MenuItem { title: @tr("Copy deep link"); activated => { root.action("menu_copy_links_nkr"); } }
+                        MenuItem { title: @tr("Copy test result"); activated => { root.action("actionCopy_Test_Result"); } }
+                        MenuSeparator { }
+                        MenuItem { title: @tr("Export config"); activated => { root.action("menu_export_config"); } }
+                    }
+                    MenuItem { title: @tr("Clone"); activated => { root.action("menu_clone"); } }
+                    MenuSeparator { }
+                    MenuItem { title: @tr("Reset traffic"); activated => { root.action("menu_reset_traffic"); } }
+                    MenuItem { title: @tr("Delete"); activated => { root.action("menu_delete"); } }
+                    MenuItem { title: root.current-pinned ? @tr("Unpin") : @tr("Pin to top"); activated => { root.action("menu_pin"); } }
+                    if root.group-sorted: MenuItem { title: @tr("Restore original order"); activated => { root.action("restore_original_order"); } }
+                }
+                table := StandardTableView {
+                    width: 100%;
+                    height: 100%;
+                    columns: [
+                        { title: @tr("Type"), min-width: 90px },
+                        { title: @tr("Address"), min-width: 190px },
+                        { title: @tr("Name"), min-width: 240px },
+                        { title: @tr("Latency"), min-width: 90px },
+                        { title: @tr("Traffic"), min-width: 100px },
+                    ];
+                    rows: root.profiles;
+                    // `sectionClicked`: the group keeps the sort; clicking the same column again flips it.
+                    sort-ascending(column) => { root.sort-column(column); }
+                    sort-descending(column) => { root.sort-column(column); }
+                    current-row <=> root.current-profile;
+                    row-pointer-event(row, e, p) => {
+                        if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                            root.current-profile = row;
+                            root.action("refresh_sort_state");
+                            profile-area.show({ x: p.x, y: p.y });
+                        }
+                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down && e.modifiers.control) {
+                            root.profile-activated(row);
+                        }
+                        // A double click opens the editor (`on_profilesTableView_doubleClicked`).
+                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && !e.modifiers.control) {
+                            root.profile-clicked(row);
+                        }
+                    }
+                }
+            }
+
+            // Logs, Connections, Traffic Graph, Runtime Stats.
+            TabWidget {
+                vertical-stretch: 1;
+                current-index <=> root.bottom-tab;
+                Tab {
+                    title: @tr("Logs");
+                    VerticalBox {
+                        padding: 0;
+                        LineEdit {
+                            placeholder-text: @tr("Search logs");
+                            edited(text) => { root.log-filter(text); }
+                        }
+                        log-list := ListView {
+                            property <bool> at-end: true;
+                            scrolled => { self.at-end = self.viewport-y <= self.visible-height - self.viewport-height + 20px; }
+                            changed viewport-height => {
+                                if (self.at-end) { self.viewport-y = min(0px, self.visible-height - self.viewport-height); }
+                            }
+                            for line in root.logs: Text {
+                                text: line;
+                                font-family: "monospace";
+                                font-size: 12px;
+                                wrap: no-wrap;
+                                overflow: elide;
                             }
                         }
                     }
                 }
-            }
-            Tab {
-                title: @tr("Traffic Graph");
-                graph := TrafficGraph {
-                    paths: root.graph-paths;
-                    grid: root.graph-grid;
-                    current: root.graph-current;
-                    empty: root.graph-empty;
-                    range-index <=> root.graph-range;
-                    range-chosen(i) => { root.action("graph_range:" + i); }
-                    
-                    
+                Tab {
+                    title: @tr("Connections");
+                    connections-area := ContextMenuArea {
+                        Menu {
+                            MenuItem { title: @tr("Close connection"); activated => { root.action("close_connection"); } }
+                            MenuItem { title: @tr("Close all connections"); activated => { root.action("close_all_connections"); } }
+                        }
+                        StandardTableView {
+                            width: 100%;
+                            height: 100%;
+                            columns: [
+                                { title: @tr("Process / Destination"), min-width: 260px },
+                                { title: @tr("Source"), min-width: 90px },
+                                { title: @tr("Protocol"), min-width: 80px },
+                                { title: @tr("Outbound"), min-width: 140px },
+                                { title: @tr("Traffic"), min-width: 140px },
+                                { title: @tr("Speed"), min-width: 140px },
+                            ];
+                            rows: root.connections;
+                            current-row <=> root.current-connection;
+                            row-pointer-event(row, e, p) => {
+                                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                                    root.current-connection = row;
+                                    connections-area.show({ x: p.x, y: p.y });
+                                }
+                            }
+                        }
+                    }
+                }
+                Tab {
+                    title: @tr("Traffic Graph");
+                    graph := TrafficGraph {
+                        paths: root.graph-paths;
+                        grid: root.graph-grid;
+                        current: root.graph-current;
+                        empty: root.graph-empty;
+                        range-index <=> root.graph-range;
+                        range-chosen(i) => { root.action("graph_range:" + i); }
+                        
+                        
+                    }
+                }
+                Tab {
+                    title: @tr("Runtime Stats");
+                    RuntimeStats { rows: root.stat-rows; }
                 }
             }
-            Tab {
-                title: @tr("Runtime Stats");
-                RuntimeStats { rows: root.stat-rows; }
-            }
-        }
 
-        // label_running, label_inbound, label_speed.
-        HorizontalBox {
-            padding: 0;
-            Text { text: root.running-label; overflow: elide; horizontal-stretch: 1; }
-            Text { text: root.inbound-label; }
-            Text { text: root.speed-label; }
+            // label_running, label_inbound, label_speed.
+            HorizontalBox {
+                padding: 0;
+                Text { text: root.running-label; overflow: elide; horizontal-stretch: 1; }
+                Text { text: root.inbound-label; }
+                Text { text: root.speed-label; }
+            }
         }
     }
 
@@ -612,6 +633,16 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.palette-open: CommandPaletteDialog {
+        rows: root.palette-rows;
+        query <=> root.palette-query;
+        current <=> root.palette-current;
+        edited(t) => { root.palette-edited(t); }
+        moved(d) => { root.palette-moved(d); }
+        activated(i) => { root.palette-activated(i); }
+        closed => { root.palette-open = false; }
     }
 
     if root.rt-open: RouteLookupDialog {

@@ -291,6 +291,9 @@ msgstr "路由配置档"
 msgid "Tools"
 msgstr "工具"
 
+msgid "Search Settings"
+msgstr "搜索设置"
+
 msgid "Open web dashboard"
 msgstr "打开网络仪表盘"
 
@@ -2438,3 +2441,9 @@ msgstr "正在测试运行中的配置。"
 
 msgid "Streaming"
 msgstr "流媒体"
+
+msgid "Commands"
+msgstr "命令"
+
+msgid "Nothing found"
+msgstr "找不到任何内容"

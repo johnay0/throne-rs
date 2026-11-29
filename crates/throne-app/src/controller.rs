@@ -137,6 +137,9 @@ struct View {
     otp_editing: Option<i64>,
     /// The member tag behind each Auto Selector Stats row.
     as_tags: Vec<String>,
+    /// The command palette's entries (read on its first open) and the rows it shows.
+    palette_entries: Vec<crate::palette::Entry>,
+    palette_rows: Vec<crate::palette::Row>,
     /// The routing profiles behind Route Lookup's combo box.
     rt_route_ids: Vec<i64>,
     /// The request Route Lookup last sent, for its offline retry.
@@ -438,6 +441,18 @@ impl App {
         {
             let ctx = ctx.clone();
             ui.on_form_json(move || ctx.form_json());
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_palette_edited(move |q| ctx.palette_render(q.as_str()));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_palette_moved(move |d| ctx.palette_move(d));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_palette_activated(move |i| ctx.palette_activate(i));
         }
         {
             let ctx = ctx.clone();
@@ -3224,6 +3239,130 @@ impl Ctx {
         self.render_data_view();
     }
 
+    /// `showCommandPalette`: an empty query, the commands by menu.
+    fn palette_open(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if self.view.borrow().palette_entries.is_empty() {
+            let mut entries =
+                crate::palette::commands(include_str!("../ui/main.slint"), "palette_open");
+            entries.extend(crate::palette::settings());
+            self.view.borrow_mut().palette_entries = entries;
+        }
+        ui.set_palette_query(SharedString::new());
+        ui.set_palette_open(true);
+        self.palette_render("");
+    }
+
+    /// `refilter`: the rows for `query`, the first runnable entry selected.
+    fn palette_render(&self, query: &str) {
+        use crate::palette::{Kind, Row};
+        let Some(ui) = self.ui.upgrade() else { return };
+        let mut view = self.view.borrow_mut();
+        let rows = crate::palette::match_rows(&view.palette_entries, query);
+        let shown: Vec<crate::PaletteRow> = rows
+            .iter()
+            .map(|r| match r {
+                Row::Header(h) => crate::PaletteRow {
+                    header: true,
+                    before: h.into(),
+                    ..Default::default()
+                },
+                Row::Entry {
+                    index,
+                    match_start,
+                    match_len,
+                } => {
+                    let e = &view.palette_entries[*index];
+                    let (a, rest) = e.label.split_at((*match_start).min(e.label.len()));
+                    let cut = rest
+                        .char_indices()
+                        .map(|(i, _)| i)
+                        .chain(std::iter::once(rest.len()))
+                        .find(|i| *i >= *match_len)
+                        .unwrap_or(rest.len());
+                    let (m, b) = rest.split_at(cut);
+                    let blocked = match e.kind {
+                        Kind::Command => unported(&e.action)
+                            .map(|_| crate::i18n::tr("not supported by throne-rs yet"))
+                            .unwrap_or_default(),
+                        Kind::Setting => String::new(),
+                    };
+                    crate::PaletteRow {
+                        header: false,
+                        before: a.into(),
+                        matched: m.into(),
+                        after: b.into(),
+                        path: e.path.clone().into(),
+                        blocked: blocked.into(),
+                    }
+                }
+            })
+            .collect();
+        let first = shown.iter().position(|r| !r.header && r.blocked.is_empty());
+        view.palette_rows = rows;
+        drop(view);
+        ui.set_palette_rows(ModelRc::new(VecModel::from(shown)));
+        ui.set_palette_current(first.map_or(-1, |i| i as i32));
+    }
+
+    /// Up/Down: the next entry, past the headings.
+    fn palette_move(&self, delta: i32) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let rows = self.view.borrow().palette_rows.len() as i32;
+        let mut i = ui.get_palette_current();
+        loop {
+            i += delta;
+            if i < 0 || i >= rows {
+                return;
+            }
+            if matches!(
+                self.view.borrow().palette_rows[i as usize],
+                crate::palette::Row::Entry { .. }
+            ) {
+                ui.set_palette_current(i);
+                return;
+            }
+        }
+    }
+
+    /// `activate`: a command runs its action; a setting opens its dialog at its tab.
+    fn palette_activate(&self, row: i32) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let entry = {
+            let view = self.view.borrow();
+            match usize::try_from(row)
+                .ok()
+                .and_then(|r| view.palette_rows.get(r))
+            {
+                Some(crate::palette::Row::Entry { index, .. }) => {
+                    view.palette_entries.get(*index).cloned()
+                }
+                _ => None,
+            }
+        };
+        let Some(entry) = entry else { return };
+        if entry.kind == crate::palette::Kind::Command && unported(&entry.action).is_some() {
+            return;
+        }
+        ui.set_palette_open(false);
+        if let Some(rest) = entry.action.strip_prefix("settings:") {
+            use crate::settings_dialog::Dialog;
+            let mut parts = rest.split(':').map(|p| p.parse::<usize>().unwrap_or(0));
+            let (d, tab) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+            let dialog = [
+                Dialog::Basic,
+                Dialog::Routing,
+                Dialog::Tun,
+                Dialog::Preset,
+                Dialog::Integration,
+            ][d.min(4)];
+            self.open_settings(dialog);
+            self.settings_tab(tab);
+        } else {
+            self.action(&entry.action);
+        }
+    }
+
     /// `DialogRuleTester::updateHeader`: the running config's scope, or the routing profiles to build from.
     fn rt_header(&self) {
         let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
@@ -3803,6 +3942,19 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            "palette_open" => self.palette_open(),
+            "palette_enter" if cfg!(debug_assertions) => {
+                if let Some(ui) = self.ui.upgrade() {
+                    self.palette_activate(ui.get_palette_current());
+                }
+            }
+            q if cfg!(debug_assertions) && q.starts_with("palette_query:") => {
+                let q = &q["palette_query:".len()..];
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_palette_query(q.into());
+                }
+                self.palette_render(q);
+            }
             "actionRule_Tester" => {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_rt_open(true);
@@ -4199,24 +4351,29 @@ impl Ctx {
                 self.render_routes();
                 self.refresh_labels();
             }
-            other => self.not_ported(match other {
-                "actionHide_window" => "Hiding to the tray",
-                "menu_scan_qr" => "Scanning QR codes",
-                "actionStart_with_system" => "Start with system",
-                "actionCheck_For_Update" => "The updater",
-                                "menu_find_warp_endpoint" => "The WARP endpoint finder",
-                "actionUpdate_Rule_Sets" => "Updating rule-sets from the window",
-                "menu_download_route" => "Downloading routing profiles",
-                "actionSpeedtest_Current" => "Testing the running connection's speed",
-                "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
-                "actionCopy_Test_Result" => "Copying test results",
-                "menu_export_config" => "Exporting a config",
-                "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
-                "menu_open_dashboard" => "The web dashboard",
-                _ => "This action",
-            }),
+            other => self.not_ported(unported(other).unwrap_or("This action")),
         }
     }
+}
+
+/// The window actions throne-rs does not do yet, by what each would do.
+pub(crate) fn unported(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "actionHide_window" => "Hiding to the tray",
+        "menu_scan_qr" => "Scanning QR codes",
+        "actionStart_with_system" => "Start with system",
+        "actionCheck_For_Update" => "The updater",
+        "menu_find_warp_endpoint" => "The WARP endpoint finder",
+        "actionUpdate_Rule_Sets" => "Updating rule-sets from the window",
+        "menu_download_route" => "Downloading routing profiles",
+        "actionSpeedtest_Current" => "Testing the running connection's speed",
+        "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
+        "actionCopy_Test_Result" => "Copying test results",
+        "menu_export_config" => "Exporting a config",
+        "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
+        "menu_open_dashboard" => "The web dashboard",
+        _ => return None,
+    })
 }
 
 /// The group editor's URL rule: http, https or file, required; a local file needs no host.
