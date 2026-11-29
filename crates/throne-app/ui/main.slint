@@ -13,6 +13,7 @@ import { QrDialog } from "qr_dialog.slint";
 import { BackupDialog, BackupParts } from "backup_dialog.slint";
 import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
 import { TrafficStats } from "traffic_stats.slint";
+import { AutoSelectorDialog } from "auto_selector.slint";
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
@@ -109,6 +110,14 @@ export component MainWindow inherits Window {
     in property <string> qr-link;
     in-out property <bool> qr-deep;
     callback qr-deep-toggled(bool);
+    // Auto Selector Stats.
+    in-out property <bool> as-open: false;
+    in property <string> as-headline;
+    in property <string> as-detail;
+    in property <string> as-footer;
+    in property <[[StandardListViewItem]]> as-rows;
+    in-out property <int> as-row: -1;
+    in-out property <bool> as-only-problems;
     // Traffic Statistics.
     in-out property <bool> stats-open: false;
     in-out property <int> stats-period: 0;
@@ -574,6 +583,17 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.as-open: AutoSelectorDialog {
+        headline: root.as-headline;
+        detail: root.as-detail;
+        footer: root.as-footer;
+        rows: root.as-rows;
+        current-row <=> root.as-row;
+        only-problems <=> root.as-only-problems;
+        clicked(what) => { root.action("as_" + what); }
+        closed => { root.as-open = false; }
     }
 
     if root.stats-open: TrafficStats {

@@ -3,6 +3,45 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: zh_CN\n"
 
+msgid "Auto Selector Stats"
+msgstr "自动选择器统计"
+
+msgid "Only show profiles with problems"
+msgstr "仅显示有问题的配置档"
+
+msgid "Use this profile"
+msgstr "使用这个配置档"
+
+msgid "Back to automatic"
+msgstr "切回自动"
+
+msgid "Check all now"
+msgstr "立即检查全部"
+
+msgid "Profile"
+msgstr "配置档"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Latency"
+msgstr "延迟"
+
+msgid "Checks"
+msgstr "检查数"
+
+msgid "Connects"
+msgstr "连接数"
+
+msgid "Last OK"
+msgstr "上次通过"
+
+msgid "Notes"
+msgstr "备注"
+
+msgid "Close"
+msgstr "关闭"
+
 msgid "Profiles (groups and proxies)"
 msgstr "配置档(分组和代理)"
 
@@ -44,9 +83,6 @@ msgstr "每个选中部分会替换当前的数据。 这个操作无法撤销�
 
 msgid "Restore"
 msgstr "恢复"
-
-msgid "Close"
-msgstr "关闭"
 
 msgid "Edit Group"
 msgstr "编辑分组"
@@ -249,9 +285,6 @@ msgstr "路由配置档"
 msgid "Tools"
 msgstr "工具"
 
-msgid "Auto Selector Stats"
-msgstr "自动选择器统计"
-
 msgid "Open web dashboard"
 msgstr "打开网络仪表盘"
 
@@ -308,9 +341,6 @@ msgstr "恢复原顺序"
 
 msgid "Address"
 msgstr "地址"
-
-msgid "Latency"
-msgstr "延迟"
 
 msgid "Traffic"
 msgstr "流量"
@@ -464,9 +494,6 @@ msgstr "刷新"
 
 msgid "By Profile"
 msgstr "按配置档"
-
-msgid "Profile"
-msgstr "配置档"
 
 msgid "Group"
 msgstr "分组"
@@ -647,6 +674,18 @@ msgstr "尚无代码"
 
 msgid "Failed to store the OTP entry."
 msgstr "存储 OTP 条目失败。"
+
+msgid "No auto selector is running."
+msgstr "没有自动选择器正在运行。"
+
+msgid "Re-checking every profile..."
+msgstr "重新检查每个配置档..."
+
+msgid "Back to automatic — the selector will choose again."
+msgstr "切回自动 - 选择器将再次选择。"
+
+msgid "Now using your chosen profile."
+msgstr "现在正在使用你选择的配置档。"
 
 msgid "Remove %1?"
 msgstr "删除 %1 吗?"

@@ -3,6 +3,45 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: ru_RU\n"
 
+msgid "Auto Selector Stats"
+msgstr "Статистика автовыбора"
+
+msgid "Only show profiles with problems"
+msgstr "Показывать только профили с проблемами"
+
+msgid "Use this profile"
+msgstr "Использовать этот профиль"
+
+msgid "Back to automatic"
+msgstr "Вернуть автовыбор"
+
+msgid "Check all now"
+msgstr "Проверить все сейчас"
+
+msgid "Profile"
+msgstr "Профиль"
+
+msgid "Status"
+msgstr "Статус"
+
+msgid "Latency"
+msgstr "Задержка"
+
+msgid "Checks"
+msgstr "Проверки"
+
+msgid "Connects"
+msgstr "Подключения"
+
+msgid "Last OK"
+msgstr "Последний успех"
+
+msgid "Notes"
+msgstr "Примечания"
+
+msgid "Close"
+msgstr "Закрыть"
+
 msgid "Profiles (groups and proxies)"
 msgstr "Профили (группы и прокси)"
 
@@ -44,9 +83,6 @@ msgstr "Каждый выбранный раздел заменит текущи
 
 msgid "Restore"
 msgstr "Восстановить"
-
-msgid "Close"
-msgstr "Закрыть"
 
 msgid "Edit Group"
 msgstr "Редактирование группы"
@@ -249,9 +285,6 @@ msgstr "Профили маршрутизации"
 msgid "Tools"
 msgstr "Утилиты"
 
-msgid "Auto Selector Stats"
-msgstr "Статистика автовыбора"
-
 msgid "Open web dashboard"
 msgstr "Открыть веб-панель"
 
@@ -308,9 +341,6 @@ msgstr "Восстановить исходный порядок"
 
 msgid "Address"
 msgstr "Адрес"
-
-msgid "Latency"
-msgstr "Задержка"
 
 msgid "Traffic"
 msgstr "Трафик"
@@ -464,9 +494,6 @@ msgstr "Обновить"
 
 msgid "By Profile"
 msgstr "По профилям"
-
-msgid "Profile"
-msgstr "Профиль"
 
 msgid "Group"
 msgstr "Группа"
@@ -647,6 +674,18 @@ msgstr "Код пока отсутствует"
 
 msgid "Failed to store the OTP entry."
 msgstr "Не удалось сохранить запись OTP."
+
+msgid "No auto selector is running."
+msgstr "Автовыбор не запущен."
+
+msgid "Re-checking every profile..."
+msgstr "Повторная проверка всех профилей..."
+
+msgid "Back to automatic — the selector will choose again."
+msgstr "Автовыбор возвращен — профиль снова выбирается автоматически."
+
+msgid "Now using your chosen profile."
+msgstr "Сейчас используется выбранный вами профиль."
 
 msgid "Remove %1?"
 msgstr "Удалить %1?"

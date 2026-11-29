@@ -1,0 +1,58 @@
+// `DialogAutoSelector`: the running auto selector's members, best first, and the choices it allows.
+import { Button, CheckBox, StandardTableView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export component AutoSelectorDialog inherits Rectangle {
+    in property <string> headline;
+    in property <string> detail;
+    in property <string> footer;
+    in property <[[StandardListViewItem]]> rows;
+    in-out property <int> current-row: -1;
+    in-out property <bool> only-problems;
+    // "pin", "release", "recheck", "filter".
+    callback clicked(string);
+    callback closed();
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(980px, parent.width - 40px);
+        height: parent.height - 40px;
+        background: Palette.background;
+        border-radius: 6px;
+        VerticalBox {
+            Text { text: @tr("Auto Selector Stats"); font-weight: 700; }
+            Text { text: root.headline; wrap: word-wrap; }
+            if root.detail != "": Text { text: root.detail; wrap: word-wrap; color: Palette.foreground.transparentize(0.35); }
+            HorizontalBox {
+                padding: 0;
+                CheckBox { text: @tr("Only show profiles with problems"); checked <=> root.only-problems; toggled => { root.clicked("filter"); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: @tr("Use this profile"); clicked => { root.clicked("pin"); } }
+                Button { text: @tr("Back to automatic"); clicked => { root.clicked("release"); } }
+                Button { text: @tr("Check all now"); clicked => { root.clicked("recheck"); } }
+            }
+            StandardTableView {
+                vertical-stretch: 1;
+                width: 100%;
+                columns: [
+                    { title: "#", min-width: 36px },
+                    { title: @tr("Profile"), min-width: 180px },
+                    { title: @tr("Status"), min-width: 90px },
+                    { title: @tr("Latency"), min-width: 90px },
+                    { title: @tr("Checks"), min-width: 90px },
+                    { title: @tr("Connects"), min-width: 90px },
+                    { title: @tr("Last OK"), min-width: 90px },
+                    { title: @tr("Notes"), min-width: 200px },
+                ];
+                rows: root.rows;
+                current-row <=> root.current-row;
+            }
+            if root.footer != "": Text { text: root.footer; wrap: word-wrap; }
+            HorizontalBox {
+                alignment: end;
+                padding: 0;
+                Button { text: @tr("Close"); primary: true; clicked => { root.closed(); } }
+            }
+        }
+    }
+}

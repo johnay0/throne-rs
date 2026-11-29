@@ -133,6 +133,8 @@ struct View {
     last_click: Option<(i32, std::time::Instant)>,
     /// The OTP entry being edited; `None` for a new one.
     otp_editing: Option<i64>,
+    /// The member tag behind each Auto Selector Stats row.
+    as_tags: Vec<String>,
 }
 
 /// What the editor edits.
@@ -505,12 +507,24 @@ impl App {
         if cfg!(debug_assertions)
             && let Ok(actions) = std::env::var("THRONE_GUI_ACTION")
         {
-            let ctx = ctx.clone();
-            slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
-                for action in actions.split(',').filter(|a| !a.is_empty()) {
-                    ctx.action(action);
-                }
-            });
+            // `wait_MS` delays the actions after it.
+            fn run(ctx: Ctx, mut rest: std::collections::VecDeque<String>, delay: u64) {
+                slint::Timer::single_shot(std::time::Duration::from_millis(delay), move || {
+                    while let Some(action) = rest.pop_front() {
+                        if let Some(ms) = action.strip_prefix("wait_").and_then(|n| n.parse().ok())
+                        {
+                            return run(ctx, rest, ms);
+                        }
+                        ctx.action(&action);
+                    }
+                });
+            }
+            let list = actions
+                .split(',')
+                .filter(|a| !a.is_empty())
+                .map(str::to_owned)
+                .collect();
+            run(ctx.clone(), list, 300);
         }
         {
             let ctx = ctx.clone();
@@ -537,6 +551,7 @@ impl App {
                     ctx.render_graph();
                     ctx.render_runtime_stats();
                     ctx.render_otp();
+                    ctx.render_auto_selector();
                     // `POST /v1/shutdown` / `/v1/restart` through the window's API.
                     let exit = ctx.api.borrow().as_ref().and_then(|a| a.exit_requested());
                     if let Some(restart) = exit {
@@ -2655,6 +2670,125 @@ impl Ctx {
         ui.set_stats_apps(ModelRc::new(VecModel::from(apps)));
     }
 
+    /// `DialogAutoSelector::refresh`, while it shows: the members by rank.
+    fn render_auto_selector(&self) {
+        use crate::auto_selector_view as av;
+        let Some(ui) = self.ui.upgrade() else { return };
+        if !ui.get_as_open() {
+            return;
+        }
+        let empty = || ModelRc::new(VecModel::<ModelRc<StandardListViewItem>>::default());
+        let Some(view) = self.engine.selector_view() else {
+            ui.set_as_headline(crate::i18n::tr("No auto selector is running.").into());
+            ui.set_as_detail(SharedString::new());
+            ui.set_as_rows(empty());
+            self.view.borrow_mut().as_tags.clear();
+            return;
+        };
+        let Some(status) = view.status.clone() else {
+            ui.set_as_headline(
+                crate::i18n::tr("Auto selector starting — checking profiles").into(),
+            );
+            ui.set_as_detail(SharedString::new());
+            ui.set_as_rows(empty());
+            self.view.borrow_mut().as_tags.clear();
+            return;
+        };
+        let db = self.db();
+        let name_of = |tag: &str| -> String {
+            view.info
+                .members
+                .iter()
+                .find(|(t, _)| t == tag)
+                .and_then(|(_, id)| db.as_ref()?.profile(*id).ok().flatten())
+                .map(|p| p.name().to_owned())
+                .unwrap_or_else(|| tag.to_owned())
+        };
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        ui.set_as_headline(
+            av::summary(&status, view.info.upstream, &name_of(status.selected()), t).into(),
+        );
+        ui.set_as_detail(av::detail(&status).into());
+        let mut members = status.members.clone();
+        members.sort_by_key(|m| m.rank());
+        if ui.get_as_only_problems() {
+            members.retain(av::problem);
+        }
+        let mut tags = Vec::new();
+        let rows: Vec<ModelRc<StandardListViewItem>> = members
+            .iter()
+            .map(|m| {
+                tags.push(m.tag().to_owned());
+                let ok = |n: i32, total: i32| {
+                    if total > 0 {
+                        format!("{} / {total} ok", total - n)
+                    } else {
+                        "-".into()
+                    }
+                };
+                let cells = [
+                    m.rank().to_string(),
+                    name_of(m.tag()),
+                    av::state_text(m.state()),
+                    if m.average_ms() > 0 {
+                        format!("{} ms", m.average_ms())
+                    } else {
+                        "-".into()
+                    },
+                    ok(m.failures(), m.samples()),
+                    ok(m.dial_fail(), m.dial_total()),
+                    av::ago(m.last_ok_ms(), t),
+                    av::note(
+                        m,
+                        status.pinned() == m.tag() && !status.pinned().is_empty(),
+                        t,
+                    ),
+                ];
+                ModelRc::new(VecModel::from(
+                    cells
+                        .into_iter()
+                        .map(|c| StandardListViewItem::from(SharedString::from(c)))
+                        .collect::<Vec<_>>(),
+                ))
+            })
+            .collect();
+        ui.set_as_rows(ModelRc::new(VecModel::from(rows)));
+        self.view.borrow_mut().as_tags = tags;
+    }
+
+    /// `RequestSelect` / `RequestRecheck` through the core's `AutoSelectorAction`.
+    fn auto_selector_action(&self, action: &str, member: String) {
+        let Some(view) = self.engine.selector_view() else {
+            return;
+        };
+        let (engine, weak) = (self.engine.clone(), self.ui.clone());
+        let tag = view.info.group_tag.clone();
+        let action = action.to_owned();
+        self.rt.spawn(async move {
+            let Some(client) = engine.client(std::time::Duration::from_secs(2)).await else {
+                return;
+            };
+            let req = throne_proto::AutoSelectorActionRequest {
+                tag: Some(tag),
+                action: Some(action.clone()),
+                member: Some(member.clone()),
+            };
+            let footer = match client.auto_selector_action(&req).await {
+                Ok(r) if r.error().is_empty() => match (action.as_str(), member.is_empty()) {
+                    ("recheck", _) => "Re-checking every profile...".to_owned(),
+                    (_, true) => "Back to automatic — the selector will choose again.".to_owned(),
+                    _ => "Now using your chosen profile.".to_owned(),
+                },
+                Ok(r) => format!("Could not change the profile: {}", r.error()),
+                Err(e) => format!("Could not change the profile: {e}"),
+            };
+            let _ = weak
+                .upgrade_in_event_loop(move |ui| ui.set_as_footer(crate::i18n::tr(&footer).into()));
+        });
+    }
+
     /// `QMessageBox::question`: Yes runs `action`.
     fn confirm(&self, text: &str, action: &str) {
         if let Some(ui) = self.ui.upgrade() {
@@ -3026,6 +3160,29 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            "actionAuto_Selector" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_as_footer(SharedString::new());
+                    ui.set_as_open(true);
+                }
+                self.render_auto_selector();
+            }
+            "as_filter" => self.render_auto_selector(),
+            row if cfg!(debug_assertions) && row.starts_with("as_row_") => {
+                if let (Some(ui), Ok(n)) = (self.ui.upgrade(), row["as_row_".len()..].parse()) {
+                    ui.set_as_row(n);
+                }
+            }
+            "as_recheck" => self.auto_selector_action("recheck", String::new()),
+            "as_release" => self.auto_selector_action("select", String::new()),
+            "as_pin" => {
+                let tag = self.ui.upgrade().and_then(|ui| {
+                    self.view.borrow().as_tags.get(ui.get_as_row() as usize).cloned()
+                });
+                if let Some(tag) = tag {
+                    self.auto_selector_action("select", tag);
+                }
+            }
             "actionTraffic_Stats" => {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_stats_open(true);
@@ -3382,7 +3539,6 @@ impl Ctx {
                 "actionCopy_Test_Result" => "Copying test results",
                 "menu_export_config" => "Exporting a config",
                 "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
-                "actionAuto_Selector" => "Auto Selector stats",
                 "menu_open_dashboard" => "The web dashboard",
                 _ => "This action",
             }),

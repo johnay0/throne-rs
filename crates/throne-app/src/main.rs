@@ -4,6 +4,7 @@
 //! accept a parent with that name in their own directory.
 
 mod assemble;
+mod auto_selector_view;
 mod autoselector;
 mod backup;
 mod backup_api;
