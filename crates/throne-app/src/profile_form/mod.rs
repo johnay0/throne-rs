@@ -10,6 +10,7 @@
 //! when Security turns to tls), so fields the form does not show, and fields it shows but nobody touched,
 //! keep their stored form, as `fragmentLoadedIndex` does for the fragment combo in 1.4.5.
 
+pub mod autoselector;
 mod simple;
 
 use serde_json::{Map, Value};
@@ -29,7 +30,7 @@ pub enum Kind {
     Lines,
     /// A push button; its value is the window action it runs.
     Button,
-    /// Text only: the value when it has one, else the label.
+    /// Text only: the label, and the value as a wrapped note beside it.
     Note,
 }
 
@@ -840,10 +841,12 @@ impl Checked {
     }
 
     fn place(&mut self, form: &Form, shown: &[RowState], issue: &Issue) {
-        let row = form
-            .rows()
-            .enumerate()
-            .find(|(i, r)| shown[*i].visible && owns(r, &issue.field));
+        // A row naming the field itself wins over one owning the whole list it is an entry of.
+        let row = (form.rows().enumerate())
+            .find(|(i, r)| shown[*i].visible && owns_exactly(r, &issue.field))
+            .or_else(|| {
+                (form.rows().enumerate()).find(|(i, r)| shown[*i].visible && owns(r, &issue.field))
+            });
         let error = issue.is_error();
         self.has_error |= error;
         let message = |r: &Row| match prefix_rest(r, &issue.field) {
@@ -962,6 +965,10 @@ pub fn place_refusal(form: &Form, values: &[String], message: &str) -> Checked {
 }
 
 /// Whether the row shows `field`'s issues; a list entry (`servers[1].server`) goes where its list does.
+fn owns_exactly(r: &Row, field: &str) -> bool {
+    r.key == field || r.fields.contains(&field) || prefix_rest(r, field).is_some()
+}
+
 fn owns(r: &Row, field: &str) -> bool {
     let list = field.split('[').next().unwrap_or(field);
     r.key == field
@@ -2042,6 +2049,7 @@ pub fn form_for(profile_type: &str) -> Option<Form> {
         "tailscale" => simple::tailscale(),
         t @ ("openvpn" | "openconnect") => return vpn::form(t),
         "xrayvless" => xray::form(),
+        "autoselector" => autoselector::form(),
         _ => return None,
     })
 }
@@ -4343,7 +4351,7 @@ mod tests {
 
     #[test]
     fn uncovered_types() {
-        for t in ["chain", "autoselector"] {
+        for t in ["chain"] {
             assert!(form_for(t).is_none(), "{t}");
         }
     }
@@ -4377,6 +4385,7 @@ mod tests {
             "openvpn",
             "openconnect",
             "xrayvless",
+            "autoselector",
         ] {
             let f = form_for(t).unwrap();
             let mut keys: Vec<&str> = f.rows().map(|r| r.key).collect();
