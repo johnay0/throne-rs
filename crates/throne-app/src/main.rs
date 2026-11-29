@@ -213,59 +213,109 @@ fn main() -> Result<()> {
         }
     };
     if args.headless {
-        drop(db);
-        let listen = match headless::parse_listen(
-            args.api_listen
-                .as_deref()
-                .unwrap_or(headless::DEFAULT_LISTEN),
-        ) {
-            Ok(l) => l,
-            Err(e) => {
-                let origin = match args.api_source {
-                    "env" => "THRONE_API_LISTEN",
-                    _ => "--api-listen",
-                };
-                let text = args.api_listen.as_deref().unwrap_or_default();
-                let why = preflight::parse_listen(text)
-                    .err()
-                    .unwrap_or(format!("{e:#}"));
-                eprintln!("{origin}: {why}");
-                std::process::exit(64);
-            }
+        // `RemoteApi::EffectiveConfig`: the settings' API when they enable it, else the headless default; the
+        // flags and their variables over either.
+        let setting = |k: &str| db.setting(k).ok().flatten().unwrap_or_default();
+        let on = |k: &str| setting(k) == "true";
+        let settings_api = on("remote_api_enable");
+        let port = setting("remote_api_port")
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p >= 1)
+            .unwrap_or(9095);
+        let mut listen = Some(std::net::SocketAddr::from((
+            if settings_api && on("remote_api_lan") {
+                [0, 0, 0, 0]
+            } else {
+                [127, 0, 0, 1]
+            },
+            if settings_api { port } else { 9095 },
+        )));
+        let mut source = if settings_api { "settings" } else { "default" };
+        let mut admin_lan = settings_api && on("remote_api_admin_lan");
+        let mut allow = if settings_api {
+            headless::parse_allow_list(&setting("remote_api_allow"))
+        } else {
+            Vec::new()
         };
-        // `CheckExplicitKeyFile`: a named key file must hold a key (`ExitCode::Config`).
-        let key_file = match &args.api_key_file {
-            Some(f) if listen.is_some() => {
-                let path = std::path::absolute(f).unwrap_or_else(|_| f.clone());
-                let read = std::fs::read_to_string(&path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|t| {
-                        throne_api::protocol::key_from_text(&t)
-                            .ok_or_else(|| "it holds no Throne API key".to_owned())
-                    });
-                match read {
-                    Ok(key) => Some((key, path)),
-                    Err(why) => {
-                        eprintln!(
-                            "The API key file {0} is not usable: {why}. Create one with: thronectl keygen -o {0}",
-                            path.display()
-                        );
-                        std::process::exit(78);
-                    }
+        let mut key_error = None;
+        let mut key = if settings_api {
+            match throne_api::protocol::key_from_text(&setting("remote_api_key")) {
+                Some(k) => headless::ApiKey::Settings(k),
+                None => {
+                    key_error = Some("The Throne API key in the settings is not valid".to_owned());
+                    headless::ApiKey::Settings([0; 32])
                 }
             }
-            _ => None,
+        } else {
+            headless::ApiKey::DefaultFile
         };
+        drop(db);
+        if let Some(text) = args.api_listen.as_deref() {
+            match headless::parse_listen(text) {
+                Ok(l) => {
+                    listen = l;
+                    source = args.api_source;
+                }
+                Err(e) => {
+                    let origin = match args.api_source {
+                        "env" => "THRONE_API_LISTEN",
+                        _ => "--api-listen",
+                    };
+                    let why = preflight::parse_listen(text)
+                        .err()
+                        .unwrap_or(format!("{e:#}"));
+                    eprintln!("{origin}: {why}");
+                    std::process::exit(64);
+                }
+            }
+        }
+        // `CheckExplicitKeyFile`: a named key file must hold a key (`ExitCode::Config`).
+        if let Some(f) = &args.api_key_file
+            && listen.is_some()
+        {
+            let path = std::path::absolute(f).unwrap_or_else(|_| f.clone());
+            let read = std::fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|t| {
+                    throne_api::protocol::key_from_text(&t)
+                        .ok_or_else(|| "it holds no Throne API key".to_owned())
+                });
+            match read {
+                Ok(k) => {
+                    key = headless::ApiKey::File(k, path);
+                    key_error = None;
+                }
+                Err(why) => {
+                    eprintln!(
+                        "The API key file {0} is not usable: {why}. Create one with: thronectl keygen -o {0}",
+                        path.display()
+                    );
+                    std::process::exit(78);
+                }
+            }
+        }
+        if listen.is_none() {
+            key_error = None;
+        }
+        if args.api_admin_lan {
+            admin_lan = true;
+        }
+        if let Some(a) = args.api_allow.as_deref() {
+            allow = headless::parse_allow_list(a);
+        }
+        if let Some(e) = &key_error {
+            tracing::error!("[API] {e}; the Throne API is not listening");
+            listen = None;
+        }
         let api = headless::ApiOptions {
             listen,
-            admin_lan: args.api_admin_lan,
-            key_file,
-            allow: args
-                .api_allow
-                .as_deref()
-                .map(headless::parse_allow_list)
-                .unwrap_or_default(),
-            source: args.api_source,
+            admin_lan,
+            key,
+            key_error,
+            allow,
+            source,
         };
         let restart = rt.block_on(headless::run(core, data_dir, api, !args.no_resume))?;
         if restart {

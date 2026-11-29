@@ -2997,11 +2997,23 @@ pub struct ApiOptions {
     /// `None`: off.
     pub listen: Option<SocketAddr>,
     pub admin_lan: bool,
-    /// The key read from `--api-key-file`, with the file; `None` for `<config>/api.key`.
-    pub key_file: Option<([u8; 32], PathBuf)>,
+    /// Where the key comes from.
+    pub key: ApiKey,
+    /// Why the API does not listen though enabled (`KeyInvalid`).
+    pub key_error: Option<String>,
     pub allow: Vec<(std::net::IpAddr, u8)>,
     /// "flags", "env" or "default".
     pub source: &'static str,
+}
+
+/// The Throne API's key (`EffectiveConfig`'s key and key file).
+pub enum ApiKey {
+    /// `<config>/api.key`, created on the first start.
+    DefaultFile,
+    /// `--api-key-file` or `THRONE_API_KEY_FILE`, already read.
+    File([u8; 32], PathBuf),
+    /// The settings' `remote_api_key`, when they enable the API.
+    Settings([u8; 32]),
 }
 
 pub async fn run(
@@ -3013,7 +3025,8 @@ pub async fn run(
     let ApiOptions {
         listen,
         admin_lan,
-        key_file,
+        key: api_key,
+        key_error,
         allow,
         source,
     } = api;
@@ -3022,9 +3035,15 @@ pub async fn run(
         .core_path
         .parent()
         .map_or_else(|| data_dir.clone(), Path::to_path_buf);
-    let (key, key_path) = match key_file {
-        Some((key, path)) => (key, path),
-        None => (load_or_create_key(&data_dir)?, data_dir.join("api.key")),
+    let (key, key_path) = match api_key {
+        ApiKey::File(key, path) => (key, Some(path)),
+        ApiKey::Settings(key) => (key, None),
+        // Only made when the API listens.
+        ApiKey::DefaultFile if listen.is_none() => ([0; 32], None),
+        ApiKey::DefaultFile => (
+            load_or_create_key(&data_dir)?,
+            Some(data_dir.join("api.key")),
+        ),
     };
     crate::stats_guard::startup(&data_dir);
     let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
@@ -3140,7 +3159,12 @@ pub async fn run(
         let health = Arc::new(HealthWatch::start(
             &engine,
             ready_rx.clone(),
-            crate::headless_instance::api_block(listen, &key_path, source),
+            crate::headless_instance::api_block(
+                listen,
+                key_path.as_deref(),
+                source,
+                key_error.as_deref(),
+            ),
         ));
         let router = router.clone();
         crate::headless_instance::serve(&tokio::runtime::Handle::current(), &wd, move || {

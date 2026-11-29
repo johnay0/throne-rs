@@ -503,7 +503,7 @@ pub fn run_print_connection(wd: &Path, config_dir: &Path, api_listen: Option<&st
         }
         let Some(listen) = api["listen"]
             .as_str()
-            .and_then(|l| l.parse::<std::net::SocketAddr>().ok())
+            .and_then(|l| crate::headless::parse_listen(l).ok().flatten())
         else {
             note("The running headless Throne reported no API address.");
             return EXIT_NO_INSTANCE;
@@ -563,15 +563,39 @@ pub fn run_print_connection(wd: &Path, config_dir: &Path, api_listen: Option<&st
 }
 
 /// `HeadlessApi::StatusBlock` for an API that listens on `listen` (`None`: off) with its key in `key_file`.
-pub fn api_block(listen: Option<std::net::SocketAddr>, key_file: &Path, source: &str) -> Value {
-    match listen {
-        Some(l) => json!({
-            "source": source,
-            "state": "listening",
-            "listen": l.to_string(),
-            "key_file": key_file.to_string_lossy(),
-        }),
-        None => json!({"source": source, "state": "off"}),
+pub fn api_block(
+    listen: Option<std::net::SocketAddr>,
+    key_file: Option<&Path>,
+    source: &str,
+    key_error: Option<&str>,
+) -> Value {
+    let mut block = serde_json::Map::new();
+    block.insert("source".into(), json!(source));
+    match (listen, key_error) {
+        (_, Some(error)) => {
+            block.insert("state".into(), json!("key_invalid"));
+            block.insert("error".into(), json!(error));
+        }
+        (Some(l), None) => {
+            block.insert("state".into(), json!("listening"));
+            block.insert("listen".into(), json!(listen_text(l)));
+        }
+        (None, None) => {
+            block.insert("state".into(), json!("off"));
+        }
+    }
+    if let Some(f) = key_file {
+        block.insert("key_file".into(), json!(f.to_string_lossy()));
+    }
+    Value::Object(block)
+}
+
+/// `headlessApiListenText`: "*:P" for every address, "[V6]:P", "V4:P".
+fn listen_text(l: std::net::SocketAddr) -> String {
+    if l.ip().is_unspecified() {
+        format!("*:{}", l.port())
+    } else {
+        l.to_string()
     }
 }
 
