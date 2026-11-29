@@ -92,6 +92,14 @@ pub fn set_endpoint_profiles(map: BTreeMap<String, i64>) {
     *endpoint_profiles().lock().expect("endpoint profiles") = map;
 }
 
+/// The running config's tag → profile id map (`RunningRouteRules::vpnEndpointProfiles`).
+pub fn endpoint_profiles_snapshot() -> BTreeMap<String, i64> {
+    endpoint_profiles()
+        .lock()
+        .expect("endpoint profiles")
+        .clone()
+}
+
 /// `VpnEndpointProfileID`: -1 for a tag of no known profile.
 pub fn endpoint_profile_id(tag: &str) -> i64 {
     endpoint_profiles()

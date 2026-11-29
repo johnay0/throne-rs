@@ -5053,12 +5053,31 @@ impl Ctx {
                 let names = crate::route_lookup::Names {
                     origins: rules.origins,
                     outbound_names: rules.outbound_names,
+                    vpn_endpoint_names: self
+                        .rt_vpn_names(&crate::vpn_auth::endpoint_profiles_snapshot()),
                     built_with: String::new(),
                 };
                 self.rt_send(request, names, true);
             }
             None => self.rt_offline(),
         }
+    }
+
+    /// `vpnEndpointProfiles` with each profile's name (`profileName`).
+    fn rt_vpn_names(
+        &self,
+        profiles: &std::collections::BTreeMap<String, i64>,
+    ) -> std::collections::HashMap<String, String> {
+        let Some(db) = self.db() else {
+            return Default::default();
+        };
+        crate::route_lookup::vpn_endpoint_names(profiles, |id| {
+            db.profile(id)
+                .ok()
+                .flatten()
+                .map(|p| throne_model::subscription::display_name(&p.outbound))
+                .unwrap_or_default()
+        })
     }
 
     /// `testOffline` with `BuildRuleTestConfig`: the config the chosen routing profile would start with,
@@ -5117,6 +5136,7 @@ impl Ctx {
                     let names = crate::route_lookup::Names {
                         origins: built.rule_origins.clone(),
                         outbound_names: crate::run::outbound_names(&db, id, &built),
+                        vpn_endpoint_names: self.rt_vpn_names(&built.vpn_endpoint_profiles),
                         built_with: throne_model::subscription::display_name(&p.outbound),
                     };
                     return self.rt_send(request, names, false);
