@@ -37,6 +37,7 @@ pub async fn run(core: CoreLaunch, db: throne_db::Database, link: &str) -> Resul
                     db.group(target.gid).ok().flatten().unwrap_or_default(),
                 ))
             },
+            rows: &|id| db.profile(id).ok().flatten(),
         })
         .context("build config")?
     };

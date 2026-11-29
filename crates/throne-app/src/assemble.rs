@@ -1,5 +1,6 @@
 //! Gathers what one build reads from the database, the way Throne 1.4.5 resolves it.
 
+use serde_json::Value;
 use throne_config::{BuildError, BuildInput, BuildOutput, Host};
 use throne_db::Database;
 use throne_model::{Profile, Settings};
@@ -14,7 +15,18 @@ pub fn load_request(out: &BuildOutput) -> throne_proto::LoadConfigReq {
     if let Some(xray) = &out.xray {
         req.need_xray = Some(true);
         req.xray_config = Some(xray.to_string());
+    }
+    req.xray_full_configs = out.xray_full_configs.iter().map(Value::to_string).collect();
+    if out.xray.is_some() || !out.xray_full_configs.is_empty() {
         req.xray_outbound_dns_strategy = Some(out.xray_dns_strategy.clone());
+        // An auto selector's pool can hold Xray members probed only once a bench cycle: the core starts
+        // the sidecar on the first connection, and the idle window must outlast the probe interval.
+        if let Some(selector) = &out.auto_selector {
+            req.xray_lazy_start = Some(true);
+            req.xray_idle_seconds =
+                Some(i32::try_from((selector.interval_sec * 2).max(120)).unwrap_or(i32::MAX));
+            req.xray_full_idle_seconds = Some(0);
+        }
     }
     req
 }
@@ -72,6 +84,7 @@ pub fn build_profile(
         tun,
         host: Host::detect(),
         lookup: &lookup,
+        rows: &|id| db.profile(id).ok().flatten(),
     })
 }
 

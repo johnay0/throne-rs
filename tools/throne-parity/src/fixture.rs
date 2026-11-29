@@ -11,6 +11,8 @@
 //! Routes get ids from 2 on (1 is the default "Default" profile every database starts with); a route may list
 //! `endpoint_profile_ids` and `inner_hop_endpoint_ids`, and endpoint rules are `"type": 13`.
 //! A group may also set `front_proxy_id` / `landing_proxy_id`.
+//! `"sql": ["statement", …]` runs on the finished database, for state the format has no key for (test results
+//! and their times, pins, a group's custom order).
 //! Profiles are given as stored `outbound_json` (sing-box outbound shape, `tag` = profile name; Xray outbound
 //! shape with `protocol` for xrayvless), not
 //! as links, so config parity is measured independently of link-import parity.
@@ -126,6 +128,21 @@ pub fn build(fixture: &Path, appdata: &Path) -> Result<()> {
                 fixture.display()
             );
             db.add_profile(&mut Profile::new(gid, Outbound::from_json(obj.clone())))?;
+        }
+    }
+    drop(db);
+    let sql: Vec<&str> = spec
+        .get("sql")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !sql.is_empty() {
+        let conn = rusqlite::Connection::open(config_dir.join("throne.db"))?;
+        for statement in sql {
+            conn.execute_batch(statement)
+                .with_context(|| format!("{}: sql: {statement}", fixture.display()))?;
         }
     }
     Ok(())

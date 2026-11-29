@@ -7,7 +7,7 @@ use throne_model::xray::{XrayVless, set_dialer_proxy, use_system_ca};
 use throne_model::{Outbound, Settings};
 
 use crate::BuildError;
-use crate::chain::{BuiltHop, Hop, build_sing_chain};
+use crate::chain::{BuiltHop, Hop, build_sing_chain_tail};
 
 type Obj = Map<String, Value>;
 
@@ -177,6 +177,12 @@ pub(crate) struct ChainRequest<'a> {
     pub xray_full_config_port: Option<u16>,
     /// `BuildPolicy::listeners`: a run build keeps a full config's own inbounds, a test box drops them.
     pub listeners: bool,
+    /// The last hop's detour, an outbound built outside this chain (an auto selector's shared upstream).
+    pub tail_detour: Option<&'a str>,
+    /// The tail detour's head looks hostnames up via DNS rules.
+    pub tail_resolves_via_dns: bool,
+    /// A custom Xray full config hop runs as its own instance, its own inbounds dropped (selector members).
+    pub sole_xray_inbound: bool,
 }
 
 /// The inbound Throne feeds a custom Xray full config through.
@@ -352,7 +358,7 @@ pub(crate) fn build_outbound_chain(
             full,
             port,
             &auth,
-            req.listeners,
+            req.listeners && !req.sole_xray_inbound,
             settings,
         )?);
         if let Some(last) = hops.last_mut() {
@@ -369,6 +375,11 @@ pub(crate) fn build_outbound_chain(
             other if xray_hops.is_empty() => initial.push(other),
             other => tailing.push(other),
         }
+    }
+    // Xray ends a chain that detours into an outbound outside it: Xray hands back to sing-box there.
+    let xray_tail = req.tail_detour.is_some() && !xray_hops.is_empty() && tailing.is_empty();
+    if xray_tail {
+        xray_to_sing = true;
     }
     if sing_to_xray {
         let port = port_or_probe(req.sing_to_xray_port)?;
@@ -395,19 +406,24 @@ pub(crate) fn build_outbound_chain(
             kind: BridgeKind::XrayToSing,
             port,
             auth: random_auth(),
-            target: hop_tag(tailing_start),
+            target: match req.tail_detour.filter(|_| xray_tail) {
+                Some(detour) => detour.to_owned(),
+                None => hop_tag(tailing_start),
+            },
         };
         xray_to_sing_bridge = Some(bridge.clone());
         out.bridges.push(bridge);
     }
+    let tail = req.tail_detour.map(|d| (d, req.tail_resolves_via_dns));
     if !initial.is_empty() {
-        out.hops.extend(build_sing_chain(
+        out.hops.extend(build_sing_chain_tail(
             &initial,
             req.prefix,
             req.include_proxy,
             req.link,
             req.start_suffix,
             req.warp_wrap,
+            if xray_hops.is_empty() { tail } else { None },
             direct_resolver,
             settings,
         )?);
@@ -445,13 +461,14 @@ pub(crate) fn build_outbound_chain(
         );
     }
     if !tailing.is_empty() {
-        out.hops.extend(build_sing_chain(
+        out.hops.extend(build_sing_chain_tail(
             &tailing,
             req.prefix,
             false,
             req.link,
             tailing_start,
             false,
+            tail,
             direct_resolver,
             settings,
         )?);
@@ -654,6 +671,9 @@ mod tests {
             xray_to_sing_port: Some(1002),
             xray_full_config_port: None,
             listeners: true,
+            tail_detour: None,
+            tail_resolves_via_dns: false,
+            sole_xray_inbound: false,
         };
         let resolver = json!({"server": "dns-direct", "strategy": ""});
         let out = build_outbound_chain(

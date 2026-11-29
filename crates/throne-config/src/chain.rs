@@ -22,7 +22,7 @@ pub(crate) struct ChainEnv<'a> {
 
 impl ChainEnv<'_> {
     /// `getProfile`: the started profile is known even when it is not saved (a link built for a smoke test).
-    fn profile(&self, id: i64) -> Option<Outbound> {
+    pub(crate) fn profile(&self, id: i64) -> Option<Outbound> {
         if id == self.ent_id {
             return Some(self.ent.clone());
         }
@@ -41,7 +41,7 @@ pub fn chain_list(chain: &Outbound) -> Vec<i64> {
 }
 
 /// `missingHopError`: names the setting that still points at a deleted profile.
-fn missing_hop_error(env: &ChainEnv, id: i64) -> BuildError {
+pub(crate) fn missing_hop_error(env: &ChainEnv, id: i64) -> BuildError {
     if env.ent.kind() == "chain" && chain_list(env.ent).contains(&id) {
         return BuildError::Refused(format!(
             "Chain \"{}\" has a hop (profile id {id}) that no longer exists, edit the chain to remove it",
@@ -138,7 +138,7 @@ pub(crate) fn resolve_hops(
 }
 
 /// `resolvesHostnamesViaDnsRules`: endpoints and SOCKS4 take the server hostname unresolved.
-fn resolves_via_dns(hop: &Hop) -> bool {
+pub(crate) fn resolves_via_dns(hop: &Hop) -> bool {
     match hop {
         Hop::Warp(_) => true,
         Hop::Profile(o) => {
@@ -244,6 +244,33 @@ pub(crate) fn build_sing_chain(
     direct_resolver: &Value,
     settings: &Settings,
 ) -> Result<Vec<BuiltHop>, BuildError> {
+    build_sing_chain_tail(
+        hops,
+        prefix,
+        include_proxy,
+        link,
+        start_suffix,
+        warp_wrap,
+        None,
+        direct_resolver,
+        settings,
+    )
+}
+
+/// [`build_sing_chain`] whose last hop detours into `tail` (an outbound built outside the chain), the flag
+/// saying whether that outbound's head looks hostnames up via DNS rules.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_sing_chain_tail(
+    hops: &[Hop],
+    prefix: &str,
+    include_proxy: bool,
+    link: bool,
+    start_suffix: usize,
+    warp_wrap: bool,
+    tail: Option<(&str, bool)>,
+    direct_resolver: &Value,
+    settings: &Settings,
+) -> Result<Vec<BuiltHop>, BuildError> {
     let hop_tag = |i: usize| format!("{prefix}-{i}");
     let mut out = Vec::with_capacity(hops.len());
     for (idx, hop) in hops.iter().enumerate() {
@@ -283,8 +310,12 @@ pub(crate) fn build_sing_chain(
                 serde_json::json!({"server": crate::tags::DNS_DIRECT}),
             );
         }
+        let tail = tail.filter(|_| next_tag.is_none());
         if let Some(next) = next_tag.as_ref().filter(|_| link) {
             object.insert("detour".into(), next.clone().into());
+        }
+        if let Some((detour, _)) = tail {
+            object.insert("detour".into(), detour.into());
         }
         if warp_wrap && idx == 0 {
             object.insert("detour".into(), crate::tags::WARP_BYPASS.into());
@@ -295,8 +326,10 @@ pub(crate) fn build_sing_chain(
         };
         // A detour gets the server hostname unresolved; endpoints look it up via DNS rules, which end at
         // dns-remote over the proxy.
-        let detour_resolves_via_dns =
-            next_tag.is_some() && link && resolves_via_dns(&hops[idx + 1]);
+        let detour_resolves_via_dns = match tail {
+            Some((_, resolves)) => resolves,
+            None => next_tag.is_some() && link && resolves_via_dns(&hops[idx + 1]),
+        };
         if detour_resolves_via_dns && !endpoint && !object.contains_key("domain_resolver") {
             object.insert("domain_resolver".into(), direct_resolver.clone());
         }
@@ -380,6 +413,7 @@ pub(crate) fn plan_aux_endpoints(
     env: &ChainEnv,
     route: &throne_model::RouteProfile,
     route_groups: &[Vec<i64>],
+    ent_group_proxies: &[i64],
     outbound_map: &mut std::collections::BTreeMap<i64, String>,
 ) -> Result<(Vec<AuxGroup>, Vec<String>), BuildError> {
     let mut groups = Vec::new();
@@ -388,13 +422,7 @@ pub(crate) fn plan_aux_endpoints(
     }
     let mut used: Vec<i64> = route_groups.iter().flatten().copied().collect();
     used.extend(unwrap_chain(env, env.ent_id));
-    if let Some(group) = env.groups.iter().find(|g| g.id == env.ent_gid) {
-        used.extend(
-            [group.front_proxy_id, group.landing_proxy_id]
-                .into_iter()
-                .filter(|id| *id >= 0),
-        );
-    }
+    used.extend(ent_group_proxies);
     let mut suffix = 0;
     for &endpoint_id in &route.endpoint_profile_ids {
         let endpoint = env.profile(endpoint_id).ok_or_else(|| {
@@ -569,10 +597,10 @@ pub(crate) fn route_hop_ids(
                     ));
                 }
                 "autoselector" => {
-                    return Err(BuildError::Refused(
-                        "The routing profile sends traffic to a chain that holds an auto selector; such a chain can only be started, not used in routing rules"
-                            .into(),
-                    ));
+                    return Err(BuildError::Refused(format!(
+                        "The routing profile sends traffic to {}, which holds an auto selector; such a chain can only be started, not used in routing rules",
+                        type_and_name(target)
+                    )));
                 }
                 _ => {}
             }

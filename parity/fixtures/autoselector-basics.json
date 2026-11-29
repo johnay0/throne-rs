@@ -1,0 +1,134 @@
+{
+  "description": "Auto selectors: the defaults (members of two groups ranked by fresh results, untested before failed), every setting (interval, tolerance, latency cap, expected, balance, passive, own test and connectivity URLs, a pin, a build limit), priority tiers, no group, a deleted group, and a chain whose first hop is the selector's upstream. Ids: 1-3 members, 4-8 selectors, 9 chain, 10-11 second-group members.",
+  "settings": {
+    "test_latency_url": "http://cp.example/generate_204",
+    "direct_test_url": "http://direct.example/204"
+  },
+  "groups": [
+    {
+      "name": "Default",
+      "profiles": [
+        {
+          "type": "socks",
+          "tag": "s1",
+          "server": "192.0.2.1",
+          "server_port": 1080
+        },
+        {
+          "type": "shadowsocks",
+          "tag": "s2 fast",
+          "server": "192.0.2.2",
+          "server_port": 8388,
+          "method": "aes-128-gcm",
+          "password": "pw"
+        },
+        {
+          "type": "trojan",
+          "tag": "s3 dead",
+          "server": "t.example.com",
+          "server_port": 443,
+          "password": "pw",
+          "tls": {
+            "enabled": true,
+            "server_name": "t.example.com"
+          }
+        },
+        {
+          "type": "autoselector",
+          "name": "auto basic",
+          "gids": [
+            1,
+            2
+          ]
+        },
+        {
+          "type": "autoselector",
+          "name": "auto all opts",
+          "gids": [
+            2,
+            1
+          ],
+          "interval_sec": 60,
+          "tolerance_ms": 50,
+          "max_rtt_ms": 900,
+          "expected": 2,
+          "interrupt_on_switch": false,
+          "balance": true,
+          "balance_mode": "connection",
+          "passive": true,
+          "test_url": "https://own.example/t",
+          "connectivity_url": "http://conn.example/c",
+          "pinned_id": 2,
+          "build_limit": 3
+        },
+        {
+          "type": "autoselector",
+          "name": "auto priority",
+          "gids": [
+            1,
+            2
+          ],
+          "strategy": "priority",
+          "tiers": [
+            {
+              "gid": 2,
+              "name_filter": ""
+            },
+            {
+              "gid": -1,
+              "name_filter": "fast"
+            }
+          ]
+        },
+        {
+          "type": "autoselector",
+          "name": "auto no group",
+          "gids": []
+        },
+        {
+          "type": "autoselector",
+          "name": "auto missing group",
+          "gids": [
+            77
+          ]
+        },
+        {
+          "type": "chain",
+          "name": "chain with selector",
+          "list": [
+            1,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Second",
+      "profiles": [
+        {
+          "type": "vless",
+          "tag": "v1",
+          "server": "v.example.com",
+          "server_port": 443,
+          "uuid": "11111111-2222-3333-4444-555555555555",
+          "tls": {
+            "enabled": true,
+            "server_name": "v.example.com"
+          }
+        },
+        {
+          "type": "socks",
+          "tag": "s5 untested",
+          "server": "192.0.2.5",
+          "server_port": 1080
+        }
+      ]
+    }
+  ],
+  "sql": [
+    "UPDATE profiles SET latency = 120, latency_at = strftime('%s','now') - 100, test_country = 'DE' WHERE id = 1",
+    "UPDATE profiles SET latency = 40, latency_at = strftime('%s','now') - 50, test_country = 'NL' WHERE id = 2",
+    "UPDATE profiles SET latency = -1, latency_at = strftime('%s','now') - 50 WHERE id = 3",
+    "UPDATE profiles SET latency = 300, latency_at = strftime('%s','now') - 10, test_country = 'FR' WHERE id = 10"
+  ]
+}
