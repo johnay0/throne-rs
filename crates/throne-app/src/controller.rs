@@ -4181,9 +4181,8 @@ impl Ctx {
             return;
         };
         let id = self.view.borrow().wf_profile;
-        let base = self
-            .db()
-            .and_then(|db| db.profile(id).ok().flatten())
+        let base = (self.form_warp_draft(id))
+            .or_else(|| self.db().and_then(|db| db.profile(id).ok().flatten()))
             .ok_or_else(|| crate::i18n::tr("The profile was deleted meanwhile."))
             .and_then(|p| {
                 throne_model::scanner::profiles::clone_warp_scan_base(&p).map_err(crate::i18n::tr)
@@ -4377,6 +4376,9 @@ impl Ctx {
             .unwrap_or_default();
         self.warp_finder_forget();
         ui.set_wf_open(false);
+        if self.form_warp_use(id, &entry, live.warp_junk, live.warp_http2) {
+            return;
+        }
         let title = "Find WARP endpoint";
         let Some(db) = self.db() else { return };
         let Some(mut profile) = db.profile(id).ok().flatten() else {

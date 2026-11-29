@@ -64,6 +64,8 @@ pub enum Cond {
     Unset(&'static str),
     All(Vec<Cond>),
     Any(Vec<Cond>),
+    /// A test over the other rows that the cases above cannot express.
+    Test(fn(&Ctx) -> bool),
 }
 
 /// The other rows' values while a codec writes.
@@ -95,6 +97,7 @@ impl Ctx<'_> {
             Cond::Unset(k) => !self.set(k),
             Cond::All(cs) => cs.iter().all(|c| self.eval(c)),
             Cond::Any(cs) => cs.iter().any(|c| self.eval(c)),
+            Cond::Test(f) => f(self),
         }
     }
 }
@@ -244,7 +247,29 @@ fn button(key: &'static str, label: &'static str, action: &'static str) -> Row {
 /// `ResolverSourceWidget`'s "Find resolvers": the scan dialog on the profile as last saved.
 fn find_resolvers() -> Row {
     button("find_resolvers", "Find resolvers", "scan_form_find")
+        .tip("Scan for resolvers that relay this profile's tunnel, as last saved.")
 }
+
+/// `ResolverSourceWidget`'s IP list: None or one of the IP lists ([`fill_choices`]), stored as its id.
+fn resolver_list() -> Row {
+    custom(
+        "resolver_list",
+        "IP list",
+        Kind::Choice,
+        |o| match get(o, "resolver_list").and_then(Value::as_i64) {
+            Some(n) if n >= 0 => n.to_string(),
+            _ => String::new(),
+        },
+        |o, v, _| {
+            let id = v.parse::<i64>().ok().filter(|n| *n >= 0);
+            put(o, "resolver_list", id.map(Value::from));
+        },
+    )
+    .tip("Resolvers from this IP list, used after the lines above. Default port: 53.")
+}
+
+/// What a resolver IP list that is gone shows as (`ResolverSourceWidget::setIpList`).
+const MISSING_LIST: &str = "Missing list";
 
 pub struct Section {
     pub title: &'static str,
@@ -587,14 +612,30 @@ pub fn prepare(
     settings: &throne_model::Settings,
     new_profile: bool,
 ) -> Vec<String> {
-    fill_choices(form, db);
+    fill_choices(form, db, original);
     let mut values = load(form, original);
     apply_settings(form, &mut values, original, settings, new_profile);
     values
 }
 
 /// The items of the rows whose combo boxes list database rows.
-fn fill_choices(form: &mut Form, db: &throne_db::Database) {
+fn fill_choices(form: &mut Form, db: &throne_db::Database, original: &Obj) {
+    // `ResolverSourceWidget::setIpList`: None, the lists, and a gone list kept selected.
+    if form.index("resolver_list").is_some() {
+        let (mut labels, mut stored) = (vec!["None".to_owned()], vec![String::new()]);
+        for list in db.ip_lists(false).unwrap_or_default() {
+            labels.push(list.name);
+            stored.push(list.id.to_string());
+        }
+        if let Some(id) = get(original, "resolver_list").and_then(Value::as_i64)
+            && id >= 0
+            && !stored.contains(&id.to_string())
+        {
+            labels.insert(1, MISSING_LIST.into());
+            stored.insert(1, id.to_string());
+        }
+        form.set_choices("resolver_list", labels, stored);
+    }
     // `otp_profile`: None, then the OTP entries by their display names.
     if form.index("otp_profile_id").is_some() {
         let (mut labels, mut stored) = (vec!["None".to_owned()], vec![String::new()]);
@@ -846,6 +887,21 @@ pub fn check(form: &Form, values: &[String], original: &Obj) -> Checked {
         if let Some(m) = values.get(i).and_then(|v| local_issue(row, v)) {
             out.place(form, &shown, &Issue::error(row.key, m));
         }
+    }
+    if let Some(i) = form.index("resolver_list")
+        && shown[i].visible
+        && values.get(i).is_some_and(|v| v == MISSING_LIST)
+    {
+        out.place(
+            form,
+            &shown,
+            &Issue::new(
+                Severity::Warning,
+                "resolver_list",
+                "This IP list no longer exists, so it adds no resolvers.",
+                "",
+            ),
+        );
     }
     // `EditCustom::onEnd`.
     if form.profile_type == "custom"
@@ -2709,6 +2765,16 @@ fn amnezia_set(o: &mut Obj, v: &str, _: &Ctx) {
     }
 }
 
+/// `EditWireguard::updateWarpFind`: a WARP peer key, or an address at cloudflareclient.com.
+fn wireguard_is_warp(ctx: &Ctx) -> bool {
+    throne_model::scanner::profiles::is_warp_peer_key(ctx.get("peers.0.public_key").trim())
+        || ctx
+            .get("server")
+            .trim()
+            .to_ascii_lowercase()
+            .ends_with(".cloudflareclient.com")
+}
+
 fn wireguard() -> Form {
     const A: &[&str] = &["amnezia"];
     let on = Cond::Set("enable_amnezia");
@@ -2752,6 +2818,11 @@ fn wireguard() -> Form {
                     amnezia_set,
                 )
                 .resets("amnezia"),
+                button("warp_autogen", "Generate WARP config", "pf_warp:wireguard")
+                    .tip("Create a Cloudflare WARP account and fill in the fields above."),
+                button("warp_find", "Find WARP endpoint", "pf_warp_find")
+                    .tip("Search for a WARP endpoint that works on this network. Only for Cloudflare WARP profiles.")
+                    .enable(&Cond::Test(wireguard_is_warp)),
             ],
         },
         Section {
@@ -2773,6 +2844,21 @@ fn wireguard() -> Form {
                 t("amnezia_wg.i3", "Signature Packet (I3)").fields(&["i3"]),
                 t("amnezia_wg.i4", "Signature Packet (I4)").fields(&["i4"]),
                 t("amnezia_wg.i5", "Signature Packet (I5)").fields(&["i5"]),
+                Row::new(
+                    "quic_signature_domain",
+                    "QUIC signature domain",
+                    Kind::Text,
+                    Bind::Action(""),
+                )
+                .tip("Domain to imitate.")
+                .show(&on),
+                button(
+                    "generate_signature",
+                    "Generate QUIC signature",
+                    "pf_quic_signature",
+                )
+                .tip("Fill I1-I5 with Chrome's first QUIC packets to the given domain.")
+                .show(&on),
                 t("amnezia_wg.header_protection_key", "Header Protection Key")
                     .tip("AmneziaWG 3.0. Base64 key; needs S1-S4 of at least 12.")
                     .fields(&["header_protection_key"]),
@@ -3065,6 +3151,10 @@ fn masque() -> Form {
             .tip("Tunnel addresses, comma-separated, e.g. 172.16.0.2/32,2606:4700::1/128."),
             number("mtu", "MTU"),
             http,
+            button("warp_autogen", "Generate WARP identity", "pf_warp:masque")
+                .tip("Register a Cloudflare WARP device for MASQUE and fill in its fields."),
+            button("warp_find", "Find WARP endpoint", "pf_warp_find")
+                .tip("Search for a WARP endpoint that works on this network."),
         ],
     )
 }
@@ -3206,8 +3296,13 @@ fn dnstt() -> Form {
                     mapped(
                         "record_type",
                         "Record Type",
-                        &["Default", "TXT", "NULL", "CNAME", "A", "AAAA", "MX", "NS", "SRV", "CAA"],
-                        &["", "txt", "null", "cname", "a", "aaaa", "mx", "ns", "srv", "caa"],
+                        &[
+                            "Default", "TXT", "NULL", "CNAME", "A", "AAAA", "MX", "NS", "SRV",
+                            "CAA",
+                        ],
+                        &[
+                            "", "txt", "null", "cname", "a", "aaaa", "mx", "ns", "srv", "caa",
+                        ],
                     )
                     .show(&native),
                     number("client_id_size", "Client ID Size").show(&native),
@@ -3217,9 +3312,9 @@ fn dnstt() -> Form {
             Section {
                 title: "Resolvers",
                 rows: vec![
-                    lines("resolvers", "Resolvers").tip(
-                        "One resolver per line. A resolver IP list chosen in 1.4.5 stays as stored.",
-                    ),
+                    lines("resolvers", "Resolvers")
+                        .tip("One per line. Empty uses the system resolver."),
+                    resolver_list(),
                     find_resolvers(),
                     mapped(
                         "resolver_strategy",
@@ -3355,11 +3450,16 @@ fn masterdns() -> Form {
             Section {
                 title: "Resolvers",
                 rows: vec![
-                    lines("resolvers", "Resolvers").tip(
-                        "One resolver per line. A resolver IP list chosen in 1.4.5 stays as stored.",
-                    ),
+                    lines("resolvers", "Resolvers")
+                        .tip("One per line. Empty uses the system resolver."),
+                    resolver_list(),
                     find_resolvers(),
-                    mapped("balancing_strategy", "Strategy", STRATEGY_LABELS, STRATEGIES),
+                    mapped(
+                        "balancing_strategy",
+                        "Strategy",
+                        STRATEGY_LABELS,
+                        STRATEGIES,
+                    ),
                 ],
             },
             Section {
@@ -3409,7 +3509,11 @@ fn masterdns() -> Form {
                                 .to_string()
                         },
                         |o, v, _| {
-                            put(o, "mtu.auto_remove_low", (v != "true").then_some(false.into()))
+                            put(
+                                o,
+                                "mtu.auto_remove_low",
+                                (v != "true").then_some(false.into()),
+                            )
                         },
                     ),
                 ],
@@ -4087,6 +4191,34 @@ mod tests {
         let s = states(&f, &v);
         assert!(!s[f.index("record_type").unwrap()].visible);
         assert!(s[f.index("max_qname_len").unwrap()].visible);
+    }
+
+    #[test]
+    fn resolver_ip_list() {
+        let mut f = form_for("dnstt").unwrap();
+        f.set_choices(
+            "resolver_list",
+            vec!["None".into(), MISSING_LIST.into(), "Lab".into()],
+            vec![String::new(), "7".into(), "3".into()],
+        );
+        let o = obj(
+            json!({"type": "dnstt", "tag": "d", "domain": "t.example.com",
+                           "public_key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                           "resolvers": ["1.1.1.1"], "resolver_list": 7}),
+        );
+        let mut v = load(&f, &o);
+        assert_eq!(row(&f, &v, "resolver_list"), MISSING_LIST);
+        assert_eq!(store(&f, &v, &o), o);
+        let c = check(&f, &v, &o);
+        assert_eq!(
+            row(&f, &c.warnings, "resolver_list"),
+            "This IP list no longer exists, so it adds no resolvers."
+        );
+        let i = f.index("resolver_list").unwrap();
+        choose(&f, &mut v, i, 2);
+        assert_eq!(store(&f, &v, &o)["resolver_list"], 3);
+        choose(&f, &mut v, i, 0);
+        assert!(!store(&f, &v, &o).contains_key("resolver_list"));
     }
 
     #[test]
