@@ -82,18 +82,21 @@ impl DbBuilder {
 }
 
 /// `outboundNames`: the profile behind each tag a build made, so lists show profiles, not tags.
+/// `profileDisplayName`: the profile's display name, empty when it is gone.
+fn profile_name(db: &throne_db::Database, id: i64) -> String {
+    db.profile(id)
+        .ok()
+        .flatten()
+        .map(|p| throne_model::subscription::display_name(&p.outbound))
+        .unwrap_or_default()
+}
+
 pub fn outbound_names(
     db: &throne_db::Database,
     profile_id: i64,
     built: &throne_config::BuildOutput,
 ) -> std::collections::HashMap<String, String> {
-    let display = |id: i64| {
-        db.profile(id)
-            .ok()
-            .flatten()
-            .map(|p| throne_model::subscription::display_name(&p.outbound))
-            .unwrap_or_default()
-    };
+    let display = |id: i64| profile_name(db, id);
     let mut names = std::collections::HashMap::new();
     names.insert("proxy".to_owned(), display(profile_id));
     for g in &built.traffic {
@@ -135,12 +138,29 @@ impl Builder for DbBuilder {
                 // The sing-box config, plus the Xray sidecar's when a hop runs on Xray.
                 let mut req = crate::assemble::load_request(&built);
                 req.tun_ipv4_cidr = Some(built.tun_ipv4_cidr.clone());
+                // `SetChainGroups`: the graph's line of each group.
+                let graph_groups: Vec<crate::traffic_graph::Group> = built
+                    .traffic
+                    .iter()
+                    .map(|g| crate::traffic_graph::Group {
+                        watch_tag: &g.watch_tag,
+                        profile: g.route_profile,
+                        name: g
+                            .route_profile
+                            .map(|id| profile_name(&db, id))
+                            .unwrap_or_default(),
+                    })
+                    .collect();
+                let (line_of, lines) = crate::traffic_graph::assign_lines(&graph_groups);
+                crate::traffic_graph::set_lines(lines);
                 let groups: Vec<throne_engine::TrafficGroup> = built
                     .traffic
                     .iter()
-                    .map(|g| throne_engine::TrafficGroup {
+                    .zip(line_of)
+                    .map(|(g, line)| throne_engine::TrafficGroup {
                         watch_tag: g.watch_tag.clone(),
                         profile_ids: g.profile_ids.clone(),
+                        line,
                     })
                     .collect();
                 let mut credited: Vec<i64> =

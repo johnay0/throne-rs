@@ -13,6 +13,8 @@ use crate::i18n::tr;
 pub struct Names {
     pub origins: Vec<RuleOrigin>,
     pub outbound_names: HashMap<String, String>,
+    /// `vpnEndpointProfiles`, each tag's profile already named (`profileName`); empty names are left out.
+    pub vpn_endpoint_names: HashMap<String, String>,
     /// The profile an offline config was built from; empty for the running config.
     pub built_with: String,
 }
@@ -103,9 +105,22 @@ pub fn outbound_label(tag: &str, names: &Names) -> String {
             .outbound_names
             .get(tag)
             .filter(|n| !n.is_empty())
+            .or_else(|| names.vpn_endpoint_names.get(tag).filter(|n| !n.is_empty()))
             .cloned()
             .unwrap_or_else(|| tag.to_owned()),
     }
+}
+
+/// `vpnEndpointProfiles` named: each tag whose profile still has a name.
+pub fn vpn_endpoint_names(
+    profiles: &std::collections::BTreeMap<String, i64>,
+    name: impl Fn(i64) -> String,
+) -> HashMap<String, String> {
+    profiles
+        .iter()
+        .map(|(tag, id)| (tag.clone(), name(*id)))
+        .filter(|(_, n)| !n.is_empty())
+        .collect()
 }
 
 /// `originLabel`.
@@ -123,7 +138,14 @@ fn origin_label(o: &RuleOrigin, names: &Names) -> String {
         Kind::DnsHijack => tr("DNS hijack (Throne)"),
         Kind::DnsInboundReject => tr("DNS inbound guard (Throne)"),
         Kind::AdBlock => tr("AdBlock"),
-        Kind::EndpointGate => args("Endpoint: %1", &[&outbound_label(&o.name, names)]),
+        Kind::EndpointGate => {
+            let name = names
+                .vpn_endpoint_names
+                .get(&o.name)
+                .cloned()
+                .unwrap_or_else(|| outbound_label(&o.name, names));
+            args("Endpoint: %1", &[&name])
+        }
         Kind::L3Bridge if o.profile_rule < 0 => tr("L3 bridge direct (Throne)"),
         Kind::L3Bridge => {
             let source = if o.name.is_empty() {
@@ -416,8 +438,28 @@ mod tests {
                 },
             ],
             outbound_names: HashMap::from([("route-0".to_owned(), "Tokyo".to_owned())]),
+            vpn_endpoint_names: vpn_endpoint_names(
+                &std::collections::BTreeMap::from([
+                    ("aux-2".to_owned(), 7),
+                    ("aux-3".to_owned(), 8),
+                ]),
+                |id| {
+                    if id == 7 {
+                        "Office VPN".into()
+                    } else {
+                        String::new()
+                    }
+                },
+            ),
             built_with: String::new(),
         };
+        // An endpoint's `aux-N` tag reads as its profile; a deleted one as the tag.
+        assert_eq!(outbound_label("aux-2", &names), "Office VPN");
+        assert_eq!(outbound_label("aux-3", &names), "aux-3");
+        assert_eq!(
+            origin_label(&RuleOrigin::new(Kind::EndpointGate, "aux-2"), &names),
+            "Endpoint: Office VPN"
+        );
         let mut sniff = step(0, "sniff", "sniff");
         sniff.protocol = Some("tls".into());
         sniff.sniffed_domain = Some("www.example.com".into());

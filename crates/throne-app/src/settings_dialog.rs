@@ -22,6 +22,74 @@ pub enum Kind {
     },
     /// `ServiceCheckSelector`: the services to check, kept as the JSON array of the ones turned off.
     ServiceChecks,
+    /// An editable combo box (`xray_geoip_url`, `xray_geosite_url`): typed text checked by the rule, the
+    /// geo asset providers' URLs to pick, then the URLs downloaded before, kept under the history key.
+    GeoUrl {
+        rule: Rule,
+        geoip: bool,
+        history_key: &'static str,
+    },
+}
+
+/// `XrayGeoAssetProviders`: name, geoip URL, geosite URL. Both files must come from one provider; v2fly publishes
+/// its geosite as dlc.dat.
+pub const GEO_PROVIDERS: [(&str, &str, &str); 4] = [
+    (
+        "Loyalsoldier (global / China)",
+        "https://github.com/Loyalsoldier/v2ray-rules-dat/raw/release/geoip.dat",
+        "https://github.com/Loyalsoldier/v2ray-rules-dat/raw/release/geosite.dat",
+    ),
+    (
+        "Chocolate4U (Iran)",
+        "https://github.com/Chocolate4U/Iran-v2ray-rules/raw/release/geoip.dat",
+        "https://github.com/Chocolate4U/Iran-v2ray-rules/raw/release/geosite.dat",
+    ),
+    (
+        "runetfreedom (Russia)",
+        "https://github.com/runetfreedom/russia-v2ray-rules-dat/raw/release/geoip.dat",
+        "https://github.com/runetfreedom/russia-v2ray-rules-dat/raw/release/geosite.dat",
+    ),
+    (
+        "v2fly (upstream)",
+        "https://github.com/v2fly/geoip/releases/latest/download/geoip.dat",
+        "https://github.com/v2fly/domain-list-community/releases/latest/download/dlc.dat",
+    ),
+];
+
+/// `populateGeoAssetCombo`: the providers' URLs with their names, then the history's other URLs.
+pub fn geo_url_options(geoip: bool, history: &[String]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = GEO_PROVIDERS
+        .iter()
+        .map(|(name, ip, site)| {
+            (
+                (if geoip { *ip } else { *site }).to_owned(),
+                (*name).to_owned(),
+            )
+        })
+        .collect();
+    for h in history {
+        if !out.iter().any(|(u, _)| u == h) {
+            out.push((h.clone(), String::new()));
+        }
+    }
+    out
+}
+
+/// `rememberGeoAssetUrl`: the history with `url` first, five at most; `None` when it is unchanged (an empty
+/// URL or a provider's).
+pub fn remember_geo_url(history: &[String], url: &str) -> Option<Vec<String>> {
+    if url.is_empty()
+        || GEO_PROVIDERS
+            .iter()
+            .any(|(_, ip, site)| url == *ip || url == *site)
+    {
+        return None;
+    }
+    let mut out: Vec<String> = std::iter::once(url.to_owned())
+        .chain(history.iter().filter(|h| *h != url).cloned())
+        .collect();
+    out.truncate(5);
+    Some(out)
 }
 
 /// Which dialog a field list belongs to.
@@ -781,7 +849,11 @@ pub fn fields() -> Vec<Field> {
             "Xray Core",
             "GeoIP Asset URL",
             "xray_geoip_url",
-            Text(Url { required: false }),
+            GeoUrl {
+                rule: Url { required: false },
+                geoip: true,
+                history_key: "xray_geoip_url_history",
+            },
             "https://github.com/Loyalsoldier/v2ray-rules-dat/raw/release/geoip.dat",
             false,
             "",
@@ -791,7 +863,11 @@ pub fn fields() -> Vec<Field> {
             "Xray Core",
             "GeoSite Asset URL",
             "xray_geosite_url",
-            Text(Url { required: false }),
+            GeoUrl {
+                rule: Url { required: false },
+                geoip: false,
+                history_key: "xray_geosite_url_history",
+            },
             "https://github.com/Loyalsoldier/v2ray-rules-dat/raw/release/geosite.dat",
             false,
             "",
@@ -2619,7 +2695,7 @@ pub fn problems(
             ("dns_object", _) if v("use_dns_object") != "true" => None,
             // buildDNSSection would emit an unparsable object as "dns": {}, dropping every DNS setting.
             ("use_dns_object", _) => dns_object_problem(v("use_dns_object"), v("dns_object")),
-            (_, Kind::Text(rule)) => rule_problem(rule, text),
+            (_, Kind::Text(rule) | Kind::GeoUrl { rule, .. }) => rule_problem(rule, text),
             (_, Kind::Lines(rule)) => lines_problem(rule, text),
             (_, Kind::KeySeq { global: true }) => global_hotkey_problem(text.trim()),
             _ => None,
@@ -2687,6 +2763,26 @@ pub fn problems(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn geo_url_history() {
+        let own = "https://example.com/geoip.dat";
+        // Providers are never remembered; the newest is first, five at most, each once.
+        assert_eq!(remember_geo_url(&[], GEO_PROVIDERS[1].1), None);
+        assert_eq!(remember_geo_url(&[], ""), None);
+        let h: Vec<String> = (0..5).map(|i| format!("https://h{i}/g.dat")).collect();
+        let r = remember_geo_url(&h, own).unwrap();
+        assert_eq!(r.len(), 5);
+        assert_eq!(r[0], own);
+        assert_eq!(r[4], "https://h3/g.dat");
+        let r = remember_geo_url(&r, "https://h2/g.dat").unwrap();
+        assert_eq!(&r[..2], ["https://h2/g.dat", own]);
+        let options = geo_url_options(false, &[own.into(), GEO_PROVIDERS[0].2.into()]);
+        assert_eq!(options.len(), 5);
+        assert_eq!(options[3].1, "v2fly (upstream)");
+        assert!(options[3].0.ends_with("dlc.dat"));
+        assert_eq!(options[4], (own.to_owned(), String::new()));
+    }
 
     #[test]
     fn rules() {

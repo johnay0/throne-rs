@@ -6,10 +6,11 @@ import { TipText } from "tip_text.slint";
 import { GroupDialog, GroupDialogData } from "group_dialog.slint";
 import { SettingsDialog, SettingRow } from "settings_dialog.slint";
 import { ManageGroups, ManagedGroup } from "manage_groups.slint";
-import { TrafficGraph, GraphLine } from "traffic_graph.slint";
+import { TrafficGraph, GraphLine, GraphLegendRow } from "traffic_graph.slint";
 import { ProfileEditor } from "profile_editor.slint";
 import { RoutesManager, RouteRow } from "routes_manager.slint";
-import { RuntimeStats, StatRow, StatServices } from "runtime_stats.slint";
+import { RuntimeStats, StatRow, StatServices, Spark, EndpointRow, EndpointDetailRow, EndpointDetailsDialog } from "runtime_stats.slint";
+import { ChartLine, ChartHover, ChartDot, ChartCardLine } from "live_chart.slint";
 import { ProfilesTable, ProfileRow, ProfilesTableState } from "profiles_table.slint";
 import { TipArea } from "service_icons.slint";
 import { QrDialog } from "qr_dialog.slint";
@@ -20,6 +21,7 @@ import { VpnAuthDialog, VpnAuthView, VpnAuthField } from "vpn_auth_dialog.slint"
 import { TrafficStats, TrafficBar } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
+import { ProcessPickerDialog, PickerRow } from "process_picker.slint";
 import { TextViewer } from "text_viewer.slint";
 import { GroupAdvancedDialog, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType } from "group_advanced.slint";
 import { SubscriptionCard, SubscriptionDetails, SubCard, SubDetailRow } from "sub_card.slint";
@@ -36,6 +38,7 @@ import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint
 export { ChoiceButton }
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
+export { PickerRow, GraphLegendRow, Spark, EndpointRow, EndpointDetailRow, ChartLine, ChartHover, ChartDot, ChartCardLine }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -174,6 +177,9 @@ export component MainWindow inherits Window {
     in property <string> qr-link;
     in-out property <bool> qr-deep;
     callback qr-deep-toggled(bool);
+    // An OTP export (`ShowQrDialog`): no Deep link box, a Copy button, and why there is no code.
+    in property <bool> qr-plain;
+    in property <string> qr-error;
     // Find WARP endpoint.
     in-out property <bool> wf-open: false;
     in property <string> wf-status;
@@ -296,6 +302,9 @@ export component MainWindow inherits Window {
     callback otp-clicked(string, int);
     callback otp-form-changed();
     callback otp-form-accepted();
+    in property <int> otp-drop-row: -1;
+    in-out property <string> otp-import-mode;
+    in-out property <string> otp-import-text;
     // The VPN sign-in prompt (`DialogVpnAuth`); its buttons are `vpn_auth_*` actions.
     in-out property <VpnAuthView> vpn-auth;
     in-out property <[VpnAuthField]> vpn-auth-fields;
@@ -331,11 +340,40 @@ export component MainWindow inherits Window {
     // The Runtime Stats tab.
     in property <[StatRow]> stat-rows;
     in property <StatServices> stat-services;
+    in property <Spark> stat-cpu;
+    in property <Spark> stat-ram;
+    in property <[EndpointRow]> stat-endpoints;
+    in-out property <string> stat-endpoint-selected;
+    in-out property <length> stat-scroll;
+    out property <float> stat-spark-width: runtime-stats.spark-width;
+    out property <float> stat-spark-height: runtime-stats.spark-height;
+    callback stat-spark-hovered(int, float, float);
+    // The process picker (`ProcessPicker`); closed when `pp-title` is empty.
+    in-out property <string> pp-title;
+    in property <[PickerRow]> pp-rows;
+    in property <string> pp-status;
+    in property <string> pp-summary;
+    in property <string> pp-ok-text;
+    in property <bool> pp-ok-enabled;
+    in property <bool> pp-loading;
+    in-out property <string> pp-search;
+    in-out property <int> pp-scope;
+    in-out property <string> pp-typed;
+    // The endpoint details dialog (`DialogEndpointDetails`); closed when `ed-title` is empty.
+    in-out property <string> ed-title;
+    in property <[EndpointDetailRow]> ed-rows;
     // The Traffic Graph tab.
-    in property <[string]> graph-paths: ["", "", "", ""];
+    in property <[ChartLine]> graph-lines;
+    in property <ChartHover> graph-hover;
     in property <[GraphLine]> graph-grid;
-    in property <[string]> graph-current: ["", "", "", ""];
+    in property <[GraphLegendRow]> graph-legend;
+    in property <[bool]> graph-columns-on: [true, true];
     in property <bool> graph-empty: true;
+    in property <bool> graph-all-hidden;
+    in property <bool> graph-smooth: true;
+    in property <bool> graph-extras;
+    in property <bool> graph-stats-action: true;
+    callback graph-hovered(float, float);
     in-out property <int> graph-range: 1;
     out property <float> graph-plot-width: graph.plot-width;
     out property <float> graph-plot-height: graph.plot-height;
@@ -781,10 +819,18 @@ export component MainWindow inherits Window {
                 Tab {
                     title: @tr("Traffic Graph");
                     graph := TrafficGraph {
-                        paths: root.graph-paths;
+                        lines: root.graph-lines;
+                        hover: root.graph-hover;
                         grid: root.graph-grid;
-                        current: root.graph-current;
+                        legend: root.graph-legend;
+                        columns-on: root.graph-columns-on;
                         empty: root.graph-empty;
+                        all-hidden: root.graph-all-hidden;
+                        smooth: root.graph-smooth;
+                        extras: root.graph-extras;
+                        stats-action: root.graph-stats-action;
+                        hovered(x, y) => { root.graph-hovered(x, y); }
+                        graph-action(a) => { root.action("graph:" + a); }
                         range-index <=> root.graph-range;
                         range-chosen(i) => { root.action("graph_range:" + i); }
                         
@@ -793,10 +839,17 @@ export component MainWindow inherits Window {
                 }
                 Tab {
                     title: @tr("Runtime Stats");
-                    RuntimeStats {
+                    runtime-stats := RuntimeStats {
                         rows: root.stat-rows;
                         services: root.stat-services;
+                        cpu: root.stat-cpu;
+                        ram: root.stat-ram;
+                        endpoints: root.stat-endpoints;
+                        endpoint-selected <=> root.stat-endpoint-selected;
+                        viewport-y <=> root.stat-scroll;
                         check-services => { root.action("runtime_service_check"); }
+                        spark-hovered(i, x, y) => { root.stat-spark-hovered(i, x, y); }
+                        endpoint-details(tag) => { root.action("rts:details:" + tag); }
                     }
                 }
             }
@@ -953,8 +1006,16 @@ export component MainWindow inherits Window {
         summary: root.rt-summary;
         skipped: root.rt-skipped;
         steps: root.rt-steps;
+        pick => { root.action("pp:open_lookup"); }
         test => { root.action("rt_test"); }
         closed => { root.rt-open = false; }
+    }
+
+    if root.ed-title != "": EndpointDetailsDialog {
+        title: root.ed-title;
+        rows: root.ed-rows;
+        copy => { root.action("rts:copy"); }
+        closed => { root.action("rts:close"); }
     }
 
     if root.as-open: AutoSelectorDialog {
@@ -985,6 +1046,9 @@ export component MainWindow inherits Window {
         rows: root.otp-rows;
         editing <=> root.otp-editing;
         form <=> root.otp-form;
+        drop-row: root.otp-drop-row;
+        import-mode <=> root.otp-import-mode;
+        import-text <=> root.otp-import-text;
         clicked(what, id) => { root.otp-clicked(what, id); }
         form-changed => { root.otp-form-changed(); }
         form-accepted => { root.otp-form-accepted(); }
@@ -1022,7 +1086,10 @@ export component MainWindow inherits Window {
         code: root.qr-code;
         link: root.qr-link;
         deep <=> root.qr-deep;
+        plain: root.qr-plain;
+        error: root.qr-error;
         deep-toggled(on) => { root.qr-deep-toggled(on); }
+        copy => { root.action("otp_qr_copy"); }
         closed => { root.qr-title = ""; }
     }
 
@@ -1056,6 +1123,20 @@ export component MainWindow inherits Window {
     if root.route-editor-open: RouteEditorDialog {
         view: root.route-editor-view;
         action(a) => { root.action(a); }
+    }
+
+    if root.pp-title != "": ProcessPickerDialog {
+        title: root.pp-title;
+        rows: root.pp-rows;
+        status: root.pp-status;
+        summary: root.pp-summary;
+        ok-text: root.pp-ok-text;
+        ok-enabled: root.pp-ok-enabled;
+        loading: root.pp-loading;
+        search <=> root.pp-search;
+        scope <=> root.pp-scope;
+        typed <=> root.pp-typed;
+        action(a) => { root.action("pp:" + a); }
     }
 
     if root.editor-title != "": ProfileEditor {
@@ -1095,6 +1176,7 @@ export component MainWindow inherits Window {
         extra-buttons: root.settings-extra-buttons;
         extra(b) => { root.action("settings_extra:" + b); }
         service-toggled(id, on) => { root.action("settings_service:" + (on ? "1:" : "0:") + id); }
+        picked(i, text) => { root.action("settings_pick:" + i + ":" + text); }
     }
 
     if root.group-dialog-open: GroupDialog {

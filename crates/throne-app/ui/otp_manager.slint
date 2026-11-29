@@ -1,5 +1,6 @@
-// `DialogOtpManager` (entries with their current codes) and `DialogEditOtp` (one entry's fields).
-import { Button, ComboBox, LineEdit, ScrollView, HorizontalBox, VerticalBox, GridBox, Palette } from "std-widgets.slint";
+// `DialogOtpManager` (entries with their current codes: a click copies one, a drag reorders them; Import and
+// Scan QR code, each entry's Export menu, Ctrl+V to import the clipboard) and `DialogEditOtp` (one entry's fields).
+import { Button, ComboBox, LineEdit, ScrollView, TextEdit, HorizontalBox, VerticalBox, GridBox, Palette } from "std-widgets.slint";
 
 export struct OtpRow {
     id: int,
@@ -28,91 +29,215 @@ export component OtpManager inherits Rectangle {
     in property <[OtpRow]> rows;
     in-out property <bool> editing;
     in-out property <OtpForm> form;
-    // "copy" / "edit" / "delete" an entry; "add", "import", "export".
+    // The row a dragged entry would land on; -1 while nothing is dragged.
+    in property <int> drop-row: -1;
+    // "text" (From link or text) or "files" (From QR image file) while the import box shows.
+    in-out property <string> import-mode;
+    in-out property <string> import-text;
+    // "copy" / "edit" / "delete" / "export_link" an entry; "add", "paste", "scan", "export_migration",
+    // "export_json", "import_text", "import_files", "import_ok", "drag:<y>" / "drop:<y>" (the pointer in the row).
     callback clicked(string, int);
     callback form-changed();
     callback form-accepted();
     callback closed();
 
+    property <int> export-id: -1;
+    // `OtpItem`'s height: rows are fixed so a drag maps its offset to a row (`crate::otp_view::ROW_HEIGHT`).
+    property <length> row-height: 48px;
+
     background: #00000080;
     TouchArea { }
-    Rectangle {
-        width: min(560px, parent.width - 40px);
-        height: parent.height - 40px;
-        background: Palette.background;
-        border-radius: 6px;
-        if !root.editing: VerticalBox {
-            Text { text: @tr("OTP Manager"); font-weight: 700; }
-            ScrollView {
-                vertical-stretch: 1;
-                VerticalBox {
-                    alignment: start;
-                    for r in root.rows: Rectangle {
-                        border-width: 1px;
-                        border-color: Palette.border;
-                        border-radius: 4px;
-                        height: line.preferred-height;
-                        line := HorizontalBox {
-                            Text { text: r.name; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                            Text { text: r.code; font-size: 18px; font-weight: 700; vertical-alignment: center; }
-                            Text { text: r.timer; vertical-alignment: center; min-width: 40px; color: Palette.foreground.transparentize(0.4); }
-                            Button { text: @tr("Copy"); clicked => { root.clicked("copy", r.id); } }
-                            Button { text: @tr("Edit"); clicked => { root.clicked("edit", r.id); } }
-                            Button { text: @tr("Delete"); clicked => { root.clicked("delete", r.id); } }
+    export-menu := ContextMenuArea {
+        enabled: false;
+        Menu {
+            MenuItem { title: @tr("This one as otpauth:// link and QR"); activated => { root.clicked("export_link", root.export-id); } }
+            MenuSeparator { }
+            MenuItem { title: @tr("All as otpauth-migration:// link and QR"); activated => { root.clicked("export_migration", -1); } }
+            MenuItem { title: @tr("All as JSON file"); activated => { root.clicked("export_json", -1); } }
+        }
+    }
+    import-menu := ContextMenuArea {
+        enabled: false;
+        Menu {
+            MenuItem { title: @tr("Add manually"); activated => { root.clicked("add", -1); } }
+            MenuSeparator { }
+            MenuItem { title: @tr("From link or text"); activated => { root.clicked("import_text", -1); } }
+            MenuItem { title: @tr("From clipboard"); activated => { root.clicked("paste", -1); } }
+            MenuItem { title: @tr("From QR image file"); activated => { root.clicked("import_files", -1); } }
+        }
+    }
+    keys := FocusScope {
+        init => { self.focus(); }
+        // `QKeySequence::Paste`: import from the clipboard.
+        key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "v" || e.text == "V") && !root.editing && root.import-mode == "") {
+                root.clicked("paste", -1);
+                return accept;
+            }
+            reject
+        }
+        panel := Rectangle {
+            width: min(600px, parent.width - 40px);
+            height: parent.height - 40px;
+            background: Palette.background;
+            border-radius: 6px;
+            if !root.editing && root.import-mode == "": VerticalBox {
+                Text { text: @tr("OTP Manager"); font-weight: 700; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    ScrollView {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        VerticalLayout {
+                            alignment: start;
+                            for r[idx] in root.rows: Rectangle {
+                                height: root.row-height;
+                                background: Math.mod(idx, 2) == 1 ? Palette.alternate-background : transparent;
+                                property <length> pressed-y;
+                                property <bool> dragging;
+                                // A click copies the code (`itemClicked`), a drag moves the entry (`reorderRequested`).
+                                TouchArea {
+                                    mouse-cursor: dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+                                    pointer-event(e) => {
+                                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                            pressed-y = self.mouse-y;
+                                            dragging = false;
+                                        }
+                                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                                            if (dragging) {
+                                                dragging = false;
+                                                root.clicked("drop:" + (self.mouse-y / 1px), idx);
+                                            } else {
+                                                root.clicked("copy", r.id);
+                                            }
+                                        }
+                                    }
+                                    moved => {
+                                        if (self.pressed && root.rows.length > 1) {
+                                            if (dragging || abs(self.mouse-y - pressed-y) > 8px) {
+                                                dragging = true;
+                                                root.clicked("drag:" + (self.mouse-y / 1px), idx);
+                                            }
+                                        }
+                                    }
+                                }
+                                // The drop line, above the row the entry would take.
+                                if root.drop-row == idx: Rectangle {
+                                    y: 0;
+                                    height: 2px;
+                                    background: Palette.accent-background;
+                                }
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 6px;
+                                    spacing: 6px;
+                                    Text { text: r.name; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                    Text { text: r.code; font-size: 18px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: r.timer; vertical-alignment: center; min-width: 40px; color: Palette.foreground.transparentize(0.4); }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            Button { text: @tr("Copy"); clicked => { root.clicked("copy", r.id); } }
+                                            Button { text: @tr("Edit"); clicked => { root.clicked("edit", r.id); } }
+                                            export-button := Button {
+                                                text: @tr("Export");
+                                                clicked => {
+                                                    root.export-id = r.id;
+                                                    export-menu.show({
+                                                        x: panel.x + (panel.width - self.width) / 2,
+                                                        y: panel.y + 60px + idx * root.row-height,
+                                                    });
+                                                }
+                                            }
+                                            Button { text: @tr("Delete"); clicked => { root.clicked("delete", r.id); } }
+                                        }
+                                    }
+                                }
+                            }
+                            if root.rows.length > 0 && root.drop-row == root.rows.length: Rectangle {
+                                height: 2px;
+                                background: Palette.accent-background;
+                            }
                         }
                     }
                 }
-            }
-            HorizontalBox {
-                padding: 0;
-                Button { text: @tr("Add manually"); clicked => { root.clicked("add", -1); } }
-                Button { text: @tr("Import"); clicked => { root.clicked("import", -1); } }
-                Button { text: @tr("Export"); clicked => { root.clicked("export", -1); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: @tr("Close"); primary: true; clicked => { root.closed(); } }
-            }
-        }
-        if root.editing: VerticalBox {
-            Text { text: @tr("OTP Entry"); font-weight: 700; }
-            GridBox {
-                Row {
-                    Text { text: @tr("Name"); vertical-alignment: center; }
-                    LineEdit { text <=> root.form.name; placeholder-text: @tr("How you will refer to this OTP"); edited => { root.form-changed(); } }
-                }
-                Row {
-                    Text { text: @tr("Secret"); vertical-alignment: center; }
-                    LineEdit { text <=> root.form.secret; placeholder-text: @tr("Base32 secret"); input-type: password; edited => { root.form-changed(); } }
-                }
-                Row {
-                    Text { text: @tr("Issuer"); vertical-alignment: center; }
-                    LineEdit { text <=> root.form.issuer; placeholder-text: @tr("Optional, kept for import and export"); edited => { root.form-changed(); } }
-                }
-                Row {
-                    Text { text: @tr("Type"); vertical-alignment: center; }
-                    ComboBox { model: [@tr("TOTP (time based)"), @tr("HOTP (counter based)")]; current-index <=> root.form.type; selected => { root.form-changed(); } }
-                }
-                Row {
-                    Text { text: @tr("Algorithm"); vertical-alignment: center; }
-                    ComboBox { model: [@tr("SHA1"), @tr("SHA256"), @tr("SHA512")]; current-index <=> root.form.algorithm; selected => { root.form-changed(); } }
-                }
-                Row {
-                    Text { text: @tr("Digits"); vertical-alignment: center; }
-                    LineEdit { text <=> root.form.digits; edited => { root.form-changed(); } }
-                }
-                Row {
-                    Text { text: root.form.type == 0 ? @tr("Period (seconds)") : @tr("Counter"); vertical-alignment: center; }
-                    if root.form.type == 0: LineEdit { text <=> root.form.period; edited => { root.form-changed(); } }
-                    if root.form.type == 1: LineEdit { text <=> root.form.counter; edited => { root.form-changed(); } }
+                HorizontalBox {
+                    padding: 0;
+                    import-button := Button {
+                        text: @tr("Import");
+                        clicked => {
+                            import-menu.show({ x: panel.x + 12px, y: panel.y + panel.height - 160px });
+                        }
+                    }
+                    Button { text: @tr("Scan QR code"); clicked => { root.clicked("scan", -1); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: @tr("Close"); primary: true; clicked => { root.closed(); } }
                 }
             }
-            Text { text: root.form.preview; }
-            if root.form.error != "": Text { text: root.form.error; color: #d32f2f; wrap: word-wrap; }
-            Rectangle { vertical-stretch: 1; }
-            HorizontalBox {
-                alignment: end;
-                padding: 0;
-                Button { text: @tr("Cancel"); clicked => { root.editing = false; } }
-                Button { text: @tr("OK"); primary: true; clicked => { root.form-accepted(); } }
+            // `AskForText`, and the paths a file dialog would pick.
+            if !root.editing && root.import-mode != "": VerticalBox {
+                Text { text: @tr("Import OTP"); font-weight: 700; }
+                Text {
+                    text: root.import-mode == "text"
+                        ? @tr("Paste otpauth:// links, an otpauth-migration:// link, a JSON export, or just a base32 secret.")
+                        : @tr("QR images or exports to read (PNG, JPEG, BMP, GIF, JSON or text), one path a line.");
+                    wrap: word-wrap;
+                }
+                TextEdit { vertical-stretch: 1; text <=> root.import-text; }
+                HorizontalBox {
+                    alignment: end;
+                    padding: 0;
+                    Button { text: @tr("Cancel"); clicked => { root.import-mode = ""; } }
+                    Button { text: @tr("OK"); primary: true; clicked => { root.clicked("import_ok", -1); } }
+                }
+            }
+            if root.editing: VerticalBox {
+                Text { text: @tr("OTP Entry"); font-weight: 700; }
+                GridBox {
+                    Row {
+                        Text { text: @tr("Name"); vertical-alignment: center; }
+                        LineEdit { text <=> root.form.name; placeholder-text: @tr("How you will refer to this OTP"); edited => { root.form-changed(); } }
+                    }
+                    Row {
+                        Text { text: @tr("Secret"); vertical-alignment: center; }
+                        LineEdit { text <=> root.form.secret; placeholder-text: @tr("Base32 secret"); input-type: password; edited => { root.form-changed(); } }
+                    }
+                    Row {
+                        Text { text: @tr("Issuer"); vertical-alignment: center; }
+                        LineEdit { text <=> root.form.issuer; placeholder-text: @tr("Optional, kept for import and export"); edited => { root.form-changed(); } }
+                    }
+                    Row {
+                        Text { text: @tr("Type"); vertical-alignment: center; }
+                        ComboBox { model: [@tr("TOTP (time based)"), @tr("HOTP (counter based)")]; current-index <=> root.form.type; selected => { root.form-changed(); } }
+                    }
+                    Row {
+                        Text { text: @tr("Algorithm"); vertical-alignment: center; }
+                        ComboBox { model: [@tr("SHA1"), @tr("SHA256"), @tr("SHA512")]; current-index <=> root.form.algorithm; selected => { root.form-changed(); } }
+                    }
+                    Row {
+                        Text { text: @tr("Digits"); vertical-alignment: center; }
+                        LineEdit { text <=> root.form.digits; edited => { root.form-changed(); } }
+                    }
+                    Row {
+                        Text { text: root.form.type == 0 ? @tr("Period (seconds)") : @tr("Counter"); vertical-alignment: center; }
+                        if root.form.type == 0: LineEdit { text <=> root.form.period; edited => { root.form-changed(); } }
+                        if root.form.type == 1: LineEdit { text <=> root.form.counter; edited => { root.form-changed(); } }
+                    }
+                }
+                Text { text: root.form.preview; }
+                if root.form.error != "": Text { text: root.form.error; color: #d32f2f; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalBox {
+                    alignment: end;
+                    padding: 0;
+                    Button { text: @tr("Cancel"); clicked => { root.editing = false; } }
+                    Button { text: @tr("OK"); primary: true; clicked => { root.form-accepted(); } }
+                }
             }
         }
     }

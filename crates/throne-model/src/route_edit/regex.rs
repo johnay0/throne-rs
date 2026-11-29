@@ -762,11 +762,328 @@ pub(crate) fn regex(pattern: &str) -> Option<String> {
     if t.is_empty() {
         return None;
     }
-    let message = match pcre_prepare(t) {
-        Err(message) => message,
-        Ok(prepared) => pcre_message(&fancy_regex::Regex::new(&prepared).err()?),
-    };
+    let (message, _) = regex_error(t)?;
     Some(format!("Invalid regular expression: {message}."))
+}
+
+/// Where PCRE2 reports `message` in `p` (`QRegularExpression::patternErrorOffset`), in characters; `None` for an
+/// error this scan does not place.
+fn pcre_error_offset(p: &[char], message: &str) -> Option<usize> {
+    if message.starts_with("missing closing parenthesis")
+        || message.starts_with("missing terminating ]")
+        || message.starts_with("\\ at end of pattern")
+        || message.starts_with("syntax error in subpattern name")
+    {
+        return Some(p.len());
+    }
+    // Capture groups and their names, for the references.
+    let mut groups = 0usize;
+    let mut names: Vec<String> = Vec::new();
+    let mut k = 0;
+    while k < p.len() {
+        match p[k] {
+            '\\' => k += 1,
+            '[' => {
+                k += 1;
+                if p.get(k) == Some(&'^') {
+                    k += 1;
+                }
+                if p.get(k) == Some(&']') {
+                    k += 1;
+                }
+                while k < p.len() && p[k] != ']' {
+                    if p[k] == '\\' {
+                        k += 1;
+                    }
+                    k += 1;
+                }
+            }
+            '(' if p.get(k + 1) != Some(&'?') && p.get(k + 1) != Some(&'*') => groups += 1,
+            '(' => {
+                let rest = &p[k + 2..];
+                let start = if rest.starts_with(&['P', '<']) {
+                    Some(2)
+                } else if (rest.first() == Some(&'<')
+                    && !matches!(rest.get(1), Some('=') | Some('!')))
+                    || rest.first() == Some(&'\'')
+                {
+                    Some(1)
+                } else {
+                    None
+                };
+                if let Some(start) = start {
+                    groups += 1;
+                    let close = if rest.first() == Some(&'\'') {
+                        '\''
+                    } else {
+                        '>'
+                    };
+                    if let Some(end) = find_char(rest, close, start) {
+                        names.push(rest[start..end].iter().collect());
+                    }
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    let mut depth = 0usize;
+    // Whether the item before can take a quantifier, and how far into a quantifier we are (1: after one, 2: after
+    // its lazy or possessive mark).
+    let mut can_repeat = false;
+    let mut quant = 0;
+    let mut i = 0;
+    while i < p.len() {
+        let c = p[i];
+        // An item that can take a quantifier ends at `next`.
+        macro_rules! atom {
+            ($next:expr) => {{
+                let next = $next;
+                i = next;
+                can_repeat = true;
+                quant = 0;
+            }};
+        }
+        match c {
+            '\\' if i + 1 >= p.len() => return Some(p.len()),
+            '\\' => {
+                let d = p[i + 1];
+                match d {
+                    'Q' => {
+                        let end = find(p, &['\\', 'E'], i + 2).unwrap_or(p.len());
+                        if end > i + 2 {
+                            can_repeat = true;
+                            quant = 0;
+                        }
+                        i = (end + 2).min(p.len());
+                    }
+                    'E' => i += 2,
+                    'b' | 'B' | 'A' | 'z' | 'Z' | 'G' | 'K' => {
+                        i += 2;
+                        can_repeat = false;
+                        quant = 0;
+                    }
+                    '1'..='9' => {
+                        let mut j = i + 1;
+                        while j < p.len() && digit(p[j]) {
+                            j += 1;
+                        }
+                        let n: usize = p[i + 1..j].iter().collect::<String>().parse().unwrap_or(0);
+                        if message.starts_with("reference to non-existent subpattern") && n > groups
+                        {
+                            return Some(i + 1);
+                        }
+                        atom!(j);
+                    }
+                    'k' | 'g' if matches!(p.get(i + 2), Some('<') | Some('{') | Some('\'')) => {
+                        let close = match p[i + 2] {
+                            '<' => '>',
+                            '{' => '}',
+                            _ => '\'',
+                        };
+                        let end = find_char(p, close, i + 3).unwrap_or(p.len());
+                        let name: String = p[i + 3..end].iter().collect();
+                        let missing = match name.parse::<usize>() {
+                            Ok(n) => n > groups,
+                            Err(_) => !names.contains(&name),
+                        };
+                        if message.starts_with("reference to non-existent subpattern") && missing {
+                            return Some(i + 3);
+                        }
+                        atom!((end + 1).min(p.len()));
+                    }
+                    'x' | 'o' | 'p' | 'P' | 'N' if p.get(i + 2) == Some(&'{') => {
+                        let end = find_char(p, '}', i + 3).unwrap_or(p.len());
+                        if d == 'x'
+                            && message.starts_with("character code point value")
+                            && u32::from_str_radix(&p[i + 3..end].iter().collect::<String>(), 16)
+                                .map_or(true, |v| v > 0x10FFFF)
+                        {
+                            return Some(end);
+                        }
+                        atom!((end + 1).min(p.len()));
+                    }
+                    _ => atom!(i + 2),
+                }
+            }
+            '[' => {
+                let mut j = i + 1;
+                if p.get(j) == Some(&'^') {
+                    j += 1;
+                }
+                if p.get(j) == Some(&']') {
+                    j += 1;
+                }
+                let mut prev: Option<char> = None;
+                while j < p.len() && p[j] != ']' {
+                    let mut ch = p[j];
+                    let at = j;
+                    if ch == '\\' {
+                        j += 1;
+                        ch = p.get(j).copied().unwrap_or('\\');
+                    }
+                    // A range: "x-y" with y below x.
+                    if ch == '-' && prev.is_some() && p.get(j + 1).is_some_and(|n| *n != ']') {
+                        let hi = p[j + 1];
+                        if hi != '\\'
+                            && message.starts_with("range out of order")
+                            && prev.is_some_and(|lo| lo > hi)
+                        {
+                            return Some(j + 1);
+                        }
+                        j += 2;
+                        prev = None;
+                        continue;
+                    }
+                    let _ = at;
+                    prev = Some(ch);
+                    j += 1;
+                }
+                if j >= p.len() {
+                    return Some(p.len());
+                }
+                atom!(j + 1);
+            }
+            // `(*VERB)`.
+            '(' if p.get(i + 1) == Some(&'*') => {
+                i = find_char(p, ')', i + 2).map_or(p.len(), |e| e + 1);
+            }
+            '(' => {
+                depth += 1;
+                let mut j = i + 1;
+                if p.get(j) == Some(&'?') {
+                    j += 1;
+                    // `(?i)`: options alone open nothing.
+                    let mut k = j;
+                    while k < p.len() && (p[k].is_ascii_alphabetic() || p[k] == '-' || p[k] == '^')
+                    {
+                        k += 1;
+                    }
+                    if k > j && p.get(k) == Some(&')') {
+                        depth -= 1;
+                        i = k + 1;
+                        can_repeat = false;
+                        quant = 0;
+                        continue;
+                    }
+                    if k > j && p.get(k) == Some(&':') {
+                        j = k + 1;
+                    } else {
+                        match (p.get(j), p.get(j + 1)) {
+                            (Some(':' | '=' | '!' | '>' | '|'), _) => j += 1,
+                            (Some('<'), Some('=' | '!')) => j += 2,
+                            (Some('<' | '\''), _) | (Some('P'), Some('<')) => {
+                                let close = if p[j] == '\'' { '\'' } else { '>' };
+                                j = find_char(p, close, j + 1).map_or(p.len(), |e| e + 1);
+                            }
+                            (Some('P'), Some('=')) => {
+                                let end = find_char(p, ')', j + 2).unwrap_or(p.len());
+                                let name: String = p[j + 2..end].iter().collect();
+                                if message.starts_with("reference to non-existent subpattern")
+                                    && !names.contains(&name)
+                                {
+                                    return Some(j + 2);
+                                }
+                                depth -= 1;
+                                atom!((end + 1).min(p.len()));
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                i = j;
+                can_repeat = false;
+                quant = 0;
+            }
+            ')' => {
+                if depth == 0 {
+                    return message
+                        .starts_with("unmatched closing parenthesis")
+                        .then_some(i);
+                }
+                depth -= 1;
+                atom!(i + 1);
+            }
+            '|' | '^' | '$' => {
+                i += 1;
+                can_repeat = false;
+                quant = 0;
+            }
+            '*' | '+' | '?' | '{' => {
+                let end = if c == '{' {
+                    match repeat_end(p, i) {
+                        Some((end, min, max)) => {
+                            if message.starts_with("number too big") && (min > 65535 || max > 65535)
+                                || message.starts_with("numbers out of order")
+                                    && max >= 0
+                                    && min > max
+                            {
+                                return Some(end - 1);
+                            }
+                            end
+                        }
+                        // Not a repeat: a literal brace.
+                        None => {
+                            atom!(i + 1);
+                            continue;
+                        }
+                    }
+                } else {
+                    i + 1
+                };
+                if quant == 1 && (c == '?' || c == '+') {
+                    quant = 2;
+                } else if !can_repeat || quant > 0 {
+                    return message
+                        .starts_with("quantifier does not follow")
+                        .then_some(end - 1);
+                } else {
+                    quant = 1;
+                }
+                i = end;
+            }
+            _ => atom!(i + 1),
+        }
+    }
+    None
+}
+
+/// `QRegularExpression::errorString()` and `patternErrorOffset()` of the trimmed pattern: PCRE2's message and
+/// where it points, in UTF-16 code units as Qt counts them.
+pub(crate) fn regex_error(pattern: &str) -> Option<(String, usize)> {
+    let t = pattern.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let p: Vec<char> = t.chars().collect();
+    let (message, parse_at) = match pcre_prepare(t) {
+        Err(message) => (message, None),
+        Ok(prepared) => {
+            let Some(e) = fancy_regex::Regex::new(&prepared).err() else {
+                // fancy-regex repeats what PCRE2 calls unrepeatable ("^*", "(?i)+", "a{1}{2}").
+                let message = "quantifier does not follow a repeatable item";
+                let at = pcre_error_offset(&p, message)?;
+                return Some((
+                    message.to_owned(),
+                    p[..at].iter().map(|c| c.len_utf16()).sum(),
+                ));
+            };
+            // fancy-regex's byte position, of use only when nothing was rewritten.
+            let at = match &e {
+                fancy_regex::Error::ParseError(at, _) if prepared == t => {
+                    Some(t[..(*at).min(t.len())].chars().count())
+                }
+                _ => None,
+            };
+            (pcre_message(&e), at)
+        }
+    };
+    let at = pcre_error_offset(&p, &message)
+        .or(parse_at)
+        .unwrap_or(p.len())
+        .min(p.len());
+    Some((message, p[..at].iter().map(|c| c.len_utf16()).sum()))
 }
 
 /// `Validation::GoRegex`.
@@ -780,7 +1097,64 @@ pub(crate) fn go_regex(pattern: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::go_regex;
+    use super::{go_regex, regex_error};
+
+    /// Offsets libpcre2 reports for these patterns (UTF mode, so one unit per character here).
+    #[test]
+    fn pcre_offsets() {
+        let at = regex_error;
+        for (pattern, offset, message) in [
+            ("(abc", 4, "missing closing parenthesis"),
+            ("abc)", 3, "unmatched closing parenthesis"),
+            ("a)b)", 1, "unmatched closing parenthesis"),
+            ("[abc", 4, "missing terminating ] for character class"),
+            ("[]a", 3, "missing terminating ] for character class"),
+            ("*a", 0, "quantifier does not follow a repeatable item"),
+            ("a**", 2, "quantifier does not follow a repeatable item"),
+            ("x+++", 3, "quantifier does not follow a repeatable item"),
+            ("^*", 1, "quantifier does not follow a repeatable item"),
+            ("(?i)*", 4, "quantifier does not follow a repeatable item"),
+            ("a|*", 2, "quantifier does not follow a repeatable item"),
+            (
+                "a{1,2}{3}",
+                8,
+                "quantifier does not follow a repeatable item",
+            ),
+            ("a{2,1}", 5, "numbers out of order in {} quantifier"),
+            ("a{99999}", 7, "number too big in {} quantifier"),
+            ("\\", 1, "\\ at end of pattern"),
+            ("x\\1", 2, "reference to non-existent subpattern"),
+            ("(a)(b)\\3", 7, "reference to non-existent subpattern"),
+            (
+                "\\x{110000}",
+                9,
+                "character code point value in \\x{} or \\o{} is too large",
+            ),
+            ("\\Qa)\\E)", 6, "unmatched closing parenthesis"),
+        ] {
+            assert_eq!(at(pattern), Some((message.to_owned(), offset)), "{pattern}");
+        }
+        // Qt counts UTF-16 units: an emoji is two.
+        assert_eq!(regex_error("\u{1F600}(").map(|e| e.1), Some(3));
+        assert_eq!(regex_error("ok|fine"), None);
+        for valid in [
+            r"\d+?",
+            r"a{2}?",
+            r"(?:a|b)+",
+            r"[a-z]*",
+            r"\p{L}+",
+            r"(?<n>x)*\k<n>",
+            r"(*UTF)a+",
+            r"x{,3}",
+            r"[[:alpha:]]+",
+            r"(?i)abc",
+            r"(?i:a)*",
+            r"^\Q*\E+$",
+            r"a++b*+",
+        ] {
+            assert_eq!(regex_error(valid), None, "{valid}");
+        }
+    }
 
     #[test]
     fn go_regex_checks() {
