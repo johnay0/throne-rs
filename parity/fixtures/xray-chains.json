@@ -1,5 +1,5 @@
 {
-  "description": "Chains mixing sing-box and Xray hops: sing-box behind Xray, Xray behind sing-box, two Xray hops, sing-box on both sides of Xray, and too many core switches; an XDNS profile with Throne's resolver lines (a declared gap).",
+  "description": "Chains mixing sing-box and Xray hops: sing-box behind Xray, Xray behind sing-box, two Xray hops, sing-box on both sides of Xray, and too many core switches; an XDNS profile with Throne's resolver lines.",
   "groups": [{"name": "Default", "profiles": [
     {"type": "shadowsocks", "tag": "ss hop", "server": "203.0.113.10", "server_port": 8388, "method": "aes-128-gcm", "password": "pw"},
     {"tag": "xray a", "protocol": "vless", "settings": {"address": "a.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},

@@ -1,5 +1,5 @@
 {
- "description": "dnstt (DNSTT and VayDNS) outbounds: resolver lines of every shape (IPs with ports, udp/tcp/tls/https URLs with the global uTLS fingerprint, IPv4 and IPv6 ranges expanded and deduplicated), tcp_fallback on udp resolvers, the system resolver default, every backend, VayDNS knobs, dial fields, a stored server dropped, and refused resolvers (bad line, oversized range); a resolver IP list is a gap.",
+ "description": "dnstt (DNSTT and VayDNS) outbounds: resolver lines of every shape (IPs with ports, udp/tcp/tls/https URLs with the global uTLS fingerprint, IPv4 and IPv6 ranges expanded and deduplicated), tcp_fallback on udp resolvers, the system resolver default, every backend, VayDNS knobs, dial fields, a stored server dropped, and refused resolvers (bad line, oversized range); a resolver IP list (the seeded WARP WireGuard list).",
  "settings": {
   "utlsFingerprint": "firefox"
  },
