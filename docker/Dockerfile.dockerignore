@@ -1,0 +1,4 @@
+# The context is the unpacked Linux zips: send only those dirs.
+*
+!linux-amd64
+!linux-arm64

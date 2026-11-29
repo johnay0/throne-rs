@@ -553,15 +553,15 @@ pub fn run_print_connection(wd: &Path, config_dir: &Path, api_listen: Option<&st
 }
 
 /// `HeadlessApi::StatusBlock` for an API that listens on `listen` (`None`: off) with its key in `key_file`.
-pub fn api_block(listen: Option<std::net::SocketAddr>, key_file: &Path) -> Value {
+pub fn api_block(listen: Option<std::net::SocketAddr>, key_file: &Path, source: &str) -> Value {
     match listen {
         Some(l) => json!({
-            "source": "flags",
+            "source": source,
             "state": "listening",
             "listen": l.to_string(),
             "key_file": key_file.to_string_lossy(),
         }),
-        None => json!({"source": "flags", "state": "off"}),
+        None => json!({"source": source, "state": "off"}),
     }
 }
 
