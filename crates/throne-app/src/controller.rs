@@ -199,6 +199,9 @@ struct FormState {
     form: crate::profile_form::Form,
     original: serde_json::Map<String, serde_json::Value>,
     values: Vec<String>,
+    /// The Server Address section, for a profile an endpoint source can point elsewhere.
+    endpoint: Option<crate::profile_endpoint::ProfileEndpoint>,
+    gid: i64,
     /// One model per section, updated row by row so a focused field is not rebuilt on each keystroke.
     rows: Vec<Rc<VecModel<crate::ProfileFormRow>>>,
     sections: Rc<VecModel<crate::ProfileFormSection>>,
@@ -494,6 +497,9 @@ impl App {
             let ctx = ctx.clone();
             ui.on_form_chosen(move |r, i| {
                 ctx.form_changed(|f| {
+                    if let Some(e) = f.endpoint.as_mut().filter(|e| e.owns(r as usize)) {
+                        return e.choose(r as usize, i.max(0) as usize);
+                    }
                     crate::profile_form::choose(
                         &f.form,
                         &mut f.values,
@@ -2291,6 +2297,13 @@ impl Ctx {
         let Some(ui) = self.ui.upgrade() else { return };
         let original = p.outbound.json().clone();
         let values = crate::profile_form::load(&form, &original);
+        let lists: Vec<(i64, String)> = (self.db())
+            .and_then(|db| db.ip_lists(false).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|l| (l.id, l.name))
+            .collect();
+        let endpoint = crate::profile_endpoint::ProfileEndpoint::load(p, &lists, &form);
         ui.set_form_error(SharedString::new());
         ui.set_form_title(format!("{}: {}", form.title, p.name()).into());
         self.view.borrow_mut().form = Some(FormState {
@@ -2298,6 +2311,8 @@ impl Ctx {
             form,
             original,
             values,
+            endpoint,
+            gid: p.gid,
             rows: Vec::new(),
             sections: Rc::new(VecModel::default()),
         });
@@ -2317,7 +2332,24 @@ impl Ctx {
             Some(m) => pf::place_refusal(&st.form, &st.values, m),
             None => pf::check(&st.form, &st.values, &st.original),
         });
-        let sections = pf::view(&st.form, &st.values, &checked);
+        let mut sections = pf::view(&st.form, &st.values, &checked);
+        if let Some(e) = &st.endpoint {
+            let mut draft = Profile::new(
+                st.gid,
+                throne_model::Outbound::from_json(pf::store(&st.form, &st.values, &st.original)),
+            );
+            draft.profile_type = st.form.profile_type.clone();
+            db.with_endpoints(|r| {
+                e.place(&mut sections, &crate::i18n::tr(&e.hint(r, st.gid)));
+                let target = crate::profile_endpoint::effective(r, &draft, Some(e));
+                crate::profile_endpoint::show_effective_address(
+                    &st.form,
+                    &st.values,
+                    &mut sections,
+                    &target,
+                );
+            });
+        }
         let to_row = |r: &pf::RowView| crate::ProfileFormRow {
             index: r.index as i32,
             kind: r.kind,
@@ -2415,16 +2447,19 @@ impl Ctx {
             return;
         };
         let env = throne_model::diag::validate::Env::from_settings(&crate::assemble::settings(&db));
-        let Some((profile_id, out, has_error)) = self.view.borrow().form.as_ref().map(|st| {
-            let checked = throne_model::diag::validate::with_env(env.clone(), || {
-                crate::profile_form::check(&st.form, &st.values, &st.original)
-            });
-            (
-                st.profile_id,
-                crate::profile_form::store(&st.form, &st.values, &st.original),
-                checked.has_error,
-            )
-        }) else {
+        let Some((profile_id, out, has_error, endpoint)) =
+            self.view.borrow().form.as_ref().map(|st| {
+                let checked = throne_model::diag::validate::with_env(env.clone(), || {
+                    crate::profile_form::check(&st.form, &st.values, &st.original)
+                });
+                (
+                    st.profile_id,
+                    crate::profile_form::store(&st.form, &st.values, &st.original),
+                    checked.has_error,
+                    st.endpoint.as_ref().map(|e| e.source()),
+                )
+            })
+        else {
             return;
         };
         if has_error {
@@ -2452,6 +2487,9 @@ impl Ctx {
             }
         };
         profile.outbound = outbound;
+        if let Some(endpoint) = endpoint {
+            profile.endpoint = endpoint;
+        }
         if let Err(e) = db.save_profile(&profile) {
             return ui.set_form_error(e.to_string().into());
         }

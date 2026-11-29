@@ -21,6 +21,7 @@ mod instance;
 mod logbuf;
 mod palette;
 mod paths;
+mod profile_endpoint;
 mod profile_form;
 mod qr_scan;
 mod restart;
