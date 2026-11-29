@@ -79,14 +79,21 @@ impl ProfileFilter {
         }
     }
 
+    #[cfg(test)]
     fn accepts(&self, p: &Profile) -> bool {
+        self.accepts_with(p, "")
+    }
+
+    /// `effective`: the host an endpoint source makes the profile dial (`EffectiveEndpointHost`), which the
+    /// address filter also matches.
+    fn accepts_with(&self, p: &Profile, effective: &str) -> bool {
         let has = |hay: &str, needle: &str| hay.to_lowercase().contains(&needle.to_lowercase());
         if !self.address.is_empty() {
             if self.address.starts_with("port=") {
                 if !self.port_matches(i64::from(p.outbound.server_port())) {
                     return false;
                 }
-            } else if !has(&p.outbound.address(), &self.address) {
+            } else if !has(&p.outbound.address(), &self.address) && !has(effective, &self.address) {
                 return false;
             }
         }
@@ -1118,14 +1125,26 @@ impl Ctx {
             address: ui.get_filter_address().to_string(),
             name: ui.get_filter_name().to_string(),
         };
-        // `DisplayedProfiles`: pins first, then the kept sort or the arrangement.
-        let profiles: Vec<Profile> = self
-            .db()
-            .and_then(|db| db.displayed_profiles(gid).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|p| filter.accepts(p))
+        // `DisplayedProfiles`: pins first, then the kept sort or the arrangement; the Address column shows
+        // `DisplayEffectiveAddress`.
+        let names: std::collections::HashMap<i64, String> = (self.view.borrow().groups.iter())
+            .map(|g| (g.id, g.name.clone()))
             .collect();
+        let group_name = |gid: i64| names.get(&gid).cloned();
+        let (profiles, addresses): (Vec<Profile>, Vec<String>) = self
+            .db()
+            .map(|db| {
+                db.with_endpoints(|endpoints| {
+                    (db.displayed_profiles(gid).unwrap_or_default().into_iter())
+                        .filter(|p| filter.accepts_with(p, &endpoints.effective_host(p)))
+                        .map(|p| {
+                            let address = endpoints.display_effective_address(&p, &group_name);
+                            (p, address)
+                        })
+                        .unzip()
+                })
+            })
+            .unwrap_or_default();
         let running = self.rt.block_on(self.engine.running_profile());
         let (settings, show_security) = self
             .db()
@@ -1140,7 +1159,8 @@ impl Ctx {
             .unwrap_or_default();
         let rows: Vec<ModelRc<StandardListViewItem>> = profiles
             .iter()
-            .map(|p| {
+            .zip(addresses)
+            .map(|(p, address)| {
                 // `ProfilesTableModel`'s Type column: `DisplayType`, with the security when shown.
                 let mut kind = throne_model::group_order::display_type(p);
                 if show_security {
@@ -1164,11 +1184,10 @@ impl Ctx {
                 } else {
                     p.name().to_owned()
                 };
-                let cells: Vec<StandardListViewItem> =
-                    [kind, p.outbound.address(), name, latency, traffic]
-                        .into_iter()
-                        .map(|s| StandardListViewItem::from(SharedString::from(s)))
-                        .collect();
+                let cells: Vec<StandardListViewItem> = [kind, address, name, latency, traffic]
+                    .into_iter()
+                    .map(|s| StandardListViewItem::from(SharedString::from(s)))
+                    .collect();
                 ModelRc::new(VecModel::from(cells))
             })
             .collect();
