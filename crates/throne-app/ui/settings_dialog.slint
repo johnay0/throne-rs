@@ -18,6 +18,8 @@ export struct SettingRow {
     warning: string,
     tip: string,
     services: [ServiceCheckLine],
+    // An editable combo box's (kind 7) names beside `options` (a provider's, or empty).
+    hints: [string],
 }
 
 export component SettingsDialog inherits Rectangle {
@@ -38,6 +40,8 @@ export component SettingsDialog inherits Rectangle {
     callback extra(string);
     // A service in the service-check list turned on or off.
     callback service-toggled(string, bool);
+    // An editable combo box's item picked: the row and the item's text.
+    callback picked(int, string);
 
     background: #00000080;
     TouchArea { }
@@ -90,6 +94,30 @@ export component SettingsDialog inherits Rectangle {
                                 current-index: row.index;
                                 horizontal-stretch: 1;
                                 selected => { root.chosen(i, self.current-index); }
+                            }
+                        }
+                        // An editable combo box (`xray_geoip_url`): typed, or picked from its list.
+                        if row.kind == 7: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; }
+                            LineEdit {
+                                text: row.text;
+                                horizontal-stretch: 1;
+                                edited(t) => { root.text-edited(i, t); }
+                            }
+                            pick := Button {
+                                text: "▾";
+                                clicked => { pick-menu.show({ x: self.x + self.width - pick-menu.x - 420px, y: self.y + self.height - pick-menu.y }); }
+                            }
+                            pick-menu := ContextMenuArea {
+                                enabled: false;
+                                width: 0px;
+                                Menu {
+                                    for o[k] in row.options: MenuItem {
+                                        title: row.hints[k] != "" ? row.hints[k] + " — " + o : o;
+                                        activated => { root.picked(i, o); }
+                                    }
+                                }
                             }
                         }
                         // `QtExtKeySequenceEdit`: click, then press the combination; Clear empties it.

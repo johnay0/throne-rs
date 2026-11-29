@@ -2077,6 +2077,7 @@ impl Ctx {
             Kind::Text(_) => (2, Vec::new(), 0),
             Kind::Lines(_) => (4, Vec::new(), 0),
             Kind::ServiceChecks => (5, Vec::new(), 0),
+            Kind::GeoUrl { .. } => (7, Vec::new(), 0),
             Kind::KeySeq { .. } => (6, Vec::new(), 0),
             Kind::Choice(shown, stored) => {
                 let index = match stored {
@@ -2135,12 +2136,15 @@ impl Ctx {
                 });
                 row_fields.push(None);
             }
-            rows.push(Self::settings_row(
-                f,
-                &st.values[i],
-                problems[i].clone(),
-                warnings[i].clone(),
-            ));
+            let mut row =
+                Self::settings_row(f, &st.values[i], problems[i].clone(), warnings[i].clone());
+            if let crate::settings_dialog::Kind::GeoUrl {
+                geoip, history_key, ..
+            } = f.kind
+            {
+                geo_history::fill(&self.db_path, &mut row, geoip, history_key);
+            }
+            rows.push(row);
             row_fields.push(Some(i));
         }
         st.rows = Rc::new(VecModel::from(rows));
@@ -6201,6 +6205,11 @@ impl Ctx {
             cmd if cmd.starts_with("chain:") => self.chain_action(&cmd["chain:".len()..]),
             cmd if cmd.starts_with("rts:") => self.runtime_extras_action(&cmd["rts:".len()..]),
             cmd if cmd.starts_with("graph:") => self.graph_action(&cmd["graph:".len()..]),
+            pick if pick.starts_with("settings_pick:") => {
+                if let Some((row, text)) = pick["settings_pick:".len()..].split_once(':') {
+                    self.settings_pick(row.parse().unwrap_or(usize::MAX), text);
+                }
+            }
             "otp_import_scanned" => {
                 if let Some(ui) = self.ui.upgrade() {
                     let text = ui.get_otp_import_text().to_string();
@@ -6437,6 +6446,8 @@ impl Ctx {
                         })
                     };
                     let Some(url) = url else { return };
+                    // `rememberGeoAssetUrl`, saved at once.
+                    self.remember_geo_url(&format!("{key}_history"), &url);
                     if !crate::assets::claim_geo(file) {
                         return self.message("Download geo asset\n\nA geo asset download is already running.");
                     }
@@ -6650,6 +6661,7 @@ fn display_time(secs: i64) -> String {
 use crate::data_view::readable_size;
 
 mod chain;
+mod geo_history;
 mod move_group;
 mod otp_extras;
 mod profile_forms;

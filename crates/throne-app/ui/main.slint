@@ -1143,6 +1143,7 @@ export component MainWindow inherits Window {
         extra-buttons: root.settings-extra-buttons;
         extra(b) => { root.action("settings_extra:" + b); }
         service-toggled(id, on) => { root.action("settings_service:" + (on ? "1:" : "0:") + id); }
+        picked(i, text) => { root.action("settings_pick:" + i + ":" + text); }
     }
 
     if root.group-dialog-open: GroupDialog {
