@@ -80,6 +80,17 @@ pub struct StartInfo {
     pub outbound_names: std::collections::HashMap<String, String>,
     /// The auto selector the config runs, watched while it runs.
     pub auto_selector: Option<SelectorInfo>,
+    /// What the route lookup reads about the running config.
+    pub route_rules: RouteRules,
+}
+
+/// `SetRunningRouteRules`: each `route.rules` entry's origin, the outbounds' display names, and the
+/// routing profile the config was built with.
+#[derive(Debug, Clone, Default)]
+pub struct RouteRules {
+    pub origins: Vec<throne_model::route::RuleOrigin>,
+    pub outbound_names: std::collections::HashMap<String, String>,
+    pub route_id: i64,
 }
 
 /// Where the system proxy points: the mixed inbound (`InboundConnectHost`, `inbound_socks_port`) and the
@@ -173,6 +184,7 @@ pub struct Engine {
     traffic_alive: Arc<std::sync::Mutex<Option<watch::Sender<bool>>>>,
     /// The running auto selector, as last polled.
     selector: Arc<std::sync::Mutex<Option<SelectorView>>>,
+    route_rules: Arc<std::sync::Mutex<RouteRules>>,
 }
 
 struct TrafficSink {
@@ -223,6 +235,7 @@ impl Engine {
             connections: Arc::default(),
             traffic_alive: Arc::default(),
             selector: Arc::default(),
+            route_rules: Arc::default(),
         };
         let e = engine.clone();
         tokio::spawn(async move {
@@ -287,6 +300,7 @@ impl Engine {
     /// `SetChainGroups` and the looper for the started profile.
     fn start_traffic(&self, client: CoreClient, info: StartInfo, profile_id: i64) {
         let selector_info = info.auto_selector.clone();
+        *self.route_rules.lock().expect("route rules") = info.route_rules.clone();
         self.traffic
             .lock()
             .expect("traffic")
@@ -440,6 +454,12 @@ impl Engine {
 
     pub async fn running_profile(&self) -> Option<i64> {
         self.shared.lock().await.running
+    }
+
+    /// `GetRunningRouteRules`: `None` while nothing runs.
+    pub async fn running_rules(&self) -> Option<RouteRules> {
+        self.shared.lock().await.running?;
+        Some(self.route_rules.lock().expect("route rules").clone())
     }
 
     /// The connected core, waiting up to `wait` for one that is starting.

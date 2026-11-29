@@ -14,6 +14,7 @@ import { BackupDialog, BackupParts } from "backup_dialog.slint";
 import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
 import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
+import { RouteLookupDialog } from "route_lookup.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow }
@@ -112,6 +113,23 @@ export component MainWindow inherits Window {
     in property <string> qr-link;
     in-out property <bool> qr-deep;
     callback qr-deep-toggled(bool);
+    // Route Lookup.
+    in-out property <bool> rt-open: false;
+    in property <bool> rt-running;
+    in property <string> rt-scope;
+    in property <[string]> rt-routes;
+    in-out property <int> rt-route-index;
+    in-out property <string> rt-process;
+    in-out property <string> rt-domain;
+    in-out property <string> rt-ip;
+    in-out property <string> rt-port: "443";
+    in-out property <int> rt-network;
+    in-out property <int> rt-protocol;
+    in property <bool> rt-busy;
+    in property <string> rt-headline;
+    in property <string> rt-summary;
+    in property <string> rt-skipped;
+    in property <[[StandardListViewItem]]> rt-steps;
     // Auto Selector Stats.
     in-out property <bool> as-open: false;
     in property <string> as-headline;
@@ -594,6 +612,26 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.rt-open: RouteLookupDialog {
+        running: root.rt-running;
+        scope: root.rt-scope;
+        routes: root.rt-routes;
+        route-index <=> root.rt-route-index;
+        process <=> root.rt-process;
+        domain <=> root.rt-domain;
+        ip <=> root.rt-ip;
+        port <=> root.rt-port;
+        network <=> root.rt-network;
+        protocol <=> root.rt-protocol;
+        busy: root.rt-busy;
+        headline: root.rt-headline;
+        summary: root.rt-summary;
+        skipped: root.rt-skipped;
+        steps: root.rt-steps;
+        test => { root.action("rt_test"); }
+        closed => { root.rt-open = false; }
     }
 
     if root.as-open: AutoSelectorDialog {

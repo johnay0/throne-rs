@@ -448,3 +448,41 @@ impl RouteProfile {
         res
     }
 }
+
+/// `RouteRuleOriginKind`: what put a rule into the built `route.rules`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleOriginKind {
+    ProfileRule,
+    RawRule,
+    XrayBridge,
+    ExtraCore,
+    SystemDns,
+    Sniff,
+    Resolve,
+    DnsHijack,
+    DnsInboundReject,
+    AdBlock,
+    EndpointGate,
+    L3Bridge,
+    TunnelGate,
+    BlockFinal,
+}
+
+/// `RouteRuleOrigin`: `profile_rule` indexes the routing profile's rules (-1 for none); `name` is the
+/// rule's name, or the outbound tag a gate concerns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleOrigin {
+    pub kind: RuleOriginKind,
+    pub profile_rule: i64,
+    pub name: String,
+}
+
+impl RuleOrigin {
+    pub fn new(kind: RuleOriginKind, name: &str) -> Self {
+        Self {
+            kind,
+            profile_rule: -1,
+            name: name.to_owned(),
+        }
+    }
+}

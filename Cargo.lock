@@ -5630,6 +5630,7 @@ version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
  "throne-ipc",
+ "throne-model",
  "throne-proto",
  "throne-sys",
  "tokio",

@@ -355,10 +355,20 @@ pub fn route_rules(
     outbound_map: &BTreeMap<i64, String>,
     adblock: bool,
 ) -> Vec<Value> {
+    route_rules_indexed(rules, outbound_map, adblock).0
+}
+
+/// `route_rules` with `sourceIndexes`: each built rule's index in `rules`, -1 for the adblock rule.
+pub fn route_rules_indexed(
+    rules: &[RouteRule],
+    outbound_map: &BTreeMap<i64, String>,
+    adblock: bool,
+) -> (Vec<Value>, Vec<i64>) {
     let adblock_rule = || json!({"action": "reject", "rule_set": [tags::ADBLOCK_RULE_SET]});
     let mut res = Vec::new();
+    let mut sources = Vec::new();
     let mut added_adblock = false;
-    for rule in rules {
+    for (index, rule) in rules.iter().enumerate() {
         if rule.disabled || (rule.kind != rule_type::CUSTOM && rule.simple_is_empty()) {
             continue;
         }
@@ -373,20 +383,35 @@ pub fn route_rules(
         let obj = rule_json(rule, &tag);
         if !added_adblock && adblock && obj.get("action").and_then(Value::as_str) == Some("route") {
             res.push(adblock_rule());
+            sources.push(-1);
             added_adblock = true;
         }
         res.push(Value::Object(obj));
+        sources.push(index as i64);
     }
     if !added_adblock && adblock {
         res.push(adblock_rule());
+        sources.push(-1);
     }
-    res
+    (res, sources)
 }
 
 /// `withL3BridgeTwins`: a pre-match twin ahead of each plain rule to the direct outbound.
 pub fn with_l3_bridge_twins(rules: Vec<Value>) -> Vec<Value> {
+    let mut origins = Vec::new();
+    with_l3_bridge_twins_tracked(rules, &mut origins)
+}
+
+/// `with_l3_bridge_twins` keeping `origins` in step (each twin an `L3Bridge` copy of its rule); origins
+/// that do not match the rules are dropped.
+pub fn with_l3_bridge_twins_tracked(
+    rules: Vec<Value>,
+    origins: &mut Vec<throne_model::route::RuleOrigin>,
+) -> Vec<Value> {
+    let tracked = origins.len() == rules.len();
+    let mut res_origins = Vec::new();
     let mut res = Vec::with_capacity(rules.len());
-    for rule in rules {
+    for (i, rule) in rules.into_iter().enumerate() {
         let action = rule
             .get("action")
             .and_then(Value::as_str)
@@ -400,9 +425,19 @@ pub fn with_l3_bridge_twins(rules: Vec<Value>) -> Vec<Value> {
             twin["action"] = "route".into();
             twin["outbound"] = tags::L3_DIRECT.into();
             res.push(twin);
+            if tracked {
+                res_origins.push(throne_model::route::RuleOrigin {
+                    kind: throne_model::route::RuleOriginKind::L3Bridge,
+                    ..origins[i].clone()
+                });
+            }
         }
         res.push(rule);
+        if tracked {
+            res_origins.push(origins[i].clone());
+        }
     }
+    *origins = res_origins;
     res
 }
 

@@ -83,6 +83,33 @@ impl DbBuilder {
     }
 }
 
+/// `outboundNames`: the profile behind each tag a build made, so lists show profiles, not tags.
+pub fn outbound_names(
+    db: &throne_db::Database,
+    profile_id: i64,
+    built: &throne_config::BuildOutput,
+) -> std::collections::HashMap<String, String> {
+    let display = |id: i64| {
+        db.profile(id)
+            .ok()
+            .flatten()
+            .map(|p| throne_model::subscription::display_name(&p.outbound))
+            .unwrap_or_default()
+    };
+    let mut names = std::collections::HashMap::new();
+    names.insert("proxy".to_owned(), display(profile_id));
+    for g in &built.traffic {
+        if let Some(id) = g.route_profile {
+            names.insert(g.watch_tag.clone(), display(id));
+        }
+    }
+    // Connections carry the member the selector picked, never the group's own tag.
+    for (tag, id) in built.auto_selector.iter().flat_map(|s| &s.members) {
+        names.insert(tag.clone(), display(*id));
+    }
+    names
+}
+
 impl Builder for DbBuilder {
     fn build(&self, profile_id: i64, tun: bool) -> Built {
         let db = match throne_db::Database::open(&self.db_path) {
@@ -120,30 +147,24 @@ impl Builder for DbBuilder {
                 credited.sort_unstable();
                 credited.dedup();
                 self.snapshot_meta(&db, &credited);
-                // `outboundNames`: the connections list shows profiles, not tags.
-                let display = |id: i64| {
-                    db.profile(id)
+                let outbound_names = outbound_names(&db, profile_id, &built);
+                let route_rules = throne_engine::RouteRules {
+                    origins: built.rule_origins.clone(),
+                    outbound_names: outbound_names.clone(),
+                    route_id: db
+                        .group(profile.gid)
                         .ok()
                         .flatten()
-                        .map(|p| throne_model::subscription::display_name(&p.outbound))
-                        .unwrap_or_default()
+                        .map_or(settings.current_route_id, |g| {
+                            crate::assemble::route_id_for(&db, &settings, &g)
+                        }),
                 };
-                let mut outbound_names = std::collections::HashMap::new();
-                outbound_names.insert("proxy".to_owned(), display(profile_id));
-                for g in &built.traffic {
-                    if let Some(id) = g.route_profile {
-                        outbound_names.insert(g.watch_tag.clone(), display(id));
-                    }
-                }
-                // Connections carry the member the selector picked, never the group's own tag.
-                for (tag, id) in built.auto_selector.iter().flat_map(|s| &s.members) {
-                    outbound_names.insert(tag.clone(), display(*id));
-                }
                 Built::Request(
                     Box::new(req),
                     throne_engine::StartInfo {
                         traffic: groups,
                         outbound_names,
+                        route_rules,
                         auto_selector: built.auto_selector.as_ref().map(|s| {
                             throne_engine::SelectorInfo {
                                 group_tag: s.group_tag.clone(),

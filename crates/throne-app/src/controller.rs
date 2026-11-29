@@ -137,6 +137,10 @@ struct View {
     otp_editing: Option<i64>,
     /// The member tag behind each Auto Selector Stats row.
     as_tags: Vec<String>,
+    /// The routing profiles behind Route Lookup's combo box.
+    rt_route_ids: Vec<i64>,
+    /// The request Route Lookup last sent, for its offline retry.
+    rt_request: Option<throne_proto::TestRouteRequest>,
     /// The test the data view follows (`testPanelSeeded` until `testPanelsCleared`).
     test: Option<TestRun>,
 }
@@ -3220,6 +3224,237 @@ impl Ctx {
         self.render_data_view();
     }
 
+    /// `DialogRuleTester::updateHeader`: the running config's scope, or the routing profiles to build from.
+    fn rt_header(&self) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        if let Some(rules) = self.rt.block_on(self.engine.running_rules()) {
+            let name = db
+                .route_profile(rules.route_id)
+                .ok()
+                .flatten()
+                .map(|r| r.name);
+            ui.set_rt_scope(
+                crate::route_lookup::scope_text(rules.route_id, name.as_deref()).into(),
+            );
+            ui.set_rt_running(true);
+            return;
+        }
+        let routes = db.route_summaries().unwrap_or_default();
+        let ids: Vec<i64> = routes.iter().map(|r| r.id).collect();
+        let selected = {
+            let view = self.view.borrow();
+            view.rt_route_ids
+                .get(ui.get_rt_route_index() as usize)
+                .copied()
+        };
+        let current = crate::assemble::settings(&db).current_route_id;
+        let index = selected
+            .and_then(|id| ids.iter().position(|i| *i == id))
+            .or_else(|| ids.iter().position(|i| *i == current))
+            .unwrap_or(0);
+        ui.set_rt_routes(ModelRc::new(VecModel::from(
+            routes
+                .into_iter()
+                .map(|r| SharedString::from(r.name))
+                .collect::<Vec<_>>(),
+        )));
+        ui.set_rt_route_index(index as i32);
+        self.view.borrow_mut().rt_route_ids = ids;
+        ui.set_rt_running(false);
+    }
+
+    /// `showMessage`: one line, no result.
+    fn rt_message(ui: &MainWindow, text: &str) {
+        ui.set_rt_headline(text.into());
+        ui.set_rt_summary(SharedString::new());
+        ui.set_rt_skipped(SharedString::new());
+        ui.set_rt_steps(ModelRc::new(
+            VecModel::<ModelRc<StandardListViewItem>>::default(),
+        ));
+    }
+
+    /// `runTest`.
+    fn rt_test(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_rt_busy() {
+            return;
+        }
+        let request = crate::route_lookup::build_request(
+            &ui.get_rt_process(),
+            &ui.get_rt_domain(),
+            &ui.get_rt_ip(),
+            ui.get_rt_port().trim().parse().unwrap_or(443),
+            crate::route_lookup::NETWORKS
+                .get(ui.get_rt_network() as usize)
+                .copied()
+                .unwrap_or("tcp"),
+            crate::route_lookup::PROTOCOLS
+                .get(ui.get_rt_protocol() as usize)
+                .copied()
+                .unwrap_or("auto"),
+        );
+        let request = match request {
+            Ok(r) => r,
+            Err(e) => return Self::rt_message(&ui, &e),
+        };
+        self.view.borrow_mut().rt_request = Some(request.clone());
+        self.rt_header();
+        match self.rt.block_on(self.engine.running_rules()) {
+            Some(rules) => {
+                let names = crate::route_lookup::Names {
+                    origins: rules.origins,
+                    outbound_names: rules.outbound_names,
+                    built_with: String::new(),
+                };
+                self.rt_send(request, names, true);
+            }
+            None => self.rt_offline(),
+        }
+    }
+
+    /// `testOffline` with `BuildRuleTestConfig`: the config the chosen routing profile would start with,
+    /// built from the selected profile, the remembered one, or the first that builds (four tries).
+    fn rt_offline(&self) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let Some(mut request) = self.view.borrow().rt_request.clone() else {
+            return;
+        };
+        let route_id = self
+            .view
+            .borrow()
+            .rt_route_ids
+            .get(ui.get_rt_route_index() as usize)
+            .copied();
+        let Some(route_id) = route_id else {
+            return Self::rt_message(&ui, &crate::i18n::tr("Select a routing profile to test."));
+        };
+        if db.route_profile(route_id).ok().flatten().is_none() {
+            let e = crate::i18n::tr("The routing profile no longer exists.");
+            return Self::rt_message(
+                &ui,
+                &crate::i18n::tr("Could not build the configuration: %1").replace("%1", &e),
+            );
+        }
+        let settings = crate::assemble::settings(&db);
+        let mut candidates: Vec<i64> = self.current_profile().map(|p| p.id).into_iter().collect();
+        candidates.push(settings.remember_id);
+        let mut all: Vec<i64> = db
+            .all_profiles()
+            .unwrap_or_default()
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        all.sort_unstable();
+        candidates.extend(all);
+        let (mut tried, mut attempts, mut error) = (Vec::new(), 0, String::new());
+        for id in candidates {
+            if id < 0 || tried.contains(&id) {
+                continue;
+            }
+            tried.push(id);
+            let Some(p) = db.profile(id).ok().flatten() else {
+                continue;
+            };
+            if p.profile_type == "autoselector"
+                || throne_model::autoselector::is_xray_full_config(&p.outbound)
+            {
+                continue;
+            }
+            match crate::assemble::build_profile(&db, &settings, &p, Some(route_id), false) {
+                Ok(built) => {
+                    request.config = Some(built.config.to_string());
+                    let names = crate::route_lookup::Names {
+                        origins: built.rule_origins.clone(),
+                        outbound_names: crate::run::outbound_names(&db, id, &built),
+                        built_with: throne_model::subscription::display_name(&p.outbound),
+                    };
+                    return self.rt_send(request, names, false);
+                }
+                Err(e) => {
+                    if error.is_empty() {
+                        error = e.to_string();
+                    }
+                    attempts += 1;
+                    if attempts >= 4 {
+                        break;
+                    }
+                }
+            }
+        }
+        if error.is_empty() {
+            error = crate::i18n::tr(
+                "No profile can be used to build the routing configuration: add a proxy profile first.",
+            );
+        }
+        Self::rt_message(
+            &ui,
+            &crate::i18n::tr("Could not build the configuration: %1").replace("%1", &error),
+        );
+    }
+
+    /// `send` and `finish`: the core's answer, or a retry offline when the running instance went away.
+    fn rt_send(
+        &self,
+        request: throne_proto::TestRouteRequest,
+        names: crate::route_lookup::Names,
+        fall_back: bool,
+    ) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        ui.set_rt_busy(true);
+        Self::rt_message(&ui, &crate::i18n::tr("Testing…"));
+        let (engine, weak) = (self.engine.clone(), self.ui.clone());
+        self.rt.spawn(async move {
+            let reply = match engine.client(std::time::Duration::from_secs(2)).await {
+                Some(c) => c.test_route(&request).await.map_err(|e| e.to_string()),
+                None => Err(crate::i18n::tr("the core did not answer")),
+            };
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_rt_busy(false);
+                let failure = match &reply {
+                    Err(e) => e.clone(),
+                    Ok(r) => r.error().to_owned(),
+                };
+                if failure.is_empty() {
+                    let Ok(reply) = reply else { return };
+                    let shown = crate::route_lookup::show_result(&reply, &names);
+                    ui.set_rt_headline(shown.headline.into());
+                    ui.set_rt_summary(shown.summary.into());
+                    ui.set_rt_skipped(shown.skipped.into());
+                    let rows: Vec<ModelRc<StandardListViewItem>> = shown
+                        .rows
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, cells)| {
+                            let mut cells = cells.to_vec();
+                            // 1.4.5 bolds the deciding step.
+                            if shown.deciding == Some(i) {
+                                cells[0] = format!("▸ {}", cells[0]);
+                            }
+                            ModelRc::new(VecModel::from(
+                                cells
+                                    .into_iter()
+                                    .map(|c| StandardListViewItem::from(SharedString::from(c)))
+                                    .collect::<Vec<_>>(),
+                            ))
+                        })
+                        .collect();
+                    ui.set_rt_steps(ModelRc::new(VecModel::from(rows)));
+                } else if fall_back && crate::route_lookup::not_running(&failure) {
+                    ui.invoke_action("rt_offline_retry".into());
+                } else {
+                    Self::rt_message(
+                        &ui,
+                        &crate::i18n::tr("The test failed: %1").replace("%1", &failure),
+                    );
+                }
+            });
+        });
+    }
+
     /// `testPanelSeeded`: the data view follows a new test of `total` profiles.
     fn begin_test(
         &self,
@@ -3568,6 +3803,17 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            "actionRule_Tester" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_rt_open(true);
+                }
+                self.rt_header();
+            }
+            "rt_test" => self.rt_test(),
+            "rt_offline_retry" => {
+                self.rt_header();
+                self.rt_offline();
+            }
             "actionAuto_Selector" => {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_as_footer(SharedString::new());
@@ -3584,6 +3830,19 @@ impl Ctx {
                 }
             }
             "form_ok" if cfg!(debug_assertions) => self.form_accepted(),
+            set if cfg!(debug_assertions) && set.starts_with("rt_set:") => {
+                if let (Some(ui), Some((field, value))) =
+                    (self.ui.upgrade(), set["rt_set:".len()..].split_once(':'))
+                {
+                    match field {
+                        "process" => ui.set_rt_process(value.into()),
+                        "domain" => ui.set_rt_domain(value.into()),
+                        "ip" => ui.set_rt_ip(value.into()),
+                        "port" => ui.set_rt_port(value.into()),
+                        _ => {}
+                    }
+                }
+            }
             row if cfg!(debug_assertions) && row.starts_with("as_row_") => {
                 if let (Some(ui), Ok(n)) = (self.ui.upgrade(), row["as_row_".len()..].parse()) {
                     ui.set_as_row(n);
@@ -3946,7 +4205,6 @@ impl Ctx {
                 "actionStart_with_system" => "Start with system",
                 "actionCheck_For_Update" => "The updater",
                                 "menu_find_warp_endpoint" => "The WARP endpoint finder",
-                "actionRule_Tester" => "Route lookup",
                 "actionUpdate_Rule_Sets" => "Updating rule-sets from the window",
                 "menu_download_route" => "Downloading routing profiles",
                 "actionSpeedtest_Current" => "Testing the running connection's speed",

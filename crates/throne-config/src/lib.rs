@@ -144,6 +144,8 @@ pub struct BuildOutput {
     pub xray_full_configs: Vec<Value>,
     /// The auto selector the config runs (`autoSelectors`), for the runtime monitor.
     pub auto_selector: Option<SelectorBuild>,
+    /// `routeRuleOrigins`: what put each `route.rules` entry there, for the route lookup; empty when unknown.
+    pub rule_origins: Vec<throne_model::route::RuleOrigin>,
 }
 
 /// `TrafficChainGroup`: the profiles credited with the bytes counted on `watch_tag`.
@@ -239,6 +241,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
             xray_dns_strategy: String::new(),
             xray_full_configs: Vec::new(),
             auto_selector: None,
+            rule_origins: Vec::new(),
         });
     }
     let runs_on_xray = xray::runs_on_xray(outbound) || xray::is_full_config(outbound);
@@ -651,11 +654,21 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     );
     config.insert("outbounds".into(), outbounds.into());
     config.insert("dns".into(), dns::build_dns_section(&ctx));
-    let mut route_section = build_route(&ctx);
+    let (mut route_section, mut rule_origins) = build_route(&ctx);
     // The bridges' rules lead, so no other rule takes their traffic.
     if let Some(Value::Array(rules)) = route_section.get_mut("rules") {
         let bridge_rules = bridges.sing_route_rules(xray::TagScheme::ByIngress);
+        if !rule_origins.is_empty() {
+            let bridge = throne_model::route::RuleOrigin::new(
+                throne_model::route::RuleOriginKind::XrayBridge,
+                "",
+            );
+            rule_origins.splice(0..0, std::iter::repeat_n(bridge, bridge_rules.len()));
+        }
         rules.splice(0..0, bridge_rules);
+        if rule_origins.len() != rules.len() {
+            rule_origins.clear();
+        }
     }
     config.insert("route".into(), route_section);
     config.insert("experimental".into(), build_experimental(settings));
@@ -678,6 +691,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         xray_dns_strategy,
         xray_full_configs,
         auto_selector,
+        rule_origins,
     })
 }
 
@@ -879,25 +893,80 @@ pub fn jsdelivr_link(link: &str, mirror: i64) -> String {
     result
 }
 
-/// `buildRouteSection` for a structured routing profile.
-fn build_route(ctx: &Ctx) -> Value {
+/// `buildRouteSection` for a structured routing profile, with each rule's origin.
+fn build_route(ctx: &Ctx) -> (Value, Vec<throne_model::route::RuleOrigin>) {
+    use throne_model::route::{RuleOrigin, RuleOriginKind as Kind};
     let s = ctx.settings;
     let mut rules: Vec<Value> = Vec::new();
+    let mut origins: Vec<RuleOrigin> = Vec::new();
+    let push = |rules: &mut Vec<Value>,
+                origins: &mut Vec<RuleOrigin>,
+                rule: Value,
+                kind: Kind,
+                name: &str| {
+        rules.push(rule);
+        origins.push(RuleOrigin::new(kind, name));
+    };
     if system_dns_inbound(ctx) {
-        rules.push(json!({"inbound": tags::DNS_SYSTEM, "action": "hijack-dns"}));
+        push(
+            &mut rules,
+            &mut origins,
+            json!({"inbound": tags::DNS_SYSTEM, "action": "hijack-dns"}),
+            Kind::SystemDns,
+            "",
+        );
     }
-    rules.push(json!({"action": "sniff"}));
+    push(
+        &mut rules,
+        &mut origins,
+        json!({"action": "sniff"}),
+        Kind::Sniff,
+        "",
+    );
     if !s.resolve_domain_strategy.is_empty() {
-        rules.push(json!({"inbound": [tags::MIXED_IN, tags::TUN_IN], "action": "resolve", "strategy": s.resolve_domain_strategy}));
+        push(
+            &mut rules,
+            &mut origins,
+            json!({"inbound": [tags::MIXED_IN, tags::TUN_IN], "action": "resolve", "strategy": s.resolve_domain_strategy}),
+            Kind::Resolve,
+            "",
+        );
     }
-    rules.push(json!({"protocol": "dns", "action": "hijack-dns"}));
-    rules.push(json!({"inbound": tags::DNS_IN, "action": "reject"}));
-    let mut profile_rules =
-        rules::route_rules(&ctx.route.rules, &ctx.outbound_map, s.adblock_enable);
+    push(
+        &mut rules,
+        &mut origins,
+        json!({"protocol": "dns", "action": "hijack-dns"}),
+        Kind::DnsHijack,
+        "",
+    );
+    push(
+        &mut rules,
+        &mut origins,
+        json!({"inbound": tags::DNS_IN, "action": "reject"}),
+        Kind::DnsInboundReject,
+        "",
+    );
+    let (mut profile_rules, sources) =
+        rules::route_rules_indexed(&ctx.route.rules, &ctx.outbound_map, s.adblock_enable);
+    let mut profile_origins: Vec<RuleOrigin> = sources
+        .iter()
+        .map(
+            |&i| match usize::try_from(i).ok().and_then(|i| ctx.route.rules.get(i)) {
+                Some(rule) => RuleOrigin {
+                    kind: Kind::ProfileRule,
+                    profile_rule: i,
+                    name: rule.name.clone(),
+                },
+                None => RuleOrigin::new(Kind::AdBlock, ""),
+            },
+        )
+        .collect();
     if ctx.l3_bridge {
-        profile_rules = rules::with_l3_bridge_twins(profile_rules);
+        profile_rules = rules::with_l3_bridge_twins_tracked(profile_rules, &mut profile_origins);
     }
+    let origins_known = profile_origins.len() == profile_rules.len();
     rules.extend(profile_rules.iter().cloned());
+    origins.extend(profile_origins);
 
     let def_out = ctx.route.default_outbound_id;
     let final_tag = match def_out {
@@ -925,9 +994,18 @@ fn build_route(ctx: &Ctx) -> Value {
         .filter(|tag| !carries_gate(tag))
         .map(|tag| json!({"preferred_by": [tag], "action": "route", "outbound": tag}))
         .collect();
-    rules.extend(aux_rules);
+    for rule in aux_rules {
+        let tag = rule["outbound"].as_str().unwrap_or_default().to_owned();
+        push(&mut rules, &mut origins, rule, Kind::EndpointGate, &tag);
+    }
     if ctx.l3_bridge && final_tag == tags::DIRECT && def_out == DIRECT_ID {
-        rules.push(json!({"preferred_by": [tags::L3_DIRECT], "action": "route", "outbound": tags::L3_DIRECT}));
+        push(
+            &mut rules,
+            &mut origins,
+            json!({"preferred_by": [tags::L3_DIRECT], "action": "route", "outbound": tags::L3_DIRECT}),
+            Kind::L3Bridge,
+            "",
+        );
     }
     // A tunnel that only carries its advertised routes: final still names it, but nothing unmatched may
     // reach it. A hostname destination has no address for preferred_by to match until it is resolved.
@@ -936,12 +1014,39 @@ fn build_route(ctx: &Ctx) -> Value {
         if !s.resolve_domain_strategy.is_empty() {
             resolve["strategy"] = s.resolve_domain_strategy.clone().into();
         }
-        rules.push(resolve);
-        rules.push(json!({"preferred_by": [final_tag], "action": "route", "outbound": final_tag}));
-        rules.push(json!({"action": "reject"}));
+        push(
+            &mut rules,
+            &mut origins,
+            resolve,
+            Kind::TunnelGate,
+            &final_tag,
+        );
+        push(
+            &mut rules,
+            &mut origins,
+            json!({"preferred_by": [final_tag], "action": "route", "outbound": final_tag}),
+            Kind::TunnelGate,
+            &final_tag,
+        );
+        push(
+            &mut rules,
+            &mut origins,
+            json!({"action": "reject"}),
+            Kind::TunnelGate,
+            &final_tag,
+        );
     }
     if def_out == BLOCK_ID {
-        rules.push(json!({"action": "reject"}));
+        push(
+            &mut rules,
+            &mut origins,
+            json!({"action": "reject"}),
+            Kind::BlockFinal,
+            "",
+        );
+    }
+    if !origins_known || origins.len() != rules.len() {
+        origins.clear();
     }
 
     let mut rule_sets = rules::rule_set_entries(&ctx.needed_rule_sets, s.ruleset_mirror);
@@ -973,7 +1078,7 @@ fn build_route(ctx: &Ctx) -> Value {
     if ctx.tun {
         route["auto_detect_interface"] = true.into();
     }
-    route
+    (route, origins)
 }
 
 /// `buildExperimentalSection`.
@@ -1119,6 +1224,54 @@ mod tests {
         });
         assert_eq!(out.config, expected);
         assert_eq!(out.tun_ipv4_cidr, "");
+        use throne_model::route::RuleOriginKind as K;
+        let kinds: Vec<K> = out.rule_origins.iter().map(|o| o.kind).collect();
+        assert_eq!(kinds, [K::Sniff, K::DnsHijack, K::DnsInboundReject]);
+    }
+
+    #[test]
+    fn rule_origins_follow_the_rules() {
+        use throne_model::route::{RouteRule, RuleOriginKind as K};
+        let settings = Settings {
+            adblock_enable: true,
+            ..Settings::default()
+        };
+        let o = throne_model::parse_link("trojan://p@t.example:443?security=tls#T").unwrap();
+        let mut route = RouteProfile::default_chain();
+        route.rules = vec![
+            RouteRule {
+                name: "lan".into(),
+                ip_cidr: vec!["10.0.0.0/8".into()],
+                outbound_id: DIRECT_ID,
+                action: "route".into(),
+                ..RouteRule::default()
+            },
+            RouteRule {
+                name: "off".into(),
+                disabled: true,
+                domain: vec!["x.example".into()],
+                action: "route".into(),
+                ..RouteRule::default()
+            },
+        ];
+        route.default_outbound_id = BLOCK_ID;
+        let out = build(&input(&settings, &o, &Group::default(), &route, false)).unwrap();
+        let rules = out.config["route"]["rules"].as_array().unwrap();
+        assert_eq!(out.rule_origins.len(), rules.len());
+        let kinds: Vec<K> = out.rule_origins.iter().map(|o| o.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                K::Sniff,
+                K::DnsHijack,
+                K::DnsInboundReject,
+                K::AdBlock,
+                K::ProfileRule,
+                K::BlockFinal
+            ]
+        );
+        assert_eq!(out.rule_origins[4].name, "lan");
+        assert_eq!(out.rule_origins[4].profile_rule, 0);
     }
 
     #[test]

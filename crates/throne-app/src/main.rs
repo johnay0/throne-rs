@@ -18,6 +18,7 @@ mod logbuf;
 mod paths;
 mod profile_form;
 mod restart;
+mod route_lookup;
 mod run;
 mod runtime_stats;
 mod sd_notify;

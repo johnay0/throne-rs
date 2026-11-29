@@ -450,6 +450,57 @@ msgstr "Счетчик"
 msgid "Deep link"
 msgstr "Deep Link"
 
+msgid "Route Lookup"
+msgstr "Поиск маршрута"
+
+msgid "Routing profile"
+msgstr "Профиль маршрутизации"
+
+msgid "Nothing is running, so the test builds the configuration this routing profile would start with. Outbounds are not dialed, endpoint rules are skipped and domains resolve with the system resolver."
+msgstr "Ничего не запущено, поэтому для проверки собирается конфигурация, с которой запустился бы этот профиль маршрутизации. Подключения к outbound не устанавливаются, правила для конечных точек пропускаются, а домены разрешаются системным резолвером."
+
+msgid "Process"
+msgstr "Процесс"
+
+msgid "chrome.exe or full path"
+msgstr "chrome.exe или полный путь"
+
+msgid "Domain"
+msgstr "Домен"
+
+msgid "example.com"
+msgstr "example.com"
+
+msgid "IP address"
+msgstr "IP-адрес"
+
+msgid "1.1.1.1 or 2606:4700::1111"
+msgstr "1.1.1.1 или 2606:4700::1111"
+
+msgid "Port"
+msgstr "Порт"
+
+msgid "Network"
+msgstr "Сеть"
+
+msgid "Sniffed protocol"
+msgstr "Распознанный протокол"
+
+msgid "Auto (by port)"
+msgstr "Авто (по порту)"
+
+msgid "None"
+msgstr "Нет"
+
+msgid "Rule"
+msgstr "Правило"
+
+msgid "Action"
+msgstr "Действие"
+
+msgid "Details"
+msgstr "Подробности"
+
 msgid "Use"
 msgstr "Использовать"
 
@@ -552,9 +603,6 @@ msgstr "Тест выходного IP завершен!"
 msgid "INVALID"
 msgstr "НЕДЕЙСТВИТЕЛЬНЫЙ"
 
-msgid "None"
-msgstr "Нет"
-
 msgid "This group was deleted while you were editing it."
 msgstr "Эта группа была удалена, пока вы её редактировали."
 
@@ -588,9 +636,6 @@ msgstr "Правила"
 msgid "Off"
 msgstr "Выкл."
 
-msgid "Process"
-msgstr "Процесс"
-
 msgid "Running Config"
 msgstr "Текущая конфигурация"
 
@@ -605,9 +650,6 @@ msgstr "Страна"
 
 msgid "Ping"
 msgstr "Задержка"
-
-msgid "Network"
-msgstr "Сеть"
 
 msgid "Proxy"
 msgstr "Прокси"
@@ -683,6 +725,36 @@ msgstr "Удалить %1?"
 
 msgid "Update all subscriptions?"
 msgstr "Обновить все подписки?"
+
+msgid "Select a routing profile to test."
+msgstr "Выберите профиль маршрутизации для проверки."
+
+msgid "The routing profile no longer exists."
+msgstr "Профиль маршрутизации больше не существует."
+
+msgid "Could not build the configuration: %1"
+msgstr "Не удалось собрать конфигурацию: %1"
+
+msgid "No profile can be used to build the routing configuration: add a proxy profile first."
+msgstr "Нет профиля, с которым можно собрать конфигурацию маршрутизации: сначала добавьте профиль прокси."
+
+msgid "Testing…"
+msgstr "Проверка…"
+
+msgid "the core did not answer"
+msgstr "ядро не ответило"
+
+msgid "The test failed: %1"
+msgstr "Проверка не удалась: %1"
+
+msgid "process"
+msgstr "процесс"
+
+msgid "domain"
+msgstr "домен"
+
+msgid "ip"
+msgstr "IP"
 
 msgid "Select at least one part to include in the backup."
 msgstr "Выберите хотя бы один раздел для резервной копии."
@@ -959,9 +1031,6 @@ msgstr "Перестать записывать историю использо�
 
 msgid "NTP Settings"
 msgstr "Настройки NTP"
-
-msgid "Port"
-msgstr "Порт"
 
 msgid "sync interval"
 msgstr "Интервал синхронизации"
@@ -2097,12 +2166,6 @@ msgstr "Нет (только для цепочки)"
 msgid "DNSTT / VayDNS"
 msgstr "DNSTT / VayDNS"
 
-msgid "domain"
-msgstr "домен"
-
-msgid "Domain"
-msgstr "Домен"
-
 msgid "Record Type"
 msgstr "Тип записи"
 
@@ -2198,3 +2261,171 @@ msgstr "путь"
 
 msgid "This field is required."
 msgstr "Это поле обязательно."
+
+msgid "Enter a process, a domain or an IP address."
+msgstr "Введите процесс, домен или IP-адрес."
+
+msgid "“%1” is an IP address: enter it under IP address."
+msgstr "«%1» — это IP-адрес: введите его в поле «IP-адрес»."
+
+msgid "“%1” is not a valid domain."
+msgstr "«%1» — недопустимый домен."
+
+msgid "“%1” is not an IP address."
+msgstr "«%1» — не IP-адрес."
+
+msgid "Unknown outbound"
+msgstr "Неизвестный outbound"
+
+msgid "Block"
+msgstr "Блокировать"
+
+msgid "Direct (L3 bridge)"
+msgstr "Напрямую (L3-мост)"
+
+msgid "Rule %1"
+msgstr "Правило %1"
+
+msgid "Raw rule %1"
+msgstr "Raw-правило %1"
+
+msgid "Xray bridge (Throne)"
+msgstr "Мост Xray (Throne)"
+
+msgid "Extra Core goes direct (Throne)"
+msgstr "Доп. ядро напрямую (Throne)"
+
+msgid "System DNS (Throne)"
+msgstr "Системный DNS (Throne)"
+
+msgid "Sniff (Throne)"
+msgstr "Сниффинг (Throne)"
+
+msgid "Domain resolve (Throne)"
+msgstr "Разрешение доменов (Throne)"
+
+msgid "DNS hijack (Throne)"
+msgstr "Перехват DNS (Throne)"
+
+msgid "DNS inbound guard (Throne)"
+msgstr "Защита DNS inbound (Throne)"
+
+msgid "AdBlock"
+msgstr "AdBlock"
+
+msgid "Endpoint: %1"
+msgstr "Конечная точка: %1"
+
+msgid "L3 bridge direct (Throne)"
+msgstr "L3-мост напрямую (Throne)"
+
+msgid "rule %1"
+msgstr "правило %1"
+
+msgid "L3 bridge copy of %1"
+msgstr "Копия для L3-моста: %1"
+
+msgid "Tunnel gate (Throne)"
+msgstr "Фильтр туннеля (Throne)"
+
+msgid "Block the rest (Throne)"
+msgstr "Блокировать остальное (Throne)"
+
+msgid "route"
+msgstr "маршрут"
+
+msgid "Route"
+msgstr "Маршрутизация"
+
+msgid "Route to %1"
+msgstr "Маршрут: %1"
+
+msgid "Bypass"
+msgstr "Обход"
+
+msgid "Bypass to %1"
+msgstr "Обход: %1"
+
+msgid "Route options"
+msgstr "Параметры маршрута"
+
+msgid "Hijack DNS"
+msgstr "Перехват DNS"
+
+msgid "Sniff"
+msgstr "Сниффинг"
+
+msgid "Resolve"
+msgstr "Разрешение домена"
+
+msgid "Matched %1"
+msgstr "Совпадение: %1"
+
+msgid "Found nothing"
+msgstr "Ничего не найдено"
+
+msgid "Found %1, no domain"
+msgstr "Найден %1, без домена"
+
+msgid "a protocol"
+msgstr "протокол"
+
+msgid "Found %1, domain %2"
+msgstr "Найден %1, домен %2"
+
+msgid "Resolved to %1"
+msgstr "Разрешено в %1"
+
+msgid "Error: %1"
+msgstr "Ошибка: %1"
+
+msgid "Rejected"
+msgstr "Отклонено"
+
+msgid "Rejected by %1"
+msgstr "Отклонено: %1"
+
+msgid "Handled as DNS"
+msgstr "Обработано как DNS"
+
+msgid "Handled as DNS by %1"
+msgstr "Обработано как DNS: %1"
+
+msgid "unknown error"
+msgstr "неизвестная ошибка"
+
+msgid "The connection would be closed: %1"
+msgstr "Соединение было бы закрыто: %1"
+
+msgid "No rule matched: the default outbound applies."
+msgstr "Ни одно правило не совпало: применяется outbound по умолчанию."
+
+msgid "Inbound: %1"
+msgstr "Inbound: %1"
+
+msgid "Destination: %1"
+msgstr "Пункт назначения: %1"
+
+msgid "Domain: %1"
+msgstr "Домен: %1"
+
+msgid "Addresses: %1"
+msgstr "Адреса: %1"
+
+msgid "Built with %1"
+msgstr "Собрано с профилем %1"
+
+msgid "%n endpoint rule(s) were skipped: they need a running profile."
+msgstr "%n правило для конечной точки пропущено: ему нужен запущенный профиль."
+
+msgid "Testing the running configuration, routing profile “%1”."
+msgstr "Проверяется текущая конфигурация, профиль маршрутизации «%1»."
+
+msgid "Testing the running configuration. It is a custom configuration, so rules are shown as sing-box describes them."
+msgstr "Проверяется текущая конфигурация. Это пользовательская конфигурация, поэтому правила показаны так, как их описывает sing-box."
+
+msgid "Testing the running configuration."
+msgstr "Проверяется текущая конфигурация."
+
+msgid "Streaming"
+msgstr "Стриминг"

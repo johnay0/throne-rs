@@ -450,6 +450,57 @@ msgstr "计数器"
 msgid "Deep link"
 msgstr "深度链接"
 
+msgid "Route Lookup"
+msgstr "路由查询"
+
+msgid "Routing profile"
+msgstr "路由配置档"
+
+msgid "Nothing is running, so the test builds the configuration this routing profile would start with. Outbounds are not dialed, endpoint rules are skipped and domains resolve with the system resolver."
+msgstr "没有任何进程在运行，因此测试构建了将伴随这个路由配置档启动的配置。 出站连接不会被拨号，端点规则会被跳过，而且域名用系统解析器解析。"
+
+msgid "Process"
+msgstr "进程"
+
+msgid "chrome.exe or full path"
+msgstr "chrome.exe 或完整路径"
+
+msgid "Domain"
+msgstr "域名"
+
+msgid "example.com"
+msgstr "example.com"
+
+msgid "IP address"
+msgstr "IP 地址"
+
+msgid "1.1.1.1 or 2606:4700::1111"
+msgstr "1.1.1.1 或 2606:4700::1111"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "Network"
+msgstr "传输(网络)"
+
+msgid "Sniffed protocol"
+msgstr "嗅探协议"
+
+msgid "Auto (by port)"
+msgstr "自动 (按端口)"
+
+msgid "None"
+msgstr "无"
+
+msgid "Rule"
+msgstr "规则"
+
+msgid "Action"
+msgstr "动作"
+
+msgid "Details"
+msgstr "详情"
+
 msgid "Use"
 msgstr "使用"
 
@@ -552,9 +603,6 @@ msgstr "出口 IP 测试完成！"
 msgid "INVALID"
 msgstr "无效"
 
-msgid "None"
-msgstr "无"
-
 msgid "This group was deleted while you were editing it."
 msgstr "这个分组在你编辑时被删除。"
 
@@ -588,9 +636,6 @@ msgstr "规则"
 msgid "Off"
 msgstr "关闭"
 
-msgid "Process"
-msgstr "进程"
-
 msgid "Running Config"
 msgstr "正在运行的配置"
 
@@ -605,9 +650,6 @@ msgstr "国别"
 
 msgid "Ping"
 msgstr "Ping"
-
-msgid "Network"
-msgstr "传输(网络)"
 
 msgid "Proxy"
 msgstr "代理"
@@ -683,6 +725,36 @@ msgstr "删除 %1 吗?"
 
 msgid "Update all subscriptions?"
 msgstr "更新所有订阅吗？"
+
+msgid "Select a routing profile to test."
+msgstr "选择要测试的路由配置档。"
+
+msgid "The routing profile no longer exists."
+msgstr "该路由配置档不再存在。"
+
+msgid "Could not build the configuration: %1"
+msgstr "无法构建配置: %1"
+
+msgid "No profile can be used to build the routing configuration: add a proxy profile first."
+msgstr "没有配置档可用于构建路由配置：先添加一个代理配置档。"
+
+msgid "Testing…"
+msgstr "正在测试..."
+
+msgid "the core did not answer"
+msgstr "核心不应答"
+
+msgid "The test failed: %1"
+msgstr "该测试失败: %1"
+
+msgid "process"
+msgstr "进程"
+
+msgid "domain"
+msgstr "域名"
+
+msgid "ip"
+msgstr "IP"
 
 msgid "Select at least one part to include in the backup."
 msgstr "至少选择一个部分以包含在备份中。"
@@ -959,9 +1031,6 @@ msgstr "停止为“流量统计”记录每个配置档和每个应用的使用
 
 msgid "NTP Settings"
 msgstr "NTP 设置"
-
-msgid "Port"
-msgstr "端口"
 
 msgid "sync interval"
 msgstr "同步间隔"
@@ -2097,12 +2166,6 @@ msgstr "无 (仅链式)"
 msgid "DNSTT / VayDNS"
 msgstr "DNSTT / VayDNS"
 
-msgid "domain"
-msgstr "域名"
-
-msgid "Domain"
-msgstr "域名"
-
 msgid "Record Type"
 msgstr "记录类型"
 
@@ -2198,3 +2261,171 @@ msgstr "路径"
 
 msgid "This field is required."
 msgstr "这个字段是必需的。"
+
+msgid "Enter a process, a domain or an IP address."
+msgstr "输入一个进程、一个域名或一个 IP 地址。"
+
+msgid "“%1” is an IP address: enter it under IP address."
+msgstr "“%1” 是一个 IP 地址: 在 IP 地址下输入它。"
+
+msgid "“%1” is not a valid domain."
+msgstr "“%1” 不是一个有效域名。"
+
+msgid "“%1” is not an IP address."
+msgstr "“%1” 不是一个 IP 地址。"
+
+msgid "Unknown outbound"
+msgstr "未知出站"
+
+msgid "Block"
+msgstr "阻止"
+
+msgid "Direct (L3 bridge)"
+msgstr "直连 (L3 网络层桥接)"
+
+msgid "Rule %1"
+msgstr "规则 %1"
+
+msgid "Raw rule %1"
+msgstr "原始规则 %1"
+
+msgid "Xray bridge (Throne)"
+msgstr "Xray 桥接 (Throne)"
+
+msgid "Extra Core goes direct (Throne)"
+msgstr "额外核心直连 (Throne)"
+
+msgid "System DNS (Throne)"
+msgstr "系统 DNS (Throne)"
+
+msgid "Sniff (Throne)"
+msgstr "嗅探 (Throne)"
+
+msgid "Domain resolve (Throne)"
+msgstr "域名解析 (Throne)"
+
+msgid "DNS hijack (Throne)"
+msgstr "DNS 劫持 (Throne)"
+
+msgid "DNS inbound guard (Throne)"
+msgstr "DNS 入站防护 (Throne)"
+
+msgid "AdBlock"
+msgstr "广告拦截"
+
+msgid "Endpoint: %1"
+msgstr "端点: %1"
+
+msgid "L3 bridge direct (Throne)"
+msgstr "L3 网络层桥接直连 (Throne)"
+
+msgid "rule %1"
+msgstr "规则 %1"
+
+msgid "L3 bridge copy of %1"
+msgstr "%1 的 L3 网络层桥接副本"
+
+msgid "Tunnel gate (Throne)"
+msgstr "隧道网关 (Throne)"
+
+msgid "Block the rest (Throne)"
+msgstr "拦截其余流量 (Throne)"
+
+msgid "route"
+msgstr "路由"
+
+msgid "Route"
+msgstr "路由"
+
+msgid "Route to %1"
+msgstr "路由到 %1"
+
+msgid "Bypass"
+msgstr "绕过"
+
+msgid "Bypass to %1"
+msgstr "绕过代理直连到 %1"
+
+msgid "Route options"
+msgstr "路由选项"
+
+msgid "Hijack DNS"
+msgstr "劫持 DNS"
+
+msgid "Sniff"
+msgstr "嗅探"
+
+msgid "Resolve"
+msgstr "解析"
+
+msgid "Matched %1"
+msgstr "匹配 %1"
+
+msgid "Found nothing"
+msgstr "找不到任何结果"
+
+msgid "Found %1, no domain"
+msgstr "找到 %1，无域名"
+
+msgid "a protocol"
+msgstr "一个协议"
+
+msgid "Found %1, domain %2"
+msgstr "找到 %1，域名 %2"
+
+msgid "Resolved to %1"
+msgstr "解析为 %1"
+
+msgid "Error: %1"
+msgstr "错误: %1"
+
+msgid "Rejected"
+msgstr "被拒绝"
+
+msgid "Rejected by %1"
+msgstr "被 %1 拒绝"
+
+msgid "Handled as DNS"
+msgstr "作为 DNS 处理"
+
+msgid "Handled as DNS by %1"
+msgstr "由 %1 处理为 DNS"
+
+msgid "unknown error"
+msgstr "未知错误"
+
+msgid "The connection would be closed: %1"
+msgstr "该连接将被关闭: %1"
+
+msgid "No rule matched: the default outbound applies."
+msgstr "没有规则匹配: 默认出站规则适用。"
+
+msgid "Inbound: %1"
+msgstr "入站: %1"
+
+msgid "Destination: %1"
+msgstr "目标: %1"
+
+msgid "Domain: %1"
+msgstr "域名: %1"
+
+msgid "Addresses: %1"
+msgstr "地址: %1"
+
+msgid "Built with %1"
+msgstr "用 %1 构建"
+
+msgid "%n endpoint rule(s) were skipped: they need a running profile."
+msgstr "%n 条端点规则已被跳过: 它们需要一个正在运行的配置档。"
+
+msgid "Testing the running configuration, routing profile “%1”."
+msgstr "正在测试运行配置，路由配置档“%1”。"
+
+msgid "Testing the running configuration. It is a custom configuration, so rules are shown as sing-box describes them."
+msgstr "正在测试运行中的配置。它是一个自定义配置，因此规则显示按 sing-box 描述它们那样显示。"
+
+msgid "Testing the running configuration."
+msgstr "正在测试运行中的配置。"
+
+msgid "Streaming"
+msgstr "流媒体"

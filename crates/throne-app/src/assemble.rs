@@ -58,12 +58,7 @@ pub fn build_profile(
         .ok_or_else(|| BuildError::Refused("No group found for ent, data is corrupted".into()))?;
     let route_id = match route_override {
         Some(id) => id,
-        None if group.route_id >= 0
-            && db.route_profile(group.route_id).map_err(db_err)?.is_some() =>
-        {
-            group.route_id
-        }
-        None => settings.current_route_id,
+        None => route_id_for(db, settings, &group),
     };
     let route = db.route_profile(route_id).map_err(db_err)?;
     let mut groups = db.groups().map_err(db_err)?;
@@ -89,6 +84,15 @@ pub fn build_profile(
             rows: &|id| db.profile(id).ok().flatten(),
         })
     })
+}
+
+/// `RouteIdFor`: the group's routing profile while it exists, else the global one.
+pub fn route_id_for(db: &Database, settings: &Settings, group: &throne_model::Group) -> i64 {
+    if group.route_id >= 0 && db.route_profile(group.route_id).ok().flatten().is_some() {
+        group.route_id
+    } else {
+        settings.current_route_id
+    }
 }
 
 /// The resolver IP lists the build may read, from the database (`ResolverSourceScope`).
