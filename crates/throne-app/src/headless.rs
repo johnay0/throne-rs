@@ -3136,6 +3136,7 @@ pub async fn run(
         let wd = data_dir
             .parent()
             .map_or_else(|| data_dir.clone(), Path::to_path_buf);
+        crate::host_presence::publish(&crate::paths::clean_path(&wd));
         let health = Arc::new(HealthWatch::start(
             &engine,
             ready_rx.clone(),

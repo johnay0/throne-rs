@@ -16,16 +16,20 @@ mod data_view;
 mod dump;
 mod group_advanced;
 mod headless;
+mod headless_cli;
 mod headless_instance;
+mod host_presence;
 mod hotkeys;
 mod i18n;
 mod import;
 mod instance;
 mod lan;
 mod logbuf;
+mod logging;
 mod net;
 mod palette;
 mod paths;
+mod preflight;
 mod profile_columns;
 mod profile_endpoint;
 mod profile_filter;
@@ -67,12 +71,6 @@ slint::include_modules!();
 
 fn main() -> Result<()> {
     throne_sys::console::attach_parent_console();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
-        .init();
-
     // `ExitCode::Usage`: a bad option, option value or environment value.
     let args = match paths::Args::parse(std::env::args().skip(1)) {
         Ok(a) => a,
@@ -81,9 +79,15 @@ fn main() -> Result<()> {
             std::process::exit(64);
         }
     };
+    // Client modes answer on stdout for scripts; stderr carries only problems.
+    let client = args.check || args.health || args.print_connection;
+    logging::init(args.log_format, if client { "warn" } else { "info" });
     if args.version {
         println!("Throne (throne-rs) {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    if let Some(code) = headless_cli::early(&args) {
+        std::process::exit(code);
     }
     if let Some(out) = &args.dump_configs {
         let appdata = args.appdata.as_deref().ok_or_else(|| {
@@ -144,17 +148,6 @@ fn main() -> Result<()> {
         .parent()
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| data_dir.clone());
-    // Clients of a running headless Throne: they ask its instance socket.
-    if args.health {
-        std::process::exit(headless_instance::run_health(&wd));
-    }
-    if args.print_connection {
-        std::process::exit(headless_instance::run_print_connection(
-            &wd,
-            &data_dir,
-            args.api_listen.as_deref(),
-        ));
-    }
     let server_name = instance::server_name(&wd);
     let payload = instance::launch_payload(&args.positional);
     let claim_deadline = std::time::Instant::now()
@@ -232,7 +225,11 @@ fn main() -> Result<()> {
                     "env" => "THRONE_API_LISTEN",
                     _ => "--api-listen",
                 };
-                eprintln!("{origin}: {e:#}");
+                let text = args.api_listen.as_deref().unwrap_or_default();
+                let why = preflight::parse_listen(text)
+                    .err()
+                    .unwrap_or(format!("{e:#}"));
+                eprintln!("{origin}: {why}");
                 std::process::exit(64);
             }
         };
