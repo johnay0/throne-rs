@@ -49,6 +49,18 @@ struct View {
     restart_reasons: Vec<&'static str>,
     /// The open Basic Settings dialog.
     settings: Option<SettingsState>,
+    /// The open profile editor.
+    editor: Option<EditorState>,
+    /// The last left click on a profile row, for double clicks.
+    last_click: Option<(i32, std::time::Instant)>,
+}
+
+/// The profile being edited, as a link and as JSON.
+struct EditorState {
+    profile_id: i64,
+    /// Empty for a type without a share link.
+    link: String,
+    json: String,
 }
 
 struct SettingsState {
@@ -233,6 +245,26 @@ impl App {
         {
             let ctx = ctx.clone();
             ui.on_profile_activated(move |row| ctx.start_row(row));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_profile_clicked(move |row| {
+                let now = std::time::Instant::now();
+                let double = matches!(ctx.view.borrow().last_click,
+                    Some((r, at)) if r == row && now.duration_since(at) < std::time::Duration::from_millis(400));
+                ctx.view.borrow_mut().last_click = if double { None } else { Some((row, now)) };
+                if double {
+                    ctx.action("menu_edit");
+                }
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_editor_mode_chosen(move |mode| ctx.editor_mode(mode));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_editor_accepted(move || ctx.editor_accepted());
         }
         {
             let ctx = ctx.clone();
@@ -1543,6 +1575,135 @@ impl Ctx {
         ui.set_graph_empty(view.empty);
     }
 
+    /// The profile editor, on the link when the type has one.
+    fn open_editor(&self, p: &Profile) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        // `ExportToJson`: an empty name is left out (Tailscale writes its tag always).
+        let mut outbound = p.outbound.json().clone();
+        if p.outbound.kind() != "tailscale"
+            && outbound.get("tag").and_then(serde_json::Value::as_str) == Some("")
+        {
+            outbound.remove("tag");
+        }
+        let json =
+            serde_json::to_string_pretty(&serde_json::Value::Object(outbound)).unwrap_or_default();
+        let link = throne_model::export_link(&p.outbound).unwrap_or_default();
+        let modes: Vec<SharedString> = if link.is_empty() {
+            vec!["JSON".into()]
+        } else {
+            vec!["Link".into(), "JSON".into()]
+        };
+        ui.set_editor_modes(ModelRc::new(VecModel::from(modes)));
+        ui.set_editor_mode(0);
+        ui.set_editor_text(
+            if link.is_empty() {
+                json.clone()
+            } else {
+                link.clone()
+            }
+            .into(),
+        );
+        ui.set_editor_error("".into());
+        ui.set_editor_title(format!("Edit {} profile: {}", p.profile_type, p.name()).into());
+        self.view.borrow_mut().editor = Some(EditorState {
+            profile_id: p.id,
+            link,
+            json,
+        });
+    }
+
+    /// Switching between the link and the JSON keeps what was typed in the other.
+    fn editor_mode(&self, mode: i32) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let mut view = self.view.borrow_mut();
+        let Some(st) = view.editor.as_mut() else {
+            return;
+        };
+        let text = ui.get_editor_text().to_string();
+        let has_link = !st.link.is_empty();
+        let showing_json = mode == 1 || !has_link;
+        if showing_json {
+            st.link = text;
+            ui.set_editor_text(st.json.as_str().into());
+        } else {
+            st.json = text;
+            ui.set_editor_text(st.link.as_str().into());
+        }
+        ui.set_editor_error("".into());
+    }
+
+    /// `ApplyConfig`: parsed, checked and saved; refusals stay in the editor.
+    fn editor_accepted(&self) {
+        use throne_model::diag::config::{ConfigInput, Refusal, apply};
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some(profile_id) = self.view.borrow().editor.as_ref().map(|e| e.profile_id) else {
+            return;
+        };
+        let Some(db) = self.db() else { return };
+        let Some(mut profile) = db.profile(profile_id).ok().flatten() else {
+            ui.set_editor_title("".into());
+            self.message("This profile was deleted while you were editing it.");
+            return;
+        };
+        let text = ui.get_editor_text().to_string();
+        let has_link = self
+            .view
+            .borrow()
+            .editor
+            .as_ref()
+            .is_some_and(|e| !e.link.is_empty());
+        let input = if has_link && ui.get_editor_mode() == 0 {
+            ConfigInput::Link(text)
+        } else {
+            match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(serde_json::Value::Object(o)) => ConfigInput::Outbound(o),
+                Ok(_) => return ui.set_editor_error("The outbound must be a JSON object.".into()),
+                Err(e) => return ui.set_editor_error(format!("Not valid JSON: {e}").into()),
+            }
+        };
+        let env = throne_model::diag::validate::Env::from_settings(&crate::assemble::settings(&db));
+        let hop = |id: i64| {
+            db.profile(id)
+                .ok()
+                .flatten()
+                .map(|p| p.profile_type.clone())
+        };
+        let result = throne_model::diag::validate::with_env(env, || apply(&profile, &input, &hop));
+        let (outbound, warnings) = match result {
+            Ok(r) => r,
+            Err(Refusal::Status(_, _, message)) => return ui.set_editor_error(message.into()),
+            Err(Refusal::NotPorted(what)) => {
+                return ui
+                    .set_editor_error(format!("{what} is not supported by throne-rs yet.").into());
+            }
+        };
+        profile.outbound = outbound;
+        if let Err(e) = db.save_profile(&profile) {
+            return ui.set_editor_error(e.to_string().into());
+        }
+        for w in warnings {
+            self.log(format!("[{}] {w}", profile.name()));
+        }
+        ui.set_editor_title("".into());
+        self.view.borrow_mut().editor = None;
+        // The started profile, or a hop of the started chain, runs the old config until restarted.
+        if let Some(run) = self.rt.block_on(self.engine.running_profile()) {
+            let used = run == profile_id
+                || db.profile(run).ok().flatten().is_some_and(|p| {
+                    p.profile_type == "chain"
+                        && p.outbound
+                            .json()
+                            .get("list")
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(|l| l.iter().any(|h| h.as_i64() == Some(profile_id)))
+                });
+            if used {
+                self.set_restart_reasons(vec!["Profile"]);
+            }
+        }
+        self.reload_profiles();
+    }
+
     /// `QMessageBox::question`: Yes runs `action`.
     fn confirm(&self, text: &str, action: &str) {
         if let Some(ui) = self.ui.upgrade() {
@@ -1914,6 +2075,11 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            "menu_edit" => {
+                if let Some(p) = self.current_profile() {
+                    self.open_editor(&p);
+                }
+            }
             "menu_vpn_settings" => self.open_settings(crate::settings_dialog::Dialog::Tun),
             "menu_preset_settings" => self.open_settings(crate::settings_dialog::Dialog::Preset),
             "settings_accept" => self.settings_accepted(),
@@ -1931,6 +2097,18 @@ impl Ctx {
                     let _ = db.set_setting("traffic_graph_seconds", &seconds.to_string());
                 }
                 self.render_graph();
+            }
+            "editor_accept" => self.editor_accepted(),
+            "editor_json" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_editor_mode(1);
+                }
+                self.editor_mode(1);
+            }
+            row if row.starts_with("select_profile_") => {
+                if let (Some(ui), Ok(i)) = (self.ui.upgrade(), row["select_profile_".len()..].parse()) {
+                    ui.set_current_profile(i);
+                }
             }
             tab if tab.starts_with("bottom_tab_") => {
                 if let (Some(ui), Ok(i)) = (self.ui.upgrade(), tab["bottom_tab_".len()..].parse()) {
@@ -2014,7 +2192,6 @@ impl Ctx {
                 "actionCheck_For_Update" => "The updater",
                 "menu_routing_settings"
                 | "menu_integration_settings" => "The settings dialogs",
-                "menu_edit" => "The profile editor",
                 "menu_find_warp_endpoint" => "The WARP endpoint finder",
                 "actionSpeedtest_Current" => "Testing the running connection's speed",
                 "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",

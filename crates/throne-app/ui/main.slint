@@ -6,6 +6,7 @@ import { GroupDialog, GroupDialogData } from "group_dialog.slint";
 import { SettingsDialog, SettingRow } from "settings_dialog.slint";
 import { ManageGroups, ManagedGroup } from "manage_groups.slint";
 import { TrafficGraph, GraphLine } from "traffic_graph.slint";
+import { ProfileEditor } from "profile_editor.slint";
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
@@ -104,6 +105,14 @@ export component MainWindow inherits Window {
     in-out property <int> graph-range: 1;
     out property <float> graph-plot-width: graph.plot-width;
     out property <float> graph-plot-height: graph.plot-height;
+    // The profile editor; closed when `editor-title` is empty.
+    in-out property <string> editor-title: "";
+    in property <[string]> editor-modes;
+    in-out property <int> editor-mode;
+    in-out property <string> editor-text;
+    in property <string> editor-error;
+    callback editor-mode-chosen(int);
+    callback editor-accepted();
     // Manage Groups.
     in-out property <bool> manage-groups-open: false;
     in property <[ManagedGroup]> managed-groups;
@@ -129,6 +138,7 @@ export component MainWindow inherits Window {
     callback action(string);
     callback group-selected(int);
     callback profile-activated(int);
+    callback profile-clicked(int);
     callback start-stop();
     callback tun-toggled(bool);
     callback system-proxy-toggled(bool);
@@ -330,6 +340,10 @@ export component MainWindow inherits Window {
                     if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down && e.modifiers.control) {
                         root.profile-activated(row);
                     }
+                    // A double click opens the editor (`on_profilesTableView_doubleClicked`).
+                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && !e.modifiers.control) {
+                        root.profile-clicked(row);
+                    }
                 }
             }
         }
@@ -461,6 +475,17 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.editor-title != "": ProfileEditor {
+        title: root.editor-title;
+        modes: root.editor-modes;
+        mode <=> root.editor-mode;
+        text <=> root.editor-text;
+        error: root.editor-error;
+        mode-chosen(m) => { root.editor-mode-chosen(m); }
+        accepted => { root.editor-accepted(); }
+        cancelled => { root.editor-title = ""; }
     }
 
     if root.manage-groups-open: ManageGroups {
