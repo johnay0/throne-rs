@@ -6467,6 +6467,28 @@ impl Ctx {
                     let _ = if ui.window().is_visible() { ui.hide() } else { ui.show() };
                 }
             }
+            // `toggle_connection`: nothing while picking a hop or stopping; a start in progress is stopped.
+            "hotkey_toggle_connection" => {
+                let state = self.engine.state();
+                if self.selecting() || state == throne_engine::ConnectionState::Stopping {
+                    return;
+                }
+                if state == throne_engine::ConnectionState::Connecting
+                    || self.rt.block_on(self.engine.running_profile()).is_some()
+                {
+                    self.stop();
+                } else {
+                    // `resolveLastProfile`: the last target, else the remembered one, while it exists.
+                    let last = self.last_target.load(std::sync::atomic::Ordering::Relaxed);
+                    let target = self.db().and_then(|db| {
+                        let remembered = db.settings().map_or(-1, |s| s.remember_id);
+                        [last, remembered]
+                            .into_iter()
+                            .find(|id| *id >= 0 && db.profile(*id).ok().flatten().is_some())
+                    });
+                    self.profile_start(target);
+                }
+            }
             "tray_connect" => {
                 if self.rt.block_on(self.engine.running_profile()).is_some() {
                     self.stop();

@@ -40,7 +40,7 @@ pub const ACTIONS: &[(&str, &str, &str, &str)] = &[
         "toggle-connection",
         "Start/Stop Profile",
         "hk_startstop",
-        "tray_connect",
+        "hotkey_toggle_connection",
     ),
     ("toggle-tun", "Toggle Tun mode", "hk_tun", "tray_tun"),
 ];
