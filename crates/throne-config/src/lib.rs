@@ -6,6 +6,7 @@
 //! [`BuildError::NotPorted`] rather than a config that differs from Throne's; the parity harness
 //! (`tools/throne-parity`) checks the rest against the 1.4.5 release.
 
+mod autoselector;
 mod beans;
 mod chain;
 mod dns;
@@ -18,8 +19,9 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 use throne_model::route::{BLOCK_ID, DIRECT_ID, PROXY_ID, WARP_BYPASS_ID, outbound_id_to_string};
-use throne_model::{Group, Outbound, RouteDns, RouteProfile, Settings};
+use throne_model::{Group, Outbound, Profile, RouteDns, RouteProfile, Settings};
 
+pub use autoselector::SelectorBuild;
 pub use beans::warp_configured;
 pub use dns::{DnsAddress, parse_dns_address, parse_predefined_dns, split_dns_addresses};
 pub use test::{TestInput, TestOutput, TestProfile, build_test};
@@ -122,6 +124,8 @@ pub struct BuildInput<'a> {
     pub host: Host,
     /// Profiles routing rules send traffic to: the profile's bean and its group, `None` if it is gone.
     pub lookup: &'a dyn Fn(i64) -> Option<(Outbound, Group)>,
+    /// Profile rows by id, test results included: an auto selector plans its members from them.
+    pub rows: &'a dyn Fn(i64) -> Option<Profile>,
 }
 
 /// `BuildConfigResult`, the parts this port produces.
@@ -136,6 +140,10 @@ pub struct BuildOutput {
     pub xray: Option<Value>,
     /// `xrayDnsStrategy`, set with an Xray config: the core's domain strategy for Xray outbounds.
     pub xray_dns_strategy: String,
+    /// `xrayFullConfigs`: auto selector members that are custom Xray full configs, one instance each.
+    pub xray_full_configs: Vec<Value>,
+    /// The auto selector the config runs (`autoSelectors`), for the runtime monitor.
+    pub auto_selector: Option<SelectorBuild>,
 }
 
 /// `TrafficChainGroup`: the profiles credited with the bytes counted on `watch_tag`.
@@ -196,6 +204,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         tun,
         host,
         lookup,
+        rows,
     } = *input;
     let kind = outbound.kind();
     // A custom sing-box config is the whole config (the Tun address read from its own tun inbound).
@@ -228,13 +237,16 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
             tun_ipv4_cidr,
             xray: None,
             xray_dns_strategy: String::new(),
+            xray_full_configs: Vec::new(),
+            auto_selector: None,
         });
     }
     let runs_on_xray = xray::runs_on_xray(outbound) || xray::is_full_config(outbound);
-    if kind != "chain" && !runs_on_xray && !SUPPORTED_TYPES.contains(&kind) {
+    let is_selector = kind == "autoselector";
+    if kind != "chain" && !is_selector && !runs_on_xray && !SUPPORTED_TYPES.contains(&kind) {
         return Err(crate::unported_type(kind));
     }
-    if kind != "chain" {
+    if kind != "chain" && !is_selector {
         unported_bean_features(outbound)?;
     }
     let env = chain::ChainEnv {
@@ -289,6 +301,29 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         .into(),
     );
     let direct_resolver = direct_domain_resolver_for(settings, &dns, route_owns_dns);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let sel_env = autoselector::SelectorEnv {
+        chain: &env,
+        rows,
+        groups,
+        now,
+        settings,
+        direct_resolver: &direct_resolver,
+    };
+    // The selector the started profile runs, itself or a chain's selector hop, with its plan (`selectorPlan`).
+    let selector = if is_selector {
+        Some(autoselector::selector_row(profile_id, group.id, outbound))
+    } else if kind == "chain" {
+        autoselector::chain_selector_hop(outbound, rows)
+    } else {
+        None
+    }
+    .map(|p| {
+        let plan = sel_env.plan(&p);
+        (p, plan)
+    });
     let mut route_groups: Vec<Vec<i64>> = Vec::new();
     let mut route_targets: Vec<(i64, bool)> = Vec::new();
     for id in route.used_outbounds().into_iter().filter(|id| *id >= 0) {
@@ -302,18 +337,44 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         route_groups.push(hop_ids);
     }
     // The routing profile's endpoints: VPN tunnels reached only through preferred_by, under `aux-N`.
-    let (aux_groups, endpoint_rule_tags) =
-        chain::plan_aux_endpoints(&env, route, &route_groups, &mut outbound_map)?;
+    // A selector's members are wrapped in their own groups' proxies, never the selector group's.
+    let mut ent_group_proxies: Vec<i64> = if is_selector {
+        Vec::new()
+    } else {
+        [group.front_proxy_id, group.landing_proxy_id]
+            .into_iter()
+            .filter(|id| *id >= 0)
+            .collect()
+    };
+    if let Some((_, plan)) = &selector {
+        ent_group_proxies.extend(sel_env.member_group_proxy_ids(&plan.build));
+    }
+    let (aux_groups, endpoint_rule_tags) = chain::plan_aux_endpoints(
+        &env,
+        route,
+        &route_groups,
+        &ent_group_proxies,
+        &mut outbound_map,
+    )?;
     // buildOutboundsSection: the started profile's chain under "proxy", then each rule target's.
     let mut main_ids = chain::main_hop_ids(profile_id, outbound, group);
     if warp_wrap {
         main_ids.insert(0, chain::WARP_PROFILE_ID);
     }
     // calculatePrerequisites decides up front whether any hop runs on Xray (`proxyUsesXray`).
-    let main_hops = chain::resolve_hops(&env, &main_ids, settings)?;
-    let mut route_hops = Vec::with_capacity(route_groups.len());
     let uses_xray = |h: &chain::Hop| matches!(h, chain::Hop::Xray(_) | chain::Hop::XrayFull(_));
-    let mut proxy_uses_xray = main_hops.iter().any(uses_xray);
+    let (main_hops, mut proxy_uses_xray) = match &selector {
+        None => {
+            let hops = chain::resolve_hops(&env, &main_ids, settings)?;
+            let xray = hops.iter().any(uses_xray);
+            (hops, xray)
+        }
+        Some((_, plan)) => (
+            Vec::new(),
+            selector_path_uses_xray(&sel_env, outbound, group, plan),
+        ),
+    };
+    let mut route_hops = Vec::with_capacity(route_groups.len());
     for hop_ids in &route_groups {
         let hops = chain::resolve_hops(&env, hop_ids, settings)?;
         proxy_uses_xray |= hops.iter().any(uses_xray);
@@ -332,36 +393,64 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         }
     };
     let mut built = Vec::new();
-    let main = xray::build_outbound_chain(
-        main_hops,
-        &xray::ChainRequest {
-            prefix: "config",
-            include_proxy: true,
-            link: true,
-            start_suffix: 0,
-            warp_wrap,
-            sing_to_xray_port: None,
-            xray_to_sing_port: None,
-            xray_full_config_port: None,
-            listeners: true,
-        },
-        &direct_resolver,
-        settings,
-    )?;
     let mut traffic = Vec::new();
-    {
-        let mut ids: Vec<i64> = main_ids.iter().copied().filter(|id| *id >= 0).collect();
-        // A chain is credited along with its hops.
-        if kind == "chain" {
-            ids.push(profile_id);
+    let mut xray_full_configs = Vec::new();
+    let mut auto_selector = None;
+    if let Some((selector, plan)) = &selector {
+        let out = if is_selector {
+            autoselector::build_selector(&sel_env, selector, plan, warp_wrap)?
+        } else {
+            autoselector::build_chain_around(
+                &sel_env, profile_id, outbound, group, selector, plan, warp_wrap,
+            )?
+        };
+        traffic.extend(out.traffic);
+        xray_full_configs = out.xray_full_configs;
+        auto_selector = out.info;
+        absorb(
+            xray::ChainOut {
+                hops: out.hops,
+                xray_outbounds: out.xray_outbounds,
+                bridges: out.bridges,
+                xray_full_config: out.xray_slot,
+                watch_tag: String::new(),
+            },
+            &mut built,
+        );
+    } else {
+        let main = xray::build_outbound_chain(
+            main_hops,
+            &xray::ChainRequest {
+                prefix: "config",
+                include_proxy: true,
+                link: true,
+                start_suffix: 0,
+                warp_wrap,
+                sing_to_xray_port: None,
+                xray_to_sing_port: None,
+                xray_full_config_port: None,
+                listeners: true,
+                tail_detour: None,
+                tail_resolves_via_dns: false,
+                sole_xray_inbound: false,
+            },
+            &direct_resolver,
+            settings,
+        )?;
+        {
+            let mut ids: Vec<i64> = main_ids.iter().copied().filter(|id| *id >= 0).collect();
+            // A chain is credited along with its hops.
+            if kind == "chain" {
+                ids.push(profile_id);
+            }
+            traffic.push(TrafficGroup {
+                watch_tag: main.watch_tag.clone(),
+                profile_ids: ids,
+                route_profile: None,
+            });
         }
-        traffic.push(TrafficGroup {
-            watch_tag: main.watch_tag.clone(),
-            profile_ids: ids,
-            route_profile: None,
-        });
+        absorb(main, &mut built);
     }
-    absorb(main, &mut built);
     let mut suffix = 0;
     for ((hop_ids, hops), (target, is_chain)) in
         route_groups.iter().zip(route_hops).zip(&route_targets)
@@ -378,6 +467,9 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
                 xray_to_sing_port: None,
                 xray_full_config_port: None,
                 listeners: true,
+                tail_detour: None,
+                tail_resolves_via_dns: false,
+                sole_xray_inbound: false,
             },
             &direct_resolver,
             settings,
@@ -571,7 +663,7 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         config.insert("services".into(), services);
     }
     let xray_config = xray::build_config(&xray_outbounds, &bridges, xray_full_config, settings)?;
-    let xray_dns_strategy = if xray_config.is_some() {
+    let xray_dns_strategy = if xray_config.is_some() || !xray_full_configs.is_empty() {
         let direct = direct_domain_resolver_for(settings, &ctx.dns, ctx.route_owns_dns);
         xray::outbound_domain_strategy(settings, direct["strategy"].as_str().unwrap_or_default())
             .to_owned()
@@ -584,7 +676,40 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         tun_ipv4_cidr,
         xray: xray_config,
         xray_dns_strategy,
+        xray_full_configs,
+        auto_selector,
     })
+}
+
+/// `proxyPathUsesXray` for a started selector, or a chain holding one: a planned member, a member's group
+/// proxy, another chain hop, or the chain's own group proxies run on Xray.
+fn selector_path_uses_xray(
+    env: &autoselector::SelectorEnv,
+    outbound: &Outbound,
+    group: &Group,
+    plan: &throne_model::autoselector::Plan,
+) -> bool {
+    let uses_xray = |id: i64| {
+        (env.rows)(id).is_some_and(|p| {
+            throne_model::autoselector::is_xray(&p.outbound)
+                || throne_model::autoselector::is_xray_full_config(&p.outbound)
+        })
+    };
+    if outbound.kind() != "chain" {
+        return env.selector_uses_xray(plan);
+    }
+    let hops = chain::chain_list(outbound)
+        .into_iter()
+        .any(|id| match (env.rows)(id) {
+            Some(hop) if hop.profile_type == "autoselector" => {
+                env.selector_uses_xray(&env.plan(&hop))
+            }
+            Some(_) => uses_xray(id),
+            None => false,
+        });
+    hops || [group.front_proxy_id, group.landing_proxy_id]
+        .into_iter()
+        .any(|id| id >= 0 && uses_xray(id))
 }
 
 /// Bean features that change more than the outbound itself.
@@ -924,6 +1049,7 @@ mod tests {
             tun,
             host: linux(),
             lookup: &|_| None,
+            rows: &|_| None,
             profile_id: 1,
             profile_name: "p",
             groups: &[],

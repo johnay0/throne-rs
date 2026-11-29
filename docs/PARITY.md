@@ -90,7 +90,8 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | dnstt (`dnst://` readable and JSON forms, VayDNS knobs, SSH keys as PEM, SlipNet `slipnet://` v16+), masterdns (`dnst://`, yptun `v1?`, WhiteDNS/Hidden-Node profiles, lucx-ui TOML) | ✅ | ✅ | ✅ | — | ✅ (resolver IP lists ⬜) | ⬜ |
 | custom (raw sing-box outbound or full config; Xray outbound or full config) | — | 🟡 (single outbound → custom; Xray outbounds and full configs → custom Xray) | — | — | ✅ (run and test configs) | ⬜ |
 | chain | — | — | — | — | ✅ | ⬜ |
-| direct, extracore, autoselector | — | — | — | — | ⬜ | ⬜ |
+| direct, extracore | — | — | — | — | ⬜ | ⬜ |
+| autoselector (settings, normalization, pool/history, normalized export in the API) | — | — | — | — | ✅ | ⬜ |
 
 | Common block | Source | Status |
 |---|---|---|
@@ -148,10 +149,10 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | Endpoints (WireGuard) as profiles, chain hops (the hop before resolves directly), group proxies and rule targets | ✅ |
 | OpenVPN/OpenConnect endpoints: the gate when the final outbound carries only advertised routes (resolve, `preferred_by`, reject) | ✅ |
 | WARP exit in WireGuard and AmneziaWG modes (identity from settings, `warp-bypass` rules and default, refusal when not generated) | ✅ |
-| WARP exit over MASQUE, endpoint overrides, chains with an auto-selector hop, extra-core hops | ⬜ (reported as gaps) |
+| WARP exit over MASQUE, endpoint overrides, extra-core hops | ⬜ (reported as gaps) |
 | Xray hops (`BuildXray`): sing-box ↔ Xray socks bridges both ways (ports, credentials, `bridge-` inbounds and rules), up to two core switches per chain, `dialerProxy` links, routing-rule targets and group proxies on Xray, WARP in front, custom Xray outbounds, custom Xray full configs (Throne's bridge inbound, listener rules routed through it, generated hops merged in, tag and selector clashes, chain and routing refusals), `xray_use_system_ca`, `xray_mux_default_on`, the Xray domain strategy, the core's Xray config | ✅ |
-| Xray lazy start (auto selectors), extra core | ⬜ (reported as gaps) |
-| Auto-selector pools and tiers | ⬜ |
+| Extra core | ⬜ (reported as gaps) |
+| Auto-selector pools and tiers (`AutoSelectorPlan`: tracked groups in display order, eligibility, name/country filters, per-group core switches, persisted pool, fresh-result ranking, latency cap, priority tiers capped per tier, build limit), the `auto-selector` group (`pool-<n>` member chains in their own groups' proxies, warm entries, pin, balance, passive, tiers), chains around a selector (shared `upstream-0`, exit hops, Xray upstreams), the WARP exit in front, Xray members and Xray full-config members as their own instances, Xray lazy start | ✅ (members the core's config check would refuse are not dropped before a start: 1.4.5 asks the running core per member, throne-rs drops only those whose build refuses; a member Xray build throne-rs cannot do is a gap) |
 | Test configs: batch box with `proxy-<n>-<hop>` chains, group proxies, test DNS policy (direct only, as if Tun), skip/fail numbering, `outbound_tags`/`tag_profiles`, Xray hops behind `bridge-<port>` bridges, custom Xray full configs as their own instances | ✅ |
 | Test configs: scan clones, chain hop-by-hop probes, custom full configs, VPN endpoint tags | ⬜ |
 | Per-type `Build()` rules: vless/vmess `packet_encoding` (default xudp), vmess `security` auto dropped, socks `version` 4/4a only and `uot` → `udp_over_tcp` | ✅ |
@@ -163,12 +164,12 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 All ⬜ unless noted: start coordinator (✅ start/stop/switch, resume after a core crash), system proxy (✅ Win/Linux GNOME+KDE/macOS, applied while a profile runs; restore at boot and the reset-on-disable restart not yet),
 Tun mode (✅ engine switch and restart, refused without core privileges; untested live), privilege flows (✅ Linux pkexec setuid, macOS setuid through Terminal; Windows task-scheduler elevation not yet),
 kill switch, ✅ traffic looper (rates, per-profile totals, `throne_stats.db` minute/hour buckets, rollup and retention), tests (✅ latency, exit IP/country, speed, service checks with the daily definitions refresh; ⬜ chain hop-by-hop, testing the running connection),
-✅ connections list/close, auto-selector monitor, OpenVPN/OpenConnect sign-in
+✅ connections list/close, ✅ auto selector (ranking sweep before a start with the early start and the rebuild after the full ranking, build records and history, the core monitor with exhausted-pool rebuilds and kept measurements, pools pruned after subscription refreshes; the stats dialog and status-bar summary ⬜), OpenVPN/OpenConnect sign-in
 challenges + OTP auto-answer, WARP register/toggle/find endpoint, resolver scanner, IP lists, rule tester,
 resolve domains, diagnostics capture, rule-set/geo asset updates, dashboard install, autorun, URL scheme
 and file associations, global hotkeys, single instance with URL hand-over, data-dir lock, updater,
 ✅ backup/restore (`.thrbackup`, both ways with 1.4.5; OpenVPN and OpenConnect archives checked as 1.4.5 checks them; restoring custom or Xray VLESS profiles through the API ⬜), WebDAV backup, headless mode (`--headless`, systemd/SCM, sd_notify,
-preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP), Throne API server (✅ wire protocol and keys; ✅ status, groups, profiles, connection, modes, routes list/activate, routing-profile schema, read, create, update and delete, tests (latency, exit IP, speed, services) with cancel, results, import, groups add/update/delete, profiles delete, profile config, settings get/put, logs, events, live and traffic stats, connections list/close, backups and restores (`.thrbackup` read and written by both 1.4.5 and throne-rs), WARP status/switch/register (registration untested live), rule-set and geo asset updates, restart, shutdown, proven response-for-response by `throne-parity api`; ⬜ profile config editing).
+preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP), Throne API server (✅ wire protocol and keys; ✅ status, groups, profiles, connection (`select: lowest_latency` included), modes, routes list/activate, routing-profile schema, read, create, update and delete, tests (latency, exit IP, speed, services) with cancel, results, import, groups add/update/delete, profiles delete, profile config, settings get/put, logs, events, live and traffic stats, connections list/close, backups and restores (`.thrbackup` read and written by both 1.4.5 and throne-rs), WARP status/switch/register (registration untested live), rule-set and geo asset updates, restart, shutdown, proven response-for-response by `throne-parity api`; ⬜ profile config editing).
 
 ## 6. UI (`src/ui`, `include/ui`)
 

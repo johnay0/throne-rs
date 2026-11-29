@@ -1,0 +1,58 @@
+{
+  "description": "Auto selector members: Xray, custom Xray outbound and full-config members, skipped types (custom sing-box full config, OpenVPN, Tailscale, chain), members in groups with front/landing proxies, an Xray front that leaves an Xray full config out, country and name filters, a persisted pool with a build limit, priority tiers capped per tier, an invalid name pattern; chains around a selector (upstream and exit hops, an Xray upstream, the chain's group proxies), two selectors in a chain, an Xray full config beside a selector, a deleted hop; routing rules to a selector and to a chain holding one. Ids: 1 s1, 2 s2, 3 xray a, 4 custom xray out, 5 custom xray full, 6 sing-box full, 7 openvpn, 8 tailscale, 9 chain, 10 socks4, 12-13 wrapped group, 14-15 xray-fronted group, 16-20 and 26-27 selectors, 21-25 and 28-29 chains.",
+  "routes": [
+    {"name": "To a chain with a selector", "rules": [{"action": "route", "outbound_id": 21, "domain_suffix": ["a.example"]}]},
+    {"name": "To a selector", "rules": [{"action": "route", "outbound_id": 16, "domain_suffix": ["b.example"]}]}
+  ],
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "socks", "tag": "s1", "server": "192.0.2.1", "server_port": 1080},
+      {"type": "shadowsocks", "tag": "s2", "server": "192.0.2.2", "server_port": 8388, "method": "aes-128-gcm", "password": "pw"},
+      {"tag": "xray a", "protocol": "vless", "settings": {"address": "a.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"}, "streamSettings": {"network": "raw", "security": "tls", "tlsSettings": {"serverName": "a.example.com"}}},
+      {"name": "custom trojan", "type": "custom", "subtype": "xrayoutbound", "config": "{\"protocol\": \"trojan\", \"settings\": {\"servers\": [{\"address\": \"t.example.com\", \"port\": 443, \"password\": \"p\"}]}}"},
+      {"name": "custom full", "type": "custom", "subtype": "xrayfullconfig", "config": "{\"inbounds\": [{\"protocol\": \"socks\", \"port\": 1999}], \"outbounds\": [{\"protocol\": \"freedom\"}]}"},
+      {"name": "sb full", "type": "custom", "subtype": "fullconfig", "config": "{\"outbounds\": [{\"type\": \"direct\"}]}"},
+      {"type": "openvpn", "tag": "office", "server": "vpn.example.com", "server_port": 1194, "network": "udp"},
+      {"type": "tailscale", "tag": "ts"},
+      {"type": "chain", "name": "a chain", "list": [1, 2]},
+      {"type": "socks", "tag": "socks4", "server": "s4.example.com", "server_port": 1080, "version": "4"},
+      {"type": "socks", "tag": "spacer", "server": "192.0.2.11", "server_port": 1080}
+    ]},
+    {"name": "Wrapped", "landing_proxy_id": 1, "front_proxy_id": 2, "profiles": [
+      {"type": "trojan", "tag": "w1", "server": "w1.example.com", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "w1.example.com"}},
+      {"type": "vless", "tag": "w2", "server": "w2.example.com", "server_port": 443, "uuid": "11111111-2222-3333-4444-555555555555", "tls": {"enabled": true, "server_name": "w2.example.com"}}
+    ]},
+    {"name": "XrayFront", "front_proxy_id": 3, "profiles": [
+      {"type": "socks", "tag": "xf1", "server": "192.0.2.14", "server_port": 1080},
+      {"name": "xf full", "type": "custom", "subtype": "xrayfullconfig", "config": "{\"outbounds\": [{\"protocol\": \"freedom\"}]}"}
+    ]},
+    {"name": "Selectors", "profiles": [
+      {"type": "autoselector", "name": "sel all", "gids": [1, 2, 3]},
+      {"type": "autoselector", "name": "sel country", "gids": [1, 2], "country_filter": "DE, us ,!RU", "name_filter": "^[sw]"},
+      {"type": "autoselector", "name": "sel exclude", "gids": [1], "country_filter": "!NL"},
+      {"type": "autoselector", "name": "sel pool", "gids": [1, 2], "pool": [13, 12, 99, 1], "build_limit": 2, "expected": 5},
+      {"type": "autoselector", "name": "sel tiers", "gids": [1, 2, 3], "strategy": "priority", "build_limit": 3, "tiers": [{"gid": 2, "name_filter": ""}, {"gid": -1, "name_filter": "xray|custom"}, {"gid": 3, "name_filter": "("}]},
+      {"type": "chain", "name": "around", "list": [1, 16, 2]},
+      {"type": "chain", "name": "exit only", "list": [16, 12]},
+      {"type": "chain", "name": "xray upstream", "list": [3, 16]},
+      {"type": "chain", "name": "two selectors", "list": [16, 17]},
+      {"type": "chain", "name": "with xray full", "list": [16, 5]},
+      {"type": "autoselector", "name": "sel wrapped", "gid": 2},
+      {"type": "autoselector", "name": "sel bad pattern", "gids": [1], "name_filter": "("},
+      {"type": "chain", "name": "deleted hop", "list": [99, 16]}
+    ]},
+    {"name": "Fronted chain", "front_proxy_id": 1, "landing_proxy_id": 2, "profiles": [
+      {"type": "chain", "name": "group proxies", "list": [16]}
+    ]}
+  ],
+  "sql": [
+    "UPDATE profiles SET latency = 120, latency_at = strftime('%s','now') - 100, test_country = 'DE' WHERE id = 1",
+    "UPDATE profiles SET latency = 40, latency_at = strftime('%s','now') - 50, test_country = 'NL' WHERE id = 2",
+    "UPDATE profiles SET latency = 60, latency_at = strftime('%s','now') - 50, test_country = 'fr' WHERE id = 3",
+    "UPDATE profiles SET latency = -1, latency_at = strftime('%s','now') - 50, test_country = 'RU' WHERE id = 10",
+    "UPDATE profiles SET latency = 30, latency_at = strftime('%s','now') - 90000, test_country = 'DE' WHERE id = 11",
+    "UPDATE profiles SET latency = 200, latency_at = strftime('%s','now') - 10, test_country = 'US' WHERE id = 12",
+    "UPDATE profiles SET latency = -2, latency_at = strftime('%s','now') - 10 WHERE id = 13",
+    "UPDATE profiles SET latency = 25, latency_at = strftime('%s','now') - 10 WHERE id = 14"
+  ]
+}

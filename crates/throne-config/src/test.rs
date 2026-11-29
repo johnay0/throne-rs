@@ -36,8 +36,10 @@ pub struct TestOutput {
     /// Each built profile's ingress tag, in test order.
     pub outbound_tags: Vec<String>,
     pub tag_profiles: BTreeMap<String, i64>,
-    /// Profiles skipped as untestable or failed to build, with Throne's reason; they count as failed.
+    /// Profiles that failed to build, with Throne's reason; they count as failed.
     pub skipped: Vec<(i64, String)>,
+    /// Profiles a test leaves alone (`testCandidate::Skip`), with the reason 1.4.5 logs; their results stay.
+    pub untestable: Vec<(i64, String)>,
     /// The Xray sidecar's config when a tested hop runs on Xray.
     pub xray: Option<Value>,
     /// `xrayDnsStrategy`, set with an Xray config or a full config.
@@ -159,13 +161,14 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
     let mut outbound_tags = Vec::new();
     let mut tag_profiles = BTreeMap::new();
     let mut skipped = Vec::new();
+    let mut untestable = Vec::new();
     let mut suffix = 1;
     let mut xray_full_configs = Vec::new();
     let mut full_configs = Vec::new();
     for p in profiles.iter() {
         let candidate = classify(p, lookup)?;
         if let Candidate::Skip(reason) = candidate {
-            skipped.push((p.id, reason.to_owned()));
+            untestable.push((p.id, reason.to_owned()));
             continue;
         }
         if p.outbound.kind() == "custom" && p.outbound.str("subtype").trim() == "fullconfig" {
@@ -219,6 +222,9 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
             xray_to_sing_port,
             xray_full_config_port: None,
             listeners: false,
+            tail_detour: None,
+            tail_resolves_via_dns: false,
+            sole_xray_inbound: false,
         };
         let built = match xray::build_outbound_chain(hops, &request, &direct_resolver, settings) {
             Ok(out) => {
@@ -300,6 +306,7 @@ pub fn build_test(input: &TestInput) -> Result<TestOutput, BuildError> {
         outbound_tags,
         tag_profiles,
         skipped,
+        untestable,
         xray: xray_config,
         xray_dns_strategy,
         xray_full_configs,
@@ -353,7 +360,8 @@ mod tests {
         // The selector is skipped without a number; the broken chain uses one up.
         assert_eq!(out.outbound_tags, ["proxy-1-0", "proxy-3-0"]);
         assert_eq!(out.tag_profiles.get("proxy-3-0"), Some(&4));
-        assert_eq!(out.skipped.iter().map(|s| s.0).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(out.skipped.iter().map(|s| s.0).collect::<Vec<_>>(), [3]);
+        assert_eq!(out.untestable.iter().map(|s| s.0).collect::<Vec<_>>(), [2]);
         let tags: Vec<&str> = out.config["outbounds"]
             .as_array()
             .unwrap()

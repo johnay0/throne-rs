@@ -14,6 +14,8 @@ pub struct DbBuilder {
     pub db_path: PathBuf,
     /// When the minute buckets were last rolled up (`runRollupOnce`, every 10 minutes).
     last_rollup: std::sync::Mutex<Option<std::time::Instant>>,
+    /// Ranks auto selector pools and records their builds.
+    selector: crate::autoselector::Controller,
 }
 
 impl DbBuilder {
@@ -21,6 +23,7 @@ impl DbBuilder {
         Self {
             db_path,
             last_rollup: std::sync::Mutex::new(None),
+            selector: crate::autoselector::Controller::default(),
         }
     }
 
@@ -132,11 +135,23 @@ impl Builder for DbBuilder {
                         outbound_names.insert(g.watch_tag.clone(), display(id));
                     }
                 }
+                // Connections carry the member the selector picked, never the group's own tag.
+                for (tag, id) in built.auto_selector.iter().flat_map(|s| &s.members) {
+                    outbound_names.insert(tag.clone(), display(*id));
+                }
                 Built::Request(
                     Box::new(req),
                     throne_engine::StartInfo {
                         traffic: groups,
                         outbound_names,
+                        auto_selector: built.auto_selector.as_ref().map(|s| {
+                            throne_engine::SelectorInfo {
+                                group_tag: s.group_tag.clone(),
+                                selector_id: s.selector_id,
+                                members: s.members.clone(),
+                                upstream: s.upstream,
+                            }
+                        }),
                     },
                 )
             }
@@ -202,6 +217,26 @@ impl Builder for DbBuilder {
                 let _ = stats.upsert_app_meta(&name, &path, now);
             }
         }
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        engine: &'a Engine,
+        profile_id: i64,
+        why: throne_engine::Prepare,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
+        Box::pin(
+            self.selector
+                .prepare(engine, &self.db_path, profile_id, why),
+        )
+    }
+
+    fn started(&self, _profile_id: i64, info: &throne_engine::StartInfo) {
+        crate::autoselector::note_built(&self.db_path, info);
+    }
+
+    fn selector_health(&self, latencies: Vec<(i64, i64)>) {
+        crate::autoselector::persist_health(&self.db_path, &latencies);
     }
 
     fn stats_enabled(&self) -> bool {
