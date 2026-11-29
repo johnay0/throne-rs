@@ -13,6 +13,7 @@ mod chain_hops;
 mod controller;
 mod dashboard;
 mod data_view;
+mod diagnostics;
 mod dump;
 mod endpoint_details;
 mod group_advanced;
@@ -29,6 +30,7 @@ mod kill_switch;
 mod lan;
 mod live_chart;
 mod logbuf;
+mod logfile;
 mod logging;
 mod net;
 mod otp_view;
@@ -58,6 +60,7 @@ mod settings_dialog;
 mod settings_states;
 mod shortcuts;
 mod smoke;
+mod startup;
 mod stats_guard;
 mod sub;
 mod sub_card;
@@ -262,7 +265,6 @@ fn main() -> Result<()> {
         } else {
             headless::ApiKey::DefaultFile
         };
-        drop(db);
         if let Some(text) = args.api_listen.as_deref() {
             match headless::parse_listen(text) {
                 Ok(l) => {
@@ -328,13 +330,18 @@ fn main() -> Result<()> {
             allow,
             source,
         };
+        // Past the option checks that exit.
+        startup::headless(&data_dir, &db, &wd);
+        drop(db);
         let restart = rt.block_on(headless::run(
             core,
             data_dir,
             api,
             !args.no_resume,
             args.no_kill_switch,
-        ))?;
+        ));
+        logfile::shutdown();
+        let restart = restart?;
         if restart {
             drop(rt);
             std::process::exit(restart::perform(args.restart_mode));
@@ -379,9 +386,11 @@ fn main() -> Result<()> {
         return rt.block_on(smoke::run(core, db, &link));
     }
 
+    startup::gui(&data_dir, &db, args.appdata.as_ref().map(|_| wd.as_path()));
     drop(db);
     let ui = MainWindow::new()?;
     let app = controller::App::new(data_dir, core, rt.handle().clone(), &ui)?;
+    startup::gui_ready(&ui, rt.handle());
     // `InstanceServer`: a second launch's link and files arrive here, and the window comes forward.
     {
         let weak = ui.as_weak();
@@ -408,6 +417,7 @@ fn main() -> Result<()> {
     slint::run_event_loop_until_quit()?;
     let _ = ui.hide();
     rt.block_on(app.shutdown());
+    logfile::shutdown();
     if app.restart_requested() {
         drop(app);
         drop(ui);

@@ -378,7 +378,8 @@ impl Database {
         Ok(db)
     }
 
-    fn is_marked(&self, key: &str) -> Result<bool> {
+    /// `MarkersRepo::IsMarked`: a one-shot job already ran.
+    pub fn is_marked(&self, key: &str) -> Result<bool> {
         Ok(self
             .conn
             .query_row("SELECT 1 FROM markers WHERE key = ?", [key], |_| Ok(()))
@@ -386,7 +387,8 @@ impl Database {
             .is_some())
     }
 
-    fn mark(&self, key: &str) -> Result<()> {
+    /// `MarkersRepo::Mark`.
+    pub fn mark(&self, key: &str) -> Result<()> {
         self.conn
             .execute("INSERT OR IGNORE INTO markers (key) VALUES (?)", [key])?;
         Ok(())

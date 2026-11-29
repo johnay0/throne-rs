@@ -1278,6 +1278,10 @@ async fn run_guard(
     done: watch::Sender<bool>,
 ) {
     let mut cmd = tokio::process::Command::new(&program);
+    // `ServiceManager::ChildEnvironment`.
+    for name in throne_ipc::child_env::removals() {
+        cmd.env_remove(name);
+    }
     cmd.arg("--guard")
         .env_remove("THRONE_GUARD")
         .stdin(Stdio::piped())

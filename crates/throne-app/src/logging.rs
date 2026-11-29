@@ -2,8 +2,9 @@
 //! log to stderr, with systemd's `<N>` priority prefixes when `--log-format journal` (or `THRONE_LOG_FORMAT`)
 //! asks for them, or under `auto` when stderr is the journal stream itself.
 
+use tracing_subscriber::Layer;
+use tracing_subscriber::fmt::FmtContext;
 use tracing_subscriber::fmt::format::{FormatEvent, FormatFields, Writer};
-use tracing_subscriber::fmt::{FmtContext, format};
 use tracing_subscriber::registry::LookupSpan;
 
 /// `Logging::StdFormat`.
@@ -58,62 +59,61 @@ pub fn journal(format: Format) -> bool {
     format == Format::Journal || (format == Format::Auto && journal_stream())
 }
 
-/// `journalPriority`.
-fn priority(level: &tracing::Level) -> u8 {
-    match *level {
-        tracing::Level::ERROR => 3,
-        tracing::Level::WARN => 4,
-        tracing::Level::INFO => 6,
-        _ => 7,
-    }
+/// `writeStd`: `<time> [LVL] [thread] file:line | message`, as the log file has it; journald takes the
+/// `<N>` priority prefix per line and stamps its own time.
+struct StdFormat {
+    journal: bool,
 }
 
-/// journald takes the `<N>` priority prefix per line and stamps its own time.
-struct Journal<F>(F);
-
-impl<S, N, F> FormatEvent<S, N> for Journal<F>
+impl<S, N> FormatEvent<S, N> for StdFormat
 where
     S: tracing::Subscriber + for<'a> LookupSpan<'a>,
     N: for<'a> FormatFields<'a> + 'static,
-    F: FormatEvent<S, N>,
 {
     fn format_event(
         &self,
-        ctx: &FmtContext<'_, S, N>,
+        _ctx: &FmtContext<'_, S, N>,
         mut writer: Writer<'_>,
         event: &tracing::Event<'_>,
     ) -> std::fmt::Result {
-        let mut body = String::new();
-        self.0.format_event(ctx, Writer::new(&mut body), event)?;
-        let prefix = priority(event.metadata().level());
-        for line in body.trim_end_matches('\n').split('\n') {
-            std::fmt::Write::write_fmt(&mut writer, format_args!("<{prefix}>{line}\n"))?;
+        let meta = event.metadata();
+        let level = crate::logfile::Level::of(meta.level());
+        let mut message = crate::logfile::Message::default();
+        event.record(&mut message);
+        let body = crate::logfile::body(level, &message.0, meta.file().zip(meta.line()));
+        if self.journal {
+            let prefix = format!("<{}>", level.journal_priority());
+            for line in body.split('\n') {
+                writeln!(writer, "{prefix}{line}")?;
+            }
+            Ok(())
+        } else {
+            writeln!(writer, "{} {body}", crate::logfile::timestamp())
         }
-        Ok(())
     }
 }
 
 /// Installs the stderr sink: `default_filter` unless `RUST_LOG` says otherwise (client modes pass "warn":
-/// their answer goes to stdout and stderr carries only problems).
+/// their answer goes to stdout and stderr carries only problems); and the log file's, which takes lines by
+/// `log_file_level` (`crate::logfile`) and holds them until the file opens.
 pub fn init(style: Format, default_filter: &str) {
-    let filter = || {
-        tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| default_filter.into())
-    };
-    if journal(style) {
-        tracing_subscriber::fmt()
-            .with_env_filter(filter())
-            .with_writer(std::io::stderr)
-            .with_ansi(false)
-            .event_format(Journal(format().without_time().with_ansi(false)))
-            .init();
-    } else {
-        tracing_subscriber::fmt()
-            .with_env_filter(filter())
-            .with_writer(std::io::stderr)
-            .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
-            .init();
-    }
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| default_filter.into());
+    let stderr = tracing_subscriber::fmt::layer()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .event_format(StdFormat {
+            journal: journal(style),
+        })
+        .with_filter(filter);
+    let file = crate::logfile::FileLayer.with_filter(crate::logfile::FileLayer);
+    let _ = tracing_subscriber::registry()
+        .with(stderr)
+        .with(file)
+        .try_init();
+    crate::logfile::install_panic_hook();
 }
 
 #[cfg(test)]
@@ -128,12 +128,12 @@ mod tests {
         assert_eq!(parse("syslog"), None);
         assert!(journal(Format::Journal));
         assert!(!journal(Format::Plain));
-        assert_eq!(priority(&tracing::Level::WARN), 4);
-        assert_eq!(priority(&tracing::Level::TRACE), 7);
+        use crate::logfile::Level;
+        assert_eq!(Level::of(&tracing::Level::WARN).journal_priority(), 4);
+        assert_eq!(Level::of(&tracing::Level::TRACE).journal_priority(), 7);
     }
 
-    #[test]
-    fn journal_prefixes_every_line() {
+    fn render(journal: bool) -> String {
         use tracing_subscriber::layer::SubscriberExt;
         #[derive(Clone, Default)]
         struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
@@ -152,17 +152,41 @@ mod tests {
             tracing_subscriber::fmt::layer()
                 .with_writer(move || sink.clone())
                 .with_ansi(false)
-                .event_format(Journal(format().without_time().with_ansi(false))),
+                .event_format(StdFormat { journal }),
         );
         tracing::subscriber::with_default(subscriber, || {
             tracing::warn!("one\ntwo");
-            tracing::info!("three");
+            tracing::info!(port = 5, "three");
         });
-        let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        String::from_utf8(buf.0.lock().unwrap().clone()).unwrap()
+    }
+
+    #[test]
+    fn journal_prefixes_every_line() {
+        let text = render(true);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 3, "{text}");
-        assert!(lines[0].starts_with("<4>") && lines[0].ends_with("one"));
+        assert!(
+            lines[0].starts_with("<4>[WRN] [") && lines[0].ends_with(" | one"),
+            "{text}"
+        );
         assert_eq!(lines[1], "<4>two");
-        assert!(lines[2].starts_with("<6>") && lines[2].ends_with("three"));
+        assert!(
+            lines[2].starts_with("<6>[INF] [") && lines[2].ends_with(" | three port=5"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn plain_lines_are_the_log_file_s() {
+        let text = render(false);
+        let first = text.lines().next().unwrap();
+        // 2026-11-29 21:30:22.381 [WRN] [7983ef017f40] logging.rs:NN | one
+        assert_eq!(&first[4..5], "-");
+        assert_eq!(&first[23..30], " [WRN] ");
+        assert!(
+            first.contains(" logging.rs:") && first.ends_with(" | one"),
+            "{first}"
+        );
     }
 }
