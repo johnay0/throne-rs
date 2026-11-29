@@ -48,11 +48,11 @@ the legacy cores use MetaCubeX/go's rolling `build` release, which is not pinned
 
 | Asset (`Throne-<version>-…`) | Contents | Compared with 1.4.5 |
 |---|---|---|
-| `linux-amd64.zip`, `linux-arm64.zip` | `Throne/`: `Throne`, `ThroneCore`, `thronectl`, `Throne.png` | Same layout without Qt (`usr/lib`, `usr/plugins`) and without `updater` |
+| `linux-amd64.zip`, `linux-arm64.zip` | `Throne/`: `Throne`, `ThroneCore`, `thronectl`, `Throne.png` | Same layout without Qt (`usr/lib`, `usr/plugins`); `updater` is throne-rs's own (tools/updater) |
 | `debian-amd64.deb`, `debian-arm64.deb` | Package `throne`: `/opt/Throne/` (the zip's files), `/usr/bin/thronectl` → `/opt/Throne/thronectl`, `throne.service` and `throne-web.service` in `/usr/lib/systemd/system` (shipped disabled), `/etc/throne/throne.env` and `/etc/throne/web.env` (conffiles), `/usr/share/applications/Throne.desktop` written by postinst and removed by postrm | Same paths, scripts and compression (xz). Dependencies, launcher command and `throne.service` differ (below) |
 | `fedora-amd64.rpm`, `fedora-arm64.rpm` | Package `throne`: the same files, with `Throne.desktop` in the package | Same paths, scriptlets and compression (zstd -19). Dependencies, launcher command and `throne.service` differ (below) |
-| `windows64.zip`, `windows-arm64.zip` | `Throne/`: `Throne.exe`, `ThroneCore.exe`, `libcronet.dll` | Same, without `updater.exe` |
-| `windows32.zip` | `Throne/`: `Throne.exe` (x86), `ThroneCore.exe` (1.4.5's legacy 386 core) | Same files, without `updater.exe`; needs Windows 10 where 1.4.5's runs on Windows 7 |
+| `windows64.zip`, `windows-arm64.zip` | `Throne/`: `Throne.exe`, `ThroneCore.exe`, `libcronet.dll` | Same; `updater.exe` is throne-rs's own (tools/updater) |
+| `windows32.zip` | `Throne/`: `Throne.exe` (x86), `ThroneCore.exe` (1.4.5's legacy 386 core) | Same files, with throne-rs's `updater.exe`; needs Windows 10 where 1.4.5's runs on Windows 7 |
 | `windows-universal-installer.exe` | Inno Setup installer with the x64, arm64 and x86 payloads, picked by the machine's architecture | 1.4.5's script (same AppId, so it upgrades a 1.4.5 install in place) without the Windows 7/8 x64 payload; Setup needs Windows 10 |
 | `macos-arm64.zip`, `macos-amd64.zip` | `Throne/Throne.app`: `Contents/MacOS/Throne` and `ThroneCore`, `Contents/Info.plist`, `Contents/Resources/Throne.icns`, ad-hoc signature | Same bundle without Qt frameworks and plugins |
 | `macoslegacy-amd64.zip` | The same for macOS 10.15+, with 1.4.5's legacy darwin core | Same layout; not yet tried on a real 10.15 |
@@ -77,9 +77,10 @@ the legacy cores use MetaCubeX/go's rolling `build` release, which is not pinned
 
 - *No Qt.* The Linux zip has no `usr/lib` or `usr/plugins`, the `.app` has no `Frameworks` or `PlugIns`. `Throne`
   links only glibc and fontconfig; Slint and winit load the X11, Wayland, xkbcommon and EGL/GL libraries at run time.
-- *No updater.* 1.4.5's zips carry `updater`/`updater.exe`, downloaded by `build_go.sh` from throneproj/updater's
-  latest release (unpinned). throne-rs has no updater yet (docs/PARITY.md), so the workflow deletes it. Ship a
-  pinned updater once the update flow is ported.
+- *Updater.* 1.4.5's zips carry throneproj/updater's latest release (unpinned). throne-rs builds its own
+  (`tools/updater`): Throne downloads the release zip into `config/Throne.zip`, starts `updater <zip> <pid>` and
+  exits; the updater waits for it, unpacks `Throne/` over the install folder (renaming each file into place) and
+  starts Throne again. Only a portable install (its data in `config/` beside it) offers Update.
 - *`windows32.zip` and the installer's x86 payload need Windows 10* (Rust's `i686-pc-windows-msvc`), where 1.4.5's
   run on Windows 7. The core inside is still 1.4.5's legacy 386 core.
 - *Linux package dependencies.* 1.4.5's Depends/Requires list the bundled Qt's system libraries. throne-rs's list

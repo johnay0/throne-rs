@@ -570,6 +570,12 @@ msgstr "По приложениям"
 msgid "App"
 msgstr "Приложение"
 
+msgid "Update"
+msgstr "Обновление"
+
+msgid "Open in browser"
+msgstr "Открыть в браузере"
+
 msgid "Endpoint"
 msgstr "Эндпоинт"
 
@@ -797,6 +803,18 @@ msgstr "HTTP/3 в этой сети заблокирован, но HTTP/2 про
 
 msgid "Search again"
 msgstr "Искать снова"
+
+msgid "Throne %1 is available, you are using %2."
+msgstr "Доступна версия Throne %1, у вас установлена %2."
+
+msgid "Release notes are unavailable."
+msgstr "Список изменений недоступен."
+
+msgid "Update (Pre-release)"
+msgstr "Обновление (предварительная версия)"
+
+msgid "Update is ready, restart to install?"
+msgstr "Обновление готово, перезапустить программу для установки?"
 
 msgid "Select a routing profile to test."
 msgstr "Выберите профиль маршрутизации для проверки."

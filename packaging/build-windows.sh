@@ -75,6 +75,8 @@ STAGE="$OUT/windows-$ARCH"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 cp "$THRONE" "$STAGE/Throne.exe"
+# The updater built beside Throne.exe (tools/updater), as 1.4.5's zips carry theirs.
+if [ -f "$(dirname "$THRONE")/updater.exe" ]; then cp "$(dirname "$THRONE")/updater.exe" "$STAGE/updater.exe"; fi
 cp "$CORE_DIR/ThroneCore.exe" "$STAGE/"
 # libcronet.dll for the naive outbound (not in the legacy 386 core). 1.4.5's updater.exe is left out: throne-rs has
 # no updater (docs/RELEASING.md).

@@ -16,6 +16,7 @@ import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
 import { TextViewer } from "text_viewer.slint";
+import { UpdateDialog } from "update_dialog.slint";
 import { WarpFinderDialog } from "warp_finder.slint";
 import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
@@ -133,6 +134,14 @@ export component MainWindow inherits Window {
     in property <bool> wf-run-enabled: true;
     // `menu_find_warp_endpoint` is enabled for one WARP profile.
     in property <bool> warp-finder-available;
+    // The update offer.
+    in-out property <string> update-title: "";
+    in property <string> update-heading;
+    in property <string> update-notes;
+    in property <string> update-notice;
+    in property <bool> update-can-update;
+    // `actionCheck_For_Update` is disabled without an updater beside Throne.
+    in property <bool> updater-available;
     // A read-only text viewer (Export Config).
     in-out property <string> viewer-title: "";
     in property <[string]> viewer-tabs;
@@ -305,7 +314,7 @@ export component MainWindow inherits Window {
                             MenuItem { title: root.remember-last ? "✓ " + @tr("Remember last profile") : @tr("Remember last profile"); activated => { root.action("actionRemember_last_proxy"); } }
                             MenuItem { title: root.allow-lan ? "✓ " + @tr("Allow other devices to connect") : @tr("Allow other devices to connect"); activated => { root.action("actionAllow_LAN"); } }
                             MenuSeparator { }
-                            MenuItem { title: @tr("Check for updates"); activated => { root.action("actionCheck_For_Update"); } }
+                            MenuItem { title: @tr("Check for updates"); enabled: root.updater-available; activated => { root.action("actionCheck_For_Update"); } }
                             MenuItem { title: @tr("About"); activated => { root.action("actionAbout"); } }
                             MenuSeparator { }
                             MenuItem { title: @tr("Quit"); activated => { root.action("menu_exit"); } }
@@ -676,6 +685,15 @@ export component MainWindow inherits Window {
         run => { root.action("wf_run"); }
         use => { root.action("wf_use"); }
         closed => { root.action("wf_close"); }
+    }
+
+    if root.update-title != "": UpdateDialog {
+        title: root.update-title;
+        heading: root.update-heading;
+        notes: root.update-notes;
+        notice: root.update-notice;
+        can-update: root.update-can-update;
+        clicked(what) => { root.update-title = ""; root.action("update_" + what); }
     }
 
     if root.viewer-title != "": TextViewer {

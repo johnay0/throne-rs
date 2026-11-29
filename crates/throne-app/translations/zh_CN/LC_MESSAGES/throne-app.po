@@ -570,6 +570,12 @@ msgstr "按应用"
 msgid "App"
 msgstr "应用"
 
+msgid "Update"
+msgstr "更新"
+
+msgid "Open in browser"
+msgstr "浏览器中打开"
+
 msgid "Endpoint"
 msgstr "端点"
 
@@ -797,6 +803,18 @@ msgstr "此网络拦截了 HTTP/3，但 HTTP/2 可以通过。使用端点时会
 
 msgid "Search again"
 msgstr "重新搜索"
+
+msgid "Throne %1 is available, you are using %2."
+msgstr "Throne %1 可供使用，你正在使用 %2。"
+
+msgid "Release notes are unavailable."
+msgstr "暂无发布说明。"
+
+msgid "Update (Pre-release)"
+msgstr "更新 (预发布)"
+
+msgid "Update is ready, restart to install?"
+msgstr "更新已准备好，重启进行安装吗？"
 
 msgid "Select a routing profile to test."
 msgstr "选择要测试的路由配置档。"

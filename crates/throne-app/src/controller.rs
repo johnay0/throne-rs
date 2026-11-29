@@ -145,6 +145,8 @@ struct View {
     wf_hits: Vec<throne_model::scanner::IpListEntry>,
     wf_error: String,
     wf_started: Option<std::time::Instant>,
+    /// The release the update offer is about.
+    update: Option<crate::update::Release>,
     /// The routing profiles behind Route Lookup's combo box.
     rt_route_ids: Vec<i64>,
     /// The request Route Lookup last sent, for its offline retry.
@@ -358,6 +360,7 @@ impl App {
             });
         }
         ui.set_logs(ModelRc::new(VecModel::<SharedString>::default()));
+        ui.set_updater_available(updater_path().is_file());
         // `AutoRun_IsEnabled` once (it asks Task Scheduler on Windows); the toggle reads it again.
         ui.set_autorun(throne_sys::autorun::is_enabled(&autorun_launch()));
         {
@@ -3808,6 +3811,128 @@ impl Ctx {
         });
     }
 
+    /// `CheckUpdate`: the newest release for this platform, offered when it is newer than this build.
+    fn check_update(&self) {
+        let Some(search) = crate::update::platform_search() else {
+            return self.message("Update\n\nNot official support platform");
+        };
+        let allow_beta = self
+            .db()
+            .and_then(|db| db.setting("allow_beta_update").ok().flatten())
+            .is_some_and(|v| v == "true");
+        let weak = self.ui.clone();
+        let data_dir = self.data_dir.clone();
+        self.rt.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let get = |url: &str, headers: &[(&str, String)]| {
+                    // Releases carry no checksum or signature, so TLS is all that vouches for them: never insecure.
+                    throne_sub::http_get(url, headers, 16 * 1024 * 1024, throne_sub::DEFAULT_USER_AGENT, false)
+                };
+                let (status, _, body) = get(
+                    &format!("https://api.github.com/repos/{}/releases", crate::update::REPOSITORY),
+                    &[],
+                )?;
+                if !(200..300).contains(&status) {
+                    return Err(format!("HTTP {status}\n{}", String::from_utf8_lossy(&body)));
+                }
+                let releases: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                let Some(release) = crate::update::pick_release(&releases, search, allow_beta) else {
+                    return Ok(None);
+                };
+                if !crate::update::is_newer(env!("CARGO_PKG_VERSION"), &release.tag) {
+                    return Ok(None);
+                }
+                let notes = get(
+                    &format!(
+                        "https://api.github.com/repos/{}/contents/CHANGELOG.md?ref={}",
+                        crate::update::REPOSITORY,
+                        release.tag
+                    ),
+                    &[("Accept", "application/vnd.github.raw+json".to_owned())],
+                )
+                .ok()
+                .filter(|(s, _, _)| (200..300).contains(s))
+                .map(|(_, _, b)| {
+                    crate::update::release_notes(&String::from_utf8_lossy(&b), env!("CARGO_PKG_VERSION"), &release.tag)
+                })
+                .unwrap_or_default();
+                Ok(Some((release, notes)))
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            // The updater replaces the install, so it runs only for a portable install whose data is beside it.
+            let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf));
+            let portable = exe_dir.is_some_and(|d| d.join("config") == data_dir);
+            let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                Err(e) => ui.set_message(format!("Update\n\nRequesting update error: {e}").into()),
+                Ok(None) => ui.set_message("Update\n\nNo update".into()),
+                Ok(Some((release, notes))) => {
+                    let tr = crate::i18n::tr;
+                    ui.set_update_heading(
+                        tr("Throne %1 is available, you are using %2.")
+                            .replacen("%1", &release.tag, 1)
+                            .replacen("%2", env!("CARGO_PKG_VERSION"), 1)
+                            .into(),
+                    );
+                    ui.set_update_notes(
+                        if notes.is_empty() { tr("Release notes are unavailable.") } else { notes }.into(),
+                    );
+                    ui.set_update_notice(SharedString::new());
+                    ui.set_update_can_update(portable);
+                    ui.set_update_title(
+                        if release.prerelease { tr("Update (Pre-release)") } else { tr("Update") }.into(),
+                    );
+                    ui.invoke_action(format!("update_offer:{}", serde_json::json!({
+                        "tag": release.tag, "html": release.html_url, "dl": release.download_url, "pre": release.prerelease
+                    })).into());
+                }
+            });
+        });
+    }
+
+    /// The update's zip into the config directory, then "restart to install?".
+    fn download_update(&self) {
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let Some(release) = self.view.borrow().update.clone() else {
+            return;
+        };
+        if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return self.message("Cannot start\n\nLast download request has not finished yet");
+        }
+        let (weak, zip) = (self.ui.clone(), self.data_dir.join("Throne.zip"));
+        self.rt.spawn(async move {
+            let error = tokio::task::spawn_blocking(move || {
+                match throne_sub::http_get(
+                    &release.download_url,
+                    &[],
+                    512 * 1024 * 1024,
+                    throne_sub::DEFAULT_USER_AGENT,
+                    false,
+                ) {
+                    Ok((status, _, _)) if !(200..300).contains(&status) => {
+                        format!("Download failed: server returned HTTP status {status}.")
+                    }
+                    Ok((_, _, body)) => std::fs::write(&zip, body)
+                        .err()
+                        .map(|e| e.to_string())
+                        .unwrap_or_default(),
+                    Err(e) => e,
+                }
+            })
+            .await
+            .unwrap_or_else(|e| e.to_string());
+            BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if error.is_empty() {
+                    ui.set_confirm_action("update_install".into());
+                    ui.set_confirm_text("Update is ready, restart to install?".into());
+                } else {
+                    ui.set_message(format!("Failed to download update assets\n\n{error}").into());
+                }
+            });
+        });
+    }
+
     /// `showCommandPalette`: an empty query, the commands by menu.
     fn palette_open(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
@@ -4562,6 +4687,38 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            offer if offer.starts_with("update_offer:") => {
+                let v: serde_json::Value = serde_json::from_str(&offer["update_offer:".len()..]).unwrap_or_default();
+                self.view.borrow_mut().update = Some(crate::update::Release {
+                    tag: v["tag"].as_str().unwrap_or_default().to_owned(),
+                    html_url: v["html"].as_str().unwrap_or_default().to_owned(),
+                    download_url: v["dl"].as_str().unwrap_or_default().to_owned(),
+                    prerelease: v["pre"].as_bool().unwrap_or(false),
+                });
+            }
+            "actionCheck_For_Update" => self.check_update(),
+            "update_browser" => {
+                if let Some(r) = self.view.borrow().update.clone() {
+                    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                    let _ = std::process::Command::new(opener).arg(&r.html_url).spawn();
+                }
+            }
+            "update_close" => {}
+            "update_update" => self.download_update(),
+            "update_install" => {
+                // The updater waits for this process, unpacks the release and starts Throne again.
+                let zip = self.data_dir.join("Throne.zip");
+                let pid = std::process::id().to_string();
+                match std::process::Command::new(updater_path())
+                    .arg(&zip)
+                    .arg(&pid)
+                    .current_dir(updater_path().parent().unwrap_or(std::path::Path::new(".")))
+                    .spawn()
+                {
+                    Ok(_) => self.action("menu_exit"),
+                    Err(e) => self.message(format!("Update\n\nCould not start the updater: {e}")),
+                }
+            }
             // `on_menu_find_warp_endpoint_triggered`.
             "menu_find_warp_endpoint" => {
                 let Some(p) = self.current_profile() else { return };
@@ -5162,6 +5319,16 @@ impl Ctx {
     }
 }
 
+/// The updater shipped beside Throne.
+fn updater_path() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    exe.with_file_name(if cfg!(windows) {
+        "updater.exe"
+    } else {
+        "updater"
+    })
+}
+
 /// What an autostart entry starts: this executable, with `-appdata` when it was given.
 fn autorun_launch() -> throne_sys::autorun::Launch {
     throne_sys::autorun::Launch {
@@ -5201,7 +5368,6 @@ fn hop_warning(db: &Database, ids: &std::collections::HashSet<i64>, deleted_grou
 pub(crate) fn unported(action: &str) -> Option<&'static str> {
     Some(match action {
         "menu_scan_qr" => "Scanning QR codes",
-        "actionCheck_For_Update" => "The updater",
         "menu_download_route" => "Downloading routing profiles",
         "menu_remove_insecure" => "This clean-up",
         _ => return None,

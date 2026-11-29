@@ -35,6 +35,7 @@ mod sub;
 mod testrunner;
 mod traffic_graph;
 mod tray;
+mod update;
 mod validity;
 
 use anyhow::{Context, Result};
