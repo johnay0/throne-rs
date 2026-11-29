@@ -14,7 +14,8 @@
 //! ```
 //! `body_file` is relative to the scenario file. `"sql": [...]` at the top runs once the group exists, and in a
 //! step before that step's refresh, on both databases while no app holds them; `{gid}` is the group's id.
-//! `"sort_method": N` is short for setting the group's kept sort.
+//! `"sort_method": N` is short for setting the group's kept sort. `"routes": true` also compares the routing
+//! profiles, their rules and the groups' routing after every step (a subscription's own routing profile).
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -219,7 +220,11 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
         )?;
         let mut items = Vec::new();
         for (i, (r, c)) in reference.iter().zip(&candidate).enumerate() {
-            for key in ["request", "update", "group", "profiles"] {
+            let mut keys = vec!["request", "update", "group", "profiles"];
+            if scenario["routes"].as_bool() == Some(true) {
+                keys.push("routes");
+            }
+            for key in keys {
                 let mut d = Vec::new();
                 diff("", &r[key], &c[key], &mut d);
                 let gap = c["update"]["error"]
@@ -367,7 +372,17 @@ fn snapshot(db: &Path, gid: i64, update: Value, requests: Vec<Value>) -> Result<
             }))
         })?
         .collect::<std::result::Result<_, _>>()?;
-    Ok(json!({"request": requests, "update": update, "group": group, "profiles": profiles}))
+    // The routing profiles a subscription's routing profile created or refreshed, row for row.
+    let routes = json!({
+        "profiles": crate::api::rows(&conn, "SELECT id, name, default_outbound_id, is_raw, raw_route, prevent_modifications, is_remote,
+                remote_url, auto_update, endpoint_profile_ids, inner_hop_endpoint_ids, dns_json, custom_dns, source_gid,
+                remote_rules, display_order FROM route_profiles ORDER BY id")?,
+        "rules": crate::api::rows(&conn, "SELECT * FROM route_rules ORDER BY route_profile_id, rule_order")?,
+        "groups": crate::api::rows(&conn, "SELECT id, route_id, import_sub_route FROM groups ORDER BY id")?,
+    });
+    Ok(
+        json!({"request": requests, "update": update, "group": group, "profiles": profiles, "routes": routes}),
+    )
 }
 
 /// The update result without what only one side reports (error wording).
