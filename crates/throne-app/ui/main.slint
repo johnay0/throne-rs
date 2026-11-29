@@ -125,6 +125,10 @@ export component MainWindow inherits Window {
     in property <string> backup-restore-header;
     in property <BackupParts> backup-restore-available;
     in-out property <BackupParts> backup-restore-parts;
+    // Whether the selected row is pinned, and whether the group keeps a sort.
+    in property <bool> current-pinned;
+    in property <bool> group-sorted;
+    callback sort-column(int);
     // The profiles filter.
     in-out property <bool> filter-open: false;
     in-out property <string> filter-type;
@@ -398,10 +402,11 @@ export component MainWindow inherits Window {
                     MenuItem { title: "Export config"; activated => { root.action("menu_export_config"); } }
                 }
                 MenuItem { title: "Clone"; activated => { root.action("menu_clone"); } }
-                MenuItem { title: "Pin to top"; activated => { root.action("menu_pin"); } }
                 MenuSeparator { }
                 MenuItem { title: "Reset traffic"; activated => { root.action("menu_reset_traffic"); } }
                 MenuItem { title: "Delete"; activated => { root.action("menu_delete"); } }
+                MenuItem { title: root.current-pinned ? "Unpin" : "Pin to top"; activated => { root.action("menu_pin"); } }
+                if root.group-sorted: MenuItem { title: "Restore original order"; activated => { root.action("restore_original_order"); } }
             }
             table := StandardTableView {
                 width: 100%;
@@ -414,10 +419,14 @@ export component MainWindow inherits Window {
                     { title: "Traffic", min-width: 100px },
                 ];
                 rows: root.profiles;
+                // `sectionClicked`: the group keeps the sort; clicking the same column again flips it.
+                sort-ascending(column) => { root.sort-column(column); }
+                sort-descending(column) => { root.sort-column(column); }
                 current-row <=> root.current-profile;
                 row-pointer-event(row, e, p) => {
                     if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
                         root.current-profile = row;
+                        root.action("refresh_sort_state");
                         profile-area.show({ x: p.x, y: p.y });
                     }
                     if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down && e.modifiers.control) {

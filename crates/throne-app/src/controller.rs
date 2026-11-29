@@ -440,6 +440,10 @@ impl App {
         }
         {
             let ctx = ctx.clone();
+            ui.on_sort_column(move |column| ctx.sort_column(column as usize));
+        }
+        {
+            let ctx = ctx.clone();
             ui.on_qr_deep_toggled(move |deep| ctx.render_qr(deep));
         }
         {
@@ -700,14 +704,17 @@ impl Ctx {
             ));
             return;
         };
+        // The selection follows its profile when the rows move.
+        let selected = self.current_profile().map(|p| p.id);
         let filter = ProfileFilter {
             kind: ui.get_filter_type().to_string(),
             address: ui.get_filter_address().to_string(),
             name: ui.get_filter_name().to_string(),
         };
+        // `DisplayedProfiles`: pins first, then the kept sort or the arrangement.
         let profiles: Vec<Profile> = self
             .db()
-            .and_then(|db| db.profiles_in_group(gid).ok())
+            .and_then(|db| db.displayed_profiles(gid).ok())
             .unwrap_or_default()
             .into_iter()
             .filter(|p| filter.accepts(p))
@@ -751,10 +758,15 @@ impl Ctx {
             })
             .collect();
         ui.set_profiles(ModelRc::new(VecModel::from(rows)));
-        if ui.get_current_profile() as usize >= profiles.len() {
-            ui.set_current_profile(-1);
+        match selected.and_then(|id| profiles.iter().position(|p| p.id == id)) {
+            Some(row) => ui.set_current_profile(row as i32),
+            None if ui.get_current_profile() as usize >= profiles.len() => {
+                ui.set_current_profile(-1)
+            }
+            None => {}
         }
         self.view.borrow_mut().profiles = profiles;
+        self.refresh_sort_state();
     }
 
     /// `label_running`, `label_inbound`, the switches.
@@ -1887,6 +1899,8 @@ impl Ctx {
         if let Err(e) = db.save_profile(&profile) {
             return ui.set_editor_error(e.to_string().into());
         }
+        // `Configs::RepositionLater(.., SortInput::Config)`: a sorted group moves the edited row.
+        let _ = db.reposition_profiles(&[profile_id], throne_model::group_order::SortInput::Config);
         for w in warnings {
             self.log(format!("[{}] {w}", profile.name()));
         }
@@ -2510,6 +2524,37 @@ impl Ctx {
         self.render_otp();
     }
 
+    /// `sectionClicked` → `sortCurrentGroup`; the window's columns are 1.4.5's Type, Address, Name, Latency, Traffic.
+    fn sort_column(&self, column: usize) {
+        use throne_model::group_order::{
+            COL_ADDRESS, COL_LATENCY, COL_NAME, COL_TRAFFIC, COL_TYPE,
+        };
+        let column = [COL_TYPE, COL_ADDRESS, COL_NAME, COL_LATENCY, COL_TRAFFIC][column.min(4)];
+        let (Some(db), Some(gid)) = (self.db(), self.current_gid()) else {
+            return;
+        };
+        if let Err(e) = db.sort_group_by_column(gid, column) {
+            self.message(e.to_string());
+        }
+        self.reload_profiles();
+    }
+
+    /// The menu's pin and sort state for the selected row and group.
+    fn refresh_sort_state(&self) {
+        let (Some(ui), Some(db), Some(gid)) = (self.ui.upgrade(), self.db(), self.current_gid())
+        else {
+            return;
+        };
+        let Some(group) = db.group(gid).ok().flatten() else {
+            return;
+        };
+        ui.set_group_sorted(throne_model::group_order::keeps_sorted(&group));
+        let pinned = self
+            .current_profile()
+            .is_some_and(|p| throne_model::group_order::is_pinned(&group, p.id));
+        ui.set_current_pinned(pinned);
+    }
+
     /// `QMessageBox::question`: Yes runs `action`.
     fn confirm(&self, text: &str, action: &str) {
         if let Some(ui) = self.ui.upgrade() {
@@ -2881,6 +2926,27 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            // `Pin to top` / `Unpin`.
+            "menu_pin" => {
+                if let (Some(db), Some(gid), Some(p)) = (self.db(), self.current_gid(), self.current_profile())
+                    && let Err(e) = db.toggle_pins(gid, &[p.id])
+                {
+                    self.message(e.to_string());
+                }
+                self.reload_profiles();
+            }
+            "refresh_sort_state" => self.refresh_sort_state(),
+            col if col.starts_with("sort_col:") => {
+                if let Ok(c) = col["sort_col:".len()..].parse() {
+                    self.sort_column(c);
+                }
+            }
+            "restore_original_order" => {
+                if let (Some(db), Some(gid)) = (self.db(), self.current_gid()) {
+                    let _ = db.restore_original_order(gid);
+                }
+                self.reload_profiles();
+            }
             "menu_otp_manager" => {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_otp_editing(false);
@@ -3208,7 +3274,6 @@ impl Ctx {
                 "menu_stop_testing" => "Stopping a test",
                 "actionCopy_Test_Result" => "Copying test results",
                 "menu_export_config" => "Exporting a config",
-                "menu_pin" => "Pinning",
                 "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
                 "actionAuto_Selector" => "Auto Selector stats",
                 "menu_open_dashboard" => "The web dashboard",
