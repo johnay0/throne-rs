@@ -96,6 +96,10 @@ fn main() -> Result<()> {
         return dump::run(out, appdata);
     }
     let data_dir = args.data_dir()?;
+    paths::USE_APPDATA.store(
+        args.use_appdata || args.appdata.is_some(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("create data dir {}", data_dir.display()))?;
     let core = args.core_launch(&data_dir)?;

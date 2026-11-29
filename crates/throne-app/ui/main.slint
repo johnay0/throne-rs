@@ -95,6 +95,7 @@ export component MainWindow inherits Window {
     in-out property <bool> tun: false;
     in-out property <bool> system-proxy: false;
     in property <bool> remember-last: false;
+    in property <bool> autorun: false;
     in property <bool> allow-lan: false;
     // A modal prompt: kind is what the controller asked for ("new_profile", "add_subscription", …).
     in-out property <string> prompt-kind: "";
@@ -283,7 +284,7 @@ export component MainWindow inherits Window {
                             MenuItem { title: @tr("Import from file"); activated => { root.action("actionAdd_profile_from_File"); } }
                             MenuItem { title: @tr("Scan QR code"); activated => { root.action("menu_scan_qr"); } }
                             MenuSeparator { }
-                            MenuItem { title: @tr("Start with system"); activated => { root.action("actionStart_with_system"); } }
+                            MenuItem { title: root.autorun ? "✓ " + @tr("Start with system") : @tr("Start with system"); activated => { root.action("actionStart_with_system"); } }
                             MenuItem { title: root.remember-last ? "✓ " + @tr("Remember last profile") : @tr("Remember last profile"); activated => { root.action("actionRemember_last_proxy"); } }
                             MenuItem { title: root.allow-lan ? "✓ " + @tr("Allow other devices to connect") : @tr("Allow other devices to connect"); activated => { root.action("actionAllow_LAN"); } }
                             MenuSeparator { }

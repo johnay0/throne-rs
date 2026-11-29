@@ -321,6 +321,8 @@ impl App {
             });
         }
         ui.set_logs(ModelRc::new(VecModel::<SharedString>::default()));
+        // `AutoRun_IsEnabled` once (it asks Task Scheduler on Windows); the toggle reads it again.
+        ui.set_autorun(throne_sys::autorun::is_enabled(&autorun_launch()));
         {
             // Lines from anywhere (tests, the auto selector, the API) show in the window.
             let weak = ui.as_weak();
@@ -4162,6 +4164,16 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            "actionStart_with_system" => {
+                let launch = autorun_launch();
+                let enable = !throne_sys::autorun::is_enabled(&launch);
+                if let Err(e) = throne_sys::autorun::set_enabled(enable, &launch) {
+                    self.message(format!("Start with system\n\nCould not update the autostart entry:\n{e}"));
+                }
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_autorun(throne_sys::autorun::is_enabled(&launch));
+                }
+            }
             "menu_open_dashboard" => self.open_dashboard(),
             "dashboard_download_confirmed" => self.download_dashboard(),
             // `runSpeedTests` with `testCurrent`: the running connection.
@@ -4692,11 +4704,19 @@ impl Ctx {
     }
 }
 
+/// What an autostart entry starts: this executable, with `-appdata` when it was given.
+fn autorun_launch() -> throne_sys::autorun::Launch {
+    throne_sys::autorun::Launch {
+        exe: std::env::current_exe().unwrap_or_default(),
+        use_appdata: crate::paths::USE_APPDATA.load(std::sync::atomic::Ordering::Relaxed),
+        elevated: false,
+    }
+}
+
 /// The window actions throne-rs does not do yet, by what each would do.
 pub(crate) fn unported(action: &str) -> Option<&'static str> {
     Some(match action {
         "menu_scan_qr" => "Scanning QR codes",
-        "actionStart_with_system" => "Start with system",
         "actionCheck_For_Update" => "The updater",
         "menu_find_warp_endpoint" => "The WARP endpoint finder",
         "menu_download_route" => "Downloading routing profiles",

@@ -272,6 +272,9 @@ fn adopt_user_config_dir(install: &std::path::Path) -> Option<PathBuf> {
     Some(user)
 }
 
+/// `flag_use_appdata`: started with `-appdata`, so an autostart entry passes it on.
+pub static USE_APPDATA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(test)]
 mod tests {
     use super::*;
