@@ -37,6 +37,8 @@ fn otp_placeholder_unbound(value: &str, otp_profile_id: i64) -> Option<String> {
 
 pub type Obj = Map<String, Value>;
 
+pub mod editor;
+
 /// `kTunnelDns*`: how a main profile uses the resolvers the server pushes.
 pub const TUNNEL_DNS_NONE: &str = "none";
 pub const TUNNEL_DNS_PREFER: &str = "prefer";
