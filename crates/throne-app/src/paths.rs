@@ -68,12 +68,111 @@ pub struct Args {
     pub use_appdata: bool,
     /// `-tray`: start with the window hidden in the tray.
     pub tray: bool,
+    /// Headless or one of its client modes, as `Bootstrap::PreScan` tells from the raw arguments.
+    pub headless_mode: bool,
+    /// `--check`: the headless preflight (`Preflight::Run`).
+    pub check: bool,
+    /// `--help`, `-h` or `--help-all` in headless mode.
+    pub help: bool,
+    /// `--service` (Windows' Service Control Manager, not ported).
+    pub service: bool,
+    /// `--no-kill-switch` or `THRONE_KILL_SWITCH=0`: accepted and checked; throne-rs has no kill switch yet.
+    pub no_kill_switch: bool,
+    /// `--log-format` or `THRONE_LOG_FORMAT` (headless).
+    pub log_format: crate::logging::Format,
+    /// `THRONE_API_KEY_FILE` named the key file, not `--api-key-file`.
+    pub api_key_file_from_env: bool,
+}
+
+/// 1.4.5's headless option names, which take one dash as well as two (`ParseAsLongOptions`).
+const HEADLESS_OPTIONS: &[&str] = &[
+    "headless",
+    "data-dir",
+    "appdata",
+    "restart-mode",
+    "no-resume",
+    "no-kill-switch",
+    "log-format",
+    "api-listen",
+    "api-key-file",
+    "api-admin-lan",
+    "api-allow",
+    "health",
+    "print-connection",
+    "check",
+    "service",
+    "debug",
+    "help",
+    "help-all",
+    "version",
+];
+
+/// `bootstrapOptionName`.
+fn option_name(arg: &str) -> Option<&str> {
+    let rest = arg.strip_prefix('-')?;
+    Some(rest.strip_prefix('-').unwrap_or(rest))
+}
+
+/// `bootstrapEnvTruthy`.
+fn env_truthy(name: &str) -> bool {
+    let v = std::env::var(name)
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    !v.is_empty() && !matches!(v.as_str(), "0" | "false" | "no" | "off")
+}
+
+/// `QDir::cleanPath` of an absolute path: no `.`, `..` resolved lexically.
+pub fn clean_path(path: &std::path::Path) -> PathBuf {
+    use std::path::Component;
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(c);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 impl Args {
     pub fn parse(it: impl Iterator<Item = String>) -> Result<Self> {
+        let raw: Vec<String> = it.collect();
+        // `Bootstrap::PreScan`.
+        let names: Vec<&str> = raw.iter().filter_map(|a| option_name(a)).collect();
+        let client_raw = names
+            .iter()
+            .any(|n| matches!(*n, "health" | "print-connection" | "check"));
+        let headless_mode = client_raw
+            || names.iter().any(|n| matches!(*n, "headless" | "service"))
+            || env_truthy("THRONE_HEADLESS");
+        // `HeadlessCli::Parse` reports a usage error with a pointer to the options.
+        let usage = |message: String| {
+            if headless_mode {
+                anyhow::anyhow!("{message}\nThe options: Throne --headless --help")
+            } else {
+                anyhow::anyhow!("{message}")
+            }
+        };
         // `--name=value` is `--name value`, as Qt's command-line parser reads it.
-        let mut it = it
+        let mut it = raw
+            .into_iter()
+            .map(|arg| match arg.strip_prefix('-') {
+                Some(rest)
+                    if headless_mode
+                        && !rest.starts_with('-')
+                        && HEADLESS_OPTIONS.contains(&rest.split('=').next().unwrap_or(rest)) =>
+                {
+                    format!("--{rest}")
+                }
+                _ => arg,
+            })
             .flat_map(|arg| match arg.split_once('=') {
                 Some((name, value)) if arg.starts_with('-') && !name.is_empty() => {
                     vec![name.to_owned(), value.to_owned()]
@@ -81,12 +180,21 @@ impl Args {
                 _ => vec![arg],
             })
             .peekable();
-        let mut a = Self::default();
-        let mut explicit_restart_mode = false;
+        let mut a = Self {
+            headless_mode,
+            ..Self::default()
+        };
+        let mut restart_mode: Option<String> = None;
+        let mut log_format: Option<String> = None;
         while let Some(arg) = it.next() {
             let mut value = |name: &str| {
-                it.next()
-                    .ok_or_else(|| anyhow::anyhow!("{name} needs a value"))
+                it.next().ok_or_else(|| {
+                    if headless_mode {
+                        usage(format!("Missing value after '{name}'."))
+                    } else {
+                        anyhow::anyhow!("{name} needs a value")
+                    }
+                })
             };
             match arg.as_str() {
                 "--data-dir" => a.data_dir = Some(value("--data-dir")?.into()),
@@ -112,18 +220,13 @@ impl Args {
                 }
                 "--print-connection" => a.print_connection = true,
                 "--health" => a.health = true,
+                "--check" => a.check = true,
+                "--help" | "-h" | "--help-all" | "-?" if headless_mode => a.help = true,
+                "--service" => a.service = true,
+                "--no-kill-switch" => a.no_kill_switch = true,
                 "--no-resume" => a.no_resume = true,
-                "--restart-mode" => {
-                    let v = value("--restart-mode")?;
-                    explicit_restart_mode = true;
-                    a.restart_mode = crate::restart::parse(&v).ok_or_else(|| {
-                        anyhow::anyhow!("--restart-mode must be auto, exit or exec, not \"{v}\"")
-                    })?;
-                }
-                // Accepted for 1.4.5 command lines; throne-rs has no log format choice yet.
-                "--log-format" => {
-                    value("--log-format")?;
-                }
+                "--restart-mode" => restart_mode = Some(value("--restart-mode")?),
+                "--log-format" => log_format = Some(value("--log-format")?),
                 "--system-proxy" => a.system_proxy = true,
                 "--tun" => a.tun = true,
                 "--grant-core" => a.grant_core = true,
@@ -166,18 +269,117 @@ impl Args {
                 }
                 p if !p.starts_with('-') => a.positional.push(p.to_owned()),
                 "--version" | "-v" => a.version = true,
+                other if headless_mode => {
+                    let name = option_name(other).unwrap_or(other);
+                    return Err(usage(format!("Unknown option '{name}'.")));
+                }
                 other => bail!(
                     "unknown argument {other:?}\nusage: Throne [--data-dir DIR | -appdata DIR] [--core PATH] [--debug] [--smoke LINK|profile:ID] [--url-test ID,…] [--import FILE] [--sub-add URL [--name N] [--no-update] [--no-auto-update]] [--sub-update ID,…|all] [-dump-configs OUT -appdata DIR] [--version]"
                 ),
             }
         }
-        if !explicit_restart_mode
-            && let Ok(v) = std::env::var("THRONE_RESTART_MODE")
+        if headless_mode {
+            // `HeadlessCli::Parse`, in its order: help and version first.
+            if a.help || a.version {
+                return Ok(a);
+            }
+            if let Some(p) = a.positional.first() {
+                return Err(usage(format!(
+                    "unexpected argument \"{p}\": links and files are imported with thronectl"
+                )));
+            }
+            let clients: Vec<&str> = [
+                ("--health", a.health),
+                ("--print-connection", a.print_connection),
+                ("--check", a.check),
+            ]
+            .into_iter()
+            .filter_map(|(flag, set)| set.then_some(flag))
+            .collect();
+            if clients.len() > 1 {
+                return Err(usage(format!(
+                    "{} cannot be combined",
+                    clients.join(" and ")
+                )));
+            }
+            // The pre-scan saw raw argv; a client flag swallowed as another option's value would flip the mode.
+            if client_raw == clients.is_empty() {
+                return Err(usage(
+                    "--health, --print-connection or --check appears as the value of another option"
+                        .into(),
+                ));
+            }
+            // Windows: `--service` is answered later, as 1.4.5's main does before any parse.
+            if a.service && !cfg!(windows) {
+                return Err(usage("--service is for Windows only (it runs Throne under the Windows Service Control Manager); here a systemd unit, a launchd plist or a container runs Throne headless".into()));
+            }
+            if a.data_dir
+                .as_ref()
+                .is_some_and(|d| d.to_string_lossy().trim().is_empty())
+            {
+                return Err(usage("--data-dir needs a directory".into()));
+            }
+        }
+        if let Some(v) = restart_mode {
+            a.restart_mode = crate::restart::parse(&v).ok_or_else(|| {
+                usage(format!(
+                    "--restart-mode must be auto, exit or exec, not \"{v}\""
+                ))
+            })?;
+        } else if let Ok(v) = std::env::var("THRONE_RESTART_MODE")
             && !v.is_empty()
         {
             a.restart_mode = crate::restart::parse(&v).ok_or_else(|| {
-                anyhow::anyhow!("THRONE_RESTART_MODE must be auto, exit or exec, not \"{v}\"")
+                usage(format!(
+                    "THRONE_RESTART_MODE must be auto, exit or exec, not \"{v}\""
+                ))
             })?;
+        }
+        if !a.headless && env_truthy("THRONE_HEADLESS") {
+            a.headless = true;
+        }
+        if let Ok(v) = std::env::var("THRONE_RESUME")
+            && !v.is_empty()
+        {
+            match parse_bool(&v) {
+                Some(true) => {}
+                Some(false) => a.no_resume = true,
+                None => {
+                    return Err(usage(format!(
+                        "THRONE_RESUME must be 1, true, yes, on, 0, false, no or off, not \"{v}\""
+                    )));
+                }
+            }
+        }
+        if headless_mode {
+            if let Ok(v) = std::env::var("THRONE_KILL_SWITCH")
+                && !v.is_empty()
+            {
+                match parse_bool(&v) {
+                    Some(true) => {}
+                    Some(false) => a.no_kill_switch = true,
+                    None => {
+                        return Err(usage(format!(
+                            "THRONE_KILL_SWITCH must be 1, true, yes, on, 0, false, no or off, not \"{v}\""
+                        )));
+                    }
+                }
+            }
+            if let Some(v) = log_format {
+                a.log_format = crate::logging::parse(&v).ok_or_else(|| {
+                    usage(format!(
+                        "--log-format must be auto, journal or plain, not \"{v}\""
+                    ))
+                })?;
+            } else if let Ok(v) = std::env::var("THRONE_LOG_FORMAT")
+                && !v.is_empty()
+            {
+                a.log_format = crate::logging::parse(&v).ok_or_else(|| {
+                    usage(format!(
+                        "THRONE_LOG_FORMAT must be auto, journal or plain, not \"{v}\""
+                    ))
+                })?;
+            }
         }
         // `HeadlessApi::ParseOverlay`: a flag wins over its variable.
         a.api_source = if a.api_listen.is_some() {
@@ -200,6 +402,7 @@ impl Args {
                 bail!("THRONE_API_KEY_FILE needs a file path");
             }
             a.api_key_file = Some(PathBuf::from(v));
+            a.api_key_file_from_env = true;
         }
         if !a.api_admin_lan
             && let Ok(v) = std::env::var("THRONE_API_ADMIN_LAN")
@@ -219,23 +422,6 @@ impl Args {
             check_allow("THRONE_API_ALLOW", &v)?;
             a.api_allow = Some(v);
         }
-        if !a.headless
-            && let Ok(v) = std::env::var("THRONE_HEADLESS")
-            && parse_bool(&v) == Some(true)
-        {
-            a.headless = true;
-        }
-        if let Ok(v) = std::env::var("THRONE_RESUME")
-            && !v.is_empty()
-        {
-            match v.to_ascii_lowercase().as_str() {
-                "1" | "true" | "yes" | "on" => {}
-                "0" | "false" | "no" | "off" => a.no_resume = true,
-                _ => bail!(
-                    "THRONE_RESUME must be 1, true, yes, on, 0, false, no or off, not \"{v}\""
-                ),
-            }
-        }
         Ok(a)
     }
 
@@ -252,8 +438,8 @@ impl Args {
             return Ok(d.join("config"));
         }
         // Headless and its clients (`HeadlessCli::ResolveDataDir`): the directory holding config/.
-        if self.headless || self.health || self.print_connection {
-            return headless_data_dir().map(|d| d.join("config"));
+        if self.headless || self.health || self.print_connection || self.check {
+            return headless_data_dir().map(|(d, _)| d.join("config"));
         }
         if self.use_appdata || cfg!(target_os = "macos") {
             return Ok(app_config_location().join("config"));
@@ -263,6 +449,15 @@ impl Args {
         Ok(adopt_user_config_dir(&install)
             .unwrap_or(install)
             .join("config"))
+    }
+
+    /// `HeadlessCli::ResolveDataDir` for the client modes: the data dir (absolute and clean, holding config/)
+    /// and where it came from, as `--check` names it.
+    pub fn headless_wd(&self) -> Result<(PathBuf, &'static str)> {
+        if let Some(d) = self.data_dir.as_ref().or(self.appdata.as_ref()) {
+            return Ok((clean_path(d), "--data-dir"));
+        }
+        headless_data_dir().map(|(d, source)| (clean_path(&d), source))
     }
 
     pub fn core_launch(&self, data_dir: &std::path::Path) -> Result<CoreLaunch> {
@@ -280,11 +475,11 @@ impl Args {
 /// `QStandardPaths::AppConfigLocation` for an application named Throne.
 /// `ResolveDataDir` without `--data-dir`: `THRONE_DATA_DIR`, then systemd's `STATE_DIRECTORY`, then the root
 /// default, then the per-user location (which needs a home).
-fn headless_data_dir() -> Result<PathBuf> {
+fn headless_data_dir() -> Result<(PathBuf, &'static str)> {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
     let absolute = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
     if let Some(d) = env("THRONE_DATA_DIR") {
-        return Ok(absolute(d.into()));
+        return Ok((absolute(d.into()), "THRONE_DATA_DIR"));
     }
     #[cfg(unix)]
     {
@@ -295,15 +490,15 @@ fn headless_data_dir() -> Result<PathBuf> {
                 .next()
                 .filter(|f| !f.is_empty())
         {
-            return Ok(absolute(first.into()));
+            return Ok((absolute(first.into()), "STATE_DIRECTORY"));
         }
         // `headlessCliRootDefault`.
         if rustix::process::geteuid().is_root() {
             if cfg!(target_os = "linux") {
-                return Ok("/var/lib/throne".into());
+                return Ok(("/var/lib/throne".into(), "root default"));
             }
             if cfg!(target_os = "macos") {
-                return Ok("/Library/Application Support/Throne".into());
+                return Ok(("/Library/Application Support/Throne".into(), "root default"));
             }
         }
         let home = env("HOME").map(PathBuf::from).unwrap_or_default();
@@ -315,7 +510,7 @@ fn headless_data_dir() -> Result<PathBuf> {
             );
         }
     }
-    Ok(app_config_location())
+    Ok((app_config_location(), "user config"))
 }
 
 pub fn app_config_location() -> PathBuf {

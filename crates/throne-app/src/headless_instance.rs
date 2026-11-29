@@ -373,9 +373,19 @@ fn ask(wd: &Path, request: &str, timeout: Duration) -> Option<(String, String)> 
     None
 }
 
+/// `HeadlessInstance::AskInstance`: the reply line within `timeout`, `None` when nobody answered.
+pub fn ask_line(wd: &Path, request: &str, timeout: Duration) -> Option<String> {
+    ask(wd, request, timeout).map(|(line, _)| line)
+}
+
 /// `HeadlessInstance::Hello`: the owner's pid (0 when it answered something else); `None` when nobody answered.
 pub fn hello(wd: &Path, client: &str) -> Option<u32> {
-    let (line, _) = ask(wd, &format!("HELLO {client}"), Duration::from_millis(500))?;
+    hello_within(wd, client, Duration::from_millis(500))
+}
+
+/// `hello` with its own budget.
+pub fn hello_within(wd: &Path, client: &str, timeout: Duration) -> Option<u32> {
+    let (line, _) = ask(wd, &format!("HELLO {client}"), timeout)?;
     let mut tokens = line.split_whitespace();
     if tokens.next() != Some("HEADLESS") {
         return Some(0);

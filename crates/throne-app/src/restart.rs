@@ -21,39 +21,87 @@ pub fn parse(text: &str) -> Option<Mode> {
     }
 }
 
+/// `Bootstrap::ProcessName`: the program name of a running process, empty when the OS does not tell.
+#[cfg(target_os = "linux")]
+pub fn process_name(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .map(|c| c.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// `Bootstrap::ProcessName` through `proc_name`, which libc offers only unsafe.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn process_name(pid: u32) -> String {
+    let mut name = [0u8; 64];
+    // SAFETY: proc_name writes at most `name.len()` bytes into the buffer.
+    let n = unsafe {
+        libc::proc_name(
+            pid as libc::c_int,
+            name.as_mut_ptr().cast(),
+            name.len() as u32,
+        )
+    };
+    if n <= 0 {
+        return String::new();
+    }
+    String::from_utf8_lossy(&name[..n as usize])
+        .trim()
+        .to_owned()
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+pub fn process_name(_pid: u32) -> String {
+    String::new()
+}
+
 /// `EffectiveRestartMode`: the mode and why.
-pub fn effective(requested: Mode) -> (Mode, &'static str) {
+pub fn effective(requested: Mode) -> (Mode, String) {
     if requested != Mode::Auto {
-        return (requested, "requested");
+        return (requested, "requested".into());
     }
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     if !env("NOTIFY_SOCKET").is_empty() {
-        return (Mode::Exit, "systemd notify socket");
+        return (Mode::Exit, "systemd notify socket".into());
     }
     #[cfg(unix)]
     {
         if env("THRONE_RESTART_INHERITED") == "exec" {
-            return (Mode::Exec, "inherited from the previous image");
+            return (Mode::Exec, "inherited from the previous image".into());
         }
         let parent = std::os::unix::process::parent_id();
         if parent <= 1 {
             return (
                 Mode::Exit,
-                "parent is PID 1 (system manager, container init) or we are PID 1",
+                "parent is PID 1 (system manager, container init) or we are PID 1".into(),
             );
         }
-        let comm = std::fs::read_to_string(format!("/proc/{parent}/comm")).unwrap_or_default();
-        if !env("INVOCATION_ID").is_empty() && comm.trim() == "systemd" {
-            return (Mode::Exit, "systemd user manager");
+        let comm = process_name(parent);
+        if !env("INVOCATION_ID").is_empty() && comm == "systemd" {
+            return (Mode::Exit, "systemd user manager".into());
         }
-        (Mode::Exec, "launched by a shell or another program")
+        let why = if comm.is_empty() {
+            format!("launched by PID {parent}")
+        } else {
+            format!("launched by {comm}")
+        };
+        (Mode::Exec, why)
     }
     #[cfg(not(unix))]
     {
         (
             Mode::Exec,
-            "not a Windows service; a new Throne process starts",
+            "not a Windows service; a new Throne process starts".into(),
         )
+    }
+}
+
+/// `RestartModeName`.
+pub fn name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Auto => "auto",
+        Mode::Exit => "exit",
+        Mode::Exec => "exec",
     }
 }
 

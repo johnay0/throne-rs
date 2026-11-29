@@ -71,6 +71,11 @@ pub mod validation {
         )
     }
 
+    /// `Validation::Host(text)`, empty allowed.
+    pub fn host(text: &str) -> Option<String> {
+        crate::diag::rules::host(text, crate::diag::rules::Empty::Allowed)
+    }
+
     /// `Validation::HostPort(text, port_required)`, empty allowed.
     pub fn host_port(text: &str, port_required: bool) -> Option<String> {
         crate::diag::rules::host_port(text, port_required, crate::diag::rules::Empty::Allowed)
