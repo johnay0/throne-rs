@@ -177,6 +177,8 @@ pub mod validation {
 pub mod otp;
 pub mod route;
 pub mod route_edit;
+pub mod route_remote;
+pub mod route_share;
 pub mod scanner;
 pub mod security;
 pub mod setting_scopes;

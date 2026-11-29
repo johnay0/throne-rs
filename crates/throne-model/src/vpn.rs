@@ -2130,6 +2130,23 @@ impl OpenVpn {
         issues
     }
 
+    /// `openvpn::StripCredentials`: what a shared routing profile's endpoint must not carry.
+    pub fn strip_credentials(&mut self) {
+        self.username.clear();
+        self.password.clear();
+        self.static_key.clear();
+        self.static_key_path.clear();
+        self.otp_profile_id = -1;
+        self.tls.client_key.clear();
+        self.tls.client_key_path.clear();
+        self.tls.control_wrap.key.clear();
+        self.tls.control_wrap.key_path.clear();
+        // Absolute local paths: meaningless on another machine and they carry the OS user name.
+        self.tls.certificate_path.clear();
+        self.tls.client_certificate_path.clear();
+        self.tls.crl_path.clear();
+    }
+
     /// `openvpn::StripForeignState`: the OTP binding belongs to this installation.
     pub fn strip_foreign_state(&mut self) {
         self.otp_profile_id = -1;
@@ -3416,6 +3433,36 @@ impl OpenConnect {
             add(w, "otp_profile_id", Some(m), "");
         }
         issues
+    }
+
+    /// `openconnect::StripCredentials`: what a shared routing profile's endpoint must not carry.
+    pub fn strip_credentials(&mut self) {
+        self.username.clear();
+        self.password.clear();
+        self.cookie.clear();
+        self.otp_profile_id = -1;
+        // Every field of the soft-token object is secret-bearing, so drop the whole object.
+        self.token = OcToken::default();
+        self.tls.client_key.clear();
+        self.tls.client_key_path.clear();
+        self.tls.client_key_password.clear();
+        self.tls.mca_key.clear();
+        self.tls.mca_key_path.clear();
+        self.tls.mca_key_password.clear();
+        for entry in &mut self.form_entries {
+            entry.value.clear();
+        }
+        // Absolute local paths: meaningless on another machine and they carry the OS user name.
+        self.tls.certificate_authority_path.clear();
+        self.tls.client_certificate_path.clear();
+        self.tls.mca_certificate_path.clear();
+        self.token.secret_path.clear();
+        self.csd_wrapper_path.clear();
+        self.hip_wrapper_path.clear();
+        self.tncc.wrapper_path.clear();
+        for cert in &mut self.tncc.certificates {
+            cert.certificate_path.clear();
+        }
     }
 
     /// `openconnect::StripForeignState`: the OTP binding and the wrapper programs the core would start.

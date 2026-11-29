@@ -65,7 +65,7 @@ pub fn token_rule_type(token: &str) -> i64 {
 }
 
 /// `ruleTypeToString`.
-fn rule_type_string(kind: i64) -> &'static str {
+pub(crate) fn rule_type_string(kind: i64) -> &'static str {
     match kind {
         rt::CUSTOM => "custom",
         rt::SIMPLE_ADDRESS_PROXY => "Simple Address Proxy",
@@ -85,7 +85,7 @@ fn rule_type_string(kind: i64) -> &'static str {
     }
 }
 
-fn is_simple_address(kind: i64) -> bool {
+pub(crate) fn is_simple_address(kind: i64) -> bool {
     matches!(
         kind,
         rt::SIMPLE_ADDRESS_PROXY
@@ -184,7 +184,7 @@ pub fn route_dns_json(d: &RouteDns) -> Value {
 }
 
 /// `RouteDns::Problem`.
-fn dns_problem(env: &dyn RouteEnv, d: &RouteDns) -> Option<String> {
+pub(crate) fn dns_problem(env: &dyn RouteEnv, d: &RouteDns) -> Option<String> {
     let why = env.dns_list_problem(&d.remote_dns);
     if !why.is_empty() {
         return Some(format!("Remote DNS \"{}\": {why}", d.remote_dns));
@@ -738,12 +738,12 @@ fn meta(name: &str) -> Option<&'static Meta> {
     META.iter().find(|m| m.name == name)
 }
 
-fn member(name: &str) -> Option<AttrValue> {
+pub(crate) fn member(name: &str) -> Option<AttrValue> {
     ATTRIBUTES.iter().find(|a| a.name == name).map(|a| a.value)
 }
 
 /// `RouteRule::get_attributes()`.
-fn attributes() -> Vec<&'static str> {
+pub(crate) fn attributes() -> Vec<&'static str> {
     META.iter()
         .filter(|m| !m.not_on_darwin || !cfg!(target_os = "macos"))
         .map(|m| m.name)
@@ -766,12 +766,31 @@ fn input_type(attr: &str) -> Input {
 }
 
 /// `RouteRule::is_list_attribute`.
-fn is_list(attr: &str) -> bool {
+pub(crate) fn is_list(attr: &str) -> bool {
     attr == "sniffers" || matches!(member(attr), Some(AttrValue::List(..)))
 }
 
 fn action_scope(attr: &str) -> &'static [&'static str] {
     meta(attr).map_or(&[], |m| m.scope)
+}
+
+/// `RouteRule::is_match_attribute`.
+pub(crate) fn is_match_attribute(attr: &str) -> bool {
+    meta(attr).is_some_and(|m| m.matching)
+}
+
+/// `RouteRule::clear_attribute_value`.
+pub(crate) fn clear_attribute_value(rule: &mut RouteRule, attr: &str) {
+    if attr == "outbound" {
+        rule.outbound_id = DIRECT_ID;
+        return;
+    }
+    match member(attr) {
+        Some(AttrValue::Flag(_, set)) => *set(rule) = false,
+        Some(AttrValue::Text(_, set)) => set(rule).clear(),
+        Some(AttrValue::List(_, set)) => set(rule).clear(),
+        None => {}
+    }
 }
 
 /// `isValidStrArray`: some item is not blank.
@@ -780,7 +799,7 @@ fn valid_str_array(list: &[String]) -> bool {
 }
 
 /// `get_current_value_string`.
-fn current_strings(rule: &RouteRule, attr: &str) -> Vec<String> {
+pub(crate) fn current_strings(rule: &RouteRule, attr: &str) -> Vec<String> {
     match attr {
         "action" => return vec![rule.action.clone()],
         "outbound" => return vec![rule.outbound_id.to_string()],
@@ -801,7 +820,7 @@ fn current_bool(rule: &RouteRule, attr: &str) -> Option<bool> {
 }
 
 /// `RouteRule::is_attribute_at_default`.
-fn at_default(rule: &RouteRule, attr: &str) -> bool {
+pub(crate) fn at_default(rule: &RouteRule, attr: &str) -> bool {
     match attr {
         "action" => return true,
         "outbound" => return rule.outbound_id == DIRECT_ID,
@@ -834,7 +853,7 @@ fn to_int(text: &str) -> i64 {
 }
 
 /// `RouteRule::set_field_value`.
-fn set_field_value(rule: &mut RouteRule, attr: &str, values: &[String]) {
+pub(crate) fn set_field_value(rule: &mut RouteRule, attr: &str, values: &[String]) {
     let scalar = values.first().map(|s| s.trim()).unwrap_or_default();
     match attr {
         "action" => {
@@ -869,7 +888,7 @@ fn set_field_value(rule: &mut RouteRule, attr: &str, values: &[String]) {
 }
 
 /// `RouteRule::canEditAttr`.
-fn can_edit_attr(rule: &RouteRule, attr: &str) -> bool {
+pub(crate) fn can_edit_attr(rule: &RouteRule, attr: &str) -> bool {
     match rule.kind {
         rt::CUSTOM => true,
         rt::ENDPOINT_PREFERRED_BY => false,
@@ -934,7 +953,7 @@ fn rule_json_keys(rule: &mut RouteRule) -> usize {
 }
 
 /// `RouteRule::isEmpty`; like 1.4.5 it rewrites a route rule to block or dns_out into its real action.
-fn rule_is_empty(rule: &mut RouteRule) -> bool {
+pub(crate) fn rule_is_empty(rule: &mut RouteRule) -> bool {
     if rule.kind != rt::CUSTOM {
         return rule.simple_is_empty();
     }
@@ -947,7 +966,7 @@ fn rule_is_empty(rule: &mut RouteRule) -> bool {
 }
 
 /// `RouteRule::has_match_conditions`.
-fn has_match_conditions(rule: &RouteRule) -> bool {
+pub(crate) fn has_match_conditions(rule: &RouteRule) -> bool {
     if rule.source_ip_is_private || rule.ip_is_private {
         return true;
     }
@@ -959,15 +978,15 @@ fn has_match_conditions(rule: &RouteRule) -> bool {
 }
 
 /// `RuleIssue`.
-struct Issue {
-    error: bool,
-    attr: String,
-    message: String,
-    value: String,
+pub(crate) struct Issue {
+    pub(crate) error: bool,
+    pub(crate) attr: String,
+    pub(crate) message: String,
+    pub(crate) value: String,
 }
 
 /// `RouteRule::check_value`.
-fn check_value(env: &dyn RouteEnv, attr: &str, raw: &str) -> Option<Issue> {
+pub(crate) fn check_value(env: &dyn RouteEnv, attr: &str, raw: &str) -> Option<Issue> {
     let value = raw.trim();
     if value.is_empty() {
         return None;
@@ -985,7 +1004,7 @@ fn check_value(env: &dyn RouteEnv, attr: &str, raw: &str) -> Option<Issue> {
     })
 }
 
-fn display_name(p: &Profile) -> String {
+pub(crate) fn display_name(p: &Profile) -> String {
     if p.name().is_empty() {
         p.outbound.address()
     } else {
@@ -1058,7 +1077,7 @@ fn outbound_problem(env: &dyn RouteEnv, id: i64) -> Option<String> {
 }
 
 /// `RouteRule::validate`.
-fn validate_rule(env: &dyn RouteEnv, rule: &RouteRule) -> Vec<Issue> {
+pub(crate) fn validate_rule(env: &dyn RouteEnv, rule: &RouteRule) -> Vec<Issue> {
     let mut out = Vec::new();
     if rule.kind == rt::ENDPOINT_PREFERRED_BY {
         return out;
@@ -1160,7 +1179,7 @@ fn validate_rule(env: &dyn RouteEnv, rule: &RouteRule) -> Vec<Issue> {
 
 /// `simpleAction`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SimpleAction {
+pub(crate) enum SimpleAction {
     Bypass,
     Block,
     Proxy,
@@ -1168,7 +1187,7 @@ enum SimpleAction {
 }
 
 impl SimpleAction {
-    fn types(self) -> [i64; 3] {
+    pub(crate) fn types(self) -> [i64; 3] {
         match self {
             Self::Proxy => [
                 rt::SIMPLE_ADDRESS_PROXY,
@@ -1194,7 +1213,7 @@ impl SimpleAction {
     }
 
     /// `simpleActionToString`.
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Bypass => "direct",
             Self::Block => "block",
@@ -1213,7 +1232,7 @@ const SIMPLE_KEYS: [(&str, SimpleAction); 4] = [
 ];
 
 /// `RouteProfile::NewSimpleRule`: an empty simple rule of that type, as `get_simple_rules` makes them.
-fn new_simple_rule(kind: i64) -> Option<RouteRule> {
+pub(crate) fn new_simple_rule(kind: i64) -> Option<RouteRule> {
     let (action, outbound) = match kind {
         rt::SIMPLE_ADDRESS_PROXY
         | rt::SIMPLE_PROCESS_NAME_PROXY
@@ -1242,7 +1261,7 @@ fn new_simple_rule(kind: i64) -> Option<RouteRule> {
 }
 
 /// `RouteProfile::GetSimpleRules`.
-fn get_simple_rules(route: &RouteDraft, action: SimpleAction) -> String {
+pub(crate) fn get_simple_rules(route: &RouteDraft, action: SimpleAction) -> String {
     let types = action.types();
     let mut res = String::new();
     for r in route.rules.iter().map(|r| &r.rule) {
@@ -1281,7 +1300,7 @@ fn reset_simple_rule(route: &mut RouteDraft, kind: i64) {
 }
 
 /// `RouteProfile::get_rule_type`.
-fn simple_rule_type(content: &str, action: SimpleAction) -> i64 {
+pub(crate) fn simple_rule_type(content: &str, action: SimpleAction) -> i64 {
     let index = if ["domain", "suffix", "keyword", "regex", "ruleset", "ip"]
         .iter()
         .any(|p| content.starts_with(p))
@@ -1298,7 +1317,7 @@ fn simple_rule_type(content: &str, action: SimpleAction) -> i64 {
 }
 
 /// `RouteProfile::CheckSimpleRule`: an error's message, if the line has one.
-fn check_simple_rule(env: &dyn RouteEnv, raw_line: &str) -> Option<(bool, String)> {
+pub(crate) fn check_simple_rule(env: &dyn RouteEnv, raw_line: &str) -> Option<(bool, String)> {
     let line = raw_line.trim();
     if line.is_empty() {
         return None;
@@ -1341,7 +1360,12 @@ fn push_unique(list: &mut Vec<String>, value: String) {
 }
 
 /// `RouteProfile::add_simple_rule` (address and process kinds).
-fn add_simple_rule(env: &dyn RouteEnv, content: &str, rule: &mut RouteRule, kind: i64) -> String {
+pub(crate) fn add_simple_rule(
+    env: &dyn RouteEnv,
+    content: &str,
+    rule: &mut RouteRule,
+    kind: i64,
+) -> String {
     if let Some((true, message)) = check_simple_rule(env, content)
         && !message.is_empty()
     {
@@ -1387,7 +1411,7 @@ fn add_simple_rule(env: &dyn RouteEnv, content: &str, rule: &mut RouteRule, kind
 }
 
 /// `RouteProfile::FilterEmptyRules`.
-fn filter_empty_rules(route: &mut RouteDraft) {
+pub(crate) fn filter_empty_rules(route: &mut RouteDraft) {
     route.rules.retain_mut(|r| !rule_is_empty(&mut r.rule));
 }
 
@@ -1444,7 +1468,7 @@ fn update_simple_rules(
 }
 
 /// `RouteProfile::MakeEndpointRule`.
-fn make_endpoint_rule(env: &dyn RouteEnv, id: i64) -> RouteRule {
+pub(crate) fn make_endpoint_rule(env: &dyn RouteEnv, id: i64) -> RouteRule {
     let mut rule = RouteRule {
         kind: rt::ENDPOINT_PREFERRED_BY,
         outbound_id: id,
@@ -1472,7 +1496,7 @@ fn unwrap_chain(env: &dyn RouteEnv, id: i64) -> Vec<i64> {
 }
 
 /// `CanBeAuxEndpoint`.
-fn can_be_aux_endpoint(env: &dyn RouteEnv, ent: &Profile) -> bool {
+pub(crate) fn can_be_aux_endpoint(env: &dyn RouteEnv, ent: &Profile) -> bool {
     if is_vpn_endpoint(ent.kind()) {
         return true;
     }
@@ -1486,7 +1510,7 @@ fn can_be_aux_endpoint(env: &dyn RouteEnv, ent: &Profile) -> bool {
 }
 
 /// `AuxEndpointInnerHops`.
-fn aux_endpoint_inner_hops(env: &dyn RouteEnv, id: i64) -> Vec<i64> {
+pub(crate) fn aux_endpoint_inner_hops(env: &dyn RouteEnv, id: i64) -> Vec<i64> {
     let Some(ent) = env.profile(id) else {
         return Vec::new();
     };
@@ -1501,7 +1525,7 @@ fn aux_endpoint_inner_hops(env: &dyn RouteEnv, id: i64) -> Vec<i64> {
 }
 
 /// `RouteProfile::SyncEndpointRules`.
-fn sync_endpoint_rules(env: &dyn RouteEnv, route: &mut RouteDraft) {
+pub(crate) fn sync_endpoint_rules(env: &dyn RouteEnv, route: &mut RouteDraft) {
     if route.is_raw {
         return;
     }

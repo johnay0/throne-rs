@@ -175,10 +175,17 @@ fn decode_base64_lenient(s: &str) -> Vec<u8> {
 /// `ParseDocument(body)`.
 pub fn parse_document(body: &str) -> ImportOutcome {
     let mut out = ImportOutcome::default();
-    let mut text = trim(body).to_owned();
+    let text = decoded_document(body.as_bytes());
     if text.is_empty() {
         return out;
     }
+    document(&mut out, &text, false, true, 0);
+    out
+}
+
+/// The trimmed body, decoded when it is base64, as `ParseDocument` and `ShippedRoutingLink` read it.
+pub(crate) fn decoded_document(body: &[u8]) -> String {
+    let mut text = trim(&String::from_utf8_lossy(body)).to_owned();
     if looks_like_base64(&text) {
         if let Some(decoded) = decode_base64(&text) {
             text = String::from_utf8_lossy(&decoded).into_owned();
@@ -189,8 +196,7 @@ pub fn parse_document(body: &str) -> ImportOutcome {
             text = String::from_utf8_lossy(&decoded).into_owned();
         }
     }
-    document(&mut out, &text, false, true, 0);
-    out
+    text
 }
 
 /// `Parser::document`.
