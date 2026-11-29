@@ -1,0 +1,40 @@
+// `display_qr_link`: the profile's link as a QR code, the deep link on request, and the text below.
+import { Button, CheckBox, TextEdit, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export component QrDialog inherits Rectangle {
+    in property <string> title;
+    in property <image> code;
+    in property <string> link;
+    in-out property <bool> deep;
+    callback deep-toggled(bool);
+    callback closed();
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(460px, parent.width - 40px);
+        height: min(box.preferred-height, parent.height - 40px);
+        background: Palette.background;
+        border-radius: 6px;
+        box := VerticalBox {
+            Text { text: root.title; font-weight: 700; }
+            Rectangle {
+                height: min(320px, parent.width - 24px);
+                background: white;
+                Image {
+                    source: root.code;
+                    width: parent.height - 12px;
+                    height: parent.height - 12px;
+                    image-rendering: pixelated;
+                }
+            }
+            CheckBox { text: "Deep link"; checked <=> root.deep; toggled => { root.deep-toggled(self.checked); } }
+            TextEdit { text: root.link; read-only: true; height: 80px; }
+            HorizontalBox {
+                alignment: end;
+                padding: 0;
+                Button { text: "Close"; primary: true; clicked => { root.closed(); } }
+            }
+        }
+    }
+}

@@ -1,0 +1,98 @@
+// Basic Settings' Backup tab and its Restore Backup dialog: the parts to include, where the file goes (a path,
+// as throne-rs has no file chooser), and the parts to restore from a file.
+import { Button, CheckBox, LineEdit, GroupBox, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export struct BackupParts {
+    profiles: bool,
+    routes: bool,
+    settings: bool,
+    otp: bool,
+    ip-lists: bool,
+    icons: bool,
+}
+
+component PartChecks inherits VerticalLayout {
+    in-out property <BackupParts> parts;
+    in property <BackupParts> enabled: { profiles: true, routes: true, settings: true, otp: true, ip-lists: true, icons: true };
+    spacing: 2px;
+    CheckBox { text: "Profiles (groups and proxies)"; enabled: root.enabled.profiles; checked <=> root.parts.profiles; }
+    CheckBox { text: "Routing profiles"; enabled: root.enabled.routes; checked <=> root.parts.routes; }
+    CheckBox { text: "Settings"; enabled: root.enabled.settings; checked <=> root.parts.settings; }
+    CheckBox { text: "OTP entries"; enabled: root.enabled.otp; checked <=> root.parts.otp; }
+    CheckBox { text: "IP lists and scans"; enabled: root.enabled.ip-lists; checked <=> root.parts.ip-lists; }
+    CheckBox { text: "Custom icons"; enabled: root.enabled.icons; checked <=> root.parts.icons; }
+}
+
+export component BackupDialog inherits Rectangle {
+    in-out property <BackupParts> create-parts;
+    in-out property <string> create-path;
+    in-out property <string> restore-path;
+    // After the file was read: what it holds, and what to restore.
+    in property <bool> restore-ready;
+    in property <string> restore-header;
+    in property <BackupParts> restore-available;
+    in-out property <BackupParts> restore-parts;
+    callback create();
+    callback inspect();
+    callback restore();
+    callback closed();
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(620px, parent.width - 40px);
+        height: min(box.preferred-height, parent.height - 40px);
+        background: Palette.background;
+        border-radius: 6px;
+        box := VerticalBox {
+            Text { text: "Backup"; font-weight: 700; }
+            GroupBox {
+                title: "Create Backup";
+                VerticalBox {
+                    padding: 0;
+                    Text { text: "Create a portable backup file. Choose which parts to include:"; wrap: word-wrap; }
+                    PartChecks { parts <=> root.create-parts; }
+                    HorizontalBox {
+                        padding: 0;
+                        LineEdit { text <=> root.create-path; placeholder-text: "File path"; }
+                        Button { text: "Create backup"; clicked => { root.create(); } }
+                    }
+                }
+            }
+            GroupBox {
+                title: "Restore Backup";
+                VerticalBox {
+                    padding: 0;
+                    Text {
+                        text: "Restore from a backup file. You can choose which parts to restore; each selected part replaces the current data. The application restarts afterwards.";
+                        wrap: word-wrap;
+                    }
+                    HorizontalBox {
+                        padding: 0;
+                        LineEdit { text <=> root.restore-path; placeholder-text: "File path"; }
+                        Button { text: "Restore from backup"; clicked => { root.inspect(); } }
+                    }
+                    if root.restore-ready: VerticalBox {
+                        padding: 0;
+                        Text { text: root.restore-header; wrap: word-wrap; }
+                        PartChecks { parts <=> root.restore-parts; enabled: root.restore-available; }
+                        Text {
+                            text: "Each selected part replaces the current data. This cannot be undone.\nThrone will restart to complete the restore.";
+                            wrap: word-wrap;
+                        }
+                        HorizontalBox {
+                            alignment: end;
+                            padding: 0;
+                            Button { text: "Restore"; primary: true; clicked => { root.restore(); } }
+                        }
+                    }
+                }
+            }
+            HorizontalBox {
+                alignment: end;
+                padding: 0;
+                Button { text: "Close"; clicked => { root.closed(); } }
+            }
+        }
+    }
+}

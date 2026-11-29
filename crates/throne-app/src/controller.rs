@@ -17,6 +17,81 @@ use tokio::runtime::Handle;
 
 use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, RouteRow, SettingRow, StatRow};
 
+fn to_slint_parts(p: throne_db::backup::Parts) -> crate::BackupParts {
+    crate::BackupParts {
+        profiles: p.profiles,
+        routes: p.routes,
+        settings: p.settings,
+        otp: p.otp,
+        ip_lists: p.ip_lists,
+        icons: p.icons,
+    }
+}
+
+fn from_slint_parts(p: &crate::BackupParts) -> throne_db::backup::Parts {
+    throne_db::backup::Parts {
+        profiles: p.profiles,
+        routes: p.routes,
+        settings: p.settings,
+        otp: p.otp,
+        ip_lists: p.ip_lists,
+        icons: p.icons,
+    }
+}
+
+/// A QR code (`qrcodegen`, medium error correction) with a two-module quiet zone, one pixel per module.
+fn qr_image(text: &str) -> Result<slint::Image, String> {
+    use qrcodegen::{QrCode, QrCodeEcc};
+    const PADDING: i32 = 2;
+    let qr = QrCode::encode_text(text, QrCodeEcc::Medium).map_err(|e| format!("error: {e:?}"))?;
+    let side = qr.size() + PADDING * 2;
+    let mut buffer = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(side as u32, side as u32);
+    let width = side as usize;
+    for (i, px) in buffer.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i % width) as i32 - PADDING, (i / width) as i32 - PADDING);
+        let dark = x >= 0 && y >= 0 && x < qr.size() && y < qr.size() && qr.get_module(x, y);
+        let v = if dark { 0 } else { 255 };
+        *px = slint::Rgb8Pixel { r: v, g: v, b: v };
+    }
+    Ok(slint::Image::from_rgb8(buffer))
+}
+
+/// `ProfilesFilterProxyModel`'s type, address and name filters (the test-results term is not ported).
+struct ProfileFilter {
+    kind: String,
+    address: String,
+    name: String,
+}
+
+impl ProfileFilter {
+    /// `portMatches`: `port=N`, or `port=min:max` with either end open.
+    fn port_matches(&self, port: i64) -> bool {
+        let val = &self.address["port=".len()..];
+        let int = |s: &str| s.trim().parse::<i64>().unwrap_or(0);
+        match val.split_once(':') {
+            None => !val.is_empty() && port == int(val),
+            Some((lo, hi)) => {
+                (lo.is_empty() || port >= int(lo)) && (hi.is_empty() || port <= int(hi))
+            }
+        }
+    }
+
+    fn accepts(&self, p: &Profile) -> bool {
+        let has = |hay: &str, needle: &str| hay.to_lowercase().contains(&needle.to_lowercase());
+        if !self.address.is_empty() {
+            if self.address.starts_with("port=") {
+                if !self.port_matches(i64::from(p.outbound.server_port())) {
+                    return false;
+                }
+            } else if !has(&p.outbound.address(), &self.address) {
+                return false;
+            }
+        }
+        (self.name.is_empty() || has(p.name(), &self.name))
+            && (self.kind.is_empty() || has(&p.profile_type, &self.kind))
+    }
+}
+
 /// The Traffic Graph's time ranges, in seconds.
 const GRAPH_RANGES: [usize; 4] = [60, 120, 300, 600];
 
@@ -99,6 +174,7 @@ pub struct App {
     _periodic_timer: slint::Timer,
     restart: Rc<std::cell::Cell<bool>>,
     start_hidden: bool,
+    api: Rc<RefCell<Option<crate::headless::GuiApi>>>,
 }
 
 #[derive(Clone)]
@@ -120,6 +196,10 @@ struct Ctx {
     /// When Throne started, for Runtime Stats' uptime.
     started_at: i64,
     metrics: Rc<RefCell<crate::runtime_stats::ProcessMetrics>>,
+    /// The Throne API served from the window, while `remote_api_enable` is on.
+    api: Rc<RefCell<Option<crate::headless::GuiApi>>>,
+    /// Where the core reads its assets (the API's geo downloads).
+    assets_dir: PathBuf,
     /// "Restart Program": main restarts once the event loop ends.
     restart: Rc<std::cell::Cell<bool>>,
 }
@@ -169,6 +249,10 @@ impl App {
             .flatten()
         };
         let start_hidden = tray.is_some() && setting_on("start_minimal");
+        let assets_dir = core
+            .core_path
+            .parent()
+            .map_or_else(|| data_dir.clone(), std::path::Path::to_path_buf);
         let ctx = Ctx {
             engine: engine.clone(),
             rt: rt.clone(),
@@ -182,6 +266,8 @@ impl App {
             auto_updates: Rc::default(),
             started_at: now(),
             metrics: Rc::default(),
+            api: Rc::default(),
+            assets_dir,
             graph_seconds: Rc::new(std::cell::Cell::new(120)),
             restart: Rc::new(std::cell::Cell::new(false)),
         };
@@ -344,6 +430,14 @@ impl App {
         }
         {
             let ctx = ctx.clone();
+            ui.on_filter_changed(move || ctx.reload_profiles());
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_qr_deep_toggled(move |deep| ctx.render_qr(deep));
+        }
+        {
+            let ctx = ctx.clone();
             ui.on_manage_groups_clicked(move |what, id| {
                 ctx.manage_groups_clicked(what.as_str(), i64::from(id))
             });
@@ -372,6 +466,7 @@ impl App {
             let ctx = ctx.clone();
             ui.on_settings_accepted(move || ctx.settings_accepted());
         }
+        ctx.restart_api();
         if let Some(db) = ctx.db() {
             set_max_log_lines(&db);
             let seconds = db
@@ -384,13 +479,16 @@ impl App {
             ctx.graph_seconds.set(seconds);
             ui.set_graph_range(GRAPH_RANGES.iter().position(|r| *r == seconds).unwrap_or(1) as i32);
         }
-        // Debug builds: run window actions at startup (`THRONE_GUI_ACTION=a,b`), for screenshots in tests.
+        // Debug builds: run window actions once the event loop runs (`THRONE_GUI_ACTION=a,b`), for tests.
         if cfg!(debug_assertions)
             && let Ok(actions) = std::env::var("THRONE_GUI_ACTION")
         {
-            for action in actions.split(',').filter(|a| !a.is_empty()) {
-                ctx.action(action);
-            }
+            let ctx = ctx.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+                for action in actions.split(',').filter(|a| !a.is_empty()) {
+                    ctx.action(action);
+                }
+            });
         }
         {
             let ctx = ctx.clone();
@@ -416,6 +514,12 @@ impl App {
                     ctx.render_connections();
                     ctx.render_graph();
                     ctx.render_runtime_stats();
+                    // `POST /v1/shutdown` / `/v1/restart` through the window's API.
+                    let exit = ctx.api.borrow().as_ref().and_then(|a| a.exit_requested());
+                    if let Some(restart) = exit {
+                        ctx.restart.set(restart);
+                        let _ = slint::quit_event_loop();
+                    }
                 },
             );
         }
@@ -442,6 +546,7 @@ impl App {
             _periodic_timer: periodic_timer,
             restart: ctx.restart.clone(),
             start_hidden,
+            api: ctx.api.clone(),
         })
     }
 
@@ -457,6 +562,10 @@ impl App {
 
     /// `persistSessionState`, then stops the profile and the core before the runtime goes away.
     pub async fn shutdown(&self) {
+        let api = self.api.borrow_mut().take();
+        if let Some(api) = api {
+            api.stop().await;
+        }
         crate::session::persist_modes(&self.db_path, self.engine.tun(), self.engine.system_proxy());
         self.engine.shutdown().await;
     }
@@ -566,10 +675,18 @@ impl Ctx {
             ));
             return;
         };
-        let profiles = self
+        let filter = ProfileFilter {
+            kind: ui.get_filter_type().to_string(),
+            address: ui.get_filter_address().to_string(),
+            name: ui.get_filter_name().to_string(),
+        };
+        let profiles: Vec<Profile> = self
             .db()
             .and_then(|db| db.profiles_in_group(gid).ok())
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| filter.accepts(p))
+            .collect();
         let running = self.rt.block_on(self.engine.running_profile());
         let rows: Vec<ModelRc<StandardListViewItem>> = profiles
             .iter()
@@ -1385,14 +1502,25 @@ impl Ctx {
                 .flatten()
                 .and_then(|v| v.trim().parse::<i64>().ok())
         };
+        let on = |k: &str| db.setting(k).ok().flatten().as_deref() == Some("true");
         let mut taken = Vec::new();
+        let integration = self.view.borrow().settings.as_ref().map(|s| s.dialog)
+            == Some(crate::settings_dialog::Dialog::Integration);
+        if integration {
+            // Integration Settings checks against the ports Basic Settings owns.
+            if !on("disable_mixed_inbound") && !on("random_inbound_port") {
+                taken.push((int("inbound_socks_port").unwrap_or(2080), "Mixed inbound"));
+            }
+            taken.push((int("core_dns_in_port").unwrap_or(5533), "DNS server"));
+            return taken;
+        }
         if let Some(p) = int("core_box_clash_api").filter(|p| *p > 0) {
             taken.push((p, "Clash API"));
         }
         if let Some(p) = int("core_box_api_port").filter(|p| *p > 0) {
             taken.push((p, "sing-box API"));
         }
-        if db.setting("remote_api_enable").ok().flatten().as_deref() == Some("true") {
+        if on("remote_api_enable") {
             taken.push((int("remote_api_port").unwrap_or(9095), "Throne API"));
         }
         taken
@@ -1573,6 +1701,10 @@ impl Ctx {
             }
         }
         set_max_log_lines(&db);
+        // `RemoteApi::Server::applyConfig` on any change of the API's settings.
+        if changed.iter().any(|(k, _)| k.starts_with("remote_api_")) {
+            self.restart_api();
+        }
         if restart && self.rt.block_on(self.engine.running_profile()).is_some() {
             self.set_restart_reasons(vec!["Settings"]);
         }
@@ -2031,6 +2163,24 @@ impl Ctx {
         ui.set_stat_rows(ModelRc::new(VecModel::from(rows)));
     }
 
+    /// `RemoteApi::Server::applyConfig`: (re)starts the window's Throne API from the settings.
+    fn restart_api(&self) {
+        let old = self.api.borrow_mut().take();
+        if let Some(api) = old {
+            self.rt.block_on(api.stop());
+        }
+        let start = crate::headless::GuiApi::start(
+            self.engine.clone(),
+            self.data_dir.clone(),
+            self.assets_dir.clone(),
+            self.last_target.clone(),
+        );
+        match self.rt.block_on(start) {
+            Ok(api) => *self.api.borrow_mut() = api,
+            Err(e) => self.log(format!("[ERROR] {e}")),
+        }
+    }
+
     /// `CheckAutoUpdate`: subscriptions whose interval has passed update in the background.
     fn check_auto_update(&self) {
         let Some(db) = self.db() else { return };
@@ -2043,6 +2193,27 @@ impl Ctx {
         if !due.is_empty() {
             self.refresh_groups(due);
         }
+    }
+
+    /// `display_qr_link`: the selected profile's link, or its deep link, as a QR code.
+    fn render_qr(&self, deep: bool) {
+        let (Some(ui), Some(p)) = (self.ui.upgrade(), self.current_profile()) else {
+            return;
+        };
+        let link = throne_model::export_link(&p.outbound).unwrap_or_default();
+        let deep = deep || link.is_empty();
+        let text = if deep {
+            throne_model::export_json_link(&p.outbound)
+        } else {
+            link
+        };
+        match qr_image(&text) {
+            Ok(image) => ui.set_qr_code(image),
+            Err(e) => return self.message(e),
+        }
+        ui.set_qr_deep(deep);
+        ui.set_qr_link(text.into());
+        ui.set_qr_title(throne_model::subscription::display_type_and_name(&p).into());
     }
 
     /// `QMessageBox::question`: Yes runs `action`.
@@ -2416,6 +2587,130 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            // Basic Settings' Backup tab: the parts last used (`backup_parts`), every part at first.
+            "menu_backup" => {
+                let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else { return };
+                let saved = db
+                    .setting("backup_parts")
+                    .ok()
+                    .flatten()
+                    .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
+                    .and_then(|names| throne_db::backup::Parts::from_names(&names).ok())
+                    .filter(throne_db::backup::Parts::any)
+                    .unwrap_or_else(throne_db::backup::Parts::every);
+                ui.set_backup_create_parts(to_slint_parts(saved));
+                let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+                if ui.get_backup_create_path().is_empty() {
+                    ui.set_backup_create_path(format!("{home}/Throne-backup.thrbackup").into());
+                }
+                ui.set_backup_restore_ready(false);
+                ui.set_backup_open(true);
+            }
+            // `on_backup_create_clicked`.
+            "backup_create" => {
+                let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else { return };
+                let parts = from_slint_parts(&ui.get_backup_create_parts());
+                if !parts.any() {
+                    return self.message("Select at least one part to include in the backup.");
+                }
+                let path = PathBuf::from(ui.get_backup_create_path().trim());
+                let names = serde_json::to_string(&parts.names()).unwrap_or_default();
+                let _ = db.set_setting("backup_parts", &names);
+                match crate::backup::build(&self.data_dir, parts, &path) {
+                    Err(e) => self.message(format!("Backup failed: {e}")),
+                    Ok(_) => {
+                        let labels = [
+                            (parts.profiles, "Profiles"),
+                            (parts.routes, "Routing profiles"),
+                            (parts.settings, "Settings"),
+                            (parts.otp, "OTP entries"),
+                            (parts.ip_lists, "IP lists and scans"),
+                            (parts.icons, "Custom icons"),
+                        ];
+                        let included: Vec<&str> = labels.iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
+                        self.message(format!(
+                            "Backup created successfully:\n{}\n\nIncluded: {}",
+                            path.display(),
+                            included.join(", ")
+                        ));
+                    }
+                }
+            }
+            file if file.starts_with("backup_restore_file:") => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_backup_restore_path(file["backup_restore_file:".len()..].into());
+                }
+                self.action("backup_inspect");
+            }
+            // `restoreBackupFile`: what the file holds, then the parts to restore.
+            "backup_inspect" => {
+                let Some(ui) = self.ui.upgrade() else { return };
+                let path = PathBuf::from(ui.get_backup_restore_path().trim());
+                match crate::backup::inspect(&path) {
+                    Err(e) => {
+                        ui.set_backup_restore_ready(false);
+                        self.message(format!("Restore failed: {e}"));
+                    }
+                    Ok(info) => {
+                        let mut header = String::new();
+                        if !info.device_name.trim().is_empty() {
+                            let name: String = info.device_name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+                            header += &format!("Created by: {name}\n");
+                        }
+                        let date = if info.created_at.is_empty() { "unknown date".to_owned() } else { info.created_at.clone() };
+                        header += &format!("Backup created on {date}.\nSelect which parts to restore:");
+                        ui.set_backup_restore_header(header.into());
+                        ui.set_backup_restore_available(to_slint_parts(info.available));
+                        ui.set_backup_restore_parts(to_slint_parts(info.available));
+                        ui.set_backup_restore_ready(true);
+                    }
+                }
+            }
+            // `BackupArchive::Apply` (trusted), then `RestartProgram`.
+            "backup_restore" => {
+                let Some(ui) = self.ui.upgrade() else { return };
+                let available = from_slint_parts(&ui.get_backup_restore_available());
+                let chosen = from_slint_parts(&ui.get_backup_restore_parts());
+                let parts = throne_db::backup::Parts {
+                    profiles: available.profiles && chosen.profiles,
+                    routes: available.routes && chosen.routes,
+                    settings: available.settings && chosen.settings,
+                    otp: available.otp && chosen.otp,
+                    ip_lists: available.ip_lists && chosen.ip_lists,
+                    icons: available.icons && chosen.icons,
+                };
+                if !parts.any() {
+                    return self.message("Select at least one part to restore.");
+                }
+                let path = PathBuf::from(ui.get_backup_restore_path().trim());
+                self.rt.block_on(self.engine.stop());
+                match crate::backup::apply(&self.data_dir, &path, parts, &[], false) {
+                    Err(crate::backup::ApplyError::Failed(e) | crate::backup::ApplyError::Refused(e)) => {
+                        self.message(format!("Restore failed: {e}"))
+                    }
+                    Err(crate::backup::ApplyError::NotPorted(what)) => self.not_ported(&what),
+                    Ok((_, skipped)) => {
+                        let mut done = "Backup restored successfully. Throne will now restart for the changes to take effect.".to_owned();
+                        if skipped > 0 {
+                            done += &format!("\n\nSkipped {skipped} routing rule(s) that use conditions this version of Throne does not support.");
+                        }
+                        ui.set_backup_open(false);
+                        self.log(done);
+                        self.restart.set(true);
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+            }
+            "menu_qr" => self.render_qr(false),
+            // `ExportJsonLink` for each selected profile.
+            "menu_copy_links_nkr" => {
+                let Some(p) = self.current_profile() else { return };
+                let link = throne_model::export_json_link(&p.outbound);
+                match arboard::Clipboard::new().and_then(|mut c| c.set_text(link)) {
+                    Ok(()) => self.log(format!("Copied the deep link of {}", p.name())),
+                    Err(e) => self.message(format!("Could not set the clipboard: {e}")),
+                }
+            }
             // `Configs::ActiveRouteId()`.
             "menu_edit_route" => {
                 if let Some(db) = self.db() {
@@ -2480,6 +2775,9 @@ impl Ctx {
             "menu_vpn_settings" => self.open_settings(crate::settings_dialog::Dialog::Tun),
                         "menu_preset_settings" => self.open_settings(crate::settings_dialog::Dialog::Preset),
             "menu_routing_settings" => self.open_settings(crate::settings_dialog::Dialog::Routing),
+            "menu_integration_settings" => {
+                self.open_settings(crate::settings_dialog::Dialog::Integration)
+            }
             "settings_accept" => self.settings_accepted(),
             // "Graph options" > Time range: 1, 2, 5 or 10 minutes.
             range if range.starts_with("graph_range:") => {
@@ -2591,18 +2889,16 @@ impl Ctx {
             }
             other => self.not_ported(match other {
                 "actionHide_window" => "Hiding to the tray",
-                "menu_scan_qr" | "menu_qr" => "QR codes",
+                "menu_scan_qr" => "Scanning QR codes",
                 "actionStart_with_system" => "Start with system",
                 "actionCheck_For_Update" => "The updater",
-                                "menu_integration_settings" => "The settings dialogs",
-                "menu_find_warp_endpoint" => "The WARP endpoint finder",
+                                "menu_find_warp_endpoint" => "The WARP endpoint finder",
                 "actionRule_Tester" => "Route lookup",
                 "actionUpdate_Rule_Sets" => "Updating rule-sets from the window",
                 "menu_download_route" => "Downloading routing profiles",
                 "actionSpeedtest_Current" => "Testing the running connection's speed",
                 "menu_resolve_selected" | "menu_resolve_domain" => "Resolving domains",
                 "menu_stop_testing" => "Stopping a test",
-                "menu_copy_links_nkr" => "Deep links",
                 "actionCopy_Test_Result" => "Copying test results",
                 "menu_export_config" => "Exporting a config",
                 "menu_pin" => "Pinning",
@@ -2705,6 +3001,27 @@ fn push_log(ui: &MainWindow, line: String) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn profile_filter() {
+        let p = throne_model::Profile::new(
+            1,
+            throne_model::links::parse_link("socks5://1.2.3.4:1080#Home Proxy").unwrap(),
+        );
+        let f = |kind: &str, address: &str, name: &str| super::ProfileFilter {
+            kind: kind.into(),
+            address: address.into(),
+            name: name.into(),
+        };
+        assert!(f("", "", "").accepts(&p));
+        assert!(f("SOCKS", "1.2.3", "home").accepts(&p));
+        assert!(!f("", "", "work").accepts(&p));
+        assert!(f("", "port=1080", "").accepts(&p));
+        assert!(f("", "port=1000:2000", "").accepts(&p));
+        assert!(f("", "port=:1080", "").accepts(&p));
+        assert!(!f("", "port=1081:", "").accepts(&p));
+        assert!(!f("", "port=", "").accepts(&p));
+    }
+
     #[test]
     fn quota_and_time() {
         assert_eq!(super::quota_size(512), "512 B");

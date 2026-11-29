@@ -9,7 +9,9 @@ import { TrafficGraph, GraphLine } from "traffic_graph.slint";
 import { ProfileEditor } from "profile_editor.slint";
 import { RoutesManager, RouteRow } from "routes_manager.slint";
 import { RuntimeStats, StatRow } from "runtime_stats.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow }
+import { QrDialog } from "qr_dialog.slint";
+import { BackupDialog, BackupParts } from "backup_dialog.slint";
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -99,6 +101,27 @@ export component MainWindow inherits Window {
     callback group-dialog-accepted();
     callback group-dialog-button(string);
     callback group-dialog-url-edited(string);
+    // The QR code of a profile; closed when `qr-title` is empty.
+    in-out property <string> qr-title: "";
+    in property <image> qr-code;
+    in property <string> qr-link;
+    in-out property <bool> qr-deep;
+    callback qr-deep-toggled(bool);
+    // The Backup dialog.
+    in-out property <bool> backup-open: false;
+    in-out property <BackupParts> backup-create-parts;
+    in-out property <string> backup-create-path;
+    in-out property <string> backup-restore-path;
+    in property <bool> backup-restore-ready;
+    in property <string> backup-restore-header;
+    in property <BackupParts> backup-restore-available;
+    in-out property <BackupParts> backup-restore-parts;
+    // The profiles filter.
+    in-out property <bool> filter-open: false;
+    in-out property <string> filter-type;
+    in-out property <string> filter-address;
+    in-out property <string> filter-name;
+    callback filter-changed();
     // The Runtime Stats tab.
     in property <[StatRow]> stat-rows;
     // The Traffic Graph tab.
@@ -194,6 +217,7 @@ export component MainWindow inherits Window {
                         MenuItem { title: "Tun Settings"; activated => { root.action("menu_vpn_settings"); } }
                         MenuItem { title: "Preset Settings"; activated => { root.action("menu_preset_settings"); } }
                         MenuItem { title: "Integration Settings"; activated => { root.action("menu_integration_settings"); } }
+                        MenuItem { title: "Backup"; activated => { root.action("menu_backup"); } }
                         MenuItem { title: "Open config folder"; activated => { root.action("menu_open_config_folder"); } }
                     }
                 }
@@ -312,6 +336,27 @@ export component MainWindow inherits Window {
                 }
             }
             Rectangle { horizontal-stretch: 1; }
+            // The filter button in the tab strip's corner ("Enable Filter").
+            Button {
+                text: root.filter-open ? "Filter ✕" : "Filter";
+                clicked => {
+                    root.filter-open = !root.filter-open;
+                    if (!root.filter-open) {
+                        root.filter-type = "";
+                        root.filter-address = "";
+                        root.filter-name = "";
+                        root.filter-changed();
+                    }
+                }
+            }
+        }
+
+        // `ProfilesTableFilterHeader`: Type, Address (or port=N, port=min:max) and Name.
+        if root.filter-open: HorizontalBox {
+            padding: 0;
+            LineEdit { placeholder-text: "Type"; text <=> root.filter-type; edited => { root.filter-changed(); } }
+            LineEdit { placeholder-text: "Address, port=443 or port=1000:2000"; text <=> root.filter-address; edited => { root.filter-changed(); } }
+            LineEdit { placeholder-text: "Name"; text <=> root.filter-name; edited => { root.filter-changed(); } }
         }
 
         // The profiles table and its Profile menu.
@@ -504,6 +549,29 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.backup-open: BackupDialog {
+        create-parts <=> root.backup-create-parts;
+        create-path <=> root.backup-create-path;
+        restore-path <=> root.backup-restore-path;
+        restore-ready: root.backup-restore-ready;
+        restore-header: root.backup-restore-header;
+        restore-available: root.backup-restore-available;
+        restore-parts <=> root.backup-restore-parts;
+        create => { root.action("backup_create"); }
+        inspect => { root.action("backup_inspect"); }
+        restore => { root.action("backup_restore"); }
+        closed => { root.backup-open = false; }
+    }
+
+    if root.qr-title != "": QrDialog {
+        title: root.qr-title;
+        code: root.qr-code;
+        link: root.qr-link;
+        deep <=> root.qr-deep;
+        deep-toggled(on) => { root.qr-deep-toggled(on); }
+        closed => { root.qr-title = ""; }
     }
 
     if root.routes-open: RoutesManager {
