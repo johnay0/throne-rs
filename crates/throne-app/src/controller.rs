@@ -1239,11 +1239,21 @@ impl Ctx {
         };
         ui.set_running_label(label.into());
         let host = &settings.inbound_address;
-        let address = if host.contains(':') {
+        let mut address = if host.contains(':') {
             format!("[{host}]:{}", settings.inbound_socks_port)
         } else {
             format!("{host}:{}", settings.inbound_socks_port)
         };
+        // On every interface: the LAN address other devices use, the wildcard in the tool tip.
+        let mut tip = String::new();
+        if !settings.disable_mixed_inbound && crate::lan::is_wildcard(host) {
+            let lan = crate::lan::lan_address();
+            if !lan.is_empty() {
+                tip = format!("Listening on all interfaces ({address})");
+                address = format!("{lan}:{}", settings.inbound_socks_port);
+            }
+        }
+        ui.set_inbound_tip(tip.into());
         ui.set_inbound_label(
             format!(
                 "Mixed: {}",

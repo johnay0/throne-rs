@@ -18,6 +18,7 @@ mod headless;
 mod i18n;
 mod import;
 mod instance;
+mod lan;
 mod logbuf;
 mod net;
 mod palette;
