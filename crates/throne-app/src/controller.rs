@@ -142,6 +142,8 @@ struct View {
     /// The WARP finder's run (a negative id), the hits it shows, and whether the user picked a row.
     wf_run: Option<i64>,
     wf_profile: i64,
+    /// `OverrideOrigin`: where the address the profile dials instead of its own comes from; empty if none.
+    wf_origin: String,
     wf_hits: Vec<throne_model::scanner::IpListEntry>,
     wf_error: String,
     wf_started: Option<std::time::Instant>,
@@ -3961,6 +3963,10 @@ impl Ctx {
         if live.warp_http2 {
             notices.push(tr("HTTP/3 is blocked on this network, but HTTP/2 gets through. Using an endpoint turns on the fallback to HTTP/2."));
         }
+        let origin = self.view.borrow().wf_origin.clone();
+        if !origin.is_empty() {
+            notices.push(tr("This profile dials %1 instead of its own address. Using an endpoint switches it back to its own address.").replace("%1", &origin));
+        }
         ui.set_wf_notices(notices.join("\n").into());
         ui.set_wf_run_text(
             if running {
@@ -4038,11 +4044,13 @@ impl Ctx {
         let Some(mut profile) = db.profile(id).ok().flatten() else {
             return self.message(format!("{title}\n\nThe profile was deleted meanwhile."));
         };
+        let overridden = db.with_endpoints(|e| !e.effective(&profile).address.is_empty());
         if !throne_model::scanner::profiles::apply_warp_endpoint(
             &mut profile,
             &entry,
             live.warp_junk,
             live.warp_http2,
+            overridden,
         ) {
             return self.message(format!(
                 "{title}\n\n\"{}\" is no longer a WARP profile.",
@@ -5057,7 +5065,10 @@ impl Ctx {
             "menu_clone" => {
                 let Some(p) = self.current_profile() else { return };
                 if let Some(mut db) = self.db() {
-                    let _ = db.add_profile(&mut Profile::new(p.gid, p.outbound.clone()));
+                    // `CloneProfiles`: the copy keeps the endpoint source.
+                    let mut copy = Profile::new(p.gid, p.outbound.clone());
+                    copy.endpoint = p.endpoint.clone();
+                    let _ = db.add_profile(&mut copy);
                 }
                 self.reload_profiles();
             }
@@ -5301,7 +5312,15 @@ impl Ctx {
                 if let Err(e) = throne_model::scanner::profiles::clone_warp_scan_base(&p) {
                     return self.message(format!("Find WARP endpoint\n\n{}", crate::i18n::tr(e)));
                 }
+                // `OverrideOrigin`.
+                let origin = (self.db())
+                    .filter(|_| throne_model::endpoint::override_blocker(Some(&p)).is_empty())
+                    .map(|db| db.with_endpoints(|e| e.effective(&p)))
+                    .filter(|r| !r.address.is_empty())
+                    .map(|r| r.origin)
+                    .unwrap_or_default();
                 self.view.borrow_mut().wf_profile = p.id;
+                self.view.borrow_mut().wf_origin = origin;
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_wf_open(true);
                 }

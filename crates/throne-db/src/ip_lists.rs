@@ -1071,3 +1071,86 @@ mod tests {
         assert_eq!(copy.role, ListRole::User);
     }
 }
+
+impl Database {
+    /// What an endpoint source finds in IP list `id` (`GetIpListHeader`, then `GetBestEntry`); a hidden scan
+    /// snapshot reads as gone.
+    pub fn endpoint_list(&self, id: i64) -> throne_model::endpoint::ListState {
+        use throne_model::endpoint::ListState;
+        match self.ip_list_header(id) {
+            Ok(Some(list)) if !list.is_hidden() => ListState::Present {
+                best: self
+                    .ip_list_best_entry(id)
+                    .ok()
+                    .flatten()
+                    .map(|e| (e.cidr, i64::from(e.port))),
+                name: list.name,
+            },
+            _ => ListState::Missing,
+        }
+    }
+
+    /// Every group's endpoint source (`groups.endpoint_json`), by id.
+    pub fn group_endpoints(
+        &self,
+    ) -> Result<std::collections::HashMap<i64, throne_model::endpoint::EndpointSource>> {
+        let mut stmt = self.conn.prepare("SELECT id, endpoint_json FROM groups")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                throne_model::endpoint::EndpointSource::from_json_text(&r.get::<_, String>(1)?),
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Runs `f` with a resolver of endpoint sources against this database (`ResolveEndpointSource`,
+    /// `EffectiveEndpointSource`, `DisplayEffectiveAddress`), each IP list read once.
+    pub fn with_endpoints<T>(
+        &self,
+        f: impl FnOnce(&throne_model::endpoint::Resolver<'_>) -> T,
+    ) -> T {
+        let groups = self.group_endpoints().unwrap_or_default();
+        let lists = |id: i64| self.endpoint_list(id);
+        let group_source = |gid: i64| groups.get(&gid).cloned();
+        f(&throne_model::endpoint::Resolver::new(
+            &lists,
+            &group_source,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+    use throne_model::endpoint::{EndpointSource, ListState};
+
+    #[test]
+    fn endpoint_sources_are_stored_and_resolved() {
+        let mut db = Database::open_in_memory().unwrap();
+        let mut list = IpList {
+            name: "Mine".into(),
+            ..IpList::default()
+        };
+        let lid = db.add_ip_list(&mut list).unwrap();
+        db.replace_ip_list_entries(lid, &[IpListEntry::new("104.16.0.0/32", 2053)])
+            .unwrap();
+        let mut g = db.groups().unwrap().remove(0);
+        g.endpoint = EndpointSource::ip_list(lid);
+        db.save_group_settings(&g).unwrap();
+        let mut p = throne_model::Profile::new(
+            g.id,
+            throne_model::links::parse_link("socks5://s.example:1080#x").unwrap(),
+        );
+        db.add_profile(&mut p).unwrap();
+        assert_eq!(db.group(g.id).unwrap().unwrap().endpoint, g.endpoint);
+        let stored = db.profile(p.id).unwrap().unwrap();
+        assert_eq!(stored.endpoint, EndpointSource::default());
+        let shown = db.with_endpoints(|r| r.display_effective_address(&stored, &|_| None));
+        assert_eq!(shown, "104.16.0.0:2053");
+        p.endpoint = EndpointSource::own();
+        db.save_profile(&p).unwrap();
+        assert_eq!(db.profile(p.id).unwrap().unwrap().endpoint, p.endpoint);
+        assert_eq!(db.endpoint_list(9999), ListState::Missing);
+    }
+}

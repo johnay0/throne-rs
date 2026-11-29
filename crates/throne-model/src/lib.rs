@@ -10,6 +10,7 @@ pub mod country;
 pub(crate) mod custom;
 pub mod diag;
 pub mod dnstunnel;
+pub mod endpoint;
 pub mod export;
 pub mod group_order;
 pub mod import;
@@ -426,6 +427,8 @@ pub struct Profile {
     pub traffic_up: i64,
     /// `service_checks`: the last service check's result as compact JSON (`ServiceChecks::ResultJson`).
     pub service_checks: String,
+    /// `endpoint_json`: where the server address comes from when the config is built.
+    pub endpoint: endpoint::EndpointSource,
 }
 
 impl Profile {
@@ -505,6 +508,7 @@ impl Profile {
             traffic_dl: 0,
             traffic_up: 0,
             service_checks: String::new(),
+            endpoint: endpoint::EndpointSource::default(),
         }
     }
 
@@ -565,6 +569,8 @@ pub struct Group {
     pub traffic_sort_by: i64,
     /// `typeBy` (`type_sort_by`).
     pub type_sort_by: i64,
+    /// `endpoint_json`: the address the group's profiles dial while they inherit it.
+    pub endpoint: endpoint::EndpointSource,
 }
 
 impl Group {
@@ -599,6 +605,7 @@ impl Default for Group {
             test_sort_by: 0,
             traffic_sort_by: 0,
             type_sort_by: 0,
+            endpoint: endpoint::EndpointSource::default(),
         }
     }
 }
