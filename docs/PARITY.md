@@ -177,7 +177,7 @@ preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP)
 |---|---|
 | Main window: 1.4.5 layout, group tabs, profiles table, start/stop, Tun/System Proxy switches, logs with search, status labels, import from input/file/clipboard, remember last proxy | 🟡 |
 | Profiles table: columns, visibility, reorder, sort, filter, pinning, custom order, multi-select | ⬜ |
-| Subscription info card, connections pane, runtime stats, traffic graph, command palette | ⬜ |
+| Subscription info card, connections pane, runtime stats, traffic graph, command palette | 🟡 Connections tab; Traffic Graph (proxy/direct ↓↑ each second on 1.4.5's rate axis, legend, 1/2/5/10 min range saved as traffic_graph_seconds; hiding lines, smoothing, crosshair and other outbounds ⬜); runtime stats, info card, palette ⬜ |
 | Menus: Program, Profile, Groups, context menu, hidden menu | 🟡 (1.4.5's menus and action names; unported actions say so) |
 | Tray icon states and popup (profiles, routing, OTP) | 🟡 Linux (StatusNotifierItem): 1.4.5's menu, icon states, tooltip, profile and routing pickers, click to show/hide, close hides to the tray; CI drives it through `tools/sni-probe` (`parity/tray-test.sh`). OTP codes say not ported; no tray on Windows/macOS yet |
 | Profile editor + 31 per-type editors + xray/xhttp/kcp/xdrive/singbox sub-editors + JSON editor with schema | ⬜ |

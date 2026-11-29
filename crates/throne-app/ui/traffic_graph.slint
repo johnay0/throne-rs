@@ -1,0 +1,117 @@
+// The Traffic Graph tab (`LiveChartOptions::trafficGraph`): proxy and direct, down (solid) and up (paler),
+// on a rate axis, with the latest rates beside it; "Waiting for traffic" until the first sample.
+import { ComboBox, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export struct GraphLine {
+    y: float,
+    text: string,
+}
+
+component LegendRow inherits HorizontalLayout {
+    in property <color> color;
+    in property <string> label;
+    in property <string> value;
+    spacing: 6px;
+    Rectangle {
+        width: 10px;
+        height: 10px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 5px;
+        background: root.color;
+    }
+    Text { text: root.label; min-width: 70px; }
+    Text { text: root.value; horizontal-alignment: right; min-width: 90px; }
+}
+
+export component TrafficGraph inherits HorizontalBox {
+    in property <[string]> paths;
+    in property <[GraphLine]> grid;
+    in property <[string]> current;
+    in property <bool> empty: true;
+    in-out property <int> range-index: 1;
+    // The plot's size in pixels: the paths are drawn in it (a Path keeps its viewbox's aspect ratio).
+    out property <float> plot-width: chart.width / 1px;
+    out property <float> plot-height: chart.height / 1px;
+    callback range-chosen(int);
+
+    property <color> proxy: #3b82f6;
+    property <color> direct: #22a06b;
+
+    chart := Rectangle {
+        horizontal-stretch: 1;
+        clip: true;
+        for line in root.grid: Rectangle {
+            y: line.y * (parent.height - 1px);
+            x: 0;
+            width: parent.width;
+            height: 1px;
+            background: Palette.border;
+        }
+        for line in root.grid: Text {
+            x: 4px;
+            y: max(0px, min(parent.height - self.height, line.y * parent.height - self.height));
+            text: line.text;
+            font-size: 10px;
+            color: Palette.foreground.transparentize(0.45);
+        }
+        if !root.empty: Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: root.plot-width;
+            viewbox-height: root.plot-height;
+            commands: root.paths[3];
+            stroke: root.direct.transparentize(0.5);
+            stroke-width: 1.5px;
+        }
+        if !root.empty: Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: root.plot-width;
+            viewbox-height: root.plot-height;
+            commands: root.paths[1];
+            stroke: root.proxy.transparentize(0.5);
+            stroke-width: 1.5px;
+        }
+        if !root.empty: Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: root.plot-width;
+            viewbox-height: root.plot-height;
+            commands: root.paths[2];
+            stroke: root.direct;
+            stroke-width: 2px;
+        }
+        if !root.empty: Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: root.plot-width;
+            viewbox-height: root.plot-height;
+            commands: root.paths[0];
+            stroke: root.proxy;
+            stroke-width: 2px;
+        }
+        if root.empty: VerticalLayout {
+            alignment: center;
+            Text { text: "Waiting for traffic"; font-weight: 700; horizontal-alignment: center; }
+            Text {
+                text: "The graph fills in once a second while a profile is running.";
+                horizontal-alignment: center;
+                color: Palette.foreground.transparentize(0.4);
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 6px;
+        alignment: start;
+        LegendRow { color: root.proxy; label: "Proxy ↓"; value: root.current[0]; }
+        LegendRow { color: root.proxy.transparentize(0.5); label: "Proxy ↑"; value: root.current[1]; }
+        LegendRow { color: root.direct; label: "Direct ↓"; value: root.current[2]; }
+        LegendRow { color: root.direct.transparentize(0.5); label: "Direct ↑"; value: root.current[3]; }
+        Text { text: "Time range"; }
+        ComboBox {
+            model: ["1 min", "2 min", "5 min", "10 min"];
+            current-index <=> root.range-index;
+            selected => { root.range-chosen(self.current-index); }
+        }
+    }
+}

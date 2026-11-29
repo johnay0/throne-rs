@@ -17,6 +17,9 @@ use tokio::runtime::Handle;
 
 use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, SettingRow};
 
+/// The Traffic Graph's time ranges, in seconds.
+const GRAPH_RANGES: [usize; 4] = [60, 120, 300, 600];
+
 /// `max_log_line`: the Logs tab keeps this many lines.
 static MAX_LOG_LINES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(500);
 
@@ -86,6 +89,10 @@ struct Ctx {
     ui: Weak<MainWindow>,
     tray: Rc<Option<crate::tray::Handle>>,
     last_target: crate::session::LastTarget,
+    /// The Traffic Graph's samples, fed by the engine's notices.
+    graph: Arc<std::sync::Mutex<crate::traffic_graph::Graph>>,
+    /// `traffic_graph_seconds`.
+    graph_seconds: Rc<std::cell::Cell<usize>>,
     /// "Restart Program": main restarts once the event loop ends.
     restart: Rc<std::cell::Cell<bool>>,
 }
@@ -144,6 +151,8 @@ impl App {
             ui: ui.as_weak(),
             tray: Rc::new(tray),
             last_target,
+            graph: Arc::default(),
+            graph_seconds: Rc::new(std::cell::Cell::new(120)),
             restart: Rc::new(std::cell::Cell::new(false)),
         };
         {
@@ -170,6 +179,7 @@ impl App {
         {
             let mut notices = engine.subscribe();
             let ctx2 = ctx.clone_sendable();
+            let graph = ctx.graph.clone();
             rt.spawn(async move {
                 let mut samples: u64 = 0;
                 while let Ok(n) = notices.recv().await {
@@ -184,6 +194,9 @@ impl App {
                     let speed = match &n {
                         Notice::Traffic(r) => {
                             samples += 1;
+                            if let Ok(mut g) = graph.lock() {
+                                g.push([r.proxy_down, r.proxy_up, r.direct_down, r.direct_up]);
+                            }
                             Some(format!(
                                 "Proxy: {}↑ {}↓\nDirect: {}↑ {}↓",
                                 readable_size(r.proxy_up as i64),
@@ -307,6 +320,15 @@ impl App {
         }
         if let Some(db) = ctx.db() {
             set_max_log_lines(&db);
+            let seconds = db
+                .setting("traffic_graph_seconds")
+                .ok()
+                .flatten()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .filter(|s| *s > 0)
+                .unwrap_or(120);
+            ctx.graph_seconds.set(seconds);
+            ui.set_graph_range(GRAPH_RANGES.iter().position(|r| *r == seconds).unwrap_or(1) as i32);
         }
         // Debug builds: run window actions at startup (`THRONE_GUI_ACTION=a,b`), for screenshots in tests.
         if cfg!(debug_assertions)
@@ -336,7 +358,10 @@ impl App {
             connections_timer.start(
                 slint::TimerMode::Repeated,
                 std::time::Duration::from_secs(1),
-                move || ctx.render_connections(),
+                move || {
+                    ctx.render_connections();
+                    ctx.render_graph();
+                },
             );
         }
         Ok(Self {
@@ -1489,6 +1514,35 @@ impl Ctx {
         }
     }
 
+    /// The Traffic Graph tab, while it shows.
+    fn render_graph(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_bottom_tab() != 2 {
+            return;
+        }
+        let Ok(graph) = self.graph.lock() else { return };
+        let view = graph.view(
+            self.graph_seconds.get(),
+            f64::from(ui.get_graph_plot_width()),
+            f64::from(ui.get_graph_plot_height()),
+        );
+        drop(graph);
+        let strings =
+            |v: [String; 4]| ModelRc::new(VecModel::from(v.map(SharedString::from).to_vec()));
+        ui.set_graph_paths(strings(view.paths));
+        ui.set_graph_current(strings(view.current));
+        ui.set_graph_grid(ModelRc::new(VecModel::from(
+            view.grid
+                .into_iter()
+                .map(|(y, text)| crate::GraphLine {
+                    y,
+                    text: text.into(),
+                })
+                .collect::<Vec<_>>(),
+        )));
+        ui.set_graph_empty(view.empty);
+    }
+
     /// `QMessageBox::question`: Yes runs `action`.
     fn confirm(&self, text: &str, action: &str) {
         if let Some(ui) = self.ui.upgrade() {
@@ -1862,6 +1916,26 @@ impl Ctx {
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "menu_vpn_settings" => self.open_settings(crate::settings_dialog::Dialog::Tun),
             "settings_accept" => self.settings_accepted(),
+            // "Graph options" > Time range: 1, 2, 5 or 10 minutes.
+            range if range.starts_with("graph_range:") => {
+                let Some(seconds) = range["graph_range:".len()..]
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| GRAPH_RANGES.get(i).copied())
+                else {
+                    return;
+                };
+                self.graph_seconds.set(seconds);
+                if let Some(db) = self.db() {
+                    let _ = db.set_setting("traffic_graph_seconds", &seconds.to_string());
+                }
+                self.render_graph();
+            }
+            tab if tab.starts_with("bottom_tab_") => {
+                if let (Some(ui), Ok(i)) = (self.ui.upgrade(), tab["bottom_tab_".len()..].parse()) {
+                    ui.set_bottom_tab(i);
+                }
+            }
             tab if tab.starts_with("settings_tab_") => {
                 if let Ok(i) = tab["settings_tab_".len()..].parse() {
                     self.settings_tab(i);

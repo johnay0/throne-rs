@@ -5,7 +5,8 @@
 import { GroupDialog, GroupDialogData } from "group_dialog.slint";
 import { SettingsDialog, SettingRow } from "settings_dialog.slint";
 import { ManageGroups, ManagedGroup } from "manage_groups.slint";
-export { GroupDialogData, SettingRow, ManagedGroup }
+import { TrafficGraph, GraphLine } from "traffic_graph.slint";
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -95,6 +96,14 @@ export component MainWindow inherits Window {
     callback group-dialog-accepted();
     callback group-dialog-button(string);
     callback group-dialog-url-edited(string);
+    // The Traffic Graph tab.
+    in property <[string]> graph-paths: ["", "", "", ""];
+    in property <[GraphLine]> graph-grid;
+    in property <[string]> graph-current: ["", "", "", ""];
+    in property <bool> graph-empty: true;
+    in-out property <int> graph-range: 1;
+    out property <float> graph-plot-width: graph.plot-width;
+    out property <float> graph-plot-height: graph.plot-height;
     // Manage Groups.
     in-out property <bool> manage-groups-open: false;
     in property <[ManagedGroup]> managed-groups;
@@ -384,7 +393,16 @@ export component MainWindow inherits Window {
             }
             Tab {
                 title: "Traffic Graph";
-                Text { text: "The traffic graph is not supported by throne-rs yet."; color: Palette.foreground; }
+                graph := TrafficGraph {
+                    paths: root.graph-paths;
+                    grid: root.graph-grid;
+                    current: root.graph-current;
+                    empty: root.graph-empty;
+                    range-index <=> root.graph-range;
+                    range-chosen(i) => { root.action("graph_range:" + i); }
+                    
+                    
+                }
             }
             Tab {
                 title: "Runtime Stats";
