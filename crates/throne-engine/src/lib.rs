@@ -604,6 +604,11 @@ impl Engine {
     }
 
     /// Stops the running profile, then the core.
+    /// The running core's process id (`supervisor()->corePid()`).
+    pub fn core_pid(&self) -> Option<u32> {
+        self.supervisor.core_pid()
+    }
+
     pub async fn shutdown(&self) {
         self.stop().await;
         self.supervisor.shutdown().await;

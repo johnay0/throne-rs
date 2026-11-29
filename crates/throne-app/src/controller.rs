@@ -15,7 +15,7 @@ use throne_ipc::CoreLaunch;
 use throne_model::{Group, Profile};
 use tokio::runtime::Handle;
 
-use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, RouteRow, SettingRow};
+use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, RouteRow, SettingRow, StatRow};
 
 /// The Traffic Graph's time ranges, in seconds.
 const GRAPH_RANGES: [usize; 4] = [60, 120, 300, 600];
@@ -95,6 +95,8 @@ pub struct App {
     db_path: PathBuf,
     /// Refreshes the Connections tab while it shows.
     _connections_timer: slint::Timer,
+    /// `PeriodicRunner`: automatic subscription updates every minute.
+    _periodic_timer: slint::Timer,
     restart: Rc<std::cell::Cell<bool>>,
     start_hidden: bool,
 }
@@ -113,6 +115,11 @@ struct Ctx {
     graph: Arc<std::sync::Mutex<crate::traffic_graph::Graph>>,
     /// `traffic_graph_seconds`.
     graph_seconds: Rc<std::cell::Cell<usize>>,
+    /// Subscriptions' automatic updates (`GroupUpdater::CheckAutoUpdate`).
+    auto_updates: Rc<RefCell<throne_sub::AutoUpdates>>,
+    /// When Throne started, for Runtime Stats' uptime.
+    started_at: i64,
+    metrics: Rc<RefCell<crate::runtime_stats::ProcessMetrics>>,
     /// "Restart Program": main restarts once the event loop ends.
     restart: Rc<std::cell::Cell<bool>>,
 }
@@ -172,6 +179,9 @@ impl App {
             tray: Rc::new(tray),
             last_target,
             graph: Arc::default(),
+            auto_updates: Rc::default(),
+            started_at: now(),
+            metrics: Rc::default(),
             graph_seconds: Rc::new(std::cell::Cell::new(120)),
             restart: Rc::new(std::cell::Cell::new(false)),
         };
@@ -405,13 +415,31 @@ impl App {
                 move || {
                     ctx.render_connections();
                     ctx.render_graph();
+                    ctx.render_runtime_stats();
                 },
             );
+        }
+        // `PeriodicRunner`: a poll every minute, the first shortly after launch.
+        let periodic_timer = slint::Timer::default();
+        {
+            let ctx = ctx.clone();
+            periodic_timer.start(
+                slint::TimerMode::Repeated,
+                std::time::Duration::from_secs(60),
+                move || ctx.check_auto_update(),
+            );
+        }
+        {
+            let ctx = ctx.clone();
+            slint::Timer::single_shot(std::time::Duration::from_secs(10), move || {
+                ctx.check_auto_update()
+            });
         }
         Ok(Self {
             engine,
             db_path,
             _connections_timer: connections_timer,
+            _periodic_timer: periodic_timer,
             restart: ctx.restart.clone(),
             start_hidden,
         })
@@ -1867,6 +1895,153 @@ impl Ctx {
     fn restart_running(&self) {
         if let Some(id) = self.rt.block_on(self.engine.running_profile()) {
             self.start(id);
+        }
+    }
+
+    /// `RuntimeStatsWidget::refreshLive`, while the tab shows.
+    fn render_runtime_stats(&self) {
+        use crate::runtime_stats::{format_cpu, humanize_duration, next_update};
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_bottom_tab() != 3 {
+            return;
+        }
+        let Some(db) = self.db() else { return };
+        let settings = crate::assemble::settings(&db);
+        let section = |label: &str| StatRow {
+            section: true,
+            label: label.into(),
+            value: SharedString::new(),
+        };
+        let row = |label: &str, value: String| StatRow {
+            section: false,
+            label: label.into(),
+            value: value.into(),
+        };
+        let ram = |s: &crate::runtime_stats::Sample| {
+            s.rss_bytes.map_or("—".into(), |b| readable_size(b as i64))
+        };
+        let mut metrics = self.metrics.borrow_mut();
+        let own = metrics.sample(std::process::id());
+        let core = self
+            .engine
+            .core_pid()
+            .map(|p| metrics.sample(p))
+            .unwrap_or_default();
+        drop(metrics);
+        let running = self.rt.block_on(self.engine.running_profile());
+        let config = running
+            .and_then(|id| db.profile(id).ok().flatten())
+            .map(|p| throne_model::subscription::display_type_and_name(&p));
+        // The exit lookup after connecting is not ported: "Off" when it is off, else no value yet.
+        let lookup_off =
+            db.setting("exit_country_lookup").ok().flatten().as_deref() == Some("false");
+        let exit = if config.is_some() && lookup_off {
+            "Off"
+        } else {
+            "—"
+        };
+        let (_, conns) = self.engine.connections();
+        let open: Vec<_> = conns.iter().filter(|c| c.closed_at_ms == 0).collect();
+        let tcp = open.iter().filter(|c| c.network == "tcp").count();
+        let udp = open.iter().filter(|c| c.network == "udp").count();
+        let last = self
+            .graph
+            .lock()
+            .ok()
+            .and_then(|g| g.latest())
+            .unwrap_or_default();
+        let rate = |v: f64| format!("{}/s", readable_size(v as i64));
+        let db_bytes: u64 = std::fs::read_dir(&self.data_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.starts_with("throne") && n.contains(".db")
+            })
+            .filter_map(|e| e.metadata().ok().map(|m| m.len()))
+            .sum();
+        let raw_int = |key: &str, default: i64| {
+            db.setting(key)
+                .ok()
+                .flatten()
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(default)
+        };
+        let next_sub = self
+            .auto_updates
+            .borrow()
+            .next(&db.groups().unwrap_or_default(), &settings);
+        let t = now();
+        let rows = vec![
+            section("Process"),
+            row("Throne RAM", ram(&own)),
+            row("Throne CPU", format_cpu(&own)),
+            row("Core RAM", ram(&core)),
+            row("Core CPU", format_cpu(&core)),
+            section("Running Config"),
+            row(
+                "Config",
+                config.clone().unwrap_or_else(|| "No active config".into()),
+            ),
+            row("Exit IP", exit.into()),
+            row("Country", exit.into()),
+            row("Ping", "—".into()),
+            section("Network"),
+            row(
+                "Connections",
+                format!("{} active   ·   {tcp} TCP   ·   {udp} UDP", tcp + udp),
+            ),
+            row(
+                "Proxy",
+                if running.is_some() {
+                    format!("↓ {}   ↑ {}", rate(last[0]), rate(last[1]))
+                } else {
+                    "—".into()
+                },
+            ),
+            row(
+                "Direct",
+                if running.is_some() {
+                    format!("↓ {}   ↑ {}", rate(last[2]), rate(last[3]))
+                } else {
+                    "—".into()
+                },
+            ),
+            section("System"),
+            row("Databases", readable_size(db_bytes as i64)),
+            row("Uptime", humanize_duration(t - self.started_at)),
+            row(
+                "Next sub update",
+                match next_sub {
+                    None => "Disabled".into(),
+                    Some(at) if at <= t => "Due now".into(),
+                    Some(at) => format!("in {}", humanize_duration(at - t)),
+                },
+            ),
+            row(
+                "Next remote routing profile update",
+                next_update(
+                    raw_int("route_auto_update", -1440),
+                    raw_int("route_auto_update_last", 0),
+                    t,
+                ),
+            ),
+        ];
+        ui.set_stat_rows(ModelRc::new(VecModel::from(rows)));
+    }
+
+    /// `CheckAutoUpdate`: subscriptions whose interval has passed update in the background.
+    fn check_auto_update(&self) {
+        let Some(db) = self.db() else { return };
+        let groups = db.groups().unwrap_or_default();
+        let settings = crate::assemble::settings(&db);
+        let due = self
+            .auto_updates
+            .borrow_mut()
+            .take_due(&groups, &settings, now());
+        if !due.is_empty() {
+            self.refresh_groups(due);
         }
     }
 

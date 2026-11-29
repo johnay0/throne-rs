@@ -59,6 +59,8 @@ pub struct Supervisor {
     commands: mpsc::UnboundedSender<Command>,
     state: watch::Receiver<CoreState>,
     last_error: Arc<Mutex<String>>,
+    /// The running core's process id, 0 while none runs.
+    core_pid: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl Supervisor {
@@ -71,7 +73,9 @@ impl Supervisor {
         let (events, events_rx) = mpsc::unbounded_channel();
         let (state_tx, state) = watch::channel(CoreState::NotStarted);
         let last_error = Arc::new(Mutex::new(String::new()));
+        let core_pid = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let task = Task {
+            core_pid: core_pid.clone(),
             launch,
             commands: rx,
             events,
@@ -88,6 +92,7 @@ impl Supervisor {
                 commands,
                 state,
                 last_error,
+                core_pid,
             },
             events_rx,
         )
@@ -99,6 +104,11 @@ impl Supervisor {
 
     pub fn state_watch(&self) -> watch::Receiver<CoreState> {
         self.state.clone()
+    }
+
+    /// `corePid`: the running core's process id, if one runs.
+    pub fn core_pid(&self) -> Option<u32> {
+        Some(self.core_pid.load(std::sync::atomic::Ordering::Relaxed)).filter(|p| *p != 0)
     }
 
     /// `lastCoreError`: what the last core that exited said about it, one line.
@@ -240,6 +250,7 @@ struct Task {
     events: mpsc::UnboundedSender<Event>,
     state: watch::Sender<CoreState>,
     last_error: Arc<Mutex<String>>,
+    core_pid: Arc<std::sync::atomic::AtomicU32>,
     /// `m_startWhenUp`.
     resume: Option<i64>,
     failures: u32,
@@ -294,7 +305,9 @@ impl Task {
                 }
             }
             self.set_state(CoreState::Starting);
-            match self.generation().await {
+            let ended = self.generation().await;
+            self.core_pid.store(0, std::sync::atomic::Ordering::Relaxed);
+            match ended {
                 Ended::Shutdown(done) => {
                     self.set_state(CoreState::ShuttingDown);
                     let _ = done.send(());
@@ -410,6 +423,8 @@ impl Task {
             }
         };
         let pid = process.pid();
+        self.core_pid
+            .store(pid, std::sync::atomic::Ordering::Relaxed);
         let mut tail = StderrTail::default();
         let mut timed_out = false;
 

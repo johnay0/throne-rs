@@ -103,6 +103,11 @@ impl Graph {
         self.samples.push_back(s);
     }
 
+    /// The newest sample.
+    pub fn latest(&self) -> Option<Sample> {
+        self.samples.back().copied()
+    }
+
     /// The last `window` seconds, right-aligned so the newest point sits at the right edge.
     pub fn view(&self, window: usize, width: f64, height: f64) -> View {
         let window = window.clamp(2, CAPACITY);
