@@ -1837,6 +1837,11 @@ impl XrayStream {
             _ => {}
         }
         check!(finalmask::errors(&self.finalmask));
+        if self.is_xdns() {
+            for line in &self.xdns_lines {
+                check!(crate::dnstunnel::xdns_line_problem(line));
+            }
+        }
         let net = ck::normalize_network(&self.network);
         match net.as_str() {
             "httpupgrade" => ck::xray_headers_host(&self.httpupgrade.headers),
