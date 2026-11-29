@@ -85,6 +85,7 @@ struct Ctx {
     view: Rc<RefCell<View>>,
     ui: Weak<MainWindow>,
     tray: Rc<Option<crate::tray::Handle>>,
+    last_target: crate::session::LastTarget,
     /// "Restart Program": main restarts once the event loop ends.
     restart: Rc<std::cell::Cell<bool>>,
 }
@@ -101,7 +102,7 @@ impl App {
         let boot = Database::open(&db_path)
             .map(|db| crate::session::gui_boot(&db))
             .unwrap_or_default();
-        let engine = {
+        let (engine, last_target) = {
             let _guard = rt.enter();
             let engine = Engine::new(
                 core.clone(),
@@ -109,8 +110,8 @@ impl App {
                 boot.resume,
             );
             engine.restore_modes(boot.tun, boot.system_proxy);
-            crate::session::persist_starts(&engine, db_path.clone());
-            engine
+            let last_target = crate::session::persist_starts(&engine, db_path.clone());
+            (engine, last_target)
         };
         let setting_on = |key: &str| {
             Database::open(&db_path)
@@ -142,6 +143,7 @@ impl App {
             view: Rc::new(RefCell::new(View::default())),
             ui: ui.as_weak(),
             tray: Rc::new(tray),
+            last_target,
             restart: Rc::new(std::cell::Cell::new(false)),
         };
         {
@@ -582,21 +584,22 @@ impl Ctx {
     }
 
     /// The profile Connect starts (`get_profile_to_start`): the selected row, else the last one started.
+    /// `get_profile_to_start`: the selected row, else the last target, the remembered profile, or the
+    /// current group's first profile, each only while it exists.
     fn profile_to_start(&self) -> Option<i64> {
         let ui = self.ui.upgrade()?;
         let view = self.view.borrow();
-        view.profiles
-            .get(ui.get_current_profile() as usize)
-            .map(|p| p.id)
-            .or_else(|| {
-                self.db()?
-                    .setting("remember_id")
-                    .ok()
-                    .flatten()?
-                    .parse()
-                    .ok()
-                    .filter(|id: &i64| *id >= 0)
-            })
+        if let Some(p) = view.profiles.get(ui.get_current_profile() as usize) {
+            return Some(p.id);
+        }
+        let db = self.db()?;
+        let exists = |id: i64| id >= 0 && db.profile(id).ok().flatten().is_some();
+        let last = self.last_target.load(std::sync::atomic::Ordering::Relaxed);
+        let remembered = db.settings().map_or(-1, |s| s.remember_id);
+        [last, remembered]
+            .into_iter()
+            .find(|id| exists(*id))
+            .or_else(|| view.profiles.first().map(|p| p.id).filter(|id| exists(*id)))
     }
 
     /// `refreshTrayMenu`, `refresh_tray_tooltip` and the tray icon.
@@ -826,8 +829,10 @@ impl Ctx {
     fn stop(&self) {
         self.set_restart_reasons(Vec::new());
         let (engine, weak) = (self.engine.clone(), self.ui.clone());
+        let db_path = self.db_path.clone();
         self.rt.spawn(async move {
             engine.stop().await;
+            crate::session::forget_resume_target(&db_path);
             let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_action("refresh_labels".into()));
         });
     }

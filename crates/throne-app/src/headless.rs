@@ -169,6 +169,8 @@ struct Router {
     transfers: Mutex<crate::backup_api::Transfers>,
     /// `changeSeq_` and `topicSeqs_` of GET /v1/events.
     feeds: Arc<std::sync::Mutex<Feeds>>,
+    /// `lastTarget`, for `resolveLastProfile`.
+    last_target: crate::session::LastTarget,
 }
 
 /// Topics of GET /v1/events, in `kTopics` order.
@@ -280,6 +282,21 @@ fn match_path(pattern: &str, path: &str) -> Option<i64> {
 }
 
 impl Router {
+    /// `resolveLastProfile`: the running profile, else the last target, else the remembered one, each
+    /// while it exists; -1 when none.
+    async fn resolve_last_profile(&self) -> i64 {
+        if let Some(id) = self.engine.running_profile().await {
+            return id;
+        }
+        let last = self.last_target.load(std::sync::atomic::Ordering::Relaxed);
+        let Ok(db) = self.db() else { return -1 };
+        let remembered = db.settings().map_or(-1, |s| s.remember_id);
+        [last, remembered]
+            .into_iter()
+            .find(|id| *id >= 0 && db.profile(*id).ok().flatten().is_some())
+            .unwrap_or(-1)
+    }
+
     fn db(&self) -> Result<throne_db::Database, Response> {
         throne_db::Database::open(&self.db_path)
             .map_err(|e| Response::error(500, "internal", e.to_string()))
@@ -368,12 +385,15 @@ impl Router {
             Some(p) => self.profile_json(p).await,
             None => Value::Null,
         };
-        // `resolveLastProfile`: the running profile, else the remembered one while it exists.
+        // `resolveLastProfile`: the running profile, else the last target, else the remembered one,
+        // each while it exists.
+        let last_target = self.last_target.load(std::sync::atomic::Ordering::Relaxed);
         let last_profile_id = match (&running, &db) {
             (Some(p), _) => p.id,
-            (None, Some(db)) if db.profile(settings.remember_id).ok().flatten().is_some() => {
-                settings.remember_id
-            }
+            (None, Some(db)) => [last_target, settings.remember_id]
+                .into_iter()
+                .find(|id| *id >= 0 && db.profile(*id).ok().flatten().is_some())
+                .unwrap_or(-1),
             _ => -1,
         };
         let route = match &db {
@@ -654,10 +674,8 @@ impl Router {
                 }
                 id
             }
-            (None, Some("last")) => self
-                .engine
-                .running_profile()
-                .await
+            (None, Some("last")) => Some(self.resolve_last_profile().await)
+                .filter(|id| *id >= 0)
                 .ok_or_else(|| Response::not_found("Throne has no profile to resume"))?,
             (None, Some("lowest_latency")) => self.lowest_latency(&body).await?,
             (None, Some(other)) => {
@@ -854,7 +872,13 @@ impl Router {
                 "A profile is starting or stopping",
             )),
             _ => {
+                // Still a stop: it cancels the resume of a crashed profile that waits for the core.
                 self.engine.stop().await;
+                let db_path = self.db_path.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::session::forget_resume_target(&db_path)
+                })
+                .await;
                 self.restart_pending
                     .store(false, std::sync::atomic::Ordering::SeqCst);
                 Ok(Response::ok(self.status_json().await))
@@ -2619,7 +2643,7 @@ pub async fn run(
     let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
     let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path.clone())), boot.resume);
     engine.restore_modes(boot.tun, false);
-    crate::session::persist_starts(&engine, db_path.clone());
+    let last_target = crate::session::persist_starts(&engine, db_path.clone());
     let (shutdown, shutdown_rx) = watch::channel(false);
     let router = Arc::new(Router {
         engine: engine.clone(),
@@ -2635,6 +2659,7 @@ pub async fn run(
         feeds: Arc::default(),
         transfers: Mutex::default(),
         assets_dir,
+        last_target,
     });
     // `pollStatus` / `pollRepos`: what changed in the status and the stored data becomes an event.
     {

@@ -1,6 +1,6 @@
 #!/bin/bash
 # The tray against sni-probe (a stand-in StatusNotifierWatcher) on a private session bus and X server:
-# 1.4.5's menu, connect/disconnect, the System Proxy check and icon, and Exit.
+# 1.4.5's menu (Connect offers the group's first profile at once), connect/disconnect, the System Proxy check and icon, and Exit.
 # usage: tray-test.sh CANDIDATE_THRONE SNI_PROBE WORKDIR   (ThroneCore beside CANDIDATE_THRONE)
 set -euo pipefail
 CAND=$(realpath "$1") PROBE=$(realpath "$2") W=$3
@@ -20,7 +20,7 @@ dbus-run-session -- bash -c '
 '
 cat "$W/probe.txt"
 expect() { grep -qxF -- "$1" "$W/probe.txt" || { echo "missing: $1"; exit 1; }; }
-for line in $'21\tNot connected\tdisabled' $'22\tConnect\tdisabled' $'24\tSelect profile\t' $'24\tProfile: local-socks\t' $'22\tConnect\t' $'26\tRouting: Default\t' \
+for line in $'21\tNot connected\tdisabled' $'24\tProfile: local-socks\t' $'22\tConnect\t' $'26\tRouting: Default\t' \
   $'33\tShow window\t' $'34\tProgram\t' $'38\tRestart\t' $'41\tExit\t' 'icon 64x64 16384 bytes' 'icon 32x32 4096 bytes' \
   $'21\tConnected · local-socks\tdisabled' $'22\tDisconnect\t' $'29\tSystem Proxy\tchecked' $'  25\tlocal-socks\tchecked' \
   'tooltip "[System proxy]\nThrone\n[socks] local-socks@Default"' 'item gone'; do

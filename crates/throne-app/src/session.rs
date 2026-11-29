@@ -72,12 +72,22 @@ pub fn headless_boot(db: &Database, resume: bool) -> Boot {
     }
 }
 
-/// Writes `remember_id` whenever a profile starts.
-pub fn persist_starts(engine: &Engine, db_path: PathBuf) {
+/// `EngineState::lastTarget`: the profile last started this session, `remember_id` at launch.
+pub type LastTarget = std::sync::Arc<std::sync::atomic::AtomicI64>;
+
+/// Writes `remember_id` whenever a profile starts, and keeps the returned last target current.
+pub fn persist_starts(engine: &Engine, db_path: PathBuf) -> LastTarget {
+    let initial = Database::open(&db_path)
+        .ok()
+        .and_then(|db| db.settings().ok())
+        .map_or(NO_PROFILE_ID, |s| s.remember_id);
+    let last: LastTarget = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(initial));
+    let target = last.clone();
     let mut notices = engine.subscribe();
     tokio::spawn(async move {
         while let Ok(n) = notices.recv().await {
             if let Notice::Running(Some(id)) = n {
+                target.store(id, std::sync::atomic::Ordering::Relaxed);
                 let db_path = db_path.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     if let Ok(db) = Database::open(&db_path)
@@ -90,6 +100,19 @@ pub fn persist_starts(engine: &Engine, db_path: PathBuf) {
             }
         }
     });
+    last
+}
+
+/// `Configs::NoProfileId`: no profile to resume.
+pub const NO_PROFILE_ID: i64 = -1919;
+
+/// A manual stop (`StopOptions.manual`) clears the resume target, so the next start resumes nothing.
+pub fn forget_resume_target(db_path: &Path) {
+    if let Ok(db) = Database::open(db_path)
+        && let Err(e) = db.set_setting("remember_id", &NO_PROFILE_ID.to_string())
+    {
+        tracing::warn!("saving remember_id: {e}");
+    }
 }
 
 /// `persistSessionState` on a GUI exit: the live modes become the remembered ones.
