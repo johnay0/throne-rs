@@ -746,8 +746,18 @@ export component MainWindow inherits Window {
             // label_running, label_inbound, label_speed.
             HorizontalBox {
                 padding: 0;
-                Text { text: root.running-label; overflow: elide; horizontal-stretch: 1; }
-                TipText { text: root.inbound-label; tool-tip: root.inbound-tip; }
+                // A click tests the running connection; the Mixed label opens Basic Settings.
+                Text {
+                    text: root.running-label;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    TouchArea { clicked => { root.action("label_running_clicked"); } }
+                }
+                TipText {
+                    text: root.inbound-label;
+                    tool-tip: root.inbound-tip;
+                    clicked => { root.action("menu_basic_settings"); }
+                }
                 Text { text: root.speed-label; }
             }
         }

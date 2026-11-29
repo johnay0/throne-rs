@@ -124,6 +124,8 @@ fn set_max_log_lines(db: &Database) {
 struct View {
     /// Counts the runs; an exit lookup answers for the run it was started for.
     run_serial: u64,
+    /// `last_test_time`: a test result holds the running label for 2 s.
+    last_test_time: i64,
     /// The Runtime Stats tab showed at the last render.
     stats_shown: bool,
     /// Its Running Config probe.
@@ -1266,7 +1268,9 @@ impl Ctx {
             },
             _ => crate::i18n::tr("Not Running"),
         };
-        ui.set_running_label(label.into());
+        if now() - self.view.borrow().last_test_time > 2 {
+            ui.set_running_label(label.into());
+        }
         let host = &settings.inbound_address;
         let mut address = if host.contains(':') {
             format!("[{host}]:{}", settings.inbound_socks_port)
@@ -6194,6 +6198,57 @@ impl Ctx {
                     view.running_detail = text.to_owned();
                 }
                 self.refresh_labels();
+            }
+            // `url_test_current`: "Testing", then the result in place of the running label.
+            "label_running_clicked" => {
+                if self.rt.block_on(self.engine.running_profile()).is_none() {
+                    return;
+                }
+                self.view.borrow_mut().last_test_time = now();
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_running_label(crate::i18n::tr("Testing").into());
+                }
+                let url = self
+                    .db()
+                    .map(|db| crate::assemble::settings(&db).test_latency_url)
+                    .unwrap_or_default();
+                let (engine, weak) = (self.engine.clone(), self.ui.clone());
+                self.rt.spawn(async move {
+                    let Some(client) = engine.client(throne_engine::supervisor::CONNECT_TIMEOUT).await else {
+                        return;
+                    };
+                    let req = throne_proto::TestReq {
+                        test_current: Some(true),
+                        url: Some(url),
+                        ..Default::default()
+                    };
+                    let Ok(resp) = client
+                        .call::<_, throne_proto::TestResp>("Test", &req, std::time::Duration::from_secs(30))
+                        .await
+                    else {
+                        return;
+                    };
+                    let Some(r) = resp.results.first() else { return };
+                    if !r.error().is_empty() {
+                        crate::logbuf::push(&format!("URL test error: {}", r.error()));
+                    }
+                    let text = if r.latency_ms() > 0 {
+                        format!("{} ms", r.latency_ms())
+                    } else {
+                        crate::i18n::tr("Unavailable")
+                    };
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        ui.invoke_action(format!("running_test_done:{text}").into());
+                    });
+                });
+            }
+            done if done.starts_with("running_test_done:") => {
+                self.view.borrow_mut().last_test_time = now();
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_running_label(
+                        format!("{}: {}", crate::i18n::tr("Test Result"), &done["running_test_done:".len()..]).into(),
+                    );
+                }
             }
             tab if tab.starts_with("bottom_tab_") => {
                 if let (Some(ui), Ok(i)) = (self.ui.upgrade(), tab["bottom_tab_".len()..].parse()) {

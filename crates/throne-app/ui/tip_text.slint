@@ -4,6 +4,7 @@ import { Palette } from "std-widgets.slint";
 export component TipText inherits Rectangle {
     in property <string> text;
     in property <string> tool-tip;
+    callback clicked();
 
     min-width: label.min-width;
     preferred-width: label.preferred-width;
@@ -14,6 +15,7 @@ export component TipText inherits Rectangle {
         vertical-alignment: center;
     }
     TouchArea {
+        clicked => { root.clicked(); }
         changed has-hover => {
             if (self.has-hover && root.tool-tip != "") {
                 tip.show();
