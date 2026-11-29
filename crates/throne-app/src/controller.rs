@@ -117,6 +117,10 @@ fn set_max_log_lines(db: &Database) {
 struct View {
     /// Counts the runs; an exit lookup answers for the run it was started for.
     run_serial: u64,
+    /// The Runtime Stats tab showed at the last render.
+    stats_shown: bool,
+    /// Its Running Config probe.
+    egress: Arc<std::sync::Mutex<crate::runtime_stats::Egress>>,
     /// `runningCountryInfo`: the running profile's exit location, once the lookup answers.
     running_detail: String,
     groups: Vec<Group>,
@@ -2795,7 +2799,12 @@ impl Ctx {
         use crate::runtime_stats::{format_cpu, humanize_duration, next_update};
         let Some(ui) = self.ui.upgrade() else { return };
         if ui.get_bottom_tab() != 3 {
+            self.view.borrow_mut().stats_shown = false;
             return;
+        }
+        let egress = self.view.borrow().egress.clone();
+        if !std::mem::replace(&mut self.view.borrow_mut().stats_shown, true) {
+            egress.lock().expect("egress").shown();
         }
         let Some(db) = self.db() else { return };
         let settings = crate::assemble::settings(&db);
@@ -2824,13 +2833,28 @@ impl Ctx {
         let config = running
             .and_then(|id| db.profile(id).ok().flatten())
             .map(|p| throne_model::subscription::display_type_and_name(&p));
-        // The exit lookup after connecting is not ported: "Off" when it is off, else no value yet.
-        let lookup_off =
-            db.setting("exit_country_lookup").ok().flatten().as_deref() == Some("false");
-        let exit = if config.is_some() && lookup_off {
-            "Off"
-        } else {
-            "—"
+        // `runtimeExitLookupProvider`: empty while the lookup is off.
+        let provider =
+            if db.setting("exit_country_lookup").ok().flatten().as_deref() == Some("false") {
+                String::new()
+            } else {
+                db.setting("exit_lookup_provider")
+                    .ok()
+                    .flatten()
+                    .filter(|p| !p.trim().is_empty())
+                    .unwrap_or_else(|| "auto".into())
+            };
+        let probe = egress.lock().expect("egress").tick(
+            &provider,
+            config.as_deref().unwrap_or_default(),
+            now(),
+        );
+        if let Some(probe) = probe {
+            self.probe_egress(probe, settings.clone(), egress.clone());
+        }
+        let (exit_ip, country, ping) = {
+            let e = egress.lock().expect("egress");
+            (e.ip.clone(), e.country.clone(), e.ping.clone())
         };
         let (_, conns) = self.engine.connections();
         let open: Vec<_> = conns.iter().filter(|c| c.closed_at_ms == 0).collect();
@@ -2876,9 +2900,9 @@ impl Ctx {
                 "Config",
                 config.clone().unwrap_or_else(|| "No active config".into()),
             ),
-            row("Exit IP", exit.into()),
-            row("Country", exit.into()),
-            row("Ping", "—".into()),
+            row("Exit IP", exit_ip),
+            row("Country", country),
+            row("Ping", ping),
             section("Network"),
             row(
                 "Connections",
@@ -2921,6 +2945,72 @@ impl Ctx {
             ),
         ];
         ui.set_stat_rows(ModelRc::new(VecModel::from(rows)));
+    }
+
+    /// `probeEgress`: a URL test of the running connection, then the exit lookup through it.
+    fn probe_egress(
+        &self,
+        probe: crate::runtime_stats::Probe,
+        settings: throne_model::Settings,
+        egress: Arc<std::sync::Mutex<crate::runtime_stats::Egress>>,
+    ) {
+        let engine = self.engine.clone();
+        self.rt.spawn(async move {
+            let req = throne_proto::TestReq {
+                test_current: Some(true),
+                url: Some(settings.test_latency_url.clone()),
+                ..Default::default()
+            };
+            let ping = match engine
+                .client(throne_engine::supervisor::CONNECT_TIMEOUT)
+                .await
+            {
+                Some(client) => match client
+                    .call::<_, throne_proto::TestResp>(
+                        "Test",
+                        &req,
+                        std::time::Duration::from_secs(30),
+                    )
+                    .await
+                {
+                    Ok(resp) if !resp.results.is_empty() => match resp.results[0].latency_ms() {
+                        ms if ms > 0 => format!("{ms} ms"),
+                        _ => "Unavailable".to_owned(),
+                    },
+                    _ => "N/A".to_owned(),
+                },
+                None => "N/A".to_owned(),
+            };
+            let provider = probe.provider.clone();
+            let (ip, country, ok) = if provider.is_empty() {
+                ("Off".to_owned(), "Off".to_owned(), true)
+            } else {
+                tokio::task::spawn_blocking(move || {
+                    let info = match crate::net::lookup(&provider, &settings) {
+                        Ok(info) => info,
+                        Err((info, _)) => info,
+                    };
+                    let ok = !info.ip.is_empty() || info.has_country();
+                    let ip = if info.ip.is_empty() {
+                        "N/A".to_owned()
+                    } else {
+                        info.ip.clone()
+                    };
+                    let country = if info.has_country() {
+                        crate::net::location_text(&info)
+                    } else {
+                        "N/A".to_owned()
+                    };
+                    (ip, country, ok)
+                })
+                .await
+                .unwrap_or_else(|_| ("N/A".into(), "N/A".into(), false))
+            };
+            egress
+                .lock()
+                .expect("egress")
+                .finish(&probe, ping, ip, country, ok);
+        });
     }
 
     /// `RemoteApi::Server::applyConfig`: (re)starts the window's Throne API from the settings.

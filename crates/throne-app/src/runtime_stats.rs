@@ -108,6 +108,112 @@ pub fn next_update(interval_minutes: i64, last: i64, now: i64) -> String {
     }
 }
 
+/// The Running Config rows' probe (`probeEgress` and its scheduling in `refreshLive`): a ping through the
+/// running config and the exit lookup, once per config while the tab shows, again every 30 s until it answers.
+#[derive(Debug, Clone)]
+pub struct Egress {
+    /// The provider asked, empty while the lookup is off; `None` before the first look.
+    lookup: Option<String>,
+    config: String,
+    done: bool,
+    last_probe: i64,
+    probing: bool,
+    pub ip: String,
+    pub country: String,
+    pub ping: String,
+}
+
+impl Default for Egress {
+    fn default() -> Self {
+        Self {
+            lookup: None,
+            config: String::new(),
+            done: false,
+            last_probe: 0,
+            probing: false,
+            ip: "—".into(),
+            country: "—".into(),
+            ping: "—".into(),
+        }
+    }
+}
+
+/// What a probe asks: the provider (empty: lookup off) and the config it was started for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probe {
+    pub provider: String,
+    pub config: String,
+}
+
+impl Egress {
+    /// `showEvent`: the snapshot goes stale with each visit; the 30 s limit still holds.
+    pub fn shown(&mut self) {
+        self.done = false;
+    }
+
+    /// One `refreshLive` with the lookup's provider (empty: off) and the running config's name (empty: none);
+    /// the probe to start now, if any.
+    pub fn tick(&mut self, provider: &str, config: &str, now: i64) -> Option<Probe> {
+        if self.lookup.as_deref() != Some(provider) {
+            self.lookup = Some(provider.to_owned());
+            self.done = false;
+            self.last_probe = 0;
+            let shown = if provider.is_empty() { "Off" } else { "—" };
+            self.ip = shown.into();
+            self.country = shown.into();
+        }
+        if config.is_empty() {
+            self.ip = "—".into();
+            self.country = "—".into();
+            self.ping = "—".into();
+            self.config.clear();
+            self.done = false;
+            return None;
+        }
+        if config != self.config {
+            self.config = config.to_owned();
+            self.done = false;
+            self.last_probe = 0;
+            self.ip = "—".into();
+            self.country = "—".into();
+            self.ping = "—".into();
+        }
+        if self.done || (self.last_probe != 0 && now - self.last_probe < 30) || self.probing {
+            return None;
+        }
+        self.last_probe = now;
+        self.probing = true;
+        self.ping = "…".into();
+        for row in [&mut self.ip, &mut self.country] {
+            if provider.is_empty() {
+                *row = "Off".into();
+            } else if row == "—" {
+                *row = "…".into();
+            }
+        }
+        Some(Probe {
+            provider: provider.to_owned(),
+            config: config.to_owned(),
+        })
+    }
+
+    /// The probe's answer; dropped (and retried at once) when the provider or the config changed meanwhile.
+    /// `ok`: the lookup was off or named an IP or a country, so the snapshot is final.
+    pub fn finish(&mut self, probe: &Probe, ping: String, ip: String, country: String, ok: bool) {
+        self.probing = false;
+        if self.lookup.as_deref() != Some(probe.provider.as_str()) || self.config != probe.config {
+            self.last_probe = 0;
+            return;
+        }
+        if !self.done {
+            self.ping = ping;
+            self.ip = ip;
+            self.country = country;
+            self.done = ok;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +237,42 @@ mod tests {
         assert!(first.rss_bytes.is_some() && first.cpu_percent.is_none());
         std::thread::sleep(std::time::Duration::from_millis(20));
         assert!(m.sample(std::process::id()).cpu_percent.is_some());
+    }
+
+    #[test]
+    fn egress_schedule() {
+        use super::{Egress, Probe};
+        let mut e = Egress::default();
+        assert_eq!(e.tick("auto", "", 100), None);
+        assert_eq!((e.ip.as_str(), e.ping.as_str()), ("—", "—"));
+        let p = e.tick("auto", "[g] a", 100).unwrap();
+        assert_eq!((e.ip.as_str(), e.ping.as_str()), ("…", "…"));
+        // One probe at a time.
+        assert_eq!(e.tick("auto", "[g] a", 101), None);
+        e.finish(&p, "N/A".into(), "N/A".into(), "N/A".into(), false);
+        assert_eq!(e.tick("auto", "[g] a", 120), None);
+        // A failed lookup is asked again after 30 s, keeping what it showed meanwhile.
+        let p = e.tick("auto", "[g] a", 130).unwrap();
+        assert_eq!(e.ip, "N/A");
+        e.finish(&p, "80 ms".into(), "192.0.2.1".into(), "DE".into(), true);
+        assert_eq!(e.tick("auto", "[g] a", 200), None);
+        assert_eq!((e.ip.as_str(), e.ping.as_str()), ("192.0.2.1", "80 ms"));
+        // Each visit probes again, once the 30 s have passed.
+        e.shown();
+        assert!(e.tick("auto", "[g] a", 201).is_some());
+        // An answer for another config is dropped and the new one probed at once.
+        let mut e = Egress::default();
+        let p = e.tick("", "[g] a", 10).unwrap();
+        assert_eq!(e.ip, "Off");
+        assert!(e.tick("", "[g] b", 11).is_none());
+        e.finish(&p, "5 ms".into(), "Off".into(), "Off".into(), true);
+        assert_eq!(e.ping, "—");
+        assert_eq!(
+            e.tick("", "[g] b", 12),
+            Some(Probe {
+                provider: String::new(),
+                config: "[g] b".into()
+            })
+        );
     }
 }
