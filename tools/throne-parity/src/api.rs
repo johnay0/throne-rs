@@ -16,6 +16,10 @@
 //!   pins, custom arrangement and the kept sort with its keys).
 //! - `"dump": true`: both apps dump every config they would build (`-dump-configs`) and the dumps are
 //!   compared file by file (`dump:*` items), as `throne-parity run` does for fixtures.
+//! - `"serve": {"/path": BODY, ...}`: a local HTTP server answers those paths with those bodies (a string,
+//!   or JSON sent compact) and 404 elsewhere; `{serve}` in `"sql"` is its `http://127.0.0.1:PORT`, for remote
+//!   routing profiles the apps download. A `remote_last_update` set within the last day reads `<recent>` in
+//!   the `db:*` items.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -163,6 +167,57 @@ fn mask(v: &mut Value, keys: &[String]) {
     }
 }
 
+/// `"serve"`: a static HTTP server on a free port; its base URL.
+fn serve(files: &serde_json::Map<String, Value>) -> Result<String> {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let files: std::collections::HashMap<String, Vec<u8>> = files
+        .iter()
+        .map(|(k, v)| {
+            let body = match v {
+                Value::String(s) => s.clone().into_bytes(),
+                other => other.to_string().into_bytes(),
+            };
+            (k.clone(), body)
+        })
+        .collect();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(match stream.try_clone() {
+                Ok(s) => s,
+                Err(_) => continue,
+            });
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let path = line
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or_default()
+                .to_owned();
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).map_or(true, |n| n == 0) || h.trim().is_empty() {
+                    break;
+                }
+            }
+            let (status, body) = match files.get(&path) {
+                Some(b) => ("200 OK", b.clone()),
+                None => ("404 Not Found", b"not found".to_vec()),
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(&body);
+        }
+    });
+    Ok(base)
+}
+
 fn run_side(
     bin: &Path,
     ctl: &Path,
@@ -265,11 +320,15 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
             })
             .unwrap_or_default();
         let dir = std::path::absolute(o.work.join(&name))?;
+        let served = match scenario["serve"].as_object() {
+            Some(files) => serve(files)?,
+            None => String::new(),
+        };
         let sql: Vec<String> = scenario["sql"]
             .as_array()
             .map(|a| {
                 a.iter()
-                    .filter_map(|k| k.as_str().map(str::to_owned))
+                    .filter_map(|k| k.as_str().map(|s| s.replace("{serve}", &served)))
                     .collect()
             })
             .unwrap_or_default();
@@ -389,7 +448,7 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
 }
 
 /// Rows of a query as JSON objects, columns by name.
-fn rows(conn: &rusqlite::Connection, sql: &str) -> Result<Value> {
+pub(crate) fn rows(conn: &rusqlite::Connection, sql: &str) -> Result<Value> {
     let mut stmt = conn.prepare(sql)?;
     let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     let mut out = Vec::new();
@@ -410,6 +469,21 @@ fn rows(conn: &rusqlite::Connection, sql: &str) -> Result<Value> {
         out.push(Value::Object(obj));
     }
     Ok(Value::Array(out))
+}
+
+/// A `remote_last_update` of the last day as `<recent>`: the time of a download during the run.
+fn recent(mut rows: Value) -> Value {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    for row in rows.as_array_mut().into_iter().flatten() {
+        if let Some(v) = row.get_mut("remote_last_update")
+            && v.as_i64().is_some_and(|t| t > now - 86_400)
+        {
+            *v = Value::String("<recent>".into());
+        }
+    }
+    rows
 }
 
 /// The stored routing state of both data directories, row for row (`"db": true`).
@@ -439,7 +513,7 @@ fn compare_db(reference: &Path, candidate: &Path) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     for (key, sql) in QUERIES {
         let mut d = Vec::new();
-        diff("", &rows(&r, sql)?, &rows(&c, sql)?, &mut d);
+        diff("", &recent(rows(&r, sql)?), &recent(rows(&c, sql)?), &mut d);
         items.push(Item {
             key: (*key).to_owned(),
             outcome: if d.is_empty() {

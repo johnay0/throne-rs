@@ -26,6 +26,7 @@ mod profile_form;
 mod qr_scan;
 mod restart;
 mod route_lookup;
+mod routes_remote;
 mod run;
 mod runtime_stats;
 mod scanner;

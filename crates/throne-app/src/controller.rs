@@ -1553,6 +1553,9 @@ impl Ctx {
     }
 
     fn import_text(&self, text: &str) {
+        if self.route_deep_link(text) {
+            return;
+        }
         let Some(mut db) = self.db() else { return };
         let gid = self.current_gid();
         match crate::import::import_text(&mut db, text, gid) {
@@ -1598,7 +1601,13 @@ impl Ctx {
                     now: now(),
                 };
                 let before = crate::autoselector::snapshot_group(&db, gid);
-                let outcome = throne_sub::refresh(&mut db, &ctx, gid);
+                let mut outcome = throne_sub::refresh(&mut db, &ctx, gid);
+                let routing = crate::routes_remote::import_subscription_route(
+                    &db,
+                    &db_path,
+                    &mut outcome,
+                    running,
+                );
                 if outcome.ok()
                     && let Some(id) = crate::autoselector::after_refresh(&db, gid, &before, running)
                 {
@@ -1614,6 +1623,9 @@ impl Ctx {
                         push_log(&ui, l);
                     }
                     ui.invoke_action("reload_groups".into());
+                    if routing {
+                        ui.invoke_action("rshare:restart".into());
+                    }
                 });
             }
         });
@@ -1730,6 +1742,7 @@ impl Ctx {
     fn prompt_accepted(&self, kind: &str, a: &str, _b: &str) {
         match kind {
             "new_profile" => self.import_text(a),
+            "import_route" => self.import_route_text(a),
             // `importFromFiles`: an image is read for QR codes, anything else as text.
             "import_file" => {
                 let path = std::path::Path::new(a.trim());
@@ -2701,7 +2714,7 @@ impl Ctx {
                 "New routing profile".into(),
                 &serde_json::json!({"name": "New routing profile", "kind": "rules", "default_outbound": -1, "rules": []}),
             ),
-            _ => {}
+            other => self.routes_share_clicked(other, id),
         }
     }
 
@@ -2942,6 +2955,7 @@ impl Ctx {
         if !due.is_empty() {
             self.refresh_groups(due);
         }
+        self.route_share_action("auto_update");
     }
 
     /// `display_qr_link`: the selected profile's link, or its deep link, as a QR code.
@@ -5875,6 +5889,7 @@ impl Ctx {
                 self.render_graph();
             }
             "editor_accept" => self.editor_accepted(),
+            cmd if cmd.starts_with("rshare:") => self.route_share_action(&cmd["rshare:".len()..]),
             cmd if cmd.starts_with("routes_clicked:") => {
                 if let Some((what, id)) = cmd["routes_clicked:".len()..].split_once(':') {
                     self.routes_clicked(what, id.parse().unwrap_or(-1));
@@ -6102,11 +6117,8 @@ fn hop_warning(db: &Database, ids: &std::collections::HashSet<i64>, deleted_grou
 }
 
 /// The window actions throne-rs does not do yet, by what each would do.
-pub(crate) fn unported(action: &str) -> Option<&'static str> {
-    Some(match action {
-        "menu_download_route" => "Downloading routing profiles",
-        _ => return None,
-    })
+pub(crate) fn unported(_action: &str) -> Option<&'static str> {
+    None
 }
 
 /// The group editor's URL rule: http, https or file, required; a local file needs no host.
@@ -6172,6 +6184,8 @@ fn display_time(secs: i64) -> String {
 }
 
 use crate::data_view::readable_size;
+
+mod route_share;
 
 /// The log search, lower-cased, for the log sink (which runs on any thread).
 static LOG_FILTER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());

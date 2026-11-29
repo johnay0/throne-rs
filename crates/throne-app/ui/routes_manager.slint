@@ -1,5 +1,6 @@
-// The Routing Profiles list of `DialogManageRoutes`: each profile with its kind; New, Edit, Delete and Use;
-// and the IP Lists box with its "Manage IP lists" button.
+// The Routing Profiles list of `DialogManageRoutes`: each profile with its kind; Use, Edit, Clone, Export,
+// Update (remote profiles) and Delete; New, Import and Update all; and the IP Lists box with its
+// "Manage IP lists" button.
 import { Button, GroupBox, ScrollView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
 
 export struct RouteRow {
@@ -12,7 +13,9 @@ export struct RouteRow {
 
 export component RoutesManager inherits Rectangle {
     in property <[RouteRow]> routes;
-    // "edit" / "delete" / "use" a profile, or "new".
+    // The Update buttons' text while an update runs (clicking one then cancels it).
+    in property <string> update-text;
+    // "edit" / "delete" / "use" / "clone" / "export" / "update" a profile, or "new" / "import" / "update_all".
     callback clicked(string, int);
     callback manage-ip-lists();
     callback closed();
@@ -20,7 +23,7 @@ export component RoutesManager inherits Rectangle {
     background: #00000080;
     TouchArea { }
     Rectangle {
-        width: min(600px, parent.width - 40px);
+        width: min(760px, parent.width - 40px);
         height: parent.height - 40px;
         background: Palette.background;
         border-radius: 6px;
@@ -43,6 +46,12 @@ export component RoutesManager inherits Rectangle {
                             Text { text: r.kind; vertical-alignment: center; color: Palette.foreground.transparentize(0.4); }
                             Button { text: @tr("Use"); enabled: !r.active; clicked => { root.clicked("use", r.id); } }
                             Button { text: @tr("Edit"); clicked => { root.clicked("edit", r.id); } }
+                            Button { text: @tr("Clone"); clicked => { root.clicked("clone", r.id); } }
+                            Button { text: @tr("Export"); clicked => { root.clicked("export", r.id); } }
+                            if r.kind == "Remote": Button {
+                                text: root.update-text != "" ? root.update-text : @tr("Update");
+                                clicked => { root.clicked("update", r.id); }
+                            }
                             Button { text: @tr("Delete"); clicked => { root.clicked("delete", r.id); } }
                         }
                     }
@@ -70,6 +79,11 @@ export component RoutesManager inherits Rectangle {
             HorizontalBox {
                 padding: 0;
                 Button { text: @tr("New"); clicked => { root.clicked("new", -1); } }
+                Button { text: @tr("Import"); clicked => { root.clicked("import", -1); } }
+                Button {
+                    text: root.update-text != "" ? root.update-text : @tr("Update all");
+                    clicked => { root.clicked("update_all", -1); }
+                }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: @tr("Close"); primary: true; clicked => { root.closed(); } }
             }
