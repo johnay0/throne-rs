@@ -39,8 +39,8 @@ export component ProfileEditor inherits Rectangle {
             HorizontalBox {
                 alignment: end;
                 padding: 0;
-                Button { text: "Cancel"; clicked => { root.cancelled(); } }
-                Button { text: "OK"; primary: true; clicked => { root.accepted(); } }
+                Button { text: @tr("Cancel"); clicked => { root.cancelled(); } }
+                Button { text: @tr("OK"); primary: true; clicked => { root.accepted(); } }
             }
         }
     }

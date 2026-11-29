@@ -17,46 +17,46 @@ export component TrafficStats inherits Rectangle {
         background: Palette.background;
         border-radius: 6px;
         VerticalBox {
-            Text { text: "Traffic Statistics"; font-weight: 700; }
+            Text { text: @tr("Traffic Statistics"); font-weight: 700; }
             HorizontalBox {
                 padding: 0;
-                Text { text: "Period:"; vertical-alignment: center; }
+                Text { text: @tr("Period:"); vertical-alignment: center; }
                 ComboBox {
-                    model: ["Last 24 hours", "Last 7 days", "Last 30 days", "Last 90 days"];
+                    model: [@tr("Last 24 hours"), @tr("Last 7 days"), @tr("Last 30 days"), @tr("Last 90 days")];
                     current-index <=> root.period;
                     selected => { root.refresh(); }
                 }
-                Button { text: "Refresh"; clicked => { root.refresh(); } }
+                Button { text: @tr("Refresh"); clicked => { root.refresh(); } }
                 Rectangle { horizontal-stretch: 1; }
             }
             if root.note != "": Text { text: root.note; wrap: word-wrap; }
             TabWidget {
                 vertical-stretch: 1;
                 Tab {
-                    title: "By Profile";
+                    title: @tr("By Profile");
                     StandardTableView {
                         width: 100%;
                         height: 100%;
                         columns: [
-                            { title: "Profile", min-width: 220px },
-                            { title: "Group", min-width: 120px },
-                            { title: "Download", min-width: 90px },
-                            { title: "Upload", min-width: 90px },
-                            { title: "Total", min-width: 90px },
+                            { title: @tr("Profile"), min-width: 220px },
+                            { title: @tr("Group"), min-width: 120px },
+                            { title: @tr("Download"), min-width: 90px },
+                            { title: @tr("Upload"), min-width: 90px },
+                            { title: @tr("Total"), min-width: 90px },
                         ];
                         rows: root.profiles;
                     }
                 }
                 Tab {
-                    title: "By App";
+                    title: @tr("By App");
                     StandardTableView {
                         width: 100%;
                         height: 100%;
                         columns: [
-                            { title: "App", min-width: 320px },
-                            { title: "Download", min-width: 90px },
-                            { title: "Upload", min-width: 90px },
-                            { title: "Total", min-width: 90px },
+                            { title: @tr("App"), min-width: 320px },
+                            { title: @tr("Download"), min-width: 90px },
+                            { title: @tr("Upload"), min-width: 90px },
+                            { title: @tr("Total"), min-width: 90px },
                         ];
                         rows: root.apps;
                     }
@@ -65,7 +65,7 @@ export component TrafficStats inherits Rectangle {
             HorizontalBox {
                 alignment: end;
                 padding: 0;
-                Button { text: "Close"; primary: true; clicked => { root.closed(); } }
+                Button { text: @tr("Close"); primary: true; clicked => { root.closed(); } }
             }
         }
     }

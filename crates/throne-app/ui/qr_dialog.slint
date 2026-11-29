@@ -28,12 +28,12 @@ export component QrDialog inherits Rectangle {
                     image-rendering: pixelated;
                 }
             }
-            CheckBox { text: "Deep link"; checked <=> root.deep; toggled => { root.deep-toggled(self.checked); } }
+            CheckBox { text: @tr("Deep link"); checked <=> root.deep; toggled => { root.deep-toggled(self.checked); } }
             TextEdit { text: root.link; read-only: true; height: 80px; }
             HorizontalBox {
                 alignment: end;
                 padding: 0;
-                Button { text: "Close"; primary: true; clicked => { root.closed(); } }
+                Button { text: @tr("Close"); primary: true; clicked => { root.closed(); } }
             }
         }
     }

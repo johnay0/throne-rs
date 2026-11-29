@@ -92,9 +92,9 @@ export component TrafficGraph inherits HorizontalBox {
         }
         if root.empty: VerticalLayout {
             alignment: center;
-            Text { text: "Waiting for traffic"; font-weight: 700; horizontal-alignment: center; }
+            Text { text: @tr("Waiting for traffic"); font-weight: 700; horizontal-alignment: center; }
             Text {
-                text: "The graph fills in once a second while a profile is running.";
+                text: @tr("The graph fills in once a second while a profile is running.");
                 horizontal-alignment: center;
                 color: Palette.foreground.transparentize(0.4);
             }
@@ -107,9 +107,9 @@ export component TrafficGraph inherits HorizontalBox {
         LegendRow { color: root.proxy.transparentize(0.5); label: "Proxy ↑"; value: root.current[1]; }
         LegendRow { color: root.direct; label: "Direct ↓"; value: root.current[2]; }
         LegendRow { color: root.direct.transparentize(0.5); label: "Direct ↑"; value: root.current[3]; }
-        Text { text: "Time range"; }
+        Text { text: @tr("Time range"); }
         ComboBox {
-            model: ["1 min", "2 min", "5 min", "10 min"];
+            model: [@tr("1 min"), @tr("2 min"), @tr("5 min"), @tr("10 min")];
             current-index <=> root.range-index;
             selected => { root.range-chosen(self.current-index); }
         }

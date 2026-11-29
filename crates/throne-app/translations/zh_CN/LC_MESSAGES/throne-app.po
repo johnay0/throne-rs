@@ -1,0 +1,1447 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_CN\n"
+
+msgid "Profiles (groups and proxies)"
+msgstr "配置档(分组和代理)"
+
+msgid "Routing profiles"
+msgstr "路由配置档"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "OTP entries"
+msgstr "OTP 条目"
+
+msgid "IP lists and scans"
+msgstr "IP 列表和扫描"
+
+msgid "Custom icons"
+msgstr "自定义图标"
+
+msgid "Backup"
+msgstr "备份"
+
+msgid "Create Backup"
+msgstr "创建备份"
+
+msgid "Create a portable backup file. Choose which parts to include:"
+msgstr "创建便携式备份文件。选择要包含哪些部分:"
+
+msgid "Create backup"
+msgstr "创建备份"
+
+msgid "Restore Backup"
+msgstr "恢复备份"
+
+msgid "Restore from backup"
+msgstr "从备份恢复"
+
+msgid "Each selected part replaces the current data. This cannot be undone.\nThrone will restart to complete the restore."
+msgstr "每个选中部分会替换当前的数据。 这个操作无法撤销。 Throne 将会重启以完成恢复。"
+
+msgid "Restore"
+msgstr "恢复"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Edit Group"
+msgstr "编辑分组"
+
+msgid "Common"
+msgstr "通用"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Type"
+msgstr "类型"
+
+msgid "Basic"
+msgstr "基本"
+
+msgid "Subscription"
+msgstr "订阅"
+
+msgid "Front Proxy"
+msgstr "前置代理"
+
+msgid "Landing Proxy"
+msgstr "落地代理"
+
+msgid "Routing Profile"
+msgstr "路由配置档"
+
+msgid "Auto clear unavailable profiles"
+msgstr "自动清除不可用配置档"
+
+msgid "Advanced"
+msgstr "高级"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "Skip automatic update"
+msgstr "跳过自动更新"
+
+msgid "Use the subscription's routing profile"
+msgstr "使用订阅的路由配置档"
+
+msgid "Share"
+msgstr "分享"
+
+msgid "Copy profile share links"
+msgstr "复制配置档分享链接"
+
+msgid "Copy profile share links (deep links)"
+msgstr "复制配置档分享链接(深度链接)"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "OK"
+msgstr "确定"
+
+msgid "Program"
+msgstr "程序"
+
+msgid "Hide window"
+msgstr "隐藏窗口"
+
+msgid "New profile"
+msgstr "新建配置档"
+
+msgid "Paste from clipboard"
+msgstr "从剪贴板粘贴"
+
+msgid "Import from file"
+msgstr "从文件导入"
+
+msgid "Scan QR code"
+msgstr "扫描二维码"
+
+msgid "Start with system"
+msgstr "随系统启动"
+
+msgid "Check for updates"
+msgstr "检查更新"
+
+msgid "About"
+msgstr "关于"
+
+msgid "Quit"
+msgstr "退出"
+
+msgid "Basic Settings"
+msgstr "基本设置"
+
+msgid "Routing Settings"
+msgstr "路由设置"
+
+msgid "Tun Settings"
+msgstr "Tun 设置"
+
+msgid "Preset Settings"
+msgstr "预设设置"
+
+msgid "Integration Settings"
+msgstr "集成设置"
+
+msgid "Open config folder"
+msgstr "打开配置文件夹"
+
+msgid "Groups"
+msgstr "分组"
+
+msgid "New group"
+msgstr "新建分组"
+
+msgid "Edit group"
+msgstr "编辑分组"
+
+msgid "Delete group"
+msgstr "删除分组"
+
+msgid "Test"
+msgstr "测试"
+
+msgid "URL test"
+msgstr "URL 测试"
+
+msgid "Speed test"
+msgstr "速度测试"
+
+msgid "Service check"
+msgstr "服务检查"
+
+msgid "Exit IP"
+msgstr "出口 IP"
+
+msgid "Resolve domains"
+msgstr "解析域名"
+
+msgid "Stop testing"
+msgstr "停止测试"
+
+msgid "Clear results"
+msgstr "清除结果"
+
+msgid "Clean up"
+msgstr "清理"
+
+msgid "Remove duplicates"
+msgstr "移除重复项"
+
+msgid "Remove unavailable"
+msgstr "移除不可用项"
+
+msgid "Remove invalid"
+msgstr "移除无效项"
+
+msgid "Remove insecure profiles"
+msgstr "移除不安全配置档"
+
+msgid "Update subscription"
+msgstr "更新订阅"
+
+msgid "Update all subscriptions"
+msgstr "更新所有订阅"
+
+msgid "Add subscription"
+msgstr "添加订阅"
+
+msgid "Manage groups"
+msgstr "管理分组"
+
+msgid "Routing"
+msgstr "路由"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Exit through"
+msgstr "出口通过"
+
+msgid "Selected profile"
+msgstr "所选配置档"
+
+msgid "Block ads"
+msgstr "屏蔽广告"
+
+msgid "Choose profile:"
+msgstr "选择配置档："
+
+msgid "Route lookup"
+msgstr "路由查询"
+
+msgid "Update rule-sets"
+msgstr "更新规则集"
+
+msgid "Download routing profile"
+msgstr "下载路由配置档"
+
+msgid "Routing Profiles"
+msgstr "路由配置档"
+
+msgid "Tools"
+msgstr "工具"
+
+msgid "Auto Selector Stats"
+msgstr "自动选择器统计"
+
+msgid "Open web dashboard"
+msgstr "打开网络仪表盘"
+
+msgid "Speed test current connection"
+msgstr "速度测试当前连接"
+
+msgid "OTP Manager"
+msgstr "OTP 管理器"
+
+msgid "Traffic Statistics"
+msgstr "流量统计"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Start"
+msgstr "启动"
+
+msgid "Filter"
+msgstr "筛选"
+
+msgid "Find WARP endpoint"
+msgstr "查找 WARP 端点"
+
+msgid "Resolve domain"
+msgstr "解析域名"
+
+msgid "QR code and link"
+msgstr "二维码和链接"
+
+msgid "Copy link"
+msgstr "复制链接"
+
+msgid "Copy deep link"
+msgstr "复制深度链接"
+
+msgid "Copy test result"
+msgstr "复制测试结果"
+
+msgid "Export config"
+msgstr "导出配置"
+
+msgid "Clone"
+msgstr "克隆"
+
+msgid "Reset traffic"
+msgstr "重置流量"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Restore original order"
+msgstr "恢复原顺序"
+
+msgid "Address"
+msgstr "地址"
+
+msgid "Latency"
+msgstr "延迟"
+
+msgid "Traffic"
+msgstr "流量"
+
+msgid "Logs"
+msgstr "日志"
+
+msgid "Connections"
+msgstr "连接"
+
+msgid "Close connection"
+msgstr "关闭连接"
+
+msgid "Process / Destination"
+msgstr "进程/目标"
+
+msgid "Source"
+msgstr "来源"
+
+msgid "Protocol"
+msgstr "协议"
+
+msgid "Outbound"
+msgstr "出站"
+
+msgid "Speed"
+msgstr "速度"
+
+msgid "Traffic Graph"
+msgstr "流量图"
+
+msgid "Runtime Stats"
+msgstr "运行时统计"
+
+msgid "Settings changed, restart to apply"
+msgstr "设置已更改，重启进行应用"
+
+msgid "Restart"
+msgstr "重启"
+
+msgid "Ignore"
+msgstr "忽略"
+
+msgid "Confirmation"
+msgstr "确认"
+
+msgid "No"
+msgstr "否(N)"
+
+msgid "Yes"
+msgstr "是(Y)"
+
+msgid "Manage Groups"
+msgstr "管理分组"
+
+msgid "Remove"
+msgstr "删除"
+
+msgid "Copy"
+msgstr "复制"
+
+msgid "Add manually"
+msgstr "手动添加"
+
+msgid "Import"
+msgstr "导入"
+
+msgid "Export"
+msgstr "导出"
+
+msgid "OTP Entry"
+msgstr "OTP 条目"
+
+msgid "How you will refer to this OTP"
+msgstr "你如何称呼这个 OTP"
+
+msgid "Secret"
+msgstr "密钥"
+
+msgid "Base32 secret"
+msgstr "Base32 密钥"
+
+msgid "Issuer"
+msgstr "颁发者"
+
+msgid "Optional, kept for import and export"
+msgstr "可选，保留用于导入和导出"
+
+msgid "TOTP (time based)"
+msgstr "TOTP (基于时间)"
+
+msgid "HOTP (counter based)"
+msgstr "HOTP (基于计数器)"
+
+msgid "Algorithm"
+msgstr "算法"
+
+msgid "SHA1"
+msgstr "SHA1"
+
+msgid "SHA256"
+msgstr "SHA256"
+
+msgid "SHA512"
+msgstr "SHA512"
+
+msgid "Digits"
+msgstr "位数"
+
+msgid "Period (seconds)"
+msgstr "周期 (秒)"
+
+msgid "Counter"
+msgstr "计数器"
+
+msgid "Deep link"
+msgstr "深度链接"
+
+msgid "Use"
+msgstr "使用"
+
+msgid "New"
+msgstr "新建"
+
+msgid "Waiting for traffic"
+msgstr "正在等待流量"
+
+msgid "The graph fills in once a second while a profile is running."
+msgstr "当配置档在运行时，图表每秒填充一次。"
+
+msgid "Time range"
+msgstr "时间范围"
+
+msgid "Period:"
+msgstr "周期:"
+
+msgid "Last 24 hours"
+msgstr "最后 24 小时"
+
+msgid "Last 7 days"
+msgstr "最后 7 天"
+
+msgid "Last 30 days"
+msgstr "最后 30 天"
+
+msgid "Last 90 days"
+msgstr "最后 90 天"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "By Profile"
+msgstr "按配置档"
+
+msgid "Profile"
+msgstr "配置档"
+
+msgid "Group"
+msgstr "分组"
+
+msgid "Download"
+msgstr "下载"
+
+msgid "Upload"
+msgstr "上传(↑)"
+
+msgid "Total"
+msgstr "合计(Σ)"
+
+msgid "By App"
+msgstr "按应用"
+
+msgid "App"
+msgstr "应用"
+
+msgid "Connect OK"
+msgstr "连接通过"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Unavailable"
+msgstr "不可用"
+
+msgid "Not Running"
+msgstr "未在运行"
+
+msgid "Disabled"
+msgstr "禁用"
+
+msgid "Default"
+msgstr "默认"
+
+msgid "Not connected"
+msgstr "未连接"
+
+msgid "Select profile"
+msgstr "选择配置档"
+
+msgid "System"
+msgstr "系统"
+
+msgid "Local"
+msgstr "本地"
+
+msgid "No profiles were found."
+msgstr "找不到配置档。"
+
+msgid "URL test finished!"
+msgstr "URL 测试完成！"
+
+msgid "Speed test finished!"
+msgstr "速度测试完成！"
+
+msgid "Service check finished!"
+msgstr "服务检查已完成！"
+
+msgid "Exit IP test finished!"
+msgstr "出口 IP 测试完成！"
+
+msgid "INVALID"
+msgstr "无效"
+
+msgid "None"
+msgstr "无"
+
+msgid "This group was deleted while you were editing it."
+msgstr "这个分组在你编辑时被删除。"
+
+msgid "Copied"
+msgstr "已复制"
+
+msgid "Mixed inbound"
+msgstr "混合入站"
+
+msgid "DNS server"
+msgstr "DNS 服务器"
+
+msgid "Clash API"
+msgstr "Clash API"
+
+msgid "sing-box API"
+msgstr "sing-box API"
+
+msgid "Throne API"
+msgstr "Throne API"
+
+msgid "This profile was deleted while you were editing it."
+msgstr "这个配置档在你编辑时被删除。"
+
+msgid "Raw"
+msgstr "原始"
+
+msgid "Rules"
+msgstr "规则"
+
+msgid "Off"
+msgstr "关闭"
+
+msgid "Process"
+msgstr "进程"
+
+msgid "Running Config"
+msgstr "正在运行的配置"
+
+msgid "Config"
+msgstr "配置"
+
+msgid "No active config"
+msgstr "无活动配置"
+
+msgid "Country"
+msgstr "国别"
+
+msgid "Ping"
+msgstr "Ping"
+
+msgid "Network"
+msgstr "传输(网络)"
+
+msgid "Proxy"
+msgstr "代理"
+
+msgid "Direct"
+msgstr "直连"
+
+msgid "Databases"
+msgstr "数据库"
+
+msgid "Uptime"
+msgstr "正常运行时间"
+
+msgid "Next sub update"
+msgstr "下次订阅更新"
+
+msgid "Due now"
+msgstr "到期"
+
+msgid "Next remote routing profile update"
+msgstr "下次远程路由配置档更新"
+
+msgid "invalid"
+msgstr "无效"
+
+msgid "No usable code; check the secret."
+msgstr "没有可用的代码；检查一下密钥。"
+
+msgid "Clipboard is empty."
+msgstr "剪贴板是空的。"
+
+msgid "Nothing to import."
+msgstr "没有导入的内容。"
+
+msgid "Nothing could be imported."
+msgstr "没有可被导入的内容。"
+
+msgid "Unnamed secret"
+msgstr "未命名密钥"
+
+msgid "OTP"
+msgstr "OTP"
+
+msgid "Name cannot be empty"
+msgstr "名称不能为空"
+
+msgid "Secret is empty"
+msgstr "密钥是空的"
+
+msgid "Secret is not valid base32"
+msgstr "密钥不是有效的 base32"
+
+msgid "No code yet"
+msgstr "尚无代码"
+
+msgid "Failed to store the OTP entry."
+msgstr "存储 OTP 条目失败。"
+
+msgid "Remove %1?"
+msgstr "删除 %1 吗?"
+
+msgid "Update all subscriptions?"
+msgstr "更新所有订阅吗？"
+
+msgid "Select at least one part to include in the backup."
+msgstr "至少选择一个部分以包含在备份中。"
+
+msgid "Profiles"
+msgstr "配置档"
+
+msgid "unknown date"
+msgstr "未知日期"
+
+msgid "Select at least one part to restore."
+msgstr "至少选择一个要恢复的部分。"
+
+msgid "Backup restored successfully. Throne will now restart for the changes to take effect."
+msgstr "备份成功恢复。 Throne 现在将要重启以使得更改生效。"
+
+msgid "WARP has no config yet: click Generate WARP config in Routing Settings > Exit."
+msgstr "WARP 尚无配置：请在【路由设置 > 出口】中点击【生成 WARP 配置】。"
+
+msgid "server"
+msgstr "服务器"
+
+msgid "Graph options"
+msgstr "图表选项"
+
+msgid "SOCKS"
+msgstr "SOCKS"
+
+msgid "Multiplex"
+msgstr "多路复用"
+
+msgid "TLS"
+msgstr "TLS"
+
+msgid "DNS"
+msgstr "DNS"
+
+msgid "Exit"
+msgstr "出口"
+
+msgid "Core APIs"
+msgstr "核心 APIs"
+
+msgid "Automatic"
+msgstr "自动"
+
+msgid "General"
+msgstr "常规"
+
+msgid "Connection"
+msgstr "连接"
+
+msgid "Testing"
+msgstr "测试"
+
+msgid "Subscriptions"
+msgstr "订阅"
+
+msgid "Core"
+msgstr "核心"
+
+msgid "Security"
+msgstr "安全"
+
+msgid "Interface"
+msgstr "界面"
+
+msgid "Language"
+msgstr "语言"
+
+msgid "Window"
+msgstr "窗口"
+
+msgid "Hide main window at startup"
+msgstr "启动时隐藏主窗口"
+
+msgid "Disable tray"
+msgstr "禁用托盘"
+
+msgid "Exit when the window is closed instead of minimizing to the tray."
+msgstr "关闭窗口时退出，而不是最小化到托盘。"
+
+msgid "Skip confirmation when deleting profiles"
+msgstr "删除配置档时跳过确认"
+
+msgid "Updates and Downloads"
+msgstr "更新与下载"
+
+msgid "Allow updating to beta versions"
+msgstr "允许更新到 beta 版"
+
+msgid "Send Throne's own requests through the proxy"
+msgstr "通过代理发送 Throne 自己的请求"
+
+msgid "Send subscription updates and downloads through the proxy."
+msgstr "通过代理进行订阅更新和下载。"
+
+msgid "Ignore TLS errors in Throne's own requests"
+msgstr "在 Throne 自身的请求中忽略 TLS 错误"
+
+msgid "Links and Files"
+msgstr "链接和文件"
+
+msgid "Register throne:// links at startup"
+msgstr "启动时注册 throne:// 链接"
+
+msgid "Register config files at startup"
+msgstr "启动时注册配置文件"
+
+msgid "Appearance"
+msgstr "外观"
+
+msgid "Enable custom icons"
+msgstr "启用自定义图标"
+
+msgid "Follow status icon in taskbar"
+msgstr "任务栏图标跟随状态"
+
+msgid "Show profile security"
+msgstr "显示配置档安全信息"
+
+msgid "Local Proxy"
+msgstr "本地代理"
+
+msgid "Listen Address"
+msgstr "监听地址"
+
+msgid "Listen Port"
+msgstr "监听端口"
+
+msgid "Random port"
+msgstr "随机端口"
+
+msgid "Proxy Format"
+msgstr "代理格式"
+
+msgid "Disable mixed inbound"
+msgstr "禁用混合入站"
+
+msgid "Restart proxy when the system proxy is turned off"
+msgstr "当系统代理被关闭时重启代理"
+
+msgid "Authentication"
+msgstr "认证"
+
+msgid "Enable authorization"
+msgstr "启用认证"
+
+msgid "Inbound Username"
+msgstr "入站用户名"
+
+msgid "Inbound Password"
+msgstr "入站密码"
+
+msgid "Local DNS Server"
+msgstr "本地 DNS 服务器"
+
+msgid "Allow other devices to use this DNS server"
+msgstr "允许其他设备使用此 DNS 服务器"
+
+msgid "Let other devices on your network use this DNS server."
+msgstr "让你的网络上的其他设备使用这个 DNS 服务器。"
+
+msgid "Latency Test URL"
+msgstr "延迟测试 URL"
+
+msgid "Concurrency"
+msgstr "并发数"
+
+msgid "Timeout"
+msgstr "超时"
+
+msgid "Direct Test URL"
+msgstr "直连测试 URL"
+
+msgid "Speed Test"
+msgstr "速度测试"
+
+msgid "Speed test mode"
+msgstr "速度测试模式"
+
+msgid "Download + upload"
+msgstr "下载 + 上传"
+
+msgid "Only download"
+msgstr "仅下载"
+
+msgid "Only upload"
+msgstr "仅上传"
+
+msgid "Simple download"
+msgstr "简单下载"
+
+msgid "Simple Download URL"
+msgstr "简单下载 URL"
+
+msgid "Exit Country"
+msgstr "出口国家"
+
+msgid "Look up exit country"
+msgstr "查询出口国家"
+
+msgid "Lookup service"
+msgstr "查询服务"
+
+msgid "Auto Update"
+msgstr "自动更新"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Interval (minute, invalid if less than 30)"
+msgstr "时间间隔 (分钟，少于 30 则无效)"
+
+msgid "Use the update interval sent by the server"
+msgstr "使用由服务器发送的更新间隔"
+
+msgid "Use the update interval a subscription server sends, if any."
+msgstr "使用订阅服务器发送的更新间隔（如有）。"
+
+msgid "When Updating"
+msgstr "更新时"
+
+msgid "Clear profiles before updating subscription"
+msgstr "更新订阅前清除配置档"
+
+msgid "Show the changes window after a manual subscription update"
+msgstr "订阅手动更新后显示变化窗口"
+
+msgid "Allow stopping the active profile"
+msgstr "允许停止活动配置档"
+
+msgid "Requests"
+msgstr "请求"
+
+msgid "User Agent"
+msgstr "User Agent\n(用户代理)标识"
+
+msgid "TLS Version"
+msgstr "TLS 版本"
+
+msgid "Auto"
+msgstr "自动"
+
+msgid "TLS 1.2"
+msgstr "TLS 1.2"
+
+msgid "TLS 1.3"
+msgstr "TLS 1.3"
+
+msgid "HTTP Version"
+msgstr "HTTP 版本"
+
+msgid "HTTP/1.1"
+msgstr "HTTP/1.1"
+
+msgid "Enable sending HWID, device model, and OS version when updating subscription"
+msgstr "启用在更新订阅时发送硬件ID、设备型号以及 OS 版本"
+
+msgid "Custom System Parameters (optional)"
+msgstr "自定义系统参数(可选)"
+
+msgid "Statistics"
+msgstr "统计"
+
+msgid "Enable connection statistics"
+msgstr "启用连接统计"
+
+msgid "Disable traffic statistics"
+msgstr "禁用流量统计"
+
+msgid "Stop recording per-profile and per-app usage history for Traffic Statistics."
+msgstr "停止为“流量统计”记录每个配置档和每个应用的使用历史。"
+
+msgid "NTP Settings"
+msgstr "NTP 设置"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "sync interval"
+msgstr "同步间隔"
+
+msgid "outbound"
+msgstr "出站"
+
+msgid "Outbound the NTP query goes through."
+msgstr "NTP 查询所经由的出站。"
+
+msgid "Xray Core"
+msgstr "Xray 核心"
+
+msgid "Xray VLESS Preference"
+msgstr "Xray VLESS 首选项"
+
+msgid "GeoIP Asset URL"
+msgstr "GeoIP 资源 URL"
+
+msgid "GeoSite Asset URL"
+msgstr "GeoSite 资源的 URL"
+
+msgid "Logs Tab"
+msgstr "日志选项卡"
+
+msgid "Max log lines"
+msgstr "最多日志行数"
+
+msgid "Log Level"
+msgstr "日志等级"
+
+msgid "sing-box Log level"
+msgstr "Sing-box 日志级别"
+
+msgid "Xray Log level"
+msgstr "Xray 日志级别"
+
+msgid "Log Filtering"
+msgstr "日志筛选"
+
+msgid "Hide lines matching"
+msgstr "隐藏匹配的行"
+
+msgid "Protection"
+msgstr "保护"
+
+msgid "Kill switch"
+msgstr "断网保护"
+
+msgid "Certificates"
+msgstr "证书"
+
+msgid "Use Mozilla certificate store"
+msgstr "使用 Mozilla 证书存储库"
+
+msgid "Trust system certificates in Xray"
+msgstr "在 Xray 中信任系统证书"
+
+msgid "Let Xray also trust the root certificates installed in the system."
+msgstr "让 Xray 也信任系统中安装的根证书。"
+
+msgid "Skip TLS certificate authentication by default (allowInsecure)"
+msgstr "默认跳过 TLS 证书验证 (allowInsecure)"
+
+msgid "Privileges"
+msgstr "权限"
+
+msgid "Disable privilege request"
+msgstr "禁止权限请求"
+
+msgid "Always start as standard user"
+msgstr "始终以标准用户身份启动"
+
+msgid "MTU"
+msgstr "MTU"
+
+msgid "Enable IPv6"
+msgstr "启用 IPv6"
+
+msgid "Strict route"
+msgstr "严格路由"
+
+msgid "Enable Tun routing"
+msgstr "启用 Tun 路由"
+
+msgid "Also exclude direct IPs and rule-sets in OS routing; big rule-sets cost CPU."
+msgstr "同时在操作系统路由中排除直连 IP 和规则集；大型规则集会消耗 CPU。"
+
+msgid "Auto redirect"
+msgstr "自动重定向"
+
+msgid "Faster Tun routing with nftables; this machine can't act as a gateway."
+msgstr "使用 nftables 加速 Tun 路由；本机将无法充当网关。"
+
+msgid "L3 bridge bypass"
+msgstr "L3 桥接绕过"
+
+msgid "Forward bypassed UDP and ICMP straight out, keeping NAT intact for games."
+msgstr "将绕过的 UDP 和 ICMP 直接转发出去，为游戏保持 NAT 不变。"
+
+msgid "Tun Address"
+msgstr "Tun 地址"
+
+msgid "IPv4 CIDR"
+msgstr "IPv4 CIDR"
+
+msgid "IPv6 CIDR"
+msgstr "IPv6 CIDR"
+
+msgid "Private Range Bypass"
+msgstr "私有地址范围绕过"
+
+msgid "Mode"
+msgstr "模式"
+
+msgid "Max streams"
+msgstr "最大流数"
+
+msgid "Max connections"
+msgstr "最大连接数"
+
+msgid "Cap streams per connection, or the number of connections."
+msgstr "限制每个连接的流数，或限制连接数量。"
+
+msgid "Max Streams"
+msgstr "最大流数"
+
+msgid "Max Connections"
+msgstr "最大连接数"
+
+msgid "Min Streams"
+msgstr "最小流数"
+
+msgid "Padding"
+msgstr "填充"
+
+msgid "TCP Brutal"
+msgstr "TCP Brutal"
+
+msgid "Use TCP Brutal at the speeds below; the server must support it."
+msgstr "以下方的速度使用 TCP Brutal；服务器必须支持它。"
+
+msgid "Upload (Mb/s)"
+msgstr "上传 (Mb/秒)"
+
+msgid "Download (Mb/s)"
+msgstr "下载 (Mb/秒)"
+
+msgid "Default on"
+msgstr "默认开启"
+
+msgid "Streams per connection. 0: Xray's default 8; -1: TCP skips the mux."
+msgstr "每个连接的流数。0：Xray 的默认值 8；-1：TCP 不经过 mux。"
+
+msgid "Most connections for TCP and for XUDP each. Empty: no limit."
+msgstr "TCP 和 XUDP 各自的最多连接数。留空：无限制。"
+
+msgid "XUDP Concurrency"
+msgstr "XUDP 并发"
+
+msgid "UDP streams per XUDP connection. 0: use TCP connections; -1: skip the mux."
+msgstr "每个 XUDP 连接的 UDP 流数。0：使用 TCP 连接；-1：不经过 mux。"
+
+msgid "UDP/443"
+msgstr "UDP/443"
+
+msgid "Reject"
+msgstr "拒绝"
+
+msgid "Allow"
+msgstr "允许"
+
+msgid "Skip"
+msgstr "跳过"
+
+msgid "How the mux handles UDP to port 443 (QUIC). Default: Reject."
+msgstr "mux 如何处理发往 443 端口的 UDP（QUIC）。默认：“拒绝”。"
+
+msgid "Multiplex by default"
+msgstr "默认启用多路复用"
+
+msgid "TLS Fragment"
+msgstr "TLS 分片"
+
+msgid "Implementation"
+msgstr "实现"
+
+msgid "TLS fragmentation used by profiles: built-in (sing-box) or custom (Hiddify)."
+msgstr "配置档使用的 TLS 分片：built-in（sing-box）或 custom（Hiddify）。"
+
+msgid "Size"
+msgstr "大小"
+
+msgid "Custom only: bytes per ClientHello fragment, as min-max (e.g. 10-100)."
+msgstr "仅限 custom：每个 ClientHello 分片的字节数，格式为“最小-最大”（例如 10-100）。"
+
+msgid "Sleep"
+msgstr "睡眠"
+
+msgid "Custom only: milliseconds between fragment bursts, as min-max (e.g. 2-5)."
+msgstr "仅限 custom：分片突发之间的毫秒数，格式为“最小-最大”（例如 2-5）。"
+
+msgid "TLS Tricks"
+msgstr "TLS 技巧"
+
+msgid "Use mixed-case SNI where TLS Tricks is left on \"Keep default\"."
+msgstr "对“TLS 技巧”保留为“保持默认”的配置档使用混合大小写 SNI。"
+
+msgid "Default Fingerprint"
+msgstr "默认指纹"
+
+msgid "TLS Spoof"
+msgstr "TLS 伪装"
+
+msgid "Spoof SNI"
+msgstr "伪装 SNI"
+
+msgid "Method"
+msgstr "方法"
+
+msgid "How the forged ClientHello is made invalid. Empty: core default."
+msgstr "使伪造的 ClientHello 无效的方式。留空：使用核心默认值。"
+
+msgid "HTTP/2 Parameters"
+msgstr "HTTP/2 参数"
+
+msgid "Idle Timeout"
+msgstr "空闲超时"
+
+msgid "HTTP/2 parameters also apply to Hysteria, Hysteria2 and TUIC. Empty keeps the core's default."
+msgstr "HTTP/2 参数同样适用于 Hysteria、Hysteria2 和 TUIC。留空则保留使用核心的默认值。"
+
+msgid "Keep Alive Period"
+msgstr "保活周期"
+
+msgid "Stream Receive Window"
+msgstr "流接收窗口"
+
+msgid "Connection Receive Window"
+msgstr "连接接收窗口"
+
+msgid "Max Concurrent Streams"
+msgstr "最大并发流数"
+
+msgid "QUIC Parameters"
+msgstr "QUIC 参数"
+
+msgid "Initial Packet Size"
+msgstr "初始数据包大小"
+
+msgid "Disable Path MTU Discovery"
+msgstr "禁用路径 MTU 发现"
+
+msgid "GitHub"
+msgstr "GitHub"
+
+msgid "jsDelivr(Cloudflare)"
+msgstr "jsDelivr(Cloudflare)"
+
+msgid "jsDelivr(Gcore)"
+msgstr "jsDelivr(Gcore)"
+
+msgid "jsDelivr(Quantil)"
+msgstr "jsDelivr(Quantil)"
+
+msgid "jsDelivr(Fastly)"
+msgstr "jsDelivr(Fastly)"
+
+msgid "jsDelivr(CDN)"
+msgstr "jsDelivr(CDN)"
+
+msgid "Domain Strategy"
+msgstr "域名策略"
+
+msgid "Default Domain Strategy"
+msgstr "默认域策略"
+
+msgid "Strategy for resolving the domains of servers and DNS servers."
+msgstr "解析服务器和 DNS 服务器域名的策略。"
+
+msgid "Resolve Domain Strategy"
+msgstr "解析域策略"
+
+msgid "Resolve request domains with this strategy. Empty: off."
+msgstr "使用此策略解析请求中的域名。留空：禁用。"
+
+msgid "Updates"
+msgstr "更新"
+
+msgid "Routing profiles auto update"
+msgstr "路由配置档自动更新"
+
+msgid "Remote Rule-set Mirror"
+msgstr "远程规则集镜像"
+
+msgid "Servers"
+msgstr "服务器"
+
+msgid "Remote DNS"
+msgstr "远程 DNS"
+
+msgid "Remote DNS servers, e.g. tls://8.8.8.8 or https://domain/path."
+msgstr "远程 DNS 服务器，例如 tls://8.8.8.8 或 https://domain/path。"
+
+msgid "Answer AAAA queries sent to this server with an empty result."
+msgstr "用空结果回答发送到这个服务器的 AAAA 查询。"
+
+msgid "Direct DNS"
+msgstr "直连 DNS"
+
+msgid "DNS servers for direct traffic. Default: localhost."
+msgstr "用于直连流量的 DNS 服务器。默认值：localhost。"
+
+msgid "Default DNS server"
+msgstr "默认 DNS 服务器"
+
+msgid "Resolver for DNS server names"
+msgstr "DNS 服务器域名解析器"
+
+msgid "IP of the DNS server that resolves DNS server hostnames."
+msgstr "用于解析 DNS 服务器主机名的 DNS 服务器 IP。"
+
+msgid "Resolution"
+msgstr "解决"
+
+msgid "Enable DNS routing"
+msgstr "启用 DNS 路由"
+
+msgid "Domains sent direct are resolved with the direct DNS too."
+msgstr "直接发送的域也会用直连 DNS 解析。"
+
+msgid "Respect hosts file"
+msgstr "尊重 Hosts 文件"
+
+msgid "Answer A/AAAA queries from the system hosts file first."
+msgstr "先从系统 hosts 文件回答 A/AAAA 查询。"
+
+msgid "Enable FakeIP"
+msgstr "启用 FakeIP"
+
+msgid "Disable IPv6 for FakeIP"
+msgstr "为 FakeIP 禁用 IPv6"
+
+msgid "Hand out no fake IPv6 addresses; AAAA queries are answered empty."
+msgstr "不发出伪 IPv6 地址； AAAA 查询会被回答空结果。"
+
+msgid "Advanced DNS Settings"
+msgstr "高级 DNS 设置"
+
+msgid "Cache Capacity"
+msgstr "缓存容量"
+
+msgid "Query Timeout"
+msgstr "查询超时"
+
+msgid "Optimistic cache"
+msgstr "乐观缓存"
+
+msgid "Serve expired answers while refreshing them in the background."
+msgstr "后台刷新的同时，持续提供已过期的应答。"
+
+msgid "Optimistic Timeout"
+msgstr "乐观超时"
+
+msgid "Disable cache"
+msgstr "禁用缓存"
+
+msgid "Disable expire"
+msgstr "禁用有效期"
+
+msgid "Save cache to file"
+msgstr "保存缓存到文件"
+
+msgid "Keep cached DNS answers and FakeIP mappings across restarts."
+msgstr "在重启后保留缓存的 DNS 应答和 FakeIP 映射。"
+
+msgid "Reverse mapping"
+msgstr "反向映射"
+
+msgid "Exit Through"
+msgstr "出口方式"
+
+msgid "MASQUE"
+msgstr "MASQUE"
+
+msgid "WireGuard, AmneziaWG (adds junk packets) or MASQUE (HTTP/3 or HTTP/2)."
+msgstr "WireGuard、AmneziaWG（添加垃圾数据包）或 MASQUE（HTTP/3 或 HTTP/2）。"
+
+msgid "Endpoint"
+msgstr "端点"
+
+msgid "Interface Addresses"
+msgstr "接口地址"
+
+msgid "Enable the Throne API"
+msgstr "启用 Throne API"
+
+msgid "Scripts connect with thronectl or the Throne API library."
+msgstr "脚本用 thronectl 或 Throne API 库进行连接。"
+
+msgid "Listen on"
+msgstr "监听"
+
+msgid "This computer only"
+msgstr "仅本计算机"
+
+msgid "Local network"
+msgstr "本地网络"
+
+msgid "Allowed addresses"
+msgstr "允许的地址"
+
+msgid "Allow management from the local network"
+msgstr "运行从本地网络管理"
+
+msgid "Let local devices import, delete, change settings, back up and restore."
+msgstr "让本地网络上的设备导入、删除、更改设置、备份和恢复。"
+
+msgid "Key"
+msgstr "钥匙"
+
+msgid "sing-box API / Dashboard"
+msgstr "sing-box API / 仪表板"
+
+msgid "Loopback only. Leave the port empty to keep the web dashboard off."
+msgstr "仅限 Loopback (回环访问)。 端口留空表示关闭Web仪表板。"
+
+msgid "Use an address with a prefix length, for example 10.0.0.0/8 or fd00::/8."
+msgstr "使用带前缀长度的地址，例如 10.0.0.0/8 或 fd00::/8。"
+
+msgid "Not a valid IPv4 address (four numbers from 0 to 255 separated by dots)."
+msgstr "不是有效的 IPv4 地址（四个用点间隔的从 0 到 255 的数字）。"
+
+msgid "Not a valid IPv6 address."
+msgstr "不是有效的 IPv6 地址。"
+
+msgid "Not a valid IP address."
+msgstr "不是有效的 IP 地址。"
+
+msgid "An IPv6 zone (the part starting with %) is not allowed here."
+msgstr "这里不允许使用 IPv6 区域（以 % 开头的部分）。"
+
+msgid "Use a prefix length instead of a netmask, for example 10.0.0.0/8."
+msgstr "使用前缀长度而不是网络掩码，例如 10.0.0.0/8。"
+
+msgid "Write the prefix length without leading zeros."
+msgstr "填写不带前导零的前缀长度。"
+
+msgid "Fragments above 400 bytes can fail the connection when the ClientHello is very large; a maximum of 400 or less is always safe."
+msgstr "当 ClientHello 非常大时，超过 400 字节的片段可能会导致连接失败；最大为 400 或更少总是安全的。"
+
+msgid "The core raises values below 1024 to 1024."
+msgstr "核心会把低于1024的值提高到1024。"
+
+msgid "Must be a whole number."
+msgstr "必须是整数。"
+
+msgid "Must be a port number from 1 to 65535."
+msgstr "必须是从 1 到 65535 之间的端口号。"
+
+msgid "Enter only the host name, without a scheme such as https://."
+msgstr "仅输入主机名，不带如 https:// 之类的协议方案。"
+
+msgid "Must not contain spaces."
+msgstr "不得包含空格。"
+
+msgid "Enter only the host name, without a path or user name."
+msgstr "仅输入主机名，不带路径或用户名。"
+
+msgid "Must be shorter than 1000 characters, on a single line."
+msgstr "必须少于 1000 个字符，且在一行上。"
+
+msgid "The largest fragment must be at least 1 byte, for example 10-100."
+msgstr "最大片段必须至少 1 字节，例如 10-100。"
+
+msgid "Must be 0 (the default) or from 1200 to 1452."
+msgstr "必须为 0（默认值）或从 1200 到 1452 之间。"
+
+msgid "The DNS address is empty."
+msgstr "DNS 地址是空的。"
+
+msgid "Use an IP address, for example 223.5.5.5 or tls://1.1.1.1: this server resolves the names of the others."
+msgstr "使用一个 IP 地址，例如 223.5.5.5 或 tls://1.1.1.1：这个服务器解析其他服务器的名称。"
+
+msgid "Required while WARP is on: click Generate WARP config, or fill it in."
+msgstr "WARP 开启时必需：点击【生成 WARP 配置】，或手动填写。"
+
+msgid "Enter an IP address or a range such as 192.168.1.0/24 or fd00::/8."
+msgstr "输入一个 IP 地址或一个范围，例如 192.168.1.0/24 或 fd00::/8。"
+
+msgid "This covers every address, which would stop Tun from routing anything."
+msgstr "这涵盖了每个地址，这会阻止 Tun 路由任何内容。"
+
+msgid "Connecting"
+msgstr "正在连接"
+
+msgid "Disconnecting"
+msgstr "正在断开连接"
+
+msgid "Disconnect"
+msgstr "断开连接"
+
+msgid "Connect"
+msgstr "连接"
+
+msgid "OTP codes"
+msgstr "OTP 代码"
+
+msgid "Show window"
+msgstr "显示窗口"
+
+msgid "Allow other devices to connect"
+msgstr "允许其他设备连接"

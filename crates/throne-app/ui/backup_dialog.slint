@@ -15,12 +15,12 @@ component PartChecks inherits VerticalLayout {
     in-out property <BackupParts> parts;
     in property <BackupParts> enabled: { profiles: true, routes: true, settings: true, otp: true, ip-lists: true, icons: true };
     spacing: 2px;
-    CheckBox { text: "Profiles (groups and proxies)"; enabled: root.enabled.profiles; checked <=> root.parts.profiles; }
-    CheckBox { text: "Routing profiles"; enabled: root.enabled.routes; checked <=> root.parts.routes; }
-    CheckBox { text: "Settings"; enabled: root.enabled.settings; checked <=> root.parts.settings; }
-    CheckBox { text: "OTP entries"; enabled: root.enabled.otp; checked <=> root.parts.otp; }
-    CheckBox { text: "IP lists and scans"; enabled: root.enabled.ip-lists; checked <=> root.parts.ip-lists; }
-    CheckBox { text: "Custom icons"; enabled: root.enabled.icons; checked <=> root.parts.icons; }
+    CheckBox { text: @tr("Profiles (groups and proxies)"); enabled: root.enabled.profiles; checked <=> root.parts.profiles; }
+    CheckBox { text: @tr("Routing profiles"); enabled: root.enabled.routes; checked <=> root.parts.routes; }
+    CheckBox { text: @tr("Settings"); enabled: root.enabled.settings; checked <=> root.parts.settings; }
+    CheckBox { text: @tr("OTP entries"); enabled: root.enabled.otp; checked <=> root.parts.otp; }
+    CheckBox { text: @tr("IP lists and scans"); enabled: root.enabled.ip-lists; checked <=> root.parts.ip-lists; }
+    CheckBox { text: @tr("Custom icons"); enabled: root.enabled.icons; checked <=> root.parts.icons; }
 }
 
 export component BackupDialog inherits Rectangle {
@@ -45,45 +45,45 @@ export component BackupDialog inherits Rectangle {
         background: Palette.background;
         border-radius: 6px;
         box := VerticalBox {
-            Text { text: "Backup"; font-weight: 700; }
+            Text { text: @tr("Backup"); font-weight: 700; }
             GroupBox {
-                title: "Create Backup";
+                title: @tr("Create Backup");
                 VerticalBox {
                     padding: 0;
-                    Text { text: "Create a portable backup file. Choose which parts to include:"; wrap: word-wrap; }
+                    Text { text: @tr("Create a portable backup file. Choose which parts to include:"); wrap: word-wrap; }
                     PartChecks { parts <=> root.create-parts; }
                     HorizontalBox {
                         padding: 0;
-                        LineEdit { text <=> root.create-path; placeholder-text: "File path"; }
-                        Button { text: "Create backup"; clicked => { root.create(); } }
+                        LineEdit { text <=> root.create-path; placeholder-text: @tr("File path"); }
+                        Button { text: @tr("Create backup"); clicked => { root.create(); } }
                     }
                 }
             }
             GroupBox {
-                title: "Restore Backup";
+                title: @tr("Restore Backup");
                 VerticalBox {
                     padding: 0;
                     Text {
-                        text: "Restore from a backup file. You can choose which parts to restore; each selected part replaces the current data. The application restarts afterwards.";
+                        text: @tr("Restore from a backup file. You can choose which parts to restore; each selected part replaces the current data. The application restarts afterwards.");
                         wrap: word-wrap;
                     }
                     HorizontalBox {
                         padding: 0;
-                        LineEdit { text <=> root.restore-path; placeholder-text: "File path"; }
-                        Button { text: "Restore from backup"; clicked => { root.inspect(); } }
+                        LineEdit { text <=> root.restore-path; placeholder-text: @tr("File path"); }
+                        Button { text: @tr("Restore from backup"); clicked => { root.inspect(); } }
                     }
                     if root.restore-ready: VerticalBox {
                         padding: 0;
                         Text { text: root.restore-header; wrap: word-wrap; }
                         PartChecks { parts <=> root.restore-parts; enabled: root.restore-available; }
                         Text {
-                            text: "Each selected part replaces the current data. This cannot be undone.\nThrone will restart to complete the restore.";
+                            text: @tr("Each selected part replaces the current data. This cannot be undone.\nThrone will restart to complete the restore.");
                             wrap: word-wrap;
                         }
                         HorizontalBox {
                             alignment: end;
                             padding: 0;
-                            Button { text: "Restore"; primary: true; clicked => { root.restore(); } }
+                            Button { text: @tr("Restore"); primary: true; clicked => { root.restore(); } }
                         }
                     }
                 }
@@ -91,7 +91,7 @@ export component BackupDialog inherits Rectangle {
             HorizontalBox {
                 alignment: end;
                 padding: 0;
-                Button { text: "Close"; clicked => { root.closed(); } }
+                Button { text: @tr("Close"); clicked => { root.closed(); } }
             }
         }
     }

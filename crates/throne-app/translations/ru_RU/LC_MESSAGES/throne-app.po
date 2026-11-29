@@ -1,0 +1,1447 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ru_RU\n"
+
+msgid "Profiles (groups and proxies)"
+msgstr "Профили (группы и прокси)"
+
+msgid "Routing profiles"
+msgstr "Профили маршрутизации"
+
+msgid "Settings"
+msgstr "Настройки"
+
+msgid "OTP entries"
+msgstr "Записи OTP"
+
+msgid "IP lists and scans"
+msgstr "Списки IP и сканирования"
+
+msgid "Custom icons"
+msgstr "Пользовательские иконки"
+
+msgid "Backup"
+msgstr "Резервные копии"
+
+msgid "Create Backup"
+msgstr "Создать резервную копию"
+
+msgid "Create a portable backup file. Choose which parts to include:"
+msgstr "Создайте переносимый файл резервной копии. Выберите, какие разделы включить:"
+
+msgid "Create backup"
+msgstr "Создать резервную копию"
+
+msgid "Restore Backup"
+msgstr "Восстановить из копии"
+
+msgid "Restore from backup"
+msgstr "Восстановить из копии"
+
+msgid "Each selected part replaces the current data. This cannot be undone.\nThrone will restart to complete the restore."
+msgstr "Каждый выбранный раздел заменит текущие данные. Это действие нельзя отменить.\nДля завершения восстановления Throne перезапустится."
+
+msgid "Restore"
+msgstr "Восстановить"
+
+msgid "Close"
+msgstr "Закрыть"
+
+msgid "Edit Group"
+msgstr "Редактирование группы"
+
+msgid "Common"
+msgstr "Основные"
+
+msgid "Name"
+msgstr "Название"
+
+msgid "Type"
+msgstr "Тип"
+
+msgid "Basic"
+msgstr "Стандартный"
+
+msgid "Subscription"
+msgstr "Подписка"
+
+msgid "Front Proxy"
+msgstr "Фронт-прокси"
+
+msgid "Landing Proxy"
+msgstr "Выходной прокси"
+
+msgid "Routing Profile"
+msgstr "Профиль маршрутизации"
+
+msgid "Auto clear unavailable profiles"
+msgstr "Автоочистка недоступных профилей"
+
+msgid "Advanced"
+msgstr "Доп. настройки"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "Skip automatic update"
+msgstr "Не обновлять автоматически"
+
+msgid "Use the subscription's routing profile"
+msgstr "Использовать профиль маршрутизации из подписки"
+
+msgid "Share"
+msgstr "Поделиться"
+
+msgid "Copy profile share links"
+msgstr "Копировать ссылки профилей"
+
+msgid "Copy profile share links (deep links)"
+msgstr "Копировать ссылки профилей (deep links)"
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "OK"
+msgstr "ОК"
+
+msgid "Program"
+msgstr "Программа"
+
+msgid "Hide window"
+msgstr "Скрыть окно"
+
+msgid "New profile"
+msgstr "Новый профиль"
+
+msgid "Paste from clipboard"
+msgstr "Вставить из буфера обмена"
+
+msgid "Import from file"
+msgstr "Импорт из файла"
+
+msgid "Scan QR code"
+msgstr "Сканировать QR-код"
+
+msgid "Start with system"
+msgstr "Запускать вместе с системой"
+
+msgid "Check for updates"
+msgstr "Проверить наличие обновлений"
+
+msgid "About"
+msgstr "О программе"
+
+msgid "Quit"
+msgstr "Выход"
+
+msgid "Basic Settings"
+msgstr "Основные настройки"
+
+msgid "Routing Settings"
+msgstr "Настройки маршрутизации"
+
+msgid "Tun Settings"
+msgstr "Настройки режима Tun"
+
+msgid "Preset Settings"
+msgstr "Предустановленные настройки"
+
+msgid "Integration Settings"
+msgstr "Настройки интеграции"
+
+msgid "Open config folder"
+msgstr "Открыть папку конфигурации"
+
+msgid "Groups"
+msgstr "Группы"
+
+msgid "New group"
+msgstr "Новая группа"
+
+msgid "Edit group"
+msgstr "Изменить группу"
+
+msgid "Delete group"
+msgstr "Удалить группу"
+
+msgid "Test"
+msgstr "Проверить"
+
+msgid "URL test"
+msgstr "Тест задержки"
+
+msgid "Speed test"
+msgstr "Тест скорости"
+
+msgid "Service check"
+msgstr "Проверка сервисов"
+
+msgid "Exit IP"
+msgstr "Выходной IP"
+
+msgid "Resolve domains"
+msgstr "Преобразовать домены в IP"
+
+msgid "Stop testing"
+msgstr "Остановить тестирование"
+
+msgid "Clear results"
+msgstr "Очистить результаты"
+
+msgid "Clean up"
+msgstr "Очистка"
+
+msgid "Remove duplicates"
+msgstr "Удалить дубликаты"
+
+msgid "Remove unavailable"
+msgstr "Удалить недоступные"
+
+msgid "Remove invalid"
+msgstr "Удалить недействительные"
+
+msgid "Remove insecure profiles"
+msgstr "Удалять небезопасные профили"
+
+msgid "Update subscription"
+msgstr "Обновить подписку"
+
+msgid "Update all subscriptions"
+msgstr "Обновить все подписки"
+
+msgid "Add subscription"
+msgstr "Добавить подписку"
+
+msgid "Manage groups"
+msgstr "Управление группами"
+
+msgid "Routing"
+msgstr "Маршрутизация"
+
+msgid "Edit"
+msgstr "Редактировать"
+
+msgid "Exit through"
+msgstr "Выход через"
+
+msgid "Selected profile"
+msgstr "Выбранный профиль"
+
+msgid "Block ads"
+msgstr "Блокировать рекламу"
+
+msgid "Choose profile:"
+msgstr "Выберите профиль:"
+
+msgid "Route lookup"
+msgstr "Поиск маршрута"
+
+msgid "Update rule-sets"
+msgstr "Обновить наборы правил"
+
+msgid "Download routing profile"
+msgstr "Скачать профиль маршрутизации"
+
+msgid "Routing Profiles"
+msgstr "Профили маршрутизации"
+
+msgid "Tools"
+msgstr "Утилиты"
+
+msgid "Auto Selector Stats"
+msgstr "Статистика автовыбора"
+
+msgid "Open web dashboard"
+msgstr "Открыть веб-панель"
+
+msgid "Speed test current connection"
+msgstr "Тест скорости текущего подключения"
+
+msgid "OTP Manager"
+msgstr "Менеджер OTP"
+
+msgid "Traffic Statistics"
+msgstr "Статистика трафика"
+
+msgid "Stop"
+msgstr "Остановить"
+
+msgid "Start"
+msgstr "Запустить"
+
+msgid "Filter"
+msgstr "Фильтр"
+
+msgid "Find WARP endpoint"
+msgstr "Найти конечную точку WARP"
+
+msgid "Resolve domain"
+msgstr "Преобразовать домен в IP"
+
+msgid "QR code and link"
+msgstr "QR-код и ссылка"
+
+msgid "Copy link"
+msgstr "Копировать ссылку"
+
+msgid "Copy deep link"
+msgstr "Копировать deep link"
+
+msgid "Copy test result"
+msgstr "Копировать результат теста"
+
+msgid "Export config"
+msgstr "Экспортировать конфиг"
+
+msgid "Clone"
+msgstr "Дублировать"
+
+msgid "Reset traffic"
+msgstr "Сбросить трафик"
+
+msgid "Delete"
+msgstr "Удалить"
+
+msgid "Restore original order"
+msgstr "Восстановить исходный порядок"
+
+msgid "Address"
+msgstr "Адрес"
+
+msgid "Latency"
+msgstr "Задержка"
+
+msgid "Traffic"
+msgstr "Трафик"
+
+msgid "Logs"
+msgstr "Логи"
+
+msgid "Connections"
+msgstr "Подключения"
+
+msgid "Close connection"
+msgstr "Закрыть подключение"
+
+msgid "Process / Destination"
+msgstr "Процесс / Пункт назначения"
+
+msgid "Source"
+msgstr "Источник"
+
+msgid "Protocol"
+msgstr "Протокол"
+
+msgid "Outbound"
+msgstr "Outbound"
+
+msgid "Speed"
+msgstr "Скорость"
+
+msgid "Traffic Graph"
+msgstr "График"
+
+msgid "Runtime Stats"
+msgstr "Статистика"
+
+msgid "Settings changed, restart to apply"
+msgstr "Настройки изменены, перезапустите для применения"
+
+msgid "Restart"
+msgstr "Перезапуск"
+
+msgid "Ignore"
+msgstr "Игнорировать"
+
+msgid "Confirmation"
+msgstr "Подтверждение"
+
+msgid "No"
+msgstr "Нет"
+
+msgid "Yes"
+msgstr "Да"
+
+msgid "Manage Groups"
+msgstr "Управление группами"
+
+msgid "Remove"
+msgstr "Удалить"
+
+msgid "Copy"
+msgstr "Копировать"
+
+msgid "Add manually"
+msgstr "Добавить вручную"
+
+msgid "Import"
+msgstr "Импорт"
+
+msgid "Export"
+msgstr "Экспорт"
+
+msgid "OTP Entry"
+msgstr "Запись OTP"
+
+msgid "How you will refer to this OTP"
+msgstr "Как вы будете называть этот OTP"
+
+msgid "Secret"
+msgstr "Secret"
+
+msgid "Base32 secret"
+msgstr "Secret в формате Base32"
+
+msgid "Issuer"
+msgstr "Издатель"
+
+msgid "Optional, kept for import and export"
+msgstr "Необязательное поле, хранится для импорта и экспорта"
+
+msgid "TOTP (time based)"
+msgstr "TOTP (на основе времени)"
+
+msgid "HOTP (counter based)"
+msgstr "HOTP (на основе счетчика)"
+
+msgid "Algorithm"
+msgstr "Алгоритм"
+
+msgid "SHA1"
+msgstr "SHA1"
+
+msgid "SHA256"
+msgstr "SHA256"
+
+msgid "SHA512"
+msgstr "SHA512"
+
+msgid "Digits"
+msgstr "Количество цифр"
+
+msgid "Period (seconds)"
+msgstr "Период (секунды)"
+
+msgid "Counter"
+msgstr "Счетчик"
+
+msgid "Deep link"
+msgstr "Deep Link"
+
+msgid "Use"
+msgstr "Использовать"
+
+msgid "New"
+msgstr "Создать"
+
+msgid "Waiting for traffic"
+msgstr "Ожидание трафика"
+
+msgid "The graph fills in once a second while a profile is running."
+msgstr "График обновляется раз в секунду, пока запущен профиль."
+
+msgid "Time range"
+msgstr "Период"
+
+msgid "Period:"
+msgstr "Период:"
+
+msgid "Last 24 hours"
+msgstr "Последние 24 часа"
+
+msgid "Last 7 days"
+msgstr "Последние 7 дней"
+
+msgid "Last 30 days"
+msgstr "Последние 30 дней"
+
+msgid "Last 90 days"
+msgstr "Последние 90 дней"
+
+msgid "Refresh"
+msgstr "Обновить"
+
+msgid "By Profile"
+msgstr "По профилям"
+
+msgid "Profile"
+msgstr "Профиль"
+
+msgid "Group"
+msgstr "Группа"
+
+msgid "Download"
+msgstr "Загрузить"
+
+msgid "Upload"
+msgstr "Отправлено (↑)"
+
+msgid "Total"
+msgstr "Всего"
+
+msgid "By App"
+msgstr "По приложениям"
+
+msgid "App"
+msgstr "Приложение"
+
+msgid "Connect OK"
+msgstr "Подключено"
+
+msgid "Unknown"
+msgstr "Неизвестно"
+
+msgid "Unavailable"
+msgstr "Недоступен"
+
+msgid "Not Running"
+msgstr "Не запущен"
+
+msgid "Disabled"
+msgstr "Выключено"
+
+msgid "Default"
+msgstr "По умолчанию"
+
+msgid "Not connected"
+msgstr "Не подключено"
+
+msgid "Select profile"
+msgstr "Выбор профиля"
+
+msgid "System"
+msgstr "Система"
+
+msgid "Local"
+msgstr "Локальный"
+
+msgid "No profiles were found."
+msgstr "Профили не найдены."
+
+msgid "URL test finished!"
+msgstr "Тест задержки завершён!"
+
+msgid "Speed test finished!"
+msgstr "Тест скорости завершен!"
+
+msgid "Service check finished!"
+msgstr "Проверка сервисов завершена!"
+
+msgid "Exit IP test finished!"
+msgstr "Тест выходного IP завершен!"
+
+msgid "INVALID"
+msgstr "НЕДЕЙСТВИТЕЛЬНЫЙ"
+
+msgid "None"
+msgstr "Нет"
+
+msgid "This group was deleted while you were editing it."
+msgstr "Эта группа была удалена, пока вы её редактировали."
+
+msgid "Copied"
+msgstr "Скопировано"
+
+msgid "Mixed inbound"
+msgstr "Mixed inbound"
+
+msgid "DNS server"
+msgstr "DNS-сервер"
+
+msgid "Clash API"
+msgstr "Clash API"
+
+msgid "sing-box API"
+msgstr "API sing-box"
+
+msgid "Throne API"
+msgstr "Throne API"
+
+msgid "This profile was deleted while you were editing it."
+msgstr "Этот профиль был удалён, пока вы его редактировали."
+
+msgid "Raw"
+msgstr "Raw"
+
+msgid "Rules"
+msgstr "Правила"
+
+msgid "Off"
+msgstr "Выкл."
+
+msgid "Process"
+msgstr "Процесс"
+
+msgid "Running Config"
+msgstr "Текущая конфигурация"
+
+msgid "Config"
+msgstr "Конфигурация"
+
+msgid "No active config"
+msgstr "Нет активного подключения"
+
+msgid "Country"
+msgstr "Страна"
+
+msgid "Ping"
+msgstr "Задержка"
+
+msgid "Network"
+msgstr "Сеть"
+
+msgid "Proxy"
+msgstr "Прокси"
+
+msgid "Direct"
+msgstr "Напрямую"
+
+msgid "Databases"
+msgstr "Базы данных"
+
+msgid "Uptime"
+msgstr "Время работы"
+
+msgid "Next sub update"
+msgstr "Обновл. подписки"
+
+msgid "Due now"
+msgstr "Прямо сейчас"
+
+msgid "Next remote routing profile update"
+msgstr "Обновл. маршрутов"
+
+msgid "invalid"
+msgstr "неверный"
+
+msgid "No usable code; check the secret."
+msgstr "Не удалось получить код; проверьте Secret."
+
+msgid "Clipboard is empty."
+msgstr "Буфер обмена пуст."
+
+msgid "Nothing to import."
+msgstr "Нечего импортировать."
+
+msgid "Nothing could be imported."
+msgstr "Ничего не удалось импортировать."
+
+msgid "Unnamed secret"
+msgstr "Секрет без названия"
+
+msgid "OTP"
+msgstr "OTP"
+
+msgid "Name cannot be empty"
+msgstr "Название не может быть пустым"
+
+msgid "Secret is empty"
+msgstr "Secret не указан"
+
+msgid "Secret is not valid base32"
+msgstr "Secret не является корректной строкой Base32"
+
+msgid "No code yet"
+msgstr "Код пока отсутствует"
+
+msgid "Failed to store the OTP entry."
+msgstr "Не удалось сохранить запись OTP."
+
+msgid "Remove %1?"
+msgstr "Удалить %1?"
+
+msgid "Update all subscriptions?"
+msgstr "Обновить все подписки?"
+
+msgid "Select at least one part to include in the backup."
+msgstr "Выберите хотя бы один раздел для резервной копии."
+
+msgid "Profiles"
+msgstr "Профили"
+
+msgid "unknown date"
+msgstr "неизвестная дата"
+
+msgid "Select at least one part to restore."
+msgstr "Выберите хотя бы один раздел для восстановления."
+
+msgid "Backup restored successfully. Throne will now restart for the changes to take effect."
+msgstr "Резервная копия успешно восстановлена. Throne будет перезапущен для применения изменений."
+
+msgid "WARP has no config yet: click Generate WARP config in Routing Settings > Exit."
+msgstr "У WARP еще нет конфигурации: нажмите «Сгенерировать конфигурацию WARP» в разделе «Настройки маршрутизации > Выход»."
+
+msgid "server"
+msgstr "Сервер"
+
+msgid "Graph options"
+msgstr "Параметры графика"
+
+msgid "SOCKS"
+msgstr "SOCKS"
+
+msgid "Multiplex"
+msgstr "Мультиплексирование"
+
+msgid "TLS"
+msgstr "TLS"
+
+msgid "DNS"
+msgstr "DNS"
+
+msgid "Exit"
+msgstr "Выход"
+
+msgid "Core APIs"
+msgstr "API ядра"
+
+msgid "Automatic"
+msgstr "Автоматически"
+
+msgid "General"
+msgstr "Общие"
+
+msgid "Connection"
+msgstr "Подключение"
+
+msgid "Testing"
+msgstr "Проверка"
+
+msgid "Subscriptions"
+msgstr "Подписки"
+
+msgid "Core"
+msgstr "Ядро"
+
+msgid "Security"
+msgstr "Безопасность"
+
+msgid "Interface"
+msgstr "Интерфейс"
+
+msgid "Language"
+msgstr "Язык"
+
+msgid "Window"
+msgstr "Окно"
+
+msgid "Hide main window at startup"
+msgstr "Скрывать главное окно при запуске"
+
+msgid "Disable tray"
+msgstr "Откл. сворачивание в трей"
+
+msgid "Exit when the window is closed instead of minimizing to the tray."
+msgstr "Завершать работу при закрытии окна вместо сворачивания в трей."
+
+msgid "Skip confirmation when deleting profiles"
+msgstr "Не запрашивать подтверждение при удалении профилей"
+
+msgid "Updates and Downloads"
+msgstr "Обновления и загрузки"
+
+msgid "Allow updating to beta versions"
+msgstr "Разрешить обновление до бета-версий"
+
+msgid "Send Throne's own requests through the proxy"
+msgstr "Отправлять собственные запросы Throne через прокси"
+
+msgid "Send subscription updates and downloads through the proxy."
+msgstr "Обновлять подписки и выполнять загрузки через прокси."
+
+msgid "Ignore TLS errors in Throne's own requests"
+msgstr "Игнорировать ошибки TLS в собственных запросах Throne"
+
+msgid "Links and Files"
+msgstr "Ссылки «throne://» и файлы"
+
+msgid "Register throne:// links at startup"
+msgstr "Регистрировать обработчик ссылок throne:// при запуске"
+
+msgid "Register config files at startup"
+msgstr "Регистрировать ассоциации файлов конфигурации при запуске"
+
+msgid "Appearance"
+msgstr "Внешний вид"
+
+msgid "Enable custom icons"
+msgstr "Включить пользовательские иконки"
+
+msgid "Follow status icon in taskbar"
+msgstr "Показывать иконку статуса на панели задач"
+
+msgid "Show profile security"
+msgstr "Отображать безопасность профилей"
+
+msgid "Local Proxy"
+msgstr "Локальный прокси"
+
+msgid "Listen Address"
+msgstr "Прослушиваемый адрес"
+
+msgid "Listen Port"
+msgstr "Прослушиваемый порт"
+
+msgid "Random port"
+msgstr "Случайный порт"
+
+msgid "Proxy Format"
+msgstr "Формат прокси"
+
+msgid "Disable mixed inbound"
+msgstr "Отключить mixed inbound"
+
+msgid "Restart proxy when the system proxy is turned off"
+msgstr "Перезапускать прокси при выключении системного прокси"
+
+msgid "Authentication"
+msgstr "Аутентификация"
+
+msgid "Enable authorization"
+msgstr "Включить авторизацию"
+
+msgid "Inbound Username"
+msgstr "Имя пользователя для inbound"
+
+msgid "Inbound Password"
+msgstr "Пароль для inbound"
+
+msgid "Local DNS Server"
+msgstr "Локальный DNS-сервер"
+
+msgid "Allow other devices to use this DNS server"
+msgstr "Разрешить другим устройствам использовать этот DNS-сервер"
+
+msgid "Let other devices on your network use this DNS server."
+msgstr "Разрешить другим устройствам в вашей сети использовать этот DNS-сервер."
+
+msgid "Latency Test URL"
+msgstr "URL теста задержки"
+
+msgid "Concurrency"
+msgstr "Кол-во потоков"
+
+msgid "Timeout"
+msgstr "Таймаут"
+
+msgid "Direct Test URL"
+msgstr "URL проверки Direct"
+
+msgid "Speed Test"
+msgstr "Тест скорости"
+
+msgid "Speed test mode"
+msgstr "Режим теста скорости"
+
+msgid "Download + upload"
+msgstr "Скачивание (↓) + отдача (↑)"
+
+msgid "Only download"
+msgstr "Только скачивание (↓)"
+
+msgid "Only upload"
+msgstr "Только отдача (↑)"
+
+msgid "Simple download"
+msgstr "Простое скачивание"
+
+msgid "Simple Download URL"
+msgstr "URL для простого теста скачивания"
+
+msgid "Exit Country"
+msgstr "Страна выхода"
+
+msgid "Look up exit country"
+msgstr "Определять страну выхода"
+
+msgid "Lookup service"
+msgstr "Сервис определения IP"
+
+msgid "Auto Update"
+msgstr "Автообновление"
+
+msgid "Enable"
+msgstr "Включить"
+
+msgid "Interval (minute, invalid if less than 30)"
+msgstr "Интервал (мин, не менее 30)"
+
+msgid "Use the update interval sent by the server"
+msgstr "Использовать интервал обновления, установленный сервером подписки"
+
+msgid "Use the update interval a subscription server sends, if any."
+msgstr "Использовать интервал обновления, присылаемый сервером подписки, если он есть."
+
+msgid "When Updating"
+msgstr "При обновлении"
+
+msgid "Clear profiles before updating subscription"
+msgstr "Очищать список профилей перед обновлением подписки"
+
+msgid "Show the changes window after a manual subscription update"
+msgstr "Отображать окно с изменениями после обновления подписки вручную"
+
+msgid "Allow stopping the active profile"
+msgstr "Разрешить остановку активного профиля"
+
+msgid "Requests"
+msgstr "Запросы"
+
+msgid "User Agent"
+msgstr "User Agent"
+
+msgid "TLS Version"
+msgstr "Версия TLS"
+
+msgid "Auto"
+msgstr "Авто"
+
+msgid "TLS 1.2"
+msgstr "TLS 1.2"
+
+msgid "TLS 1.3"
+msgstr "TLS 1.3"
+
+msgid "HTTP Version"
+msgstr "Версия HTTP"
+
+msgid "HTTP/1.1"
+msgstr "HTTP/1.1"
+
+msgid "Enable sending HWID, device model, and OS version when updating subscription"
+msgstr "Включить отправку HWID, модели устройства и версии ОС при обновлении подписки"
+
+msgid "Custom System Parameters (optional)"
+msgstr "Указать параметры системы вручную (опционально)"
+
+msgid "Statistics"
+msgstr "Статистика"
+
+msgid "Enable connection statistics"
+msgstr "Включить статистику подключений"
+
+msgid "Disable traffic statistics"
+msgstr "Отключить статистику трафика"
+
+msgid "Stop recording per-profile and per-app usage history for Traffic Statistics."
+msgstr "Перестать записывать историю использования по профилям и приложениям для окна «Статистика трафика»."
+
+msgid "NTP Settings"
+msgstr "Настройки NTP"
+
+msgid "Port"
+msgstr "Порт"
+
+msgid "sync interval"
+msgstr "Интервал синхронизации"
+
+msgid "outbound"
+msgstr "outbound"
+
+msgid "Outbound the NTP query goes through."
+msgstr "Outbound, через который идет NTP-запрос."
+
+msgid "Xray Core"
+msgstr "Ядро Xray"
+
+msgid "Xray VLESS Preference"
+msgstr "Предпочтение Xray для VLESS"
+
+msgid "GeoIP Asset URL"
+msgstr "URL файла GeoIP"
+
+msgid "GeoSite Asset URL"
+msgstr "URL файла GeoSite"
+
+msgid "Logs Tab"
+msgstr "Вкладка «Логи»"
+
+msgid "Max log lines"
+msgstr "Макс. кол-во строк в логах"
+
+msgid "Log Level"
+msgstr "Уровень логов"
+
+msgid "sing-box Log level"
+msgstr "Уровень логирования Sing-box"
+
+msgid "Xray Log level"
+msgstr "Уровень логирования Xray"
+
+msgid "Log Filtering"
+msgstr "Фильтрация логов"
+
+msgid "Hide lines matching"
+msgstr "Скрывать строки по шаблону"
+
+msgid "Protection"
+msgstr "Защита"
+
+msgid "Kill switch"
+msgstr "Kill switch"
+
+msgid "Certificates"
+msgstr "Сертификаты"
+
+msgid "Use Mozilla certificate store"
+msgstr "Исп. хранилище сертификатов Mozilla"
+
+msgid "Trust system certificates in Xray"
+msgstr "Доверять системным сертификатам в Xray"
+
+msgid "Let Xray also trust the root certificates installed in the system."
+msgstr "Разрешить Xray доверять также корневым сертификатам, установленным в системе."
+
+msgid "Skip TLS certificate authentication by default (allowInsecure)"
+msgstr "Не проверять TLS-сертификаты по умолчанию (allowInsecure)"
+
+msgid "Privileges"
+msgstr "Привилегии"
+
+msgid "Disable privilege request"
+msgstr "Не запрашивать повышение прав"
+
+msgid "Always start as standard user"
+msgstr "Всегда запускать Throne от имени обычного пользователя"
+
+msgid "MTU"
+msgstr "MTU"
+
+msgid "Enable IPv6"
+msgstr "Включить IPv6"
+
+msgid "Strict route"
+msgstr "Строгая маршрутизация"
+
+msgid "Enable Tun routing"
+msgstr "Вкл. Tun-маршрутизацию"
+
+msgid "Also exclude direct IPs and rule-sets in OS routing; big rule-sets cost CPU."
+msgstr "Также исключать прямые IP-адреса и наборы правил на уровне маршрутизации ОС; большие наборы правил нагружают процессор."
+
+msgid "Auto redirect"
+msgstr "Автоматическое перенаправление"
+
+msgid "Faster Tun routing with nftables; this machine can't act as a gateway."
+msgstr "Более быстрая маршрутизация Tun через nftables; этот компьютер не сможет быть шлюзом."
+
+msgid "L3 bridge bypass"
+msgstr "Обход через L3-мост"
+
+msgid "Forward bypassed UDP and ICMP straight out, keeping NAT intact for games."
+msgstr "Направлять трафик UDP и ICMP, идущий в обход, напрямую, не нарушая NAT для игр."
+
+msgid "Tun Address"
+msgstr "Адрес Tun"
+
+msgid "IPv4 CIDR"
+msgstr "IPv4 CIDR"
+
+msgid "IPv6 CIDR"
+msgstr "IPv6 CIDR"
+
+msgid "Private Range Bypass"
+msgstr "Обход частных диапазонов"
+
+msgid "Mode"
+msgstr "Режим"
+
+msgid "Max streams"
+msgstr "Макс. потоков"
+
+msgid "Max connections"
+msgstr "Макс. соединений"
+
+msgid "Cap streams per connection, or the number of connections."
+msgstr "Ограничить число потоков на соединение или число соединений."
+
+msgid "Max Streams"
+msgstr "Макс. потоков"
+
+msgid "Max Connections"
+msgstr "Макс. соединений"
+
+msgid "Min Streams"
+msgstr "Мин. потоков"
+
+msgid "Padding"
+msgstr "Дополнение (Padding)"
+
+msgid "TCP Brutal"
+msgstr "TCP Brutal"
+
+msgid "Use TCP Brutal at the speeds below; the server must support it."
+msgstr "Использовать TCP Brutal с указанными ниже скоростями; сервер должен его поддерживать."
+
+msgid "Upload (Mb/s)"
+msgstr "Отдача (Мбит/с)"
+
+msgid "Download (Mb/s)"
+msgstr "Приём (Мбит/с)"
+
+msgid "Default on"
+msgstr "Вкл. по умолчанию"
+
+msgid "Streams per connection. 0: Xray's default 8; -1: TCP skips the mux."
+msgstr "Потоков на одно соединение. 0 — значение Xray по умолчанию (8); -1 — TCP в обход mux."
+
+msgid "Most connections for TCP and for XUDP each. Empty: no limit."
+msgstr "Максимум соединений, отдельно для TCP и для XUDP. Если пусто — без ограничений."
+
+msgid "XUDP Concurrency"
+msgstr "Кол-во потоков XUDP"
+
+msgid "UDP streams per XUDP connection. 0: use TCP connections; -1: skip the mux."
+msgstr "Потоков UDP на одно соединение XUDP. 0 — использовать соединения TCP; -1 — в обход mux."
+
+msgid "UDP/443"
+msgstr "UDP/443"
+
+msgid "Reject"
+msgstr "Отклонять"
+
+msgid "Allow"
+msgstr "Разрешать"
+
+msgid "Skip"
+msgstr "Пропускать"
+
+msgid "How the mux handles UDP to port 443 (QUIC). Default: Reject."
+msgstr "Как mux обрабатывает UDP на порт 443 (QUIC). По умолчанию: «Отклонять»."
+
+msgid "Multiplex by default"
+msgstr "Мультиплексирование по умолчанию"
+
+msgid "TLS Fragment"
+msgstr "Фрагментация TLS"
+
+msgid "Implementation"
+msgstr "Реализация"
+
+msgid "TLS fragmentation used by profiles: built-in (sing-box) or custom (Hiddify)."
+msgstr "Какую фрагментацию TLS используют профили: built-in (sing-box) или custom (Hiddify)."
+
+msgid "Size"
+msgstr "Размер"
+
+msgid "Custom only: bytes per ClientHello fragment, as min-max (e.g. 10-100)."
+msgstr "Только для custom: размер фрагмента ClientHello в байтах, в виде мин-макс (например, 10-100)."
+
+msgid "Sleep"
+msgstr "Пауза"
+
+msgid "Custom only: milliseconds between fragment bursts, as min-max (e.g. 2-5)."
+msgstr "Только для custom: миллисекунды между отправками фрагментов, в виде мин-макс (например, 2-5)."
+
+msgid "TLS Tricks"
+msgstr "TLS Tricks"
+
+msgid "Use mixed-case SNI where TLS Tricks is left on \"Keep default\"."
+msgstr "Использовать SNI в смешанном регистре там, где параметр «TLS Tricks» оставлен в значении «По умолчанию»."
+
+msgid "Default Fingerprint"
+msgstr "Отпечаток (Fingerprint) по умолчанию"
+
+msgid "TLS Spoof"
+msgstr "Подмена TLS"
+
+msgid "Spoof SNI"
+msgstr "Поддельный SNI"
+
+msgid "Method"
+msgstr "Метод"
+
+msgid "How the forged ClientHello is made invalid. Empty: core default."
+msgstr "Как поддельный ClientHello делается недействительным. Если пусто — значение ядра по умолчанию."
+
+msgid "HTTP/2 Parameters"
+msgstr "Параметры HTTP/2"
+
+msgid "Idle Timeout"
+msgstr "Таймаут простоя"
+
+msgid "HTTP/2 parameters also apply to Hysteria, Hysteria2 and TUIC. Empty keeps the core's default."
+msgstr "Параметры HTTP/2 также применяются к Hysteria, Hysteria2 и TUIC. Если поле пустое, используется значение ядра по умолчанию."
+
+msgid "Keep Alive Period"
+msgstr "Период Keep-Alive"
+
+msgid "Stream Receive Window"
+msgstr "Окно приема потока"
+
+msgid "Connection Receive Window"
+msgstr "Окно приема соединения"
+
+msgid "Max Concurrent Streams"
+msgstr "Макс. параллельных потоков"
+
+msgid "QUIC Parameters"
+msgstr "Параметры QUIC"
+
+msgid "Initial Packet Size"
+msgstr "Начальный размер пакета"
+
+msgid "Disable Path MTU Discovery"
+msgstr "Отключить Path MTU Discovery"
+
+msgid "GitHub"
+msgstr "GitHub"
+
+msgid "jsDelivr(Cloudflare)"
+msgstr "jsDelivr (Cloudflare)"
+
+msgid "jsDelivr(Gcore)"
+msgstr "jsDelivr (Gcore)"
+
+msgid "jsDelivr(Quantil)"
+msgstr "jsDelivr (Quantil)"
+
+msgid "jsDelivr(Fastly)"
+msgstr "jsDelivr (Fastly)"
+
+msgid "jsDelivr(CDN)"
+msgstr "jsDelivr (CDN)"
+
+msgid "Domain Strategy"
+msgstr "Стратегия доменов"
+
+msgid "Default Domain Strategy"
+msgstr "Стратегия разрешения доменов по умолчанию"
+
+msgid "Strategy for resolving the domains of servers and DNS servers."
+msgstr "Стратегия разрешения доменов серверов и DNS-серверов."
+
+msgid "Resolve Domain Strategy"
+msgstr "Стратегия разрешения доменов в запросах"
+
+msgid "Resolve request domains with this strategy. Empty: off."
+msgstr "Разрешать домены в запросах по этой стратегии. Если пусто — отключено."
+
+msgid "Updates"
+msgstr "Обновления"
+
+msgid "Routing profiles auto update"
+msgstr "Автообновление профилей маршрутизации"
+
+msgid "Remote Rule-set Mirror"
+msgstr "Зеркало наборов правил"
+
+msgid "Servers"
+msgstr "Серверы"
+
+msgid "Remote DNS"
+msgstr "Удалённый DNS"
+
+msgid "Remote DNS servers, e.g. tls://8.8.8.8 or https://domain/path."
+msgstr "Удаленные DNS-серверы, например tls://8.8.8.8 или https://domain/path."
+
+msgid "Answer AAAA queries sent to this server with an empty result."
+msgstr "Отвечать на запросы AAAA, отправленные на этот сервер, пустым результатом."
+
+msgid "Direct DNS"
+msgstr "DNS для прямых запросов"
+
+msgid "DNS servers for direct traffic. Default: localhost."
+msgstr "DNS-серверы для прямого трафика. По умолчанию: localhost."
+
+msgid "Default DNS server"
+msgstr "DNS-сервер по умолчанию"
+
+msgid "Resolver for DNS server names"
+msgstr "Резолвер имен DNS-серверов"
+
+msgid "IP of the DNS server that resolves DNS server hostnames."
+msgstr "IP-адрес DNS-сервера, который разрешает имена хостов DNS-серверов."
+
+msgid "Resolution"
+msgstr "Разрешение имён"
+
+msgid "Enable DNS routing"
+msgstr "Включить DNS-маршрутизацию"
+
+msgid "Domains sent direct are resolved with the direct DNS too."
+msgstr "Домены, направляемые напрямую, также разрешаются через DNS для прямых запросов."
+
+msgid "Respect hosts file"
+msgstr "Учитывать файл hosts"
+
+msgid "Answer A/AAAA queries from the system hosts file first."
+msgstr "Сначала отвечать на запросы A/AAAA из системного файла hosts."
+
+msgid "Enable FakeIP"
+msgstr "Включить FakeIP"
+
+msgid "Disable IPv6 for FakeIP"
+msgstr "Отключить IPv6 для FakeIP"
+
+msgid "Hand out no fake IPv6 addresses; AAAA queries are answered empty."
+msgstr "Не выдавать FakeIP-адреса IPv6; на запросы AAAA даются пустые ответы."
+
+msgid "Advanced DNS Settings"
+msgstr "Доп. настройки DNS"
+
+msgid "Cache Capacity"
+msgstr "Емкость кэша"
+
+msgid "Query Timeout"
+msgstr "Таймаут запроса"
+
+msgid "Optimistic cache"
+msgstr "Оптимистичный кэш"
+
+msgid "Serve expired answers while refreshing them in the background."
+msgstr "Выдавать ответы с истекшим сроком, пока они обновляются в фоне."
+
+msgid "Optimistic Timeout"
+msgstr "Оптимистичный таймаут"
+
+msgid "Disable cache"
+msgstr "Отключить кэш"
+
+msgid "Disable expire"
+msgstr "Отключить Expire"
+
+msgid "Save cache to file"
+msgstr "Сохранять кэш в файл"
+
+msgid "Keep cached DNS answers and FakeIP mappings across restarts."
+msgstr "Сохранять кэшированные ответы DNS и сопоставления FakeIP между перезапусками."
+
+msgid "Reverse mapping"
+msgstr "Обратное сопоставление (Reverse Mapping)"
+
+msgid "Exit Through"
+msgstr "Выход через"
+
+msgid "MASQUE"
+msgstr "MASQUE"
+
+msgid "WireGuard, AmneziaWG (adds junk packets) or MASQUE (HTTP/3 or HTTP/2)."
+msgstr "WireGuard, AmneziaWG (добавляет мусорные пакеты) или MASQUE (HTTP/3 или HTTP/2)."
+
+msgid "Endpoint"
+msgstr "Эндпоинт"
+
+msgid "Interface Addresses"
+msgstr "Адреса интерфейса"
+
+msgid "Enable the Throne API"
+msgstr "Включить Throne API"
+
+msgid "Scripts connect with thronectl or the Throne API library."
+msgstr "Скрипты подключаются через thronectl или библиотеку Throne API."
+
+msgid "Listen on"
+msgstr "Прослушивать"
+
+msgid "This computer only"
+msgstr "Только этот компьютер"
+
+msgid "Local network"
+msgstr "Локальная сеть"
+
+msgid "Allowed addresses"
+msgstr "Разрешенные адреса"
+
+msgid "Allow management from the local network"
+msgstr "Разрешить управление из локальной сети"
+
+msgid "Let local devices import, delete, change settings, back up and restore."
+msgstr "Разрешить устройствам в локальной сети импорт, удаление, изменение настроек, резервное копирование и восстановление."
+
+msgid "Key"
+msgstr "Ключ"
+
+msgid "sing-box API / Dashboard"
+msgstr "sing-box API / Веб-панель"
+
+msgid "Loopback only. Leave the port empty to keep the web dashboard off."
+msgstr "Только локальный адрес (loopback). Оставьте порт пустым, чтобы отключить веб-панель."
+
+msgid "Use an address with a prefix length, for example 10.0.0.0/8 or fd00::/8."
+msgstr "Укажите адрес с длиной префикса, например 10.0.0.0/8 или fd00::/8."
+
+msgid "Not a valid IPv4 address (four numbers from 0 to 255 separated by dots)."
+msgstr "Недопустимый IPv4-адрес (четыре числа от 0 до 255, разделенные точками)."
+
+msgid "Not a valid IPv6 address."
+msgstr "Недопустимый IPv6-адрес."
+
+msgid "Not a valid IP address."
+msgstr "Недопустимый IP-адрес."
+
+msgid "An IPv6 zone (the part starting with %) is not allowed here."
+msgstr "Зона IPv6 (часть, начинающаяся с %) здесь не допускается."
+
+msgid "Use a prefix length instead of a netmask, for example 10.0.0.0/8."
+msgstr "Используйте длину префикса вместо маски сети, например 10.0.0.0/8."
+
+msgid "Write the prefix length without leading zeros."
+msgstr "Укажите длину префикса без ведущих нулей."
+
+msgid "Fragments above 400 bytes can fail the connection when the ClientHello is very large; a maximum of 400 or less is always safe."
+msgstr "Фрагменты больше 400 байт могут привести к сбою соединения, если ClientHello очень большой; максимум 400 или меньше всегда безопасен."
+
+msgid "The core raises values below 1024 to 1024."
+msgstr "Значения меньше 1024 ядро увеличивает до 1024."
+
+msgid "Must be a whole number."
+msgstr "Должно быть целым числом."
+
+msgid "Must be a port number from 1 to 65535."
+msgstr "Должно быть номером порта от 1 до 65535."
+
+msgid "Enter only the host name, without a scheme such as https://."
+msgstr "Введите только имя хоста, без схемы вроде https://."
+
+msgid "Must not contain spaces."
+msgstr "Не должно содержать пробелов."
+
+msgid "Enter only the host name, without a path or user name."
+msgstr "Введите только имя хоста, без пути и имени пользователя."
+
+msgid "Must be shorter than 1000 characters, on a single line."
+msgstr "Должно быть короче 1000 символов и в одну строку."
+
+msgid "The largest fragment must be at least 1 byte, for example 10-100."
+msgstr "Максимальный размер фрагмента должен быть не меньше 1 байта, например 10-100."
+
+msgid "Must be 0 (the default) or from 1200 to 1452."
+msgstr "Должно быть 0 (по умолчанию) или от 1200 до 1452."
+
+msgid "The DNS address is empty."
+msgstr "Адрес DNS пуст."
+
+msgid "Use an IP address, for example 223.5.5.5 or tls://1.1.1.1: this server resolves the names of the others."
+msgstr "Укажите IP-адрес, например 223.5.5.5 или tls://1.1.1.1: этот сервер разрешает имена остальных."
+
+msgid "Required while WARP is on: click Generate WARP config, or fill it in."
+msgstr "Обязательно, пока включен WARP: нажмите «Сгенерировать конфигурацию WARP» или заполните поле вручную."
+
+msgid "Enter an IP address or a range such as 192.168.1.0/24 or fd00::/8."
+msgstr "Введите IP-адрес или диапазон, например 192.168.1.0/24 или fd00::/8."
+
+msgid "This covers every address, which would stop Tun from routing anything."
+msgstr "Это охватывает все адреса — в этом случае Tun вообще перестанет маршрутизировать трафик."
+
+msgid "Connecting"
+msgstr "Подключение"
+
+msgid "Disconnecting"
+msgstr "Отключение"
+
+msgid "Disconnect"
+msgstr "Отключиться"
+
+msgid "Connect"
+msgstr "Подключиться"
+
+msgid "OTP codes"
+msgstr "Коды OTP"
+
+msgid "Show window"
+msgstr "Показать окно"
+
+msgid "Allow other devices to connect"
+msgstr "Разрешить подключаться другим устройствам"

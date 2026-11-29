@@ -631,7 +631,7 @@ impl Ctx {
 
     fn message(&self, text: impl Into<String>) {
         if let Some(ui) = self.ui.upgrade() {
-            ui.set_message(text.into().into());
+            ui.set_message(crate::i18n::tr(&text.into()).into());
         }
     }
 
@@ -792,9 +792,9 @@ impl Ctx {
                         throne_model::subscription::display_name(&p.outbound)
                     )
                 }
-                None => "Not Running".into(),
+                None => crate::i18n::tr("Not Running"),
             },
-            _ => "Not Running".into(),
+            _ => crate::i18n::tr("Not Running"),
         };
         ui.set_running_label(label.into());
         let host = &settings.inbound_address;
@@ -1520,10 +1520,10 @@ impl Ctx {
                 dialog
                     .tabs()
                     .iter()
-                    .map(|t| SharedString::from(*t))
+                    .map(|t| SharedString::from(crate::i18n::tr(t)))
                     .collect::<Vec<_>>(),
             )));
-            ui.set_settings_title(dialog.title().into());
+            ui.set_settings_title(crate::i18n::tr(dialog.title()).into());
         }
         self.settings_tab(0);
     }
@@ -1581,21 +1581,24 @@ impl Ctx {
                 };
                 (
                     3,
-                    shown.iter().map(|s| SharedString::from(*s)).collect(),
+                    shown
+                        .iter()
+                        .map(|s| SharedString::from(crate::i18n::tr(s)))
+                        .collect(),
                     index as i32,
                 )
             }
         };
         SettingRow {
             kind,
-            label: f.label.into(),
+            label: crate::i18n::tr(f.label).into(),
             text: value.into(),
             checked: value == "true",
             options: ModelRc::new(VecModel::from(options)),
             index,
             error: error.unwrap_or_default().into(),
             warning: warning.unwrap_or_default().into(),
-            tip: f.tip.into(),
+            tip: crate::i18n::tr(f.tip).into(),
         }
     }
 
@@ -1618,7 +1621,7 @@ impl Ctx {
                 section = f.section;
                 rows.push(SettingRow {
                     kind: 0,
-                    label: section.into(),
+                    label: crate::i18n::tr(section).into(),
                     ..Default::default()
                 });
                 row_fields.push(None);

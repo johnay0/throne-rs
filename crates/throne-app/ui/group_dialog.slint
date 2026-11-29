@@ -40,78 +40,78 @@ export component GroupDialog inherits Rectangle {
         background: Palette.background;
         border-radius: 6px;
         box := VerticalBox {
-            Text { text: "Edit Group"; font-weight: 700; }
+            Text { text: @tr("Edit Group"); font-weight: 700; }
             GroupBox {
-                title: "Common";
+                title: @tr("Common");
                 GridBox {
                     Row {
-                        Text { text: "Name"; vertical-alignment: center; }
+                        Text { text: @tr("Name"); vertical-alignment: center; }
                         LineEdit { text <=> root.data.name; }
                     }
                     Row {
-                        Text { text: "Type"; vertical-alignment: center; }
+                        Text { text: @tr("Type"); vertical-alignment: center; }
                         ComboBox {
-                            model: ["Basic", "Subscription"];
+                            model: [@tr("Basic"), @tr("Subscription")];
                             enabled: !root.data.editing;
                             current-index <=> root.data.type;
                         }
                     }
                     Row {
-                        Text { text: "Front Proxy"; vertical-alignment: center; }
+                        Text { text: @tr("Front Proxy"); vertical-alignment: center; }
                         ComboBox { model: root.data.proxies; current-index <=> root.data.front; }
                     }
                     Row {
-                        Text { text: "Landing Proxy"; vertical-alignment: center; }
+                        Text { text: @tr("Landing Proxy"); vertical-alignment: center; }
                         ComboBox { model: root.data.proxies; current-index <=> root.data.landing; }
                     }
                     Row {
-                        Text { text: "Routing Profile"; vertical-alignment: center; }
+                        Text { text: @tr("Routing Profile"); vertical-alignment: center; }
                         ComboBox { model: root.data.routes; current-index <=> root.data.route; }
                     }
                     Row {
-                        CheckBox { colspan: 2; text: "Auto clear unavailable profiles"; checked <=> root.data.auto-clear; }
+                        CheckBox { colspan: 2; text: @tr("Auto clear unavailable profiles"); checked <=> root.data.auto-clear; }
                     }
                     Row {
                         HorizontalBox {
                             colspan: 2;
                             padding: 0;
                             alignment: start;
-                            Button { text: "Advanced"; clicked => { root.button("advanced"); } }
+                            Button { text: @tr("Advanced"); clicked => { root.button("advanced"); } }
                         }
                     }
                 }
             }
             if root.data.type == 1: GroupBox {
-                title: "Subscription";
+                title: @tr("Subscription");
                 VerticalBox {
                     padding: 0;
                     HorizontalBox {
                         padding: 0;
-                        Text { text: "URL"; vertical-alignment: center; }
+                        Text { text: @tr("URL"); vertical-alignment: center; }
                         LineEdit {
                             text <=> root.data.url;
                             edited(t) => { root.url-edited(t); }
                         }
                     }
                     if root.data.url-error != "": Text { text: root.data.url-error; color: #d32f2f; wrap: word-wrap; }
-                    CheckBox { text: "Skip automatic update"; checked <=> root.data.skip-update; }
-                    CheckBox { text: "Use the subscription's routing profile"; checked <=> root.data.import-route; }
+                    CheckBox { text: @tr("Skip automatic update"); checked <=> root.data.skip-update; }
+                    CheckBox { text: @tr("Use the subscription's routing profile"); checked <=> root.data.import-route; }
                 }
             }
             if root.data.show-share: GroupBox {
-                title: "Share";
+                title: @tr("Share");
                 HorizontalBox {
                     padding: 0;
                     alignment: start;
-                    Button { text: "Copy profile share links"; clicked => { root.button("copy_links"); } }
-                    Button { text: "Copy profile share links (deep links)"; clicked => { root.button("copy_links_nkr"); } }
+                    Button { text: @tr("Copy profile share links"); clicked => { root.button("copy_links"); } }
+                    Button { text: @tr("Copy profile share links (deep links)"); clicked => { root.button("copy_links_nkr"); } }
                 }
             }
             HorizontalBox {
                 alignment: end;
                 padding: 0;
-                Button { text: "Cancel"; clicked => { root.cancelled(); } }
-                Button { text: "OK"; primary: true; clicked => { root.accepted(); } }
+                Button { text: @tr("Cancel"); clicked => { root.cancelled(); } }
+                Button { text: @tr("OK"); primary: true; clicked => { root.accepted(); } }
             }
         }
     }

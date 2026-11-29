@@ -186,7 +186,7 @@ pub fn fields() -> Vec<Field> {
             Choice(&["System", "English", "简体中文", "فارسی", "Русский"], None),
             "0",
             false,
-            NOT_ACTED_ON,
+            "Applies after a restart; Persian is not translated yet and shows English.",
         ),
         f(
             "General",

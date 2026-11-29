@@ -23,7 +23,7 @@ export component RoutesManager inherits Rectangle {
         background: Palette.background;
         border-radius: 6px;
         VerticalBox {
-            Text { text: "Routing Profiles"; font-weight: 700; }
+            Text { text: @tr("Routing Profiles"); font-weight: 700; }
             ScrollView {
                 vertical-stretch: 1;
                 VerticalBox {
@@ -39,18 +39,18 @@ export component RoutesManager inherits Rectangle {
                         row := HorizontalBox {
                             Text { text: (r.active ? "✓ " : "") + r.name; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                             Text { text: r.kind; vertical-alignment: center; color: Palette.foreground.transparentize(0.4); }
-                            Button { text: "Use"; enabled: !r.active; clicked => { root.clicked("use", r.id); } }
-                            Button { text: "Edit"; clicked => { root.clicked("edit", r.id); } }
-                            Button { text: "Delete"; clicked => { root.clicked("delete", r.id); } }
+                            Button { text: @tr("Use"); enabled: !r.active; clicked => { root.clicked("use", r.id); } }
+                            Button { text: @tr("Edit"); clicked => { root.clicked("edit", r.id); } }
+                            Button { text: @tr("Delete"); clicked => { root.clicked("delete", r.id); } }
                         }
                     }
                 }
             }
             HorizontalBox {
                 padding: 0;
-                Button { text: "New"; clicked => { root.clicked("new", -1); } }
+                Button { text: @tr("New"); clicked => { root.clicked("new", -1); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Close"; primary: true; clicked => { root.closed(); } }
+                Button { text: @tr("Close"); primary: true; clicked => { root.closed(); } }
             }
         }
     }

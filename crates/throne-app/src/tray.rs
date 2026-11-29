@@ -171,7 +171,7 @@ mod imp {
     fn item(label: impl Into<String>, action: &str) -> MenuItem<Tray> {
         let action = action.to_owned();
         StandardItem {
-            label: label.into(),
+            label: crate::i18n::tr(&label.into()),
             activate: Box::new(move |t: &mut Tray| (t.dispatch)(action.clone())),
             ..Default::default()
         }
@@ -181,7 +181,7 @@ mod imp {
     fn check(label: &str, checked: bool, action: &str) -> MenuItem<Tray> {
         let action = action.to_owned();
         CheckmarkItem {
-            label: label.into(),
+            label: crate::i18n::tr(label),
             checked,
             activate: Box::new(move |t: &mut Tray| (t.dispatch)(action.clone())),
             ..Default::default()

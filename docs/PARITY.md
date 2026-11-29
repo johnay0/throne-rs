@@ -193,7 +193,7 @@ preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP)
 | Rule tester, traffic statistics, auto-selector, endpoint details, IP lists, scan instance, WARP finder | 🟡 Traffic Statistics (period, by profile with group, by app, largest first; its chart ⬜); the rest ⬜ |
 | About, update dialog, VPN sign-in dialog, QR share and QR screen scan | 🟡 QR share (qrcodegen, medium ECC, 2-module margin as 1.4.5; deep-link switch) and Copy deep link; About shows the version; QR screen scan, updater and VPN sign-in ⬜ |
 | Themes (system, dark, flat gray, macOS-like), fonts, emoji flags on Windows | ⬜ |
-| Translations: zh_CN, ru_RU | ⬜ |
+| Translations: zh_CN, ru_RU | 🟡 The window's texts, settings labels, tray entries and messages use 1.4.5's zh_CN and ru_RU translations wherever the English text is 1.4.5's (`scripts/translations/gen.py`; about 480 strings each), chosen by the Language setting or the system locale; texts throne-rs words differently stay English |
 | Persian (fa_IR, RTL) translation | — deferred, not required for 1.0.0 |
 
 ## 7. Platforms and packaging

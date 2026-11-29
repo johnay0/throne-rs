@@ -26,7 +26,7 @@ export component ManageGroups inherits Rectangle {
         background: Palette.background;
         border-radius: 6px;
         VerticalBox {
-            Text { text: "Manage Groups"; font-weight: 700; }
+            Text { text: @tr("Manage Groups"); font-weight: 700; }
             ScrollView {
                 vertical-stretch: 1;
                 VerticalBox {
@@ -51,19 +51,19 @@ export component ManageGroups inherits Rectangle {
                                 if g.url != "": Text { text: g.url; overflow: elide; }
                                 if g.info != "": Text { text: g.info; font-size: 11px; wrap: word-wrap; }
                             }
-                            if g.subscription: Button { text: "Update subscription"; clicked => { root.clicked("update", g.id); } }
-                            Button { text: "Edit"; clicked => { root.clicked("edit", g.id); } }
-                            Button { text: "Remove"; clicked => { root.clicked("remove", g.id); } }
+                            if g.subscription: Button { text: @tr("Update subscription"); clicked => { root.clicked("update", g.id); } }
+                            Button { text: @tr("Edit"); clicked => { root.clicked("edit", g.id); } }
+                            Button { text: @tr("Remove"); clicked => { root.clicked("remove", g.id); } }
                         }
                     }
                 }
             }
             HorizontalBox {
                 padding: 0;
-                Button { text: "New group"; clicked => { root.clicked("new", -1); } }
-                Button { text: "Update all subscriptions"; clicked => { root.clicked("update_all", -1); } }
+                Button { text: @tr("New group"); clicked => { root.clicked("new", -1); } }
+                Button { text: @tr("Update all subscriptions"); clicked => { root.clicked("update_all", -1); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Close"; primary: true; clicked => { root.closed(); } }
+                Button { text: @tr("Close"); primary: true; clicked => { root.closed(); } }
             }
         }
     }

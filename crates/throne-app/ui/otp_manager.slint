@@ -42,7 +42,7 @@ export component OtpManager inherits Rectangle {
         background: Palette.background;
         border-radius: 6px;
         if !root.editing: VerticalBox {
-            Text { text: "OTP Manager"; font-weight: 700; }
+            Text { text: @tr("OTP Manager"); font-weight: 700; }
             ScrollView {
                 vertical-stretch: 1;
                 VerticalBox {
@@ -56,51 +56,51 @@ export component OtpManager inherits Rectangle {
                             Text { text: r.name; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                             Text { text: r.code; font-size: 18px; font-weight: 700; vertical-alignment: center; }
                             Text { text: r.timer; vertical-alignment: center; min-width: 40px; color: Palette.foreground.transparentize(0.4); }
-                            Button { text: "Copy"; clicked => { root.clicked("copy", r.id); } }
-                            Button { text: "Edit"; clicked => { root.clicked("edit", r.id); } }
-                            Button { text: "Delete"; clicked => { root.clicked("delete", r.id); } }
+                            Button { text: @tr("Copy"); clicked => { root.clicked("copy", r.id); } }
+                            Button { text: @tr("Edit"); clicked => { root.clicked("edit", r.id); } }
+                            Button { text: @tr("Delete"); clicked => { root.clicked("delete", r.id); } }
                         }
                     }
                 }
             }
             HorizontalBox {
                 padding: 0;
-                Button { text: "Add manually"; clicked => { root.clicked("add", -1); } }
-                Button { text: "Import"; clicked => { root.clicked("import", -1); } }
-                Button { text: "Export"; clicked => { root.clicked("export", -1); } }
+                Button { text: @tr("Add manually"); clicked => { root.clicked("add", -1); } }
+                Button { text: @tr("Import"); clicked => { root.clicked("import", -1); } }
+                Button { text: @tr("Export"); clicked => { root.clicked("export", -1); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Close"; primary: true; clicked => { root.closed(); } }
+                Button { text: @tr("Close"); primary: true; clicked => { root.closed(); } }
             }
         }
         if root.editing: VerticalBox {
-            Text { text: "OTP Entry"; font-weight: 700; }
+            Text { text: @tr("OTP Entry"); font-weight: 700; }
             GridBox {
                 Row {
-                    Text { text: "Name"; vertical-alignment: center; }
-                    LineEdit { text <=> root.form.name; placeholder-text: "How you will refer to this OTP"; edited => { root.form-changed(); } }
+                    Text { text: @tr("Name"); vertical-alignment: center; }
+                    LineEdit { text <=> root.form.name; placeholder-text: @tr("How you will refer to this OTP"); edited => { root.form-changed(); } }
                 }
                 Row {
-                    Text { text: "Secret"; vertical-alignment: center; }
-                    LineEdit { text <=> root.form.secret; placeholder-text: "Base32 secret"; input-type: password; edited => { root.form-changed(); } }
+                    Text { text: @tr("Secret"); vertical-alignment: center; }
+                    LineEdit { text <=> root.form.secret; placeholder-text: @tr("Base32 secret"); input-type: password; edited => { root.form-changed(); } }
                 }
                 Row {
-                    Text { text: "Issuer"; vertical-alignment: center; }
-                    LineEdit { text <=> root.form.issuer; placeholder-text: "Optional, kept for import and export"; edited => { root.form-changed(); } }
+                    Text { text: @tr("Issuer"); vertical-alignment: center; }
+                    LineEdit { text <=> root.form.issuer; placeholder-text: @tr("Optional, kept for import and export"); edited => { root.form-changed(); } }
                 }
                 Row {
-                    Text { text: "Type"; vertical-alignment: center; }
-                    ComboBox { model: ["TOTP (time based)", "HOTP (counter based)"]; current-index <=> root.form.type; selected => { root.form-changed(); } }
+                    Text { text: @tr("Type"); vertical-alignment: center; }
+                    ComboBox { model: [@tr("TOTP (time based)"), @tr("HOTP (counter based)")]; current-index <=> root.form.type; selected => { root.form-changed(); } }
                 }
                 Row {
-                    Text { text: "Algorithm"; vertical-alignment: center; }
-                    ComboBox { model: ["SHA1", "SHA256", "SHA512"]; current-index <=> root.form.algorithm; selected => { root.form-changed(); } }
+                    Text { text: @tr("Algorithm"); vertical-alignment: center; }
+                    ComboBox { model: [@tr("SHA1"), @tr("SHA256"), @tr("SHA512")]; current-index <=> root.form.algorithm; selected => { root.form-changed(); } }
                 }
                 Row {
-                    Text { text: "Digits"; vertical-alignment: center; }
+                    Text { text: @tr("Digits"); vertical-alignment: center; }
                     LineEdit { text <=> root.form.digits; edited => { root.form-changed(); } }
                 }
                 Row {
-                    Text { text: root.form.type == 0 ? "Period (seconds)" : "Counter"; vertical-alignment: center; }
+                    Text { text: root.form.type == 0 ? @tr("Period (seconds)") : @tr("Counter"); vertical-alignment: center; }
                     if root.form.type == 0: LineEdit { text <=> root.form.period; edited => { root.form-changed(); } }
                     if root.form.type == 1: LineEdit { text <=> root.form.counter; edited => { root.form-changed(); } }
                 }
@@ -111,8 +111,8 @@ export component OtpManager inherits Rectangle {
             HorizontalBox {
                 alignment: end;
                 padding: 0;
-                Button { text: "Cancel"; clicked => { root.editing = false; } }
-                Button { text: "OK"; primary: true; clicked => { root.form-accepted(); } }
+                Button { text: @tr("Cancel"); clicked => { root.editing = false; } }
+                Button { text: @tr("OK"); primary: true; clicked => { root.form-accepted(); } }
             }
         }
     }
