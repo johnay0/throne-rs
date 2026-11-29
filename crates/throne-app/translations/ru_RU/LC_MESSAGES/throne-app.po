@@ -375,15 +375,6 @@ msgstr "График"
 msgid "Runtime Stats"
 msgstr "Статистика"
 
-msgid "Settings changed, restart to apply"
-msgstr "Настройки изменены, перезапустите для применения"
-
-msgid "Restart"
-msgstr "Перезапуск"
-
-msgid "Ignore"
-msgstr "Игнорировать"
-
 msgid "Confirmation"
 msgstr "Подтверждение"
 
@@ -1484,3 +1475,42 @@ msgstr "Показать окно"
 
 msgid "Allow other devices to connect"
 msgstr "Разрешить подключаться другим устройствам"
+
+msgid "Restart"
+msgstr "Перезапуск"
+
+msgid "Downloading %1: %2 %3"
+msgstr "Загрузка %1: %2 %3"
+
+msgid "Running exit IP test"
+msgstr "Выполняется тест выходного IP"
+
+msgid "Running service check"
+msgstr "Выполняется проверка сервисов"
+
+msgid "Running URL test"
+msgstr "Выполняется тест задержки"
+
+msgid "Running speed test: %1"
+msgstr "Выполняется тест скорости: %1"
+
+msgid "Server: %1%2, %3"
+msgstr "Сервер: %1%2, %3"
+
+msgid "Settings changed, restart to apply"
+msgstr "Настройки изменены, перезапустите для применения"
+
+msgid "Ignore"
+msgstr "Игнорировать"
+
+msgid "Changed: %1"
+msgstr "Изменено: %1"
+
+msgid "%1 scan in progress %2/%3 (%4%)"
+msgstr "Сканирование %1: %2/%3 (%4%)"
+
+msgid " · %1 found"
+msgstr " · найдено: %1"
+
+msgid "+%1 more"
+msgstr "и еще %1"

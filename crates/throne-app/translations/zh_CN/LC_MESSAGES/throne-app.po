@@ -375,15 +375,6 @@ msgstr "流量图"
 msgid "Runtime Stats"
 msgstr "运行时统计"
 
-msgid "Settings changed, restart to apply"
-msgstr "设置已更改，重启进行应用"
-
-msgid "Restart"
-msgstr "重启"
-
-msgid "Ignore"
-msgstr "忽略"
-
 msgid "Confirmation"
 msgstr "确认"
 
@@ -1484,3 +1475,42 @@ msgstr "显示窗口"
 
 msgid "Allow other devices to connect"
 msgstr "允许其他设备连接"
+
+msgid "Restart"
+msgstr "重启"
+
+msgid "Downloading %1: %2 %3"
+msgstr "正在下载 %1: %2 %3"
+
+msgid "Running exit IP test"
+msgstr "正在运行出口 IP 测试"
+
+msgid "Running service check"
+msgstr "正在运行服务检查"
+
+msgid "Running URL test"
+msgstr "正在运行 URL 测试"
+
+msgid "Running speed test: %1"
+msgstr "正在运行速度测试：%1"
+
+msgid "Server: %1%2, %3"
+msgstr "服务器: %1%2，%3"
+
+msgid "Settings changed, restart to apply"
+msgstr "设置已更改，重启进行应用"
+
+msgid "Ignore"
+msgstr "忽略"
+
+msgid "Changed: %1"
+msgstr "已更改: %1"
+
+msgid "%1 scan in progress %2/%3 (%4%)"
+msgstr "%1 扫描进行中 %2/%3 (%4%)"
+
+msgid " · %1 found"
+msgstr " · 找到 %1 项"
+
+msgid "+%1 more"
+msgstr "%1 项以上"
