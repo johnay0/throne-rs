@@ -1,0 +1,57 @@
+// The Routing Profiles list of `DialogManageRoutes`: each profile with its kind; New, Edit, Delete and Use.
+import { Button, ScrollView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+
+export struct RouteRow {
+    id: int,
+    name: string,
+    // "Rules", "Raw", "Remote".
+    kind: string,
+    active: bool,
+}
+
+export component RoutesManager inherits Rectangle {
+    in property <[RouteRow]> routes;
+    // "edit" / "delete" / "use" a profile, or "new".
+    callback clicked(string, int);
+    callback closed();
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(600px, parent.width - 40px);
+        height: parent.height - 40px;
+        background: Palette.background;
+        border-radius: 6px;
+        VerticalBox {
+            Text { text: "Routing Profiles"; font-weight: 700; }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalBox {
+                    alignment: start;
+                    for r in root.routes: Rectangle {
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        border-radius: 4px;
+                        height: row.preferred-height;
+                        TouchArea {
+                            double-clicked => { root.clicked("edit", r.id); }
+                        }
+                        row := HorizontalBox {
+                            Text { text: (r.active ? "✓ " : "") + r.name; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: r.kind; vertical-alignment: center; color: Palette.foreground.transparentize(0.4); }
+                            Button { text: "Use"; enabled: !r.active; clicked => { root.clicked("use", r.id); } }
+                            Button { text: "Edit"; clicked => { root.clicked("edit", r.id); } }
+                            Button { text: "Delete"; clicked => { root.clicked("delete", r.id); } }
+                        }
+                    }
+                }
+            }
+            HorizontalBox {
+                padding: 0;
+                Button { text: "New"; clicked => { root.clicked("new", -1); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Close"; primary: true; clicked => { root.closed(); } }
+            }
+        }
+    }
+}

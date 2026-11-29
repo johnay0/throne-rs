@@ -7,7 +7,8 @@ import { SettingsDialog, SettingRow } from "settings_dialog.slint";
 import { ManageGroups, ManagedGroup } from "manage_groups.slint";
 import { TrafficGraph, GraphLine } from "traffic_graph.slint";
 import { ProfileEditor } from "profile_editor.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine }
+import { RoutesManager, RouteRow } from "routes_manager.slint";
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -113,6 +114,10 @@ export component MainWindow inherits Window {
     in property <string> editor-error;
     callback editor-mode-chosen(int);
     callback editor-accepted();
+    // Routing Settings' profile list.
+    in-out property <bool> routes-open: false;
+    in property <[RouteRow]> route-rows;
+    callback routes-clicked(string, int);
     // Manage Groups.
     in-out property <bool> manage-groups-open: false;
     in property <[ManagedGroup]> managed-groups;
@@ -228,6 +233,7 @@ export component MainWindow inherits Window {
                 routing-menu := ContextMenuArea {
                     Menu {
                         MenuItem { title: "Routing Settings"; activated => { root.action("menu_routing_settings"); } }
+                        MenuItem { title: "Routing Profiles"; activated => { root.action("menu_routing_profiles"); } }
                     }
                 }
             }
@@ -475,6 +481,12 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.routes-open: RoutesManager {
+        routes: root.route-rows;
+        clicked(what, id) => { root.routes-clicked(what, id); }
+        closed => { root.routes-open = false; }
     }
 
     if root.editor-title != "": ProfileEditor {

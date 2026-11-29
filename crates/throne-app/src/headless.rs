@@ -20,6 +20,7 @@ use tokio::sync::{Mutex, watch};
 use crate::run::DbBuilder;
 
 mod routes_api;
+pub(crate) use routes_api::Env as RouteEnv;
 
 /// `--api-listen` default.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:9095";

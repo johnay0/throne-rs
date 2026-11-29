@@ -16,7 +16,7 @@ use throne_model::{Profile, RouteDns, Settings};
 use super::{Router, T_GROUPS, T_STATUS, body_object};
 
 /// What the routing-profile code reads: the database, the settings and the programs the traffic stats saw.
-struct Env<'a> {
+pub(crate) struct Env<'a> {
     db: &'a throne_db::Database,
     settings: Settings,
     /// `ProcessRules`' known spellings: exact names, and by lowercase name.
@@ -25,7 +25,7 @@ struct Env<'a> {
 }
 
 impl<'a> Env<'a> {
-    fn new(db: &'a throne_db::Database, db_path: &std::path::Path) -> Self {
+    pub(crate) fn new(db: &'a throne_db::Database, db_path: &std::path::Path) -> Self {
         let mut names = (HashSet::new(), HashMap::new());
         let mut paths = (HashSet::new(), HashMap::new());
         let stats = db_path.with_file_name("throne_stats.db");
