@@ -117,9 +117,24 @@ fn not_parsed() -> LinkError {
     LinkError::Invalid("Could not be parsed.".into())
 }
 
+/// A failed parse that still names what it read: the import report's label is taken from it.
+fn failed_with(out: &Obj) -> LinkError {
+    crate::diag::stash_bean(out);
+    not_parsed()
+}
+
+/// A failed deep link: the address and name read so far label the report.
+fn deep_fail(server: &str, port: i64, name: &str) -> LinkError {
+    let mut out = Obj::new();
+    put_str(&mut out, "tag", name);
+    put_str(&mut out, "server", server);
+    put_positive(&mut out, "server_port", port);
+    failed_with(&out)
+}
+
 fn finish(out: Obj, kind: &str, name: String) -> Result<Outbound, LinkError> {
     match validate(&out) {
-        Ok(()) => Ok(Outbound::from_json(out)),
+        Ok(()) => Ok(Outbound::from_json(crate::singbox::stored(out))),
         Err(Problem::Refused(reason)) => Err(LinkError::Invalid(reason)),
         Err(Problem::Unported(_)) => Err(LinkError::Unported {
             kind: crate::registry_id(kind).into(),
@@ -320,15 +335,16 @@ fn parse_trusttunnel_deep_link(payload: &str) -> Result<Outbound, LinkError> {
     let mut tls = TlsBean::default();
     let (mut server, mut port, mut name) = (String::new(), 0i64, String::new());
     let mut have_address = false;
+    let mut extra_addresses = 0;
     let mut pos = 0usize;
     while pos < data.len() {
         let (Some(tag), Some(length)) =
             (read_varint(&data, &mut pos), read_varint(&data, &mut pos))
         else {
-            return Err(not_parsed());
+            return Err(deep_fail(&server, port, &name));
         };
         if length > (data.len() - pos) as u64 {
-            return Err(not_parsed());
+            return Err(deep_fail(&server, port, &name));
         }
         let value = &data[pos..pos + length as usize];
         pos += length as usize;
@@ -338,16 +354,18 @@ fn parse_trusttunnel_deep_link(payload: &str) -> Result<Outbound, LinkError> {
             0x00 => {
                 let mut at = 0;
                 if read_varint(value, &mut at).is_none_or(|v| v > 2) {
-                    return Err(not_parsed());
+                    return Err(deep_fail(&server, port, &name));
                 }
             }
             0x01 => tls.server_name = text,
             0x02 => {
-                if !have_address {
-                    let address =
-                        QtUrl::parse(&format!("tt://{text}")).map_err(|_| not_parsed())?;
+                if have_address {
+                    extra_addresses += 1;
+                } else {
+                    let address = QtUrl::parse(&format!("tt://{text}"))
+                        .map_err(|_| deep_fail(&server, port, &name))?;
                     if address.host.is_empty() || address.bad_port.is_some() {
-                        return Err(not_parsed());
+                        return Err(deep_fail(&server, port, &name));
                     }
                     server = address.host;
                     // QUrl::port(443): the default only when no port is written.
@@ -369,7 +387,7 @@ fn parse_trusttunnel_deep_link(payload: &str) -> Result<Outbound, LinkError> {
             0x08 => {
                 tls.certificate = der_chain_to_pem(value);
                 if tls.certificate.is_empty() {
-                    return Err(not_parsed());
+                    return Err(deep_fail(&server, port, &name));
                 }
             }
             0x09 => tt.quic = value.first() == Some(&2),
@@ -382,7 +400,7 @@ fn parse_trusttunnel_deep_link(payload: &str) -> Result<Outbound, LinkError> {
             0x0C => name = text,
             0x0E => {
                 if !text.starts_with("https://") {
-                    return Err(not_parsed());
+                    return Err(deep_fail(&server, port, &name));
                 }
             }
             0x0F => tt.client_random_auth_key = text.trim().to_owned(),
@@ -392,12 +410,21 @@ fn parse_trusttunnel_deep_link(payload: &str) -> Result<Outbound, LinkError> {
     if !tt.client_random_auth_key.is_empty() {
         tt.client_random.clear();
     }
+    if extra_addresses > 0 {
+        crate::diag::warn(
+            "address",
+            format!(
+                "The link lists {extra_addresses} more server address(es); only the first one was imported."
+            ),
+            "",
+        );
+    }
     if !have_address
         || tls.server_name.is_empty()
         || tt.username.is_empty()
         || tt.password.is_empty()
     {
-        return Err(not_parsed());
+        return Err(deep_fail(&server, port, &name));
     }
     tls.enabled = true;
     let mut out = Obj::new();
@@ -444,7 +471,7 @@ pub(crate) fn parse_trusttunnel(link: &str) -> Result<Outbound, LinkError> {
         out.insert("server_port".into(), 443.into());
     }
     if tt.username.is_empty() || tt.password.is_empty() || u.host.is_empty() {
-        return Err(not_parsed());
+        return Err(failed_with(&out));
     }
     tt.export_into(&mut out);
     out.insert("tls".into(), tls.export().into());
@@ -792,14 +819,7 @@ pub(crate) fn parse_hysteria(link: &str) -> Result<Outbound, LinkError> {
     let (mut obfs, mut obfs_type) = (String::new(), "salamander".to_owned());
     let (mut min_size, mut max_size) = (0, 0);
     if v1 {
-        if let Some(p) = q.get("protocol")
-            && !p.trim().is_empty()
-            && !p.trim().eq_ignore_ascii_case("udp")
-        {
-            return Err(LinkError::Invalid(
-                "Only the udp protocol is supported, so this server cannot be reached.".into(),
-            ));
-        }
+        // `hysteriaRejectTransport` reports a protocol other than udp, which refuses the profile.
         if let Some(v) = q.full("obfsParam") {
             obfs = v;
         }
@@ -841,11 +861,11 @@ pub(crate) fn parse_hysteria(link: &str) -> Result<Outbound, LinkError> {
                 *target = n;
             }
         }
-        if obfs_type == "gecko" {
-            return Err(LinkError::Unported {
-                kind: "hysteria".into(),
-                name: u.fragment.clone().unwrap_or_default(),
-            });
+        // `hysteriaDropBadGeckoSizes`: sizes the core would refuse are reported and dropped.
+        if obfs_type == "gecko"
+            && crate::diag::validate_ext::hysteria_gecko_sizes(min_size, max_size).is_some()
+        {
+            (min_size, max_size) = (0, 0);
         }
         if let Some(v) = q.get("hop_interval_max") {
             put_str(&mut out, "hop_interval_max", &import_duration_text(&v));
@@ -906,9 +926,8 @@ pub(crate) fn parse_hysteria(link: &str) -> Result<Outbound, LinkError> {
             {
                 STANDARD.encode(lenient_base64(pin))
             } else {
-                return Err(LinkError::Invalid(
-                    "The certificate pin must be a SHA-256 hash in hex (64 characters) or base64 (44 characters).".into(),
-                ));
+                // Reported, and the report refuses the profile.
+                continue;
             };
             if !tls.certificate_sha256.contains(&hash) {
                 tls.certificate_sha256.push(hash);
@@ -951,7 +970,7 @@ pub(crate) fn parse_hysteria(link: &str) -> Result<Outbound, LinkError> {
     )
 }
 
-/// `wireguard::ParseFromLink` (the URL form; AmneziaWG parameters are not ported).
+/// `wireguard::ParseFromLink` (the URL form).
 pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
     if QtUrl::parse(link)?.bad_port.is_some() {
         return Err(not_parsed());
@@ -994,9 +1013,8 @@ pub(crate) fn parse_wireguard(link: &str) -> Result<Outbound, LinkError> {
     for key in AMNEZIA {
         if let Some(v) = q.full(key) {
             let a = amnezia.get_or_insert_with(Default::default);
-            if let Some(Err(e)) = a.set_text(key, &v) {
-                return Err(LinkError::Invalid(e));
-            }
+            // A bad S1-S4 is reported (`wireguardAmneziaInt`) and refuses the profile through the report.
+            let _ = a.set_text(key, &v);
         }
     }
     let mut out = Obj::new();

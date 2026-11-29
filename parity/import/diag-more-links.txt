@@ -1,0 +1,15 @@
+hysteria2://pw@hw.example.com:443?sni=hw.example.com&upmbps=fast&hop_interval=5&bbr_profile=wild&obfs=gecko&obfs-password=o&min_packet_size=1500&max_packet_size=600#hy2-warn
+hysteria2://pw@hb.example.com:443?sni=hb.example.com&pinSHA256=zz#hy2-badpin
+hysteria://hb1.example.com:443?protocol=faketcp&auth_base64=%21%21#hy1-bad
+hysteria2://pw@hp.example.com:7000-6000,9000?sni=hp.example.com&hop_interval=2s#hy2-ports
+wg://162.159.192.2:2408?private_key=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8%3D&public_key=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA%3D&local_address=10.0.0.2/32,300.1.1.1&reserved=1-2&keepalive=x&jmin=9&jmax=3&h1=5&h2=5#wg-warn
+wg://162.159.192.3:2408?private_key=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8%3D&public_key=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA%3D&local_address=10.0.0.2/32&s1=99999#wg-bad-s1
+ssh://ssh2.example.com:22?user=u&host_key=c3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUFBQkFnTUVCUVlIQ0FrS0N3d05EZzhRRVJJVEZCVVdGeGdaR2hzY0hSNGY-!!!&client_version=OpenSSH#ssh-warn
+ssh://u@ssh3.example.com:22?private_key=c3NoLWVkMjU1MTkgQUFBQUMzTnphIGtleQ#ssh-pub
+naive+quic://u:p@nq.example.com:443?congestion_control=vegas&insecure-concurrency=x&extra-headers=Nocolon#nv-warn
+mierus://u:p@m2.example.com?port=3000-2000&port=x&protocol=TCP&multiplexing=MAX&traffic-pattern=%21%21#mi-warn
+mierus://:p@m3.example.com?port=2999&protocol=TCP#mi-nouser
+snell://psk@sn2.example.com:443?version=6&obfs=http&network=sctp#sn-warn
+snell://psk@sn3.example.com:443?version=3#sn-v3
+tt://u@tt2.example.com:443#tt-nopass
+tt://u:p@tt3.example.com:443?congestion_control=vegas&client_random=zz#tt-bad

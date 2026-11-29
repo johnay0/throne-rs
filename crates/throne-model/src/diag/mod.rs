@@ -8,9 +8,11 @@
 
 pub mod config;
 pub(crate) mod parse;
+pub(crate) mod parse_ext;
 pub mod report;
 pub(crate) mod rules;
 pub mod validate;
+pub(crate) mod validate_ext;
 
 use std::cell::RefCell;
 
@@ -75,6 +77,8 @@ struct Collected {
     unported: Vec<String>,
     /// The bean the last `Validate` ran on (what a refused profile's report label is taken from).
     bean: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The 1.4.5 parser returned false (as opposed to parsing and reporting an Error).
+    parse_failed: bool,
 }
 
 thread_local! {
@@ -129,6 +133,11 @@ impl Scope {
         self.with(|c| c.bean.clone())
     }
 
+    /// Whether 1.4.5's parser would have returned false here.
+    pub fn parse_failed(&self) -> bool {
+        self.with(|c| c.parse_failed)
+    }
+
     /// Types parsed here whose diagnostics are not ported (see [`validate::ported`]).
     pub fn unported(&self) -> Vec<String> {
         self.with(|c| c.unported.clone())
@@ -156,6 +165,15 @@ pub fn report(issue: Issue) {
             c.issues.push(issue);
         }
     });
+}
+
+/// Whether the innermost scope holds an Error.
+pub(crate) fn reported_error() -> bool {
+    STACK.with(|s| {
+        s.borrow()
+            .last()
+            .is_some_and(|c| c.issues.iter().any(Issue::is_error))
+    })
 }
 
 /// `ParseDiag::Warn`.
@@ -203,6 +221,15 @@ pub(crate) fn mark_validate() {
             && c.validate_start.is_none()
         {
             c.validate_start = Some(c.issues.len());
+        }
+    });
+}
+
+/// Notes that 1.4.5's parser returns false at this point.
+pub(crate) fn fail_parse() {
+    STACK.with(|s| {
+        if let Some(c) = s.borrow_mut().last_mut() {
+            c.parse_failed = true;
         }
     });
 }

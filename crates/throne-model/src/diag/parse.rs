@@ -16,30 +16,30 @@ type Obj = Map<String, Value>;
 
 const DURATION_KEYS: [&str; 2] = ["idle_timeout", "ping_timeout"];
 
-fn s<'a>(o: &'a Obj, key: &str) -> &'a str {
+pub(super) fn s<'a>(o: &'a Obj, key: &str) -> &'a str {
     o.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn obj(o: &Obj, key: &str) -> Obj {
+pub(super) fn obj(o: &Obj, key: &str) -> Obj {
     o.get(key)
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default()
 }
 
-fn query_of(link: &str) -> LinkQuery {
+pub(super) fn query_of(link: &str) -> LinkQuery {
     let before_fragment = link.split('#').next().unwrap_or_default();
     LinkQuery::new(before_fragment.split_once('?').map_or("", |(_, q)| q))
 }
 
-fn scheme_of(link: &str) -> String {
+pub(super) fn scheme_of(link: &str) -> String {
     link.split_once("://")
         .map(|(s, _)| s.to_lowercase())
         .unwrap_or_default()
 }
 
 /// `ImportTlsFingerprint`: reports a fingerprint that is dropped.
-fn tls_fingerprint(raw: &str, field: &str) {
+pub(super) fn tls_fingerprint(raw: &str, field: &str) {
     let fp = raw.trim();
     if let Some(message) = sing_box_fingerprint(fp)
         && sing_box_fingerprint(&fp.to_lowercase()).is_some()
@@ -91,7 +91,7 @@ fn pins_from_pcs(pcs: &str, field: &str) {
 // ---- links ------------------------------------------------------------------------------------------
 
 /// `DialFields::ParseFromLink`.
-fn dial_link(q: &LinkQuery) {
+pub(super) fn dial_link(q: &LinkQuery) {
     for key in [
         "connect_timeout",
         "inet4_bind_address",
@@ -105,7 +105,7 @@ fn dial_link(q: &LinkQuery) {
 }
 
 /// `TLS::ParseFromLink` with `uTLS::ParseFromLink` and `Reality::ParseFromLink`.
-fn tls_link(q: &LinkQuery, scheme: &str, utls_supported: bool) {
+pub(super) fn tls_link(q: &LinkQuery, scheme: &str, utls_supported: bool) {
     for key in ["tls_min_version", "tls_max_version"] {
         if let Some(version) = q.get(key) {
             let version = version.trim();
@@ -193,7 +193,7 @@ fn transport_link(q: &LinkQuery) {
 }
 
 /// `ReadQueryInt` with the default range.
-fn read_query_int(q: &LinkQuery, key: &str) {
+pub(super) fn read_query_int(q: &LinkQuery, key: &str) {
     if let Some(text) = q.get(key) {
         let text = text.trim();
         accept_optional(
@@ -222,7 +222,7 @@ fn multiplex_link(q: &LinkQuery) {
 }
 
 /// `QUICFields::ParseFromLink`.
-fn quic_link(q: &LinkQuery) {
+pub(super) fn quic_link(q: &LinkQuery) {
     for key in ["quic_idle_timeout", "quic_keep_alive_period"] {
         if let Some(value) = q.get(key) {
             let value = value.trim();
@@ -494,7 +494,7 @@ pub(crate) fn link(kind: &str, link: &str) {
             }
             tls_link(&q, &scheme, true);
         }
-        _ => {}
+        _ => super::parse_ext::link(kind, link, &q, &scheme),
     }
 }
 
@@ -577,7 +577,7 @@ fn vmess_link(link: &str, q: &LinkQuery) {
 // ---- sing-box JSON ----------------------------------------------------------------------------------
 
 /// `JsonStringList`'s reports.
-fn json_string_list(o: &Obj, key: &str, field: &str) -> Vec<String> {
+pub(crate) fn json_string_list(o: &Obj, key: &str, field: &str) -> Vec<String> {
     match o.get(key) {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::String(t)) => vec![t.clone()],
@@ -601,7 +601,7 @@ fn json_string_list(o: &Obj, key: &str, field: &str) -> Vec<String> {
 }
 
 /// `DialFields::ParseFromJson` (importing).
-fn dial_json(o: &Obj) {
+pub(super) fn dial_json(o: &Obj) {
     for key in [
         "connect_timeout",
         "inet4_bind_address",
@@ -632,7 +632,7 @@ fn dial_json(o: &Obj) {
 }
 
 /// `TLS::ParseFromJson` (importing).
-fn tls_json(t: &Obj, utls_supported: bool) {
+pub(super) fn tls_json(t: &Obj, utls_supported: bool) {
     if t.is_empty() {
         return;
     }
@@ -714,7 +714,7 @@ fn multiplex_json(m: &Obj) {
 }
 
 /// `QUICFields::ParseFromJson` (importing) on the top-level keys.
-fn quic_json(o: &Obj) {
+pub(super) fn quic_json(o: &Obj) {
     for key in ["idle_timeout", "keep_alive_period"] {
         if o.contains_key(key) {
             let value = s(o, key).trim();
@@ -812,6 +812,6 @@ pub(crate) fn json(kind: &str, o: &Obj) {
             tls_json(&obj(o, "tls"), true);
         }
         "shadowtls" => tls_json(&obj(o, "tls"), true),
-        _ => {}
+        _ => super::parse_ext::json(kind, o),
     }
 }

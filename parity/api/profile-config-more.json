@@ -1,0 +1,483 @@
+{
+ "description": "Profile diagnostics and config editing (PUT /v1/profiles/{id}/config) for Hysteria, WireGuard, SSH, Naive, Mieru, Snell, TrustTunnel and MASQUE: import warnings and refusals from links, sing-box JSON and a WireGuard .conf, then edits with links and outbounds.",
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "hysteria2://pw@h.example.com:443?sni=h.example.com#hy2\nhysteria://h1.example.com:443?auth=x&upmbps=10&downmbps=50&sni=h1.example.com#hy1\nwg://162.159.192.1:2408?private_key=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8%3D&public_key=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA%3D&local_address=10.0.0.2/32#wg\nssh://u:p@ssh.example.com:22#ssh\nnaive+https://u:p@n.example.com:443#nv\nmierus://u:p@m.example.com?port=2999&protocol=TCP&profile=default#mi\nsnell://psk@sn.example.com:443?version=4#sn\ntt://u:p@tt.example.com:443#tt"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "[{\"type\": \"masque\", \"tag\": \"mq\", \"server\": \"162.159.198.1\", \"server_port\": 443, \"private_key\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\", \"address\": [\"172.16.0.2/32\"]}]"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "hysteria2://pw@hw.example.com:443?sni=hw.example.com&upmbps=fast&hop_interval=5&bbr_profile=wild&obfs=gecko&obfs-password=o&min_packet_size=1500&max_packet_size=600#hy2-warn\nhysteria2://pw@hb.example.com:443?sni=hb.example.com&pinSHA256=zz#hy2-badpin\nhysteria://hb1.example.com:443?protocol=faketcp&auth_base64=%21%21#hy1-bad\nhysteria2://pw@hp.example.com:7000-6000,9000?sni=hp.example.com&hop_interval=2s#hy2-ports\nwg://162.159.192.2:2408?private_key=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8%3D&public_key=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA%3D&local_address=10.0.0.2/32,300.1.1.1&reserved=1-2&keepalive=x&jmin=9&jmax=3&h1=5&h2=5#wg-warn\nwg://162.159.192.3:2408?private_key=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8%3D&public_key=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA%3D&local_address=10.0.0.2/32&s1=99999#wg-bad-s1\nssh://ssh2.example.com:22?user=u&host_key=c3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUFBQkFnTUVCUVlIQ0FrS0N3d05EZzhRRVJJVEZCVVdGeGdaR2hzY0hSNGY-!!!&client_version=OpenSSH#ssh-warn\nssh://u@ssh3.example.com:22?private_key=c3NoLWVkMjU1MTkgQUFBQUMzTnphIGtleQ#ssh-pub\nnaive+quic://u:p@nq.example.com:443?congestion_control=vegas&insecure-concurrency=x&extra-headers=Nocolon#nv-warn\nmierus://u:p@m2.example.com?port=3000-2000&port=x&protocol=TCP&multiplexing=MAX&traffic-pattern=%21%21#mi-warn\nmierus://:p@m3.example.com?port=2999&protocol=TCP#mi-nouser\nsnell://psk@sn2.example.com:443?version=6&obfs=http&network=sctp#sn-warn\nsnell://psk@sn3.example.com:443?version=3#sn-v3\ntt://u@tt2.example.com:443#tt-nopass\ntt://u:p@tt3.example.com:443?congestion_control=vegas&client_random=zz#tt-bad"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "[{\"type\": \"hysteria2\", \"tag\": \"j-hy2\", \"server\": \"jh.example.com\", \"server_port\": 443, \"password\": \"p\", \"server_ports\": [\"2000:3000\", \"x\"], \"hop_interval\": \"1s\", \"hop_interval_max\": \"bad\", \"obfs\": {\"type\": \"weird\", \"password\": \"o\"}, \"tls\": {\"enabled\": true, \"server_name\": \"jh.example.com\"}}, {\"type\": \"hysteria\", \"tag\": \"j-hy1\", \"server\": \"jh1.example.com\", \"server_port\": 443, \"up\": \"lots\", \"down\": -1, \"auth\": \"!!\", \"tls\": {\"enabled\": true}}, {\"type\": \"wireguard\", \"tag\": \"j-wg\", \"private_key\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\", \"address\": [\"10.0.0.2/32\", \"10.0.0.3/40\"], \"peers\": [{\"address\": \"wg.example.com\", \"port\": 51820, \"public_key\": \"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=\", \"reserved\": \"AQI=\", \"persistent_keepalive_interval\": \"9-3\"}, {\"address\": \"x\"}], \"udp_timeout\": \"z\", \"amnezia_wg\": {\"i1\": \"<q>\", \"header_protection_key\": \"short\"}}, {\"type\": \"ssh\", \"tag\": \"j-ssh\", \"server\": \"js.example.com\", \"server_port\": 22, \"private_key\": \"PuTTY-User-Key-File-3: ssh-ed25519\", \"private_key_path\": \"/k\", \"host_key\": [\"junk\"]}, {\"type\": \"naive\", \"tag\": \"j-nv\", \"server\": \"jn.example.com\", \"server_port\": 443, \"quic\": true, \"quic_congestion_control\": \"vegas\", \"extra_headers\": {\"bad name\": \"v\"}, \"tls\": {\"enabled\": true, \"certificate\": [1, \"x\"]}}, {\"type\": \"mieru\", \"tag\": \"j-mi\", \"server\": \"jm.example.com\", \"server_port\": 2999, \"username\": \"u\", \"password\": \"p\", \"transport\": \"QUIC\", \"multiplexing\": \"MULTIPLEXING_LOW\", \"traffic_pattern\": \"abc\"}, {\"type\": \"snell\", \"tag\": \"j-sn\", \"server\": \"jsn.example.com\", \"server_port\": 443, \"psk\": \"k\", \"version\": 4, \"network\": [\"tcp\", \"sctp\"], \"obfs_mode\": \"tls\", \"obfs_host\": \"o.example.com\", \"mode\": \"unshaped\"}, {\"type\": \"masque\", \"tag\": \"j-mq\", \"server\": \"162.159.198.1\", \"server_port\": 443, \"private_key\": \"nope\", \"peer_public_key\": \"x\", \"address\": [\"172.16.0.2\", \"bad\"], \"http_version\": 5}, {\"type\": \"trusttunnel\", \"tag\": \"j-tt\", \"server\": \"jt.example.com\", \"server_port\": 443, \"username\": \"u\", \"password\": \"p\", \"quic_congestion_control\": \"vegas\", \"custom_sni\": \"c.example.com\", \"client_random_auth_key\": \"abcd\", \"tls\": {\"enabled\": true, \"server_name\": \"jt.example.com\", \"ech\": {\"enabled\": true}}}]"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "[Interface]\nPrivateKey = AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\nAddress = 10.0.0.2/32\nFooBar = 1\nS1 = 70000\n[Peer]\nPublicKey = AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=\nEndpoint = wg.example.com:99999\nAllowedIPs = 10.0.0.0/8\n[Peer]\nPublicKey = AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=\n"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "hysteria2://pw@h2.example.com:443?sni=h2.example.com&pinSHA256=zz#p"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "hysteria2://pw@h3.example.com:443?sni=h3.example.com&upmbps=fast&hop_interval=bad#w"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "hysteria://h4.example.com:443?protocol=faketcp#v1"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "hysteria2",
+     "server": "h5.example.com",
+     "server_ports": [
+      "1:2:3"
+     ],
+     "obfs": {
+      "type": "odd",
+      "password": "x"
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "socks",
+     "server": "h5.example.com",
+     "server_port": 1
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "hysteria2",
+     "tag": "hj",
+     "server": "h6.example.com",
+     "server_ports": [
+      "2000-3000"
+     ],
+     "hop_interval_max": "60s",
+     "password": "p",
+     "tls": {
+      "enabled": true,
+      "server_name": "h6.example.com"
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "hysteria",
+     "tag": "hv1",
+     "server": "h7.example.com",
+     "server_port": 443,
+     "auth_str": "a",
+     "tls": {
+      "enabled": true
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "link": "wg://162.159.192.4:2408?private_key=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8%3D&public_key=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA%3D&local_address=10.0.0.2/32&reserved=1-2&s1=99999#w"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "link": "[Interface]\nPrivateKey = AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=\n"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "link": "[Interface]\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=\nEndpoint = wg.example.com:51820\n"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "link": "[Interface]\nPrivateKey = AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\nAddress = 10.0.0.2\nMTU = big\nDNS = 1.1.1.1\nTable = off\nOdd = 1\n[Peer]\nPublicKey = AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=\nEndpoint = wg.example.com:51820\nAllowedIPs = 0.0.0.0/0, ::/0\n"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "outbound": {
+     "type": "wireguard",
+     "private_key": "short",
+     "address": [],
+     "peers": [
+      {
+       "address": "wg2.example.com",
+       "port": 51820,
+       "public_key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
+      },
+      {
+       "address": "z"
+      }
+     ]
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "outbound": {
+     "type": "wireguard",
+     "tag": "wj",
+     "private_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+     "address": [
+      "10.0.0.9/32"
+     ],
+     "peers": [
+      {
+       "address": "wg3.example.com",
+       "port": 51820,
+       "public_key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+       "reserved": [
+        1,
+        2
+       ]
+      }
+     ],
+     "amnezia_wg": {
+      "jmin": 50,
+      "jmax": 10
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "link": "ssh://ssh5.example.com:22?user=u&host_key=!!!&client_version=x#s"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "outbound": {
+     "type": "ssh",
+     "server": "ssh6.example.com",
+     "server_port": 22,
+     "private_key": "ssh-ed25519 AAAAC3Nza key",
+     "host_key": [
+      "junk"
+     ]
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "outbound": {
+     "type": "ssh",
+     "tag": "sj",
+     "server": "ssh7.example.com",
+     "user": "u",
+     "password": "p",
+     "host_key": [
+      "@cert-authority *.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"
+     ],
+     "client_version": "Go"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/5/config",
+   {
+    "link": "naive+quic://u:p@n2.example.com:443?congestion_control=vegas&insecure-concurrency=-1#n"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/5/config",
+   {
+    "outbound": {
+     "type": "naive",
+     "tag": "nj",
+     "server": "n3.example.com",
+     "server_port": 443,
+     "extra_headers": {
+      "bad name": "v"
+     },
+     "quic": true,
+     "quic_congestion_control": "BBR2"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/5/config",
+   {
+    "outbound": {
+     "type": "naive",
+     "server": "n4.example.com",
+     "server_port": 443,
+     "quic": true,
+     "quic_congestion_control": "odd"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/6/config",
+   {
+    "link": "mierus://u:p@m4.example.com?port=4000-3000&protocol=TCP&multiplexing=MAX#m"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/6/config",
+   {
+    "outbound": {
+     "type": "mieru",
+     "server": "m5.example.com",
+     "server_port": 2999,
+     "transport": "TCP"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/6/config",
+   {
+    "outbound": {
+     "type": "mieru",
+     "tag": "mj",
+     "server": "m6.example.com",
+     "server_ports": [
+      "3000-3010"
+     ],
+     "username": "u",
+     "password": "p",
+     "transport": "udp",
+     "traffic_pattern": "AAAA"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/7/config",
+   {
+    "link": "snell://psk@sn4.example.com:443?version=5#s"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/7/config",
+   {
+    "link": "snell://psk@sn5.example.com:443?version=6&obfs=http&mode=unshaped#s6"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/7/config",
+   {
+    "outbound": {
+     "type": "snell",
+     "tag": "snj",
+     "server": "sn6.example.com",
+     "server_port": 443,
+     "psk": "k",
+     "network": "sctp",
+     "mode": "x"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/7/config",
+   {
+    "outbound": {
+     "type": "snell",
+     "server": "sn7.example.com",
+     "server_port": 443,
+     "version": 2
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/8/config",
+   {
+    "link": "tt://u@tt4.example.com:443#t"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/8/config",
+   {
+    "link": "tt://u:p@tt5.example.com:443?congestion_control=vegas&custom_sni=c.example.com#t2"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/8/config",
+   {
+    "outbound": {
+     "type": "trusttunnel",
+     "server": "tt6.example.com",
+     "server_port": 443,
+     "username": "u",
+     "password": "p",
+     "client_random": "zz",
+     "client_random_auth_key": "ab",
+     "tls": {
+      "enabled": true,
+      "disable_sni": true
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/9/config",
+   {
+    "link": "masque://x"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/9/config",
+   {
+    "outbound": {
+     "type": "masque",
+     "server": "162.159.198.2",
+     "private_key": "nope",
+     "address": [
+      "10.1.1.1",
+      "bad"
+     ],
+     "http_version": 5
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/9/config",
+   {
+    "outbound": {
+     "type": "masque",
+     "tag": "mqj",
+     "server": "162.159.198.3",
+     "private_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+     "address": [
+      "10.1.1.1"
+     ],
+     "http_version": 3,
+     "tls": {
+      "enabled": true,
+      "server_name": "x.example.com"
+     }
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/2/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/3/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/4/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/5/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/6/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/7/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/8/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/9/config",
+   null
+  ]
+ ]
+}

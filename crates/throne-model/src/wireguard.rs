@@ -1,16 +1,14 @@
 //! The WireGuard / AmneziaWG bean (`src/configs/outbounds/wireguard.cpp`): its fields, the
-//! `.conf` file reader, the AmneziaWG readers of every import path, `ExportToJson` and the AmneziaWG
-//! part of `Validate`.
+//! `.conf` file reader, the AmneziaWG readers of every import path and `ExportToJson` (`Validate` is in
+//! `diag::validate_ext`).
 
 use serde_json::{Map, Value, json};
 
-use crate::singbox::{base64_key_ok, cidr_ok, int_or_range_ok, put_positive, put_str, put_true};
+use crate::singbox::{cidr_ok, int_or_range_ok, put_positive, put_str, put_true};
 
 type Obj = Map<String, Value>;
 
 const INT_MAX: i64 = i32::MAX as i64;
-const UINT32_MAX: i64 = u32::MAX as i64;
-
 /// The AmneziaWG fields; `None` on the bean means plain WireGuard.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Amnezia {
@@ -312,134 +310,6 @@ impl WgBean {
     }
 }
 
-/// The AmneziaWG part of `wireguard::Validate` (`AmneziaIssues`), over the stored `amnezia_wg`.
-pub(crate) fn amnezia_problem(a: &Obj) -> Option<String> {
-    let int = |k: &str| a.get(k).and_then(Value::as_i64).unwrap_or(0);
-    let text = |k: &str| {
-        a.get(k)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    for k in ["s1", "s2", "s3", "s4"] {
-        if int(k) > 65535 {
-            return Some(format!("{k} must be a whole number from 0 to 65535."));
-        }
-    }
-    let headers = ["h1", "h2", "h3", "h4"].map(text);
-    for (n, h) in headers.iter().enumerate() {
-        if !int_or_range_ok(h, UINT32_MAX) {
-            return Some(format!(
-                "H{} must be a whole number or a range like 10-20.",
-                n + 1
-            ));
-        }
-    }
-    // AmneziaHeaders: the four magic headers must not overlap (unset ones are 1, 2, 3 and 4).
-    let ranges: Vec<(i64, i64)> = headers
-        .iter()
-        .enumerate()
-        .map(|(n, h)| {
-            let t = h.trim();
-            if t.is_empty() {
-                return (n as i64 + 1, n as i64 + 1);
-            }
-            match t.split_once('-') {
-                Some((lo, hi)) => (lo.parse().unwrap_or(0), hi.parse().unwrap_or(0)),
-                None => {
-                    let v = t.parse().unwrap_or(0);
-                    (v, v)
-                }
-            }
-        })
-        .collect();
-    for i in 0..ranges.len() {
-        for j in i + 1..ranges.len() {
-            if ranges[i].0 <= ranges[j].1 && ranges[j].0 <= ranges[i].1 {
-                return Some(format!(
-                    "H{} and H{} overlap; each magic header needs its own number or range (unset ones are 1, 2, 3 and 4).",
-                    i + 1,
-                    j + 1
-                ));
-            }
-        }
-    }
-    for k in ["i1", "i2", "i3", "i4", "i5"] {
-        if let Some(p) = signature_problem(&text(k)) {
-            return Some(p);
-        }
-    }
-    let hpk = text("header_protection_key");
-    if !hpk.trim().is_empty() {
-        if !base64_key_ok(&hpk, 32) {
-            return Some("Must be a 32-byte key in base64 (44 characters).".into());
-        }
-        for (n, k) in ["s1", "s2", "s3", "s4"].iter().enumerate() {
-            if int(k) < 12 {
-                return Some(format!(
-                    "Header protection needs S1 to S4 of at least 12 each; S{} is {}.",
-                    n + 1,
-                    int(k)
-                ));
-            }
-        }
-    }
-    for k in [
-        "content_padding_addition",
-        "rekey_after_time",
-        "rekey_timeout",
-        "reject_after_time",
-        "keepalive_timeout",
-        "max_handshake_attempts",
-    ] {
-        if !int_or_range_ok(&text(k), UINT32_MAX) {
-            return Some(format!("{k} must be a whole number or a range like 10-20."));
-        }
-    }
-    None
-}
-
-/// `Checks::AmneziaSignature`: `<b 0x…>`, `<r N>`, `<rc N>`, `<rd N>`, `<dz N>`, `<t>`, `<d>`, `<ds>` tags.
-fn signature_problem(spec: &str) -> Option<String> {
-    let mut rest = spec;
-    loop {
-        let start = rest.find('<')?;
-        let Some(end_rel) = rest[start..].find('>') else {
-            return Some("A tag is missing its closing >.".into());
-        };
-        let inner = &rest[start + 1..start + end_rel];
-        rest = &rest[start + end_rel + 1..];
-        let parts: Vec<&str> = inner.split_whitespace().collect();
-        let Some(tag) = parts.first() else {
-            return Some("Empty tag <>.".into());
-        };
-        let arg = parts.get(1).copied().unwrap_or_default();
-        match *tag {
-            "b" => {
-                let hex = arg.strip_prefix("0x").unwrap_or(arg);
-                if hex.is_empty()
-                    || hex.len() % 2 != 0
-                    || !hex.bytes().all(|c| c.is_ascii_hexdigit())
-                {
-                    return Some(
-                        "<b> needs an even number of hex digits, for example <b 0x1a2b>.".into(),
-                    );
-                }
-            }
-            "r" | "rc" | "rd" | "dz" => {
-                let n = arg.strip_prefix('+').unwrap_or(arg);
-                if n.parse::<u64>().is_err() {
-                    return Some(format!(
-                        "<{tag}> needs a whole number of bytes, for example <{tag} 16>."
-                    ));
-                }
-            }
-            "t" | "d" | "ds" => {}
-            other => return Some(format!("Unknown tag <{other}>.")),
-        }
-    }
-}
-
 // ---- `.conf` files -------------------------------------------------------------------------------------
 
 /// `hasWireGuardSections`.
@@ -559,20 +429,19 @@ pub(crate) fn parse_conf(text: &str, override_name: &str) -> Result<WgBean, Stri
                     if host.starts_with('[') && host.ends_with(']') {
                         host = &host[1..host.len() - 1];
                     }
-                    let port_text = value[colon + 1..].trim();
-                    let port = match port_text.parse::<i64>() {
-                        Ok(p) if (1..=65535).contains(&p) => p,
-                        _ => return Err("Must be a port from 1 to 65535.".into()),
-                    };
+                    // A bad port is reported (and refuses the profile through the report); 51820 stands in.
+                    let port = value[colon + 1..]
+                        .trim()
+                        .parse::<i32>()
+                        .map_or(0, i64::from);
                     b.peer_address = host.to_owned();
-                    b.peer_port = port;
+                    b.peer_port = if port > 0 { port } else { 51820 };
                     server = host.to_owned();
                 }
             }
             _ => {
-                if let Some(r) = b.amnezia_mut_for(&key, value) {
-                    r?;
-                }
+                // A bad S1-S4 is reported and refuses the profile through the report.
+                let _ = b.amnezia_mut_for(&key, value);
             }
         }
     }

@@ -206,8 +206,42 @@ pub fn apply(
             Err(_) => None,
         },
         ConfigInput::Outbound(o) if kind == "chain" => parse_chain(o),
+        ConfigInput::Outbound(o) if kind == "openvpn" || kind == "openconnect" => {
+            let parsed = if kind == "openvpn" {
+                crate::vpn::OpenVpn::from_json(o, true)
+                    .map(|mut p| (p.strip_issues(), p.to_json(), p.type_issues()))
+            } else {
+                crate::vpn::OpenConnect::from_json(o, true)
+                    .map(|mut p| (p.strip_issues(), p.to_json(), p.type_issues()))
+            };
+            match parsed {
+                Some((stripped, json, type_issues)) if !has_error(&scope.issues()) => {
+                    if !stripped.is_empty() {
+                        let mut lines: Vec<String> = Vec::new();
+                        for issue in &stripped {
+                            let line = format!("{}: only Throne's window can set it", issue.field);
+                            if !lines.contains(&line) {
+                                lines.push(line);
+                            }
+                        }
+                        return Err(invalid(
+                            "The profile sets what only Throne's window can set".into(),
+                            &lines,
+                        ));
+                    }
+                    super::validate_ext::set_parsed_issues(type_issues);
+                    let _ = crate::singbox::validate(&json);
+                    Some(json)
+                }
+                Some((_, json, _)) => Some(json),
+                None => None,
+            }
+        }
         ConfigInput::Outbound(o) => {
-            if o.is_empty() || o.get("type").and_then(Value::as_str) != Some(kind.as_str()) {
+            // `ParseFromJson` takes only its own sing-box type (Hysteria both versions).
+            let given = o.get("type").and_then(Value::as_str).unwrap_or_default();
+            let own = given == kind || (kind == "hysteria" && given == "hysteria2");
+            if o.is_empty() || !own {
                 None
             } else {
                 match crate::singbox::entry(&Value::Object(o.clone())) {
@@ -222,6 +256,7 @@ pub fn apply(
     };
     let issues = scope.issues();
     let validated = scope.validated();
+    let parse_failed = scope.parse_failed();
     let split = scope.validate_start().unwrap_or(issues.len());
     drop(scope);
     let (parse_issues, model_issues) = issues.split_at(split);
@@ -233,7 +268,8 @@ pub fn apply(
     };
     // 1.4.5's parsers fail only on a few of the errors they report (a shadowsocks userinfo, a ShadowTLS version);
     // after the others they still return a profile, which counts as unparsable.
-    let fails_parse = !has_error(parse_issues)
+    let fails_parse = parse_failed
+        || !has_error(parse_issues)
         || parse_issues
             .iter()
             .any(|i| i.is_error() && matches!(i.field.as_str(), "userinfo" | "version"));
