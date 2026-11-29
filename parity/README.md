@@ -90,7 +90,7 @@ remote routing profile), compare the stored routing profiles, rules and group ro
 `"db": true` (a `remote_last_update` of the last day reads `<recent>`), serve files to both apps from a local HTTP server
 with `"serve": {"/path": body}` (`{serve}` in `"sql"` and in a body is its URL, for remote routing profiles and subscriptions; it
 also tunnels HTTP `CONNECT` to 127.0.0.1 and refuses any other host, so a `{serve}` profile passes a latency test to a served
-path while an exit-IP lookup through it reaches nothing), compare every group's display order (members, pins, arrangement, kept sort) with `"db_order": true`, and dump and compare every config both apps would then build with `"dump": true`. A `["SLEEP", MS]` call waits, for re-sorts 1.4.5 queues on a worker thread. A 501 `not_ported` answer is a gap, and so is an
+path while an exit-IP lookup through it reaches nothing; `"serve_delay_ms"` holds its answers back so such a latency is never 0), compare every group's display order (members, pins, arrangement, kept sort) with `"db_order": true`, and dump and compare every config both apps would then build with `"dump": true`. A `["SLEEP", MS]` call waits, for re-sorts 1.4.5 queues on a worker thread. A 501 `not_ported` answer is a gap, and so is an
 import answer that differs only where throne-rs names the profile types whose diagnostics it does not port
 (`diagnostics_unported`, a throne-rs-only key the comparison drops).
 

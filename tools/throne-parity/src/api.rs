@@ -20,7 +20,8 @@
 //!   or JSON sent compact) and 404 elsewhere; `{serve}` in `"sql"` and in a body is its
 //!   `http://127.0.0.1:PORT`, for remote routing profiles and subscriptions the apps download. It is an HTTP
 //!   proxy to 127.0.0.1 too (`CONNECT` elsewhere is refused), so a profile `{serve}` passes a latency test to
-//!   a served path while an exit-IP lookup through it reaches nothing. A `remote_last_update` set within the last day reads `<recent>` in
+//!   a served path while an exit-IP lookup through it reaches nothing. `"serve_delay_ms": N` holds every
+//!   answer back N ms, so a latency through it is never 0 (which reads as untested). A `remote_last_update` set within the last day reads `<recent>` in
 //!   the `db:*` items.
 
 use std::path::{Path, PathBuf};
@@ -172,7 +173,7 @@ fn mask(v: &mut Value, keys: &[String]) {
 /// `"serve"`: a static HTTP server on a free port; its base URL. `{serve}` in a body is that URL. It is also
 /// an HTTP proxy that tunnels `CONNECT` to 127.0.0.1 only (a profile tests through it without reaching any
 /// other host; the rest is refused).
-fn serve(files: &serde_json::Map<String, Value>) -> Result<String> {
+fn serve(files: &serde_json::Map<String, Value>, delay: Duration) -> Result<String> {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let base = format!("http://{}", listener.local_addr()?);
@@ -241,6 +242,7 @@ fn serve(files: &serde_json::Map<String, Value>) -> Result<String> {
                     Some(b) => ("200 OK", b.clone()),
                     None => ("404 Not Found", b"not found".to_vec()),
                 };
+                std::thread::sleep(delay);
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -356,7 +358,10 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
             .unwrap_or_default();
         let dir = std::path::absolute(o.work.join(&name))?;
         let served = match scenario["serve"].as_object() {
-            Some(files) => serve(files)?,
+            Some(files) => serve(
+                files,
+                Duration::from_millis(scenario["serve_delay_ms"].as_u64().unwrap_or(0)),
+            )?,
             None => String::new(),
         };
         let sql: Vec<String> = scenario["sql"]
