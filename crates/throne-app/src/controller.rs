@@ -609,8 +609,13 @@ impl App {
                                 "The system proxy needs the mixed inbound, which is disabled."
                                     .into(),
                             );
-                        } else if !on {
-                            ui.invoke_action("system_proxy_turned_off".into());
+                        } else {
+                            ui.invoke_action(
+                                format!("remember_mode:system_proxy_enabled:{on}").into(),
+                            );
+                            if !on {
+                                ui.invoke_action("system_proxy_turned_off".into());
+                            }
                         }
                         ui.invoke_action("refresh_labels".into());
                     });
@@ -1572,7 +1577,7 @@ impl Ctx {
                         ui.set_tun(false);
                         ui.set_message(format!("{}\n\n{why}", crate::i18n::tr("Tun mode")).into());
                     }
-                    Ok(_) => {}
+                    Ok(_) => ui.invoke_action(format!("remember_mode:tun_mode_enabled:{on}").into()),
                 }
                 ui.invoke_action("refresh_labels".into());
             });
@@ -6798,6 +6803,13 @@ impl Ctx {
                     self.stop();
                 } else {
                     self.profile_start(self.profile_to_start());
+                }
+            }
+            // `ModeChange::save`.
+            a if a.starts_with("remember_mode:") => {
+                let mut parts = a.splitn(3, ':').skip(1);
+                if let (Some(key), Some(on)) = (parts.next(), parts.next()) {
+                    crate::session::remember_mode(&self.db_path, key, on == "true");
                 }
             }
             // `setSystemProxy(false)`: with `reset_proxy_on_disable_sp`, the running profile restarts, so

@@ -96,6 +96,18 @@ pub fn forget_resume_target(db_path: &Path) {
     }
 }
 
+/// `ModeChange::save`: a mode switched from the window is remembered at once (`remember_tun` is
+/// `tun_mode_enabled`, `remember_system_proxy` is `system_proxy_enabled`).
+pub fn remember_mode(db_path: &Path, key: &str, on: bool) {
+    let Ok(db) = Database::open(db_path) else {
+        return;
+    };
+    let value = if on { "true" } else { "false" };
+    if let Err(e) = throne_db::health::notify("set_setting", db.set_setting(key, value)) {
+        tracing::warn!("saving {key}: {e}");
+    }
+}
+
 /// `persistSessionState` on a GUI exit: the live modes become the remembered ones.
 pub fn persist_modes(db_path: &Path, tun: bool, system_proxy: bool) {
     let Ok(db) = Database::open(db_path) else {
