@@ -1,4 +1,5 @@
-// `display_qr_link`: the profile's link as a QR code, the deep link on request, and the text below.
+// `display_qr_link`: the profile's link as a QR code, the deep link on request, and the text below; plain, an OTP
+// export's (`ShowQrDialog`): the code, or why the text does not fit one, the text and Copy.
 import { Button, CheckBox, TextEdit, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
 
 export component QrDialog inherits Rectangle {
@@ -6,7 +7,10 @@ export component QrDialog inherits Rectangle {
     in property <image> code;
     in property <string> link;
     in-out property <bool> deep;
+    in property <bool> plain;
+    in property <string> error;
     callback deep-toggled(bool);
+    callback copy();
     callback closed();
 
     background: #00000080;
@@ -18,7 +22,8 @@ export component QrDialog inherits Rectangle {
         border-radius: 6px;
         box := VerticalBox {
             Text { text: root.title; font-weight: 700; }
-            Rectangle {
+            if root.error != "": Text { text: root.error; wrap: word-wrap; }
+            if root.error == "": Rectangle {
                 height: min(320px, parent.width - 24px);
                 background: white;
                 Image {
@@ -28,11 +33,12 @@ export component QrDialog inherits Rectangle {
                     image-rendering: pixelated;
                 }
             }
-            CheckBox { text: @tr("Deep link"); checked <=> root.deep; toggled => { root.deep-toggled(self.checked); } }
+            if !root.plain: CheckBox { text: @tr("Deep link"); checked <=> root.deep; toggled => { root.deep-toggled(self.checked); } }
             TextEdit { text: root.link; read-only: true; height: 80px; }
             HorizontalBox {
                 alignment: end;
                 padding: 0;
+                if root.plain: Button { text: @tr("Copy"); clicked => { root.copy(); } }
                 Button { text: @tr("Close"); primary: true; clicked => { root.closed(); } }
             }
         }

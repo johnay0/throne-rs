@@ -1,0 +1,149 @@
+// The process picker (`ProcessPicker`): programs running now, seen connecting or in the app statistics, with
+// the search, Programs / Everything, Refresh, a typed path in place of Browse, what OK adds and its warnings.
+// The rule editor's "Choose app" adds several (a click selects or unselects a row); Route Lookup's Pick chooses one.
+import { Button, ComboBox, LineEdit, ListView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+import { HoverTip } from "service_icons.slint";
+
+export struct PickerRow {
+    name: string,
+    status: string,
+    path: string,
+    // The path, or why there is none.
+    tip: string,
+    selected: bool,
+}
+
+export component ProcessPickerDialog inherits Rectangle {
+    in property <string> title;
+    in property <[PickerRow]> rows;
+    in property <string> status;
+    in property <string> summary;
+    in property <string> ok-text;
+    in property <bool> ok-enabled;
+    in property <bool> loading;
+    in-out property <string> search;
+    in-out property <int> scope;
+    in-out property <string> typed;
+    // "search", "scope", "refresh", "toggle:<row>", "pick:<row>" (a double click), "browse", "ok", "cancel".
+    callback action(string);
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(860px, parent.width - 40px);
+        height: parent.height - 40px;
+        background: Palette.background;
+        border-radius: 6px;
+        VerticalBox {
+            Text { text: root.title; font-weight: 700; }
+            HorizontalBox {
+                padding: 0;
+                LineEdit {
+                    horizontal-stretch: 1;
+                    placeholder-text: @tr("Search by name or path");
+                    text <=> root.search;
+                    edited => { root.action("search"); }
+                }
+                ComboBox {
+                    model: [@tr("Programs"), @tr("Everything, with services and system programs")];
+                    current-index <=> root.scope;
+                    selected => { root.action("scope"); }
+                }
+                Button {
+                    text: @tr("Refresh");
+                    enabled: !root.loading;
+                    clicked => { root.action("refresh"); }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 8px;
+                Text { text: @tr("Program"); font-weight: 700; width: 180px; }
+                Text { text: @tr("Activity"); font-weight: 700; width: 200px; }
+                Text { text: @tr("Path"); font-weight: 700; horizontal-stretch: 1; }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                border-width: 1px;
+                border-color: Palette.border;
+                ListView {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    for r[i] in root.rows: Rectangle {
+                        height: 26px;
+                        background: r.selected ? Palette.selection-background
+                            : Math.mod(i, 2) == 1 ? Palette.alternate-background : transparent;
+                        ta := TouchArea {
+                            clicked => { root.action("toggle:" + i); }
+                            double-clicked => { root.action("pick:" + i); }
+                        }
+                        HoverTip {
+                            width: parent.width;
+                            height: parent.height;
+                            tip: r.tip;
+                            hovering: ta.has-hover;
+                            pointer-x: ta.mouse-x;
+                        }
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 8px;
+                            Text {
+                                text: r.name;
+                                width: 180px;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                color: r.selected ? Palette.selection-foreground : Palette.foreground;
+                            }
+                            Text {
+                                text: r.status;
+                                width: 200px;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                color: (r.selected ? Palette.selection-foreground : Palette.foreground).transparentize(0.3);
+                            }
+                            Text {
+                                text: r.path;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                color: (r.selected ? Palette.selection-foreground : Palette.foreground).transparentize(0.3);
+                            }
+                        }
+                    }
+                }
+            }
+            if root.status != "": Text { text: root.status; wrap: word-wrap; color: Palette.foreground.transparentize(0.3); }
+            // `browse`: a program's file, typed.
+            HorizontalBox {
+                padding: 0;
+                LineEdit {
+                    horizontal-stretch: 1;
+                    placeholder-text: @tr("Or type a program's path");
+                    text <=> root.typed;
+                    accepted => { root.action("browse"); }
+                }
+                Button {
+                    text: @tr("Browse");
+                    enabled: root.typed != "";
+                    clicked => { root.action("browse"); }
+                }
+            }
+            Text { text: root.summary; wrap: word-wrap; }
+            HorizontalBox {
+                padding: 0;
+                alignment: end;
+                Button { text: @tr("Cancel"); clicked => { root.action("cancel"); } }
+                Button {
+                    text: root.ok-text;
+                    primary: true;
+                    enabled: root.ok-enabled;
+                    clicked => { root.action("ok"); }
+                }
+            }
+        }
+    }
+}

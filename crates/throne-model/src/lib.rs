@@ -33,6 +33,11 @@ pub mod validation {
         crate::route_edit::regex::regex(pattern)
     }
 
+    /// `QRegularExpression::errorString()` and `patternErrorOffset()` of the trimmed pattern (UTF-16 units).
+    pub fn regex_error(pattern: &str) -> Option<(String, usize)> {
+        crate::route_edit::regex::regex_error(pattern)
+    }
+
     /// `Validation::Host` on a non-empty value: the problem, if any.
     pub fn host_problem(text: &str) -> Option<&'static str> {
         crate::singbox::host_problem(text)

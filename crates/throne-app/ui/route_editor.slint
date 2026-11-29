@@ -6,7 +6,7 @@
 // the controller (`controller/route_editor.rs`) owns the state and hands back `RouteEditorView`.
 //
 // Where Qt does more: rows drag as in 1.4.5 (fixed row height, the drop line between rows); the fields have no
-// completers; "Choose app" is not offered (no process picker yet); DNS servers are typed as a comma list.
+// completers; "Choose app" opens the process picker (`ui/process_picker.slint`); DNS servers are typed as a comma list.
 import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, TextEdit, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
 
 export struct ReRow {
@@ -486,6 +486,11 @@ component RuleEditorPane inherits VerticalLayout {
                             if line.last && !leaf.editing && leaf.input == 0: FlatButton {
                                 text: "+";
                                 clicked => { root.action("redit:add_value:" + leaf.attr); }
+                            }
+                            // "Pick a running program, or one that has used the network".
+                            if line.last && (leaf.attr == "process_name" || leaf.attr == "process_path" || leaf.attr == "process_path_regex"): FlatButton {
+                                text: @tr("Choose app");
+                                clicked => { root.action("pp:open:" + leaf.attr); }
                             }
                             if line.last && leaf.input == 1 && line.chips.length == 0: FlatButton {
                                 text: "+";

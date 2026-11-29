@@ -254,6 +254,12 @@ fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+pub(super) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
 impl App {
     pub fn new(data_dir: PathBuf, core: CoreLaunch, rt: Handle, ui: &MainWindow) -> Result<Self> {
         let db_path = data_dir.join("throne.db");
@@ -395,8 +401,10 @@ impl App {
             rt.spawn(async move {
                 let mut samples: u64 = 0;
                 let mut runs: u64 = 0;
+                let mut is_running = false;
                 while let Ok(n) = notices.recv().await {
                     if let Notice::Running(running) = &n {
+                        is_running = running.is_some();
                         runs += 1;
                         let _ = ctx2.ui.upgrade_in_event_loop(move |ui| {
                             ui.invoke_action(format!("running_detail:{runs}:").into());
@@ -416,8 +424,15 @@ impl App {
                     let speed = match &n {
                         Notice::Traffic(r) => {
                             samples += 1;
-                            if let Ok(mut g) = graph.lock() {
-                                g.push([r.proxy_down, r.proxy_up, r.direct_down, r.direct_up]);
+                            if is_running && let Ok(mut g) = graph.lock() {
+                                let extras = g.extras();
+                                g.sync(crate::traffic_graph::lines(), extras);
+                                g.push(&crate::traffic_graph::Sample {
+                                    t: now_ms(),
+                                    lines: r.lines.clone(),
+                                    direct: [r.direct_down, r.direct_up],
+                                    totals: [r.proxy_down, r.proxy_up, r.direct_down, r.direct_up],
+                                });
                             }
                             Some(format!(
                                 "Proxy: {}↑ {}↓\nDirect: {}↑ {}↓",
@@ -448,6 +463,14 @@ impl App {
             });
         }
 
+        {
+            let ctx = ctx.clone();
+            ui.on_stat_spark_hovered(move |i, x, y| ctx.spark_hovered(i, x, y));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_graph_hovered(move |x, y| ctx.graph_hovered(x, y));
+        }
         {
             let ctx = ctx.clone();
             ui.on_group_selected(move |_| {
@@ -682,6 +705,16 @@ impl App {
                 .unwrap_or(120);
             ctx.graph_seconds.set(seconds);
             ui.set_graph_range(GRAPH_RANGES.iter().position(|r| *r == seconds).unwrap_or(1) as i32);
+            if let Ok(mut g) = ctx.graph.lock() {
+                traffic_graph_gui::load_state(&db, &mut g);
+            }
+            ui.set_graph_stats_action(
+                db.setting("disable_traffic_aggregation")
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    != Some("true"),
+            );
         }
         // Debug builds: run window actions once the event loop runs (`THRONE_GUI_ACTION=a,b`), for tests.
         if cfg!(debug_assertions)
@@ -2044,6 +2077,7 @@ impl Ctx {
             Kind::Text(_) => (2, Vec::new(), 0),
             Kind::Lines(_) => (4, Vec::new(), 0),
             Kind::ServiceChecks => (5, Vec::new(), 0),
+            Kind::GeoUrl { .. } => (7, Vec::new(), 0),
             Kind::KeySeq { .. } => (6, Vec::new(), 0),
             Kind::Choice(shown, stored) => {
                 let index = match stored {
@@ -2102,12 +2136,15 @@ impl Ctx {
                 });
                 row_fields.push(None);
             }
-            rows.push(Self::settings_row(
-                f,
-                &st.values[i],
-                problems[i].clone(),
-                warnings[i].clone(),
-            ));
+            let mut row =
+                Self::settings_row(f, &st.values[i], problems[i].clone(), warnings[i].clone());
+            if let crate::settings_dialog::Kind::GeoUrl {
+                geoip, history_key, ..
+            } = f.kind
+            {
+                geo_history::fill(&self.db_path, &mut row, geoip, history_key);
+            }
+            rows.push(row);
             row_fields.push(Some(i));
         }
         st.rows = Rc::new(VecModel::from(rows));
@@ -2337,30 +2374,15 @@ impl Ctx {
     /// The Traffic Graph tab, while it shows.
     fn render_graph(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if ui.get_bottom_tab() != 2 {
-            return;
+        // `onTrafficSample` without a running core: the lines break.
+        if self.rt.block_on(self.engine.running_profile()).is_none()
+            && let Ok(mut g) = self.graph.lock()
+        {
+            g.push_stopped(now_ms());
         }
-        let Ok(graph) = self.graph.lock() else { return };
-        let view = graph.view(
-            self.graph_seconds.get(),
-            f64::from(ui.get_graph_plot_width()),
-            f64::from(ui.get_graph_plot_height()),
-        );
-        drop(graph);
-        let strings =
-            |v: [String; 4]| ModelRc::new(VecModel::from(v.map(SharedString::from).to_vec()));
-        ui.set_graph_paths(strings(view.paths));
-        ui.set_graph_current(strings(view.current));
-        ui.set_graph_grid(ModelRc::new(VecModel::from(
-            view.grid
-                .into_iter()
-                .map(|(y, text)| crate::GraphLine {
-                    y,
-                    text: text.into(),
-                })
-                .collect::<Vec<_>>(),
-        )));
-        ui.set_graph_empty(view.empty);
+        if ui.get_bottom_tab() == 2 {
+            self.draw_graph(&ui);
+        }
     }
 
     /// The profile editor, on the link when the type has one.
@@ -2942,7 +2964,9 @@ impl Ctx {
         use crate::runtime_stats::{format_cpu, humanize_duration, next_update};
         let Some(ui) = self.ui.upgrade() else { return };
         if ui.get_bottom_tab() != 3 {
-            self.view.borrow_mut().stats_shown = false;
+            if std::mem::replace(&mut self.view.borrow_mut().stats_shown, false) {
+                self.runtime_extras_hidden(&ui);
+            }
             return;
         }
         let egress = self.view.borrow().egress.clone();
@@ -2972,6 +2996,7 @@ impl Ctx {
             .map(|p| metrics.sample(p))
             .unwrap_or_default();
         drop(metrics);
+        let endpoints = self.runtime_extras(&ui, &own, &core);
         let running = self.rt.block_on(self.engine.running_profile());
         let config = running
             .and_then(|id| db.profile(id).ok().flatten())
@@ -3032,12 +3057,16 @@ impl Ctx {
             .borrow()
             .next(&db.groups().unwrap_or_default(), &settings);
         let t = now();
-        let rows = vec![
+        let mut rows = vec![
             section("Process"),
             row("Throne RAM", ram(&own)),
             row("Throne CPU", format_cpu(&own)),
             row("Core RAM", ram(&core)),
             row("Core CPU", format_cpu(&core)),
+            StatRow {
+                charts: true,
+                ..Default::default()
+            },
             section("Running Config"),
             row(
                 "Config",
@@ -3049,6 +3078,10 @@ impl Ctx {
             StatRow {
                 label: "Services".into(),
                 services: true,
+                ..Default::default()
+            },
+            StatRow {
+                endpoints,
                 ..Default::default()
             },
             section("Network"),
@@ -3092,6 +3125,8 @@ impl Ctx {
                 ),
             ),
         ];
+        // `groupEndpoints` hides without endpoints.
+        rows.retain(|r| !r.label.is_empty() || r.charts || r.endpoints);
         // Row by row, so the rows (the Services row's Check and tool tips) are not rebuilt each second.
         let model = ui.get_stat_rows();
         if model.row_count() == rows.len() {
@@ -3227,6 +3262,8 @@ impl Ctx {
             Err(e) => return self.message(e),
         }
         ui.set_qr_deep(deep);
+        ui.set_qr_plain(false);
+        ui.set_qr_error(SharedString::new());
         ui.set_qr_link(text.into());
         ui.set_qr_title(throne_model::subscription::display_type_and_name(&p).into());
     }
@@ -3315,45 +3352,19 @@ impl Ctx {
                 self.otp_form_changed();
                 ui.set_otp_editing(true);
             }
-            // `importOtpFromClipboard` → `importOtpEntries`.
-            "import" => {
-                let text = arboard::Clipboard::new()
-                    .and_then(|mut c| c.get_text())
-                    .unwrap_or_default();
-                if text.trim().is_empty() {
-                    return self.message("Clipboard is empty.");
-                }
-                self.import_otp(&text);
-            }
-            // `exportOtpAsJson`, to a file in the home folder.
-            "export" => {
-                let entries: Vec<_> = db
-                    .otp_profiles()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|p| p.entry)
-                    .collect();
-                let home = std::env::var("HOME")
-                    .or_else(|_| std::env::var("USERPROFILE"))
-                    .unwrap_or_default();
-                let path = PathBuf::from(home).join("throne-otp.json");
-                match std::fs::write(&path, throne_model::otp::export_json(&entries)) {
-                    Ok(()) => self.message(format!(
-                        "Exported {} OTP entries to {}",
-                        entries.len(),
-                        path.display()
-                    )),
-                    Err(e) => self.message(format!("Cannot write to: {} ({e})", path.display())),
-                }
-            }
-            _ => {}
+            other => self.otp_extra(other, id),
         }
     }
 
-    /// `importOtpEntries`: usable, new entries are added; the rest are listed.
+    /// `importOtpFromText` → `importOtpEntries`.
     fn import_otp(&self, text: &str) {
+        self.import_otp_with(text, Vec::new());
+    }
+
+    /// `importOtpEntries`: usable, new entries are added; the rest are listed after `problems`.
+    fn import_otp_with(&self, text: &str, problems: Vec<String>) {
         let Some(db) = self.db() else { return };
-        let mut reasons = Vec::new();
+        let mut reasons = problems;
         let entries = throne_model::otp::parse_any(text, &mut reasons);
         let notice = |summary: String, reasons: &[String]| {
             let mut text = summary;
@@ -5046,12 +5057,31 @@ impl Ctx {
                 let names = crate::route_lookup::Names {
                     origins: rules.origins,
                     outbound_names: rules.outbound_names,
+                    vpn_endpoint_names: self
+                        .rt_vpn_names(&crate::vpn_auth::endpoint_profiles_snapshot()),
                     built_with: String::new(),
                 };
                 self.rt_send(request, names, true);
             }
             None => self.rt_offline(),
         }
+    }
+
+    /// `vpnEndpointProfiles` with each profile's name (`profileName`).
+    fn rt_vpn_names(
+        &self,
+        profiles: &std::collections::BTreeMap<String, i64>,
+    ) -> std::collections::HashMap<String, String> {
+        let Some(db) = self.db() else {
+            return Default::default();
+        };
+        crate::route_lookup::vpn_endpoint_names(profiles, |id| {
+            db.profile(id)
+                .ok()
+                .flatten()
+                .map(|p| throne_model::subscription::display_name(&p.outbound))
+                .unwrap_or_default()
+        })
     }
 
     /// `testOffline` with `BuildRuleTestConfig`: the config the chosen routing profile would start with,
@@ -5110,6 +5140,7 @@ impl Ctx {
                     let names = crate::route_lookup::Names {
                         origins: built.rule_origins.clone(),
                         outbound_names: crate::run::outbound_names(&db, id, &built),
+                        vpn_endpoint_names: self.rt_vpn_names(&built.vpn_endpoint_profiles),
                         built_with: throne_model::subscription::display_name(&p.outbound),
                     };
                     return self.rt_send(request, names, false);
@@ -5589,6 +5620,15 @@ impl Ctx {
             "palette_open" => self.palette_open(),
             "ga_edited" => self.render_group_advanced(),
             "group_advanced_debug" if cfg!(debug_assertions) => self.group_dialog_button("advanced"),
+            // Screenshots: `ga_name_filter_debug:<pattern>`.
+            f if cfg!(debug_assertions) && f.starts_with("ga_name_filter_debug:") => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let mut form = ui.get_ga_form();
+                    form.name_filter = f["ga_name_filter_debug:".len()..].into();
+                    ui.set_ga_form(form);
+                }
+                self.render_group_advanced();
+            }
             "ga_ok" => self.group_advanced_accepted(),
             // `HandleLaunchLine`: a `throne://` link, or a file to import.
             l if l.starts_with("launch_line:") => {
@@ -6163,6 +6203,32 @@ impl Ctx {
             "editor_accept" => self.editor_accepted(),
             cmd if cmd.starts_with("rshare:") => self.route_share_action(&cmd["rshare:".len()..]),
             cmd if cmd.starts_with("chain:") => self.chain_action(&cmd["chain:".len()..]),
+            cmd if cmd.starts_with("rts:") => self.runtime_extras_action(&cmd["rts:".len()..]),
+            cmd if cmd.starts_with("graph:") => self.graph_action(&cmd["graph:".len()..]),
+            cmd if cmd.starts_with("pp:") => self.process_picker_action(&cmd["pp:".len()..]),
+            pick if pick.starts_with("settings_pick:") => {
+                if let Some((row, text)) = pick["settings_pick:".len()..].split_once(':') {
+                    self.settings_pick(row.parse().unwrap_or(usize::MAX), text);
+                }
+            }
+            "otp_import_scanned" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let text = ui.get_otp_import_text().to_string();
+                    ui.set_otp_import_text(SharedString::new());
+                    self.import_otp(&text);
+                }
+            }
+            "otp_qr_copy" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    self.copy_text(ui.get_qr_link().as_str());
+                }
+            }
+            // Screenshots: `otp_do:<verb>:<id>` runs a manager button.
+            o if cfg!(debug_assertions) && o.starts_with("otp_do:") => {
+                if let Some((what, id)) = o["otp_do:".len()..].rsplit_once(':') {
+                    self.otp_clicked(what, id.parse().unwrap_or(-1));
+                }
+            }
             cmd if cmd.starts_with("redit:") => self.route_editor_action(&cmd["redit:".len()..]),
             cmd if cmd.starts_with("routes_clicked:") => {
                 if let Some((what, id)) = cmd["routes_clicked:".len()..].split_once(':') {
@@ -6381,6 +6447,8 @@ impl Ctx {
                         })
                     };
                     let Some(url) = url else { return };
+                    // `rememberGeoAssetUrl`, saved at once.
+                    self.remember_geo_url(&format!("{key}_history"), &url);
                     if !crate::assets::claim_geo(file) {
                         return self.message("Download geo asset\n\nA geo asset download is already running.");
                     }
@@ -6594,12 +6662,17 @@ fn display_time(secs: i64) -> String {
 use crate::data_view::readable_size;
 
 mod chain;
+mod geo_history;
 mod move_group;
+mod otp_extras;
+mod process_picker_gui;
 mod profile_forms;
 mod profiles_table;
 mod route_editor;
 mod route_share;
+mod runtime_extras;
 mod services_gui;
+mod traffic_graph_gui;
 
 /// The log search, lower-cased, for the log sink (which runs on any thread).
 static LOG_FILTER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());

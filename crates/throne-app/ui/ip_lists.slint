@@ -3,6 +3,7 @@
 // reorder. New, Import (from text, file or URL, or the default lists), Duplicate and Export below.
 // Edit IP List (`DialogEditIpList`): name, source (manual or URL), auto update, the entries and a summary.
 import { Button, CheckBox, ComboBox, LineEdit, TextEdit, ListView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+import { HoverTip } from "service_icons.slint";
 
 export struct IpListRow {
     id: int,
@@ -43,130 +44,149 @@ export component IpListsDialog inherits Rectangle {
 
     background: #00000080;
     TouchArea { }
-    Rectangle {
-        width: min(620px, parent.width - 40px);
-        height: min(440px, parent.height - 40px);
-        background: Palette.background;
-        border-radius: 6px;
-        VerticalBox {
-            Text { text: @tr("IP Lists"); font-weight: 700; }
-            Rectangle {
-                vertical-stretch: 1;
-                border-width: 1px;
-                border-color: Palette.border;
-                list := ListView {
-                    x: 1px;
-                    y: 1px;
-                    width: parent.width - 2px;
-                    height: parent.height - 2px;
-                    for r[idx] in root.rows: Rectangle {
-                        // Fixed, so a drag maps its offset to a row (`scanner_gui::ip_lists::ROW_HEIGHT`).
-                        height: r.error != "" ? 64px : 46px;
-                        background: root.current == idx ? Palette.selection-background
-                            : root.drop-row == idx ? Palette.accent-background.transparentize(0.7)
-                            : Math.mod(idx, 2) == 1 ? Palette.alternate-background : transparent;
-                        property <length> pressed-y;
-                        property <bool> dragging;
-                        ta := TouchArea {
-                            pointer-event(e) => {
-                                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                                    root.current = idx;
-                                    pressed-y = self.mouse-y;
-                                    dragging = false;
+    // `QKeySequence::Paste`: a new list from the clipboard's text.
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "v" || e.text == "V")) {
+                root.action("ipl_from_text");
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            width: min(620px, parent.width - 40px);
+            height: min(440px, parent.height - 40px);
+            background: Palette.background;
+            border-radius: 6px;
+            VerticalBox {
+                Text { text: @tr("IP Lists"); font-weight: 700; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    list := ListView {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        for r[idx] in root.rows: Rectangle {
+                            // Fixed, so a drag maps its offset to a row (`scanner_gui::ip_lists::ROW_HEIGHT`).
+                            height: r.error != "" ? 64px : 46px;
+                            background: root.current == idx ? Palette.selection-background
+                                : root.drop-row == idx ? Palette.accent-background.transparentize(0.7)
+                                : Math.mod(idx, 2) == 1 ? Palette.alternate-background : transparent;
+                            property <length> pressed-y;
+                            property <bool> dragging;
+                            ta := TouchArea {
+                                pointer-event(e) => {
+                                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                        root.current = idx;
+                                        pressed-y = self.mouse-y;
+                                        dragging = false;
+                                    }
+                                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && dragging) {
+                                        dragging = false;
+                                        root.action("ipl_drop:" + idx + ":" + ((self.mouse-y - pressed-y) / 1px));
+                                    }
                                 }
-                                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && dragging) {
-                                    dragging = false;
-                                    root.action("ipl_drop:" + idx + ":" + ((self.mouse-y - pressed-y) / 1px));
+                                moved => {
+                                    if (self.pressed && root.rows.length > 1) {
+                                        if (dragging || abs(self.mouse-y - pressed-y) > 8px) {
+                                            dragging = true;
+                                            root.action("ipl_drag:" + idx + ":" + ((self.mouse-y - pressed-y) / 1px));
+                                        }
+                                    }
                                 }
+                                double-clicked => { root.action("ipl_edit:" + r.id); }
                             }
-                            moved => {
-                                if (self.pressed && root.rows.length > 1) {
-                                    if (dragging || abs(self.mouse-y - pressed-y) > 8px) {
-                                        dragging = true;
-                                        root.action("ipl_drag:" + idx + ":" + ((self.mouse-y - pressed-y) / 1px));
+                            // `IpListItem`'s tool tip: the name, the URL, the last error.
+                            HoverTip {
+                                width: parent.width;
+                                height: parent.height;
+                                tip: r.tooltip;
+                                hovering: ta.has-hover && !ta.pressed;
+                                pointer-x: ta.mouse-x;
+                            }
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                padding-top: 4px;
+                                padding-bottom: 4px;
+                                spacing: 4px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 1px;
+                                    alignment: center;
+                                    Text {
+                                        text: r.name;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                        color: root.current == idx ? Palette.selection-foreground : Palette.foreground;
+                                    }
+                                    Text {
+                                        text: r.subtitle;
+                                        overflow: elide;
+                                        color: (root.current == idx ? Palette.selection-foreground : Palette.foreground).transparentize(0.4);
+                                    }
+                                    if r.error != "": Text {
+                                        text: r.error;
+                                        overflow: elide;
+                                        color: #e5484d;
+                                    }
+                                }
+                                if r.refreshing: Text {
+                                    text: @tr("Refreshing…");
+                                    vertical-alignment: center;
+                                    color: Palette.foreground.transparentize(0.4);
+                                }
+                                if (ta.has-hover || root.current == idx) && r.can-refresh && !r.refreshing: VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: @tr("Refresh now");
+                                        clicked => { root.action("ipl_refresh:" + r.id); }
+                                    }
+                                }
+                                if ta.has-hover || root.current == idx: VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: r.user ? @tr("Edit") : @tr("View");
+                                        clicked => { root.action("ipl_edit:" + r.id); }
+                                    }
+                                }
+                                if ta.has-hover || root.current == idx: VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: @tr("Delete");
+                                        clicked => { root.action("ipl_delete:" + r.id); }
                                     }
                                 }
                             }
-                            double-clicked => { root.action("ipl_edit:" + r.id); }
-                        }
-                        HorizontalLayout {
-                            padding-left: 6px;
-                            padding-right: 6px;
-                            padding-top: 4px;
-                            padding-bottom: 4px;
-                            spacing: 4px;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                spacing: 1px;
-                                alignment: center;
-                                Text {
-                                    text: r.name;
-                                    font-weight: 600;
-                                    overflow: elide;
-                                    color: root.current == idx ? Palette.selection-foreground : Palette.foreground;
-                                }
-                                Text {
-                                    text: r.subtitle;
-                                    overflow: elide;
-                                    color: (root.current == idx ? Palette.selection-foreground : Palette.foreground).transparentize(0.4);
-                                }
-                                if r.error != "": Text {
-                                    text: r.error;
-                                    overflow: elide;
-                                    color: #e5484d;
-                                }
-                            }
-                            if r.refreshing: Text {
-                                text: @tr("Refreshing…");
-                                vertical-alignment: center;
-                                color: Palette.foreground.transparentize(0.4);
-                            }
-                            if (ta.has-hover || root.current == idx) && r.can-refresh && !r.refreshing: VerticalLayout {
-                                alignment: center;
-                                Button {
-                                    text: @tr("Refresh now");
-                                    clicked => { root.action("ipl_refresh:" + r.id); }
-                                }
-                            }
-                            if ta.has-hover || root.current == idx: VerticalLayout {
-                                alignment: center;
-                                Button {
-                                    text: r.user ? @tr("Edit") : @tr("View");
-                                    clicked => { root.action("ipl_edit:" + r.id); }
-                                }
-                            }
-                            if ta.has-hover || root.current == idx: VerticalLayout {
-                                alignment: center;
-                                Button {
-                                    text: @tr("Delete");
-                                    clicked => { root.action("ipl_delete:" + r.id); }
-                                }
-                            }
                         }
                     }
                 }
-            }
-            HorizontalBox {
-                padding: 0;
-                Button { text: @tr("New"); clicked => { root.action("ipl_new"); } }
-                import-area := ContextMenuArea {
-                    Menu {
-                        MenuItem { title: @tr("From text"); activated => { root.action("ipl_from_text"); } }
-                        MenuItem { title: @tr("From file"); activated => { root.action("ipl_from_file"); } }
-                        MenuItem { title: @tr("From URL"); activated => { root.action("ipl_from_url"); } }
-                        MenuSeparator { }
-                        MenuItem { title: @tr("Add default lists"); activated => { root.action("ipl_add_defaults"); } }
+                HorizontalBox {
+                    padding: 0;
+                    Button { text: @tr("New"); clicked => { root.action("ipl_new"); } }
+                    import-area := ContextMenuArea {
+                        Menu {
+                            MenuItem { title: @tr("From text"); activated => { root.action("ipl_from_text"); } }
+                            MenuItem { title: @tr("From file"); activated => { root.action("ipl_from_file"); } }
+                            MenuItem { title: @tr("From URL"); activated => { root.action("ipl_from_url"); } }
+                            MenuSeparator { }
+                            MenuItem { title: @tr("Add default lists"); activated => { root.action("ipl_add_defaults"); } }
+                        }
+                        import-button := Button {
+                            text: root.importing ? @tr("Importing…") : @tr("Import");
+                            enabled: !root.importing;
+                            clicked => { import-area.show({ x: 0, y: import-button.height }); }
+                        }
                     }
-                    import-button := Button {
-                        text: root.importing ? @tr("Importing…") : @tr("Import");
-                        enabled: !root.importing;
-                        clicked => { import-area.show({ x: 0, y: import-button.height }); }
-                    }
+                    Button { text: @tr("Duplicate"); enabled: root.current >= 0; clicked => { root.action("ipl_duplicate"); } }
+                    Button { text: @tr("Export"); enabled: root.current >= 0; clicked => { root.action("ipl_export"); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: @tr("Close"); clicked => { root.action("ipl_close"); } }
                 }
-                Button { text: @tr("Duplicate"); enabled: root.current >= 0; clicked => { root.action("ipl_duplicate"); } }
-                Button { text: @tr("Export"); enabled: root.current >= 0; clicked => { root.action("ipl_export"); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: @tr("Close"); clicked => { root.action("ipl_close"); } }
             }
         }
     }

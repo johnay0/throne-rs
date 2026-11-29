@@ -258,6 +258,15 @@ impl StatsDb {
             .collect::<std::result::Result<_, _>>()?)
     }
 
+    /// `TrafficStatsRepo::GetAllAppMeta` for the process picker: name, last path and when it was last seen.
+    pub fn app_meta_seen(&self) -> Result<Vec<(String, String, i64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT process_name, COALESCE(last_path, ''), COALESCE(last_seen, 0) FROM app_meta",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// `TrafficStatsRepo::GetAllAppMeta`: each program's name and the last path it ran from.
     pub fn app_meta(&self) -> Result<Vec<(String, String)>> {
         let mut stmt = self
