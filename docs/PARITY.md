@@ -199,4 +199,4 @@ preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP)
 |---|---|
 | Linux x86_64 build + run | ✅ (needs `libxkbcommon-x11` at runtime) |
 | Windows, macOS builds | ⬜ (CI compiles; not run) |
-| Packages: deb, rpm, AUR, Homebrew, Windows installer, portable zips, docker, systemd units | ⬜ |
+| Packages: deb, rpm, AUR, Homebrew, Windows installer, portable zips, docker, systemd units | 🟡 `.github/workflows/release.yml` builds 1.4.5's zips, deb, rpm, universal installer and systemd units with its names and layouts (`docs/RELEASING.md` lists the differences); `-system-qt` and Windows 7 builds dropped; AUR, Homebrew, docker ⬜ |

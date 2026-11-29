@@ -1,0 +1,463 @@
+name: Release
+
+# Builds throne-rs with Throne 1.4.5's release artifacts (names, layouts, packages) and uploads them to a draft
+# release. docs/RELEASING.md explains how to cut a release, what each artifact holds and how they differ from 1.4.5's.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: "Upload the artifacts to the draft release v<Cargo version> (otherwise keep them as run artifacts)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+  # ThroneCore comes from throneproj/Throne at the 1.4.5 tag, built the way 1.4.5's build-go job builds it.
+  THRONE_REF: 46e0691a7dcfff112455f7db6b155be07c411dc5 # throneproj/Throne tag 1.4.5
+  # thronectl, as 1.4.5's pack job builds it: throneproj/Throne-api at 1.4.5's THRONE_API_REF.
+  THRONE_API_REF: b5758e3ca341aab6d4124aedc4d04845ca1ab069
+  # 1.4.5's toolchain pins (its build.yml env).
+  GO_VERSION: "1.27.4"
+  PROTOC_VERSION: "36.2"
+  CRONET_GO_REF: a95ae18edac8608c1b9ba8584344c04b2933e513
+  # glibc floor of everything in the Linux zips and packages, as 1.4.5's symbol check.
+  GLIBC_MAX: "2.28"
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the version from Cargo.toml
+        id: version
+        run: |
+          version=$(packaging/version.sh)
+          [ -n "$version" ] || { echo "::error::no [workspace.package] version in Cargo.toml"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml's version $version (expected v$version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+
+  # ThroneCore (and thronectl for Linux) from Throne 1.4.5's own script/build_go.sh, with 1.4.5's matrix and setup.
+  core:
+    name: ThroneCore ${{ matrix.goos }}-${{ matrix.goarch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64, runner: ubuntu-22.04 }
+          - { goos: linux, goarch: arm64, runner: ubuntu-22.04 }
+          - { goos: windows, goarch: amd64, runner: ubuntu-22.04 }
+          - { goos: windows, goarch: arm64, runner: ubuntu-22.04 }
+          - { goos: windowslegacy, goarch: "386", runner: macos-latest }
+          - { goos: darwin, goarch: amd64, runner: macos-latest }
+          - { goos: darwin, goarch: arm64, runner: macos-latest }
+          - { goos: darwinlegacy, goarch: amd64, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checking out Throne 1.4.5
+        uses: actions/checkout@v4
+        with:
+          repository: throneproj/Throne
+          ref: ${{ env.THRONE_REF }}
+          path: throne
+          persist-credentials: false
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: throne/core/go.sum
+      - name: Install Go for legacy OS
+        if: contains(matrix.goos, 'legacy')
+        working-directory: throne
+        run: |
+          # As 1.4.5: MetaCubeX/go restores Windows 7 / macOS 10.15 support. build_go.sh looks for it in ./golang.org.
+          mkdir -p golang.org
+          curl -fL "https://github.com/MetaCubeX/go/releases/download/build/go1.26.$(go env GOHOSTOS)-$(go env GOHOSTARCH).tar.gz" | tar -xz -C golang.org
+      - name: Install protoc
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) platform=linux-x86_64 ;;
+            Linux-ARM64) platform=linux-aarch_64 ;;
+            macOS-*) platform=osx-universal_binary ;;
+          esac
+          curl -fLso "$RUNNER_TEMP/protoc.zip" "https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-$platform.zip"
+          unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
+          echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
+      - name: Install protoc-gen-go
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+      - name: Install the Chromium toolchain (Linux naive outbound)
+        if: matrix.goos == 'linux'
+        run: |
+          set -xeuo pipefail
+          git init ~/cronet-go
+          git -C ~/cronet-go remote add origin https://github.com/throneproj/cronet-go.git
+          git -C ~/cronet-go fetch --depth=1 origin "$CRONET_GO_REF"
+          git -C ~/cronet-go checkout FETCH_HEAD
+          git -C ~/cronet-go submodule update --init --recursive --depth=1
+          cd ~/cronet-go
+          go run ./cmd/build-naive --target=linux/${{ matrix.goarch }} download-toolchain
+          go run ./cmd/build-naive --target=linux/${{ matrix.goarch }} env >> "$GITHUB_ENV"
+      - name: Build ThroneCore
+        working-directory: throne
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          DEST: ${{ github.workspace }}/core-out
+        run: |
+          ./script/build_go.sh
+          # build_go.sh also fetches throneproj/updater's latest release; throne-rs has no updater (docs/RELEASING.md).
+          rm -f "$DEST/updater" "$DEST/updater.exe"
+          ls -l "$DEST"
+      - name: Checking out Throne-api (thronectl)
+        if: matrix.goos == 'linux'
+        uses: actions/checkout@v4
+        with:
+          repository: throneproj/Throne-api
+          ref: ${{ env.THRONE_API_REF }}
+          path: throne-api
+          persist-credentials: false
+      - name: Build thronectl
+        if: matrix.goos == 'linux'
+        working-directory: throne-api
+        # As 1.4.5's pack job: no -X main.version, so Go's VCS stamping names the commit.
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.goarch }} go build -trimpath -ldflags "-s -w" -o "$GITHUB_WORKSPACE/core-out/thronectl" ./cmd/thronectl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: core-out
+          if-no-files-found: error
+
+  # Linux app in 1.4.5's manylinux_2_28 image, so the glibc floor stays 2.28.
+  app-linux:
+    name: Throne linux-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04, image: x86_64, protoc: linux-x86_64 }
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: aarch64, protoc: linux-aarch_64 }
+    runs-on: ${{ matrix.runner }}
+    # The image and tag 1.4.5's build-cpp-manylinux job uses (the env context is not available here).
+    container: quay.io/pypa/manylinux_2_28_${{ matrix.image }}:2026.11.01-2
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Build dependencies
+        # fontconfig is the only library Throne links; the X11/Wayland/xkbcommon/EGL ones are loaded at run time.
+        run: dnf install -y fontconfig-devel libxkbcommon-devel unzip
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Install protoc
+        run: |
+          curl -fLso /tmp/protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-${{ matrix.protoc }}.zip"
+          unzip -q /tmp/protoc.zip -d /opt/protoc
+          echo "PROTOC=/opt/protoc/bin/protoc" >> "$GITHUB_ENV"
+      - name: Build
+        run: cargo build --release --locked -p throne-app --bin Throne
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-linux-${{ matrix.arch }}
+          path: target/release/Throne
+          if-no-files-found: error
+
+  app:
+    name: Throne ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-amd64, runner: windows-latest, target: x86_64-pc-windows-msvc, exe: .exe }
+          - { name: windows-arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc, exe: .exe }
+          - { name: windows-386, runner: windows-latest, target: i686-pc-windows-msvc, exe: .exe }
+          - { name: darwin-amd64, runner: macos-latest, target: x86_64-apple-darwin, macos: "14.4" }
+          - { name: darwin-arm64, runner: macos-latest, target: aarch64-apple-darwin, macos: "14.4" }
+          - { name: darwinlegacy-amd64, runner: macos-latest, target: x86_64-apple-darwin, macos: "10.15" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null; then
+            case "$RUNNER_OS-$RUNNER_ARCH" in
+              Windows-ARM64) host=aarch64-pc-windows-msvc ;;
+              Windows-X64) host=x86_64-pc-windows-msvc ;;
+              *) host="" ;;
+            esac
+            if [ -n "$host" ]; then
+              tmp=$(cygpath -u "$RUNNER_TEMP")
+              curl -fsSLo "$tmp/rustup-init.exe" "https://static.rust-lang.org/rustup/dist/$host/rustup-init.exe"
+              "$tmp/rustup-init.exe" -y --profile minimal --default-toolchain none
+              printf '%s\\.cargo\\bin\n' "$USERPROFILE" >> "$GITHUB_PATH"
+            else
+              curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+              echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            fi
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+      - name: Install protoc
+        run: |
+          set -euo pipefail
+          # The win64 protoc also runs on Windows on Arm (x64 emulation); it only runs at build time.
+          case "$RUNNER_OS" in
+            Windows) platform=win64 exe=.exe ;;
+            macOS) platform=osx-universal_binary exe= ;;
+          esac
+          # Git Bash on Windows: a Unix path for curl and unzip, a C:/... path for the build scripts.
+          tmp="$RUNNER_TEMP"
+          if command -v cygpath >/dev/null; then tmp=$(cygpath -u "$RUNNER_TEMP"); fi
+          curl -fLso "$tmp/protoc.zip" "https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-$platform.zip"
+          unzip -q "$tmp/protoc.zip" -d "$tmp/protoc"
+          protoc="$tmp/protoc/bin/protoc$exe"
+          if command -v cygpath >/dev/null; then protoc=$(cygpath -m "$protoc"); fi
+          echo "PROTOC=$protoc" >> "$GITHUB_ENV"
+      - name: Install clang (ring on Windows on Arm)
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        run: |
+          if ! command -v clang >/dev/null; then
+            [ -x "/c/Program Files/LLVM/bin/clang.exe" ] || choco install -y llvm
+            printf '%s\n' 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+          fi
+      - name: Build
+        env:
+          # Static CRT, as 1.4.5's Throne.exe needs no Visual C++ redistributable.
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos }}
+        run: cargo build --release --locked -p throne-app --bin Throne --target "$TARGET"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.name }}
+          path: target/${{ matrix.target }}/release/Throne${{ matrix.exe }}
+          if-no-files-found: error
+
+  package-linux:
+    name: Package linux-${{ matrix.arch }}
+    needs: [version, core, app-linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-linux-${{ matrix.arch }}
+          path: in/core
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-linux-${{ matrix.arch }}
+          path: in/app
+      - name: Zip, deb and rpm
+        run: |
+          chmod +x in/core/* in/app/Throne
+          packaging/build-linux.sh --arch ${{ matrix.arch }} --version "$VERSION" --throne in/app/Throne \
+            --core-dir in/core --out dist --packages zip,deb,rpm --glibc-max "$GLIBC_MAX"
+      - name: Smoke test (Throne headless with the bundled ThroneCore and thronectl)
+        run: |
+          set -euo pipefail
+          mkdir smoke
+          python3 -c 'import sys, zipfile, os
+          z = zipfile.ZipFile(sys.argv[1])
+          for i in z.infolist():
+              p = z.extract(i, "smoke")
+              m = (i.external_attr >> 16) & 0o777
+              if m: os.chmod(p, m)' "dist/Throne-$VERSION-linux-${{ matrix.arch }}.zip"
+          smoke/Throne/Throne --version
+          smoke/Throne/thronectl version
+          smoke/Throne/Throne --headless --no-resume --api-listen 127.0.0.1:19095 --data-dir "$PWD/smoke/data" &
+          for _ in $(seq 100); do
+            [ -f smoke/data/config/api.key ] && (echo > /dev/tcp/127.0.0.1/19095) 2>/dev/null && break
+            sleep 0.2
+          done
+          ctl() { smoke/Throne/thronectl --addr 127.0.0.1:19095 --key-file smoke/data/config/api.key "$@"; }
+          ctl status | tee status.txt
+          grep -q '^Core: *up' status.txt
+          ctl shutdown --yes
+          wait
+          dpkg-deb -I "dist/Throne-$VERSION-debian-${{ matrix.arch }}.deb"
+          rpm -qip "dist/Throne-$VERSION-fedora-${{ matrix.arch }}.rpm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-linux-${{ matrix.arch }}
+          path: dist/Throne-*
+          if-no-files-found: error
+          compression-level: 0
+
+  package-windows:
+    name: Package Windows
+    needs: [version, core, app]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PYTHON: python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-windows*
+          path: in
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-windows-*
+          path: in
+      - name: Zips
+        run: |
+          set -euo pipefail
+          # 1.4.5's windows32.zip carries its legacy 386 core, as here.
+          bash packaging/build-windows.sh --arch amd64 --version "$VERSION" --out dist \
+            --throne in/app-windows-amd64/Throne.exe --core-dir in/core-windows-amd64
+          bash packaging/build-windows.sh --arch arm64 --version "$VERSION" --out dist \
+            --throne in/app-windows-arm64/Throne.exe --core-dir in/core-windows-arm64
+          bash packaging/build-windows.sh --arch 386 --version "$VERSION" --out dist \
+            --throne in/app-windows-386/Throne.exe --core-dir in/core-windowslegacy-386
+      - name: Install Inno Setup
+        run: |
+          [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install -y innosetup
+      - name: Universal installer
+        run: bash packaging/build-windows.sh --installer --version "$VERSION" --out dist
+      - name: Smoke test
+        run: dist/windows-amd64/Throne.exe --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-windows
+          path: dist/Throne-*
+          if-no-files-found: error
+          compression-level: 0
+
+  package-macos:
+    name: Package macOS
+    needs: [version, core, app]
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-darwin*
+          path: in
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-darwin*
+          path: in
+      - name: Bundles and zips
+        run: |
+          set -euo pipefail
+          chmod +x in/*/Throne in/*/ThroneCore
+          pack() {
+            bash packaging/build-macos.sh --version "$VERSION" --out dist --name "$1" --min-macos "$2" \
+              --throne "in/app-$3/Throne" --core-dir "in/core-$3"
+          }
+          pack macos-arm64 14.4 darwin-arm64
+          pack macos-amd64 14.4 darwin-amd64
+          pack macoslegacy-amd64 10.15 darwinlegacy-amd64
+      - name: Smoke test
+        run: dist/macos-arm64/Throne.app/Contents/MacOS/Throne --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-macos
+          path: dist/Throne-*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Draft release
+    needs: [version, package-linux, package-windows, package-macos]
+    if: github.event_name == 'push' || inputs.draft_release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pkg-*
+          merge-multiple: true
+          path: dist
+      - name: Check the asset list
+        run: |
+          set -euo pipefail
+          missing=0
+          for suffix in linux-amd64.zip linux-arm64.zip debian-amd64.deb debian-arm64.deb fedora-amd64.rpm \
+            fedora-arm64.rpm windows64.zip windows-arm64.zip windows32.zip windows-universal-installer.exe \
+            macos-amd64.zip macos-arm64.zip macoslegacy-amd64.zip; do
+            [ -f "dist/Throne-$VERSION-$suffix" ] || { echo "::error::Throne-$VERSION-$suffix is missing"; missing=1; }
+          done
+          ls -l dist
+          (cd dist && sha256sum Throne-*)
+          exit $missing
+      - name: Upload to the draft release
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          cat > notes.md <<EOF
+          throne-rs $VERSION, built from ${GITHUB_SHA}.
+
+          - ThroneCore: throneproj/Throne 1.4.5 (\`$THRONE_REF\`), built by its own \`script/build_go.sh\`.
+          - thronectl (Linux zips and packages): throneproj/Throne-api \`$THRONE_API_REF\`, as in Throne 1.4.5.
+
+          Artifacts and their differences from Throne 1.4.5's: docs/RELEASING.md.
+          EOF
+          if draft=$(gh release view "$tag" --json isDraft -q .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::release $tag is already published; refusing to change its assets"
+              exit 1
+            fi
+            gh release upload "$tag" dist/Throne-* --clobber
+          else
+            args=(--draft --title "throne-rs $VERSION" --notes-file notes.md)
+            if [ "$GITHUB_REF_TYPE" = tag ]; then args+=(--verify-tag); else args+=(--target "$GITHUB_SHA"); fi
+            gh release create "$tag" "${args[@]}" dist/Throne-*
+          fi
