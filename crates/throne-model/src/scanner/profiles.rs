@@ -71,6 +71,30 @@ pub fn resolver_source(profile: &Profile) -> Option<(ResolverSource, ResolverFla
     }
 }
 
+/// `ProfileResolverSource(*profile)->ipListId = list_id` (the scan dialog's "Use as resolvers"): the
+/// resolver IP list a DNS tunnel profile takes, its resolver lines kept. False for other profiles.
+pub fn set_resolver_ip_list(profile: &mut Profile, list_id: i64) -> bool {
+    let protocol = dns_tunnel_protocol(profile);
+    let bean = profile.outbound.json_mut();
+    let (object, key) = match protocol {
+        "dnstt" | "masterdns" => (bean, "resolver_list"),
+        "xdns" => match bean
+            .get_mut("streamSettings")
+            .and_then(Value::as_object_mut)
+        {
+            Some(stream) => (stream, "xdnsResolverList"),
+            None => return false,
+        },
+        _ => return false,
+    };
+    if list_id >= 0 {
+        object.insert(key.into(), list_id.into());
+    } else {
+        object.remove(key);
+    }
+    true
+}
+
 /// The dnstt or masterdns bean with one placeholder resolver: the core replaces the resolvers per target, and
 /// the placeholder keeps the build off the IP lists. `None` for other profiles.
 pub fn with_placeholder_resolver(profile: &Profile) -> Option<Outbound> {
@@ -495,5 +519,24 @@ mod tests {
         assert!(!is_dns_tunnel_base(&profile(json!({"type": "vless"}))));
         assert!(with_placeholder_resolver(&profile(json!({"type": "vless"}))).is_none());
         assert!(xdns_probe_settings(&d).is_empty());
+    }
+
+    #[test]
+    fn resolver_lists() {
+        let mut d = profile(
+            json!({"type": "dnstt", "tag": "d", "domain": "t.example.com",
+                                   "resolvers": ["1.1.1.1"], "resolver_list": 4}),
+        );
+        assert!(set_resolver_ip_list(&mut d, 9));
+        let (source, _) = resolver_source(&d).unwrap();
+        assert_eq!(source.ip_list_id, 9);
+        assert_eq!(source.lines, vec!["1.1.1.1".to_owned()]);
+        let mut m = profile(json!({"type": "masterdns", "tag": "m", "domain": ["t.example.com"]}));
+        assert!(set_resolver_ip_list(&mut m, 3));
+        assert_eq!(resolver_source(&m).unwrap().0.ip_list_id, 3);
+        assert!(set_resolver_ip_list(&mut m, -1));
+        assert!(!m.outbound.json().contains_key("resolver_list"));
+        let mut v = profile(json!({"type": "vless"}));
+        assert!(!set_resolver_ip_list(&mut v, 3));
     }
 }

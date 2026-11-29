@@ -141,6 +141,75 @@ msgstr "取消"
 msgid "OK"
 msgstr "确定"
 
+msgid "IP Lists"
+msgstr "IP 列表"
+
+msgid "Refreshing…"
+msgstr "正在刷新…"
+
+msgid "Refresh now"
+msgstr "立即刷新"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "View"
+msgstr "查看"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "New"
+msgstr "新建"
+
+msgid "From text"
+msgstr "来自文本"
+
+msgid "From file"
+msgstr "来自文件"
+
+msgid "From URL"
+msgstr "来自 URL"
+
+msgid "Add default lists"
+msgstr "添加默认列表"
+
+msgid "Importing…"
+msgstr "正在导入..."
+
+msgid "Import"
+msgstr "导入"
+
+msgid "Duplicate"
+msgstr "复制"
+
+msgid "Export"
+msgstr "导出"
+
+msgid "Source"
+msgstr "来源"
+
+msgid "Manual"
+msgstr "手动"
+
+msgid "Auto update"
+msgstr "自动更新"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Every"
+msgstr "每"
+
+msgid "minutes"
+msgstr "分"
+
+msgid "Entries"
+msgstr "条目"
+
+msgid "One entry per line: 1.2.3.4, 1.2.3.0/24, 1.2.3.4:443, [2606:4700::1]:443, 1.2.3.0/24 443 or 1.2.3.1-1.2.3.9"
+msgstr "每行一条: 1.2.3.4, 1.2.3.0/24, 1.2.3.4:443, [2606:4700::1]:443, 1.2.3.0/24 443 或 1.2.3.1-1.2.3.9"
+
 msgid "Program"
 msgstr "程序"
 
@@ -261,9 +330,6 @@ msgstr "管理分组"
 msgid "Routing"
 msgstr "路由"
 
-msgid "Edit"
-msgstr "编辑"
-
 msgid "Exit through"
 msgstr "出口通过"
 
@@ -318,6 +384,9 @@ msgstr "筛选"
 msgid "Find WARP endpoint"
 msgstr "查找 WARP 端点"
 
+msgid "Find resolvers"
+msgstr "查找解析器"
+
 msgid "Resolve domain"
 msgstr "解析域名"
 
@@ -341,9 +410,6 @@ msgstr "克隆"
 
 msgid "Reset traffic"
 msgstr "重置流量"
-
-msgid "Delete"
-msgstr "删除"
 
 msgid "Unpin"
 msgstr "取消固定"
@@ -371,9 +437,6 @@ msgstr "关闭连接"
 
 msgid "Process / Destination"
 msgstr "进程/目标"
-
-msgid "Source"
-msgstr "来源"
 
 msgid "Protocol"
 msgstr "协议"
@@ -410,12 +473,6 @@ msgstr "复制"
 
 msgid "Add manually"
 msgstr "手动添加"
-
-msgid "Import"
-msgstr "导入"
-
-msgid "Export"
-msgstr "导出"
 
 msgid "OTP Entry"
 msgstr "OTP 条目"
@@ -519,8 +576,50 @@ msgstr "详情"
 msgid "Use"
 msgstr "使用"
 
-msgid "New"
-msgstr "新建"
+msgid "Address and resolver lists that profiles, groups and DNS tunnels use."
+msgstr "配置档、分组和 DNS 隧道使用的地址与解析器列表。"
+
+msgid "Manage IP lists"
+msgstr "管理 IP 列表"
+
+msgid "Each address is tried as the only resolver of this profile; those that relay its tunnel are kept."
+msgstr "依次将每个地址作为这个配置档的唯一 DNS 解析器进行尝试；能够转发其隧道流量的地址会被保留。"
+
+msgid "Base IP list"
+msgstr "基础 IP 列表"
+
+msgid "Manage"
+msgstr "管理"
+
+msgid "Stop after (results)"
+msgstr "停止量(结果数)"
+
+msgid "No limit"
+msgstr "无限制"
+
+msgid "Concurrency"
+msgstr "并发数"
+
+msgid "Results"
+msgstr "结果"
+
+msgid "Loss"
+msgstr "丢包率"
+
+msgid "Use as resolvers"
+msgstr "用作解析器"
+
+msgid "Save as IP list"
+msgstr "保存为 IP 列表"
+
+msgid "Remove selected"
+msgstr "移除选定项"
+
+msgid "Scan from the beginning"
+msgstr "从头开始扫描"
+
+msgid "Rescan current results"
+msgstr "重新扫描当前结果"
 
 msgid "Portal"
 msgstr "门户"
@@ -590,9 +689,6 @@ msgstr "浏览器中打开"
 
 msgid "Endpoint"
 msgstr "端点"
-
-msgid "Loss"
-msgstr "丢包率"
 
 msgid "Working endpoints appear here"
 msgstr "可用的端点将显示在这里"
@@ -1080,9 +1176,6 @@ msgstr "让你的网络上的其他设备使用这个 DNS 服务器。"
 msgid "Latency Test URL"
 msgstr "延迟测试 URL"
 
-msgid "Concurrency"
-msgstr "并发数"
-
 msgid "Timeout"
 msgstr "超时"
 
@@ -1121,9 +1214,6 @@ msgstr "查询服务"
 
 msgid "Auto Update"
 msgstr "自动更新"
-
-msgid "Enable"
-msgstr "启用"
 
 msgid "Interval (minute, invalid if less than 30)"
 msgstr "时间间隔 (分钟，少于 30 则无效)"
@@ -2588,3 +2678,276 @@ msgstr "命令"
 
 msgid "Nothing found"
 msgstr "找不到任何内容"
+
+msgid "Import IP lists"
+msgstr "导入 IP 列表"
+
+msgid "Every default list is already present."
+msgstr "每个默认列表都已存在。"
+
+msgid "%1 copy"
+msgstr "%1 副本"
+
+msgid "Duplicate IP list"
+msgstr "重复 IP 列表"
+
+msgid "Name of the copy:"
+msgstr "副本的名称:"
+
+msgid "Export IP list"
+msgstr "导出 IP 列表"
+
+msgid "Delete IP list"
+msgstr "删除 IP 列表"
+
+msgid "\"%1\" is being refreshed. Delete it when the refresh has finished."
+msgstr "\"%1\" 正在被刷新。当刷新已完成时删除它。"
+
+msgid "Delete the IP list \"%1\"?"
+msgstr "删除 IP 列表 \"%1\" 吗?"
+
+msgid "Scan \"%1\" is running and stores its results in this list. Pause it first."
+msgstr "扫描 \"%1\" 正在运行并在这个列表中存储其结果。首先暂停它。"
+
+msgid "It holds the results of scan \"%1\", which creates a new result list the next time it runs."
+msgstr "它存放了扫描“%1”的结果，下次运行时会创建一个新的结果列表。"
+
+msgid "These scans use it as their targets: %1"
+msgstr "这些扫描使用它作为它们的目标: %1"
+
+msgid "Failed to copy the IP list."
+msgstr "复制 IP 列表失败。"
+
+msgid "Exported %Ln entries to:\n%1"
+msgstr "导出了 %Ln 条到:\n%1"
+
+msgid "Cannot write to: %1"
+msgstr "无法写到: %1"
+
+msgid "%1: cannot be opened"
+msgstr "%1: 无法打开"
+
+msgid "%1: larger than 50 MB, skipped"
+msgstr "%1: 大于 50 MB，已跳过"
+
+msgid "%1: no addresses found"
+msgstr "%1: 未找到地址"
+
+msgid "%1: could not be stored"
+msgstr "%1: 无法被存储"
+
+msgid "%1: %Ln unreadable entries skipped"
+msgstr "%1: 跳过了 %Ln 个不可读取的条目"
+
+msgid "Nothing could be imported:"
+msgstr "没有可被导入的内容:"
+
+msgid "Imported %Ln list(s)"
+msgstr "导入了 %Ln 个列表"
+
+msgid "with %Ln entries."
+msgstr "带 %Ln 项。"
+
+msgid "New IP List"
+msgstr "新建 IP 列表"
+
+msgid "IP List"
+msgstr "IP 列表"
+
+msgid "Edit IP List"
+msgstr "编辑 IP 列表"
+
+msgid "This list no longer exists."
+msgstr "这个列表不再存在。"
+
+msgid "Managed by a scan that no longer exists."
+msgstr "由一个不再存在的扫描管理。"
+
+msgid "Managed by scan %1"
+msgstr "由扫描 %1 管理"
+
+msgid "Fetching…"
+msgstr "正在获取..."
+
+msgid "Fetch now"
+msgstr "立即获取"
+
+msgid "Fetched %Ln entries"
+msgstr "获取了 %Ln 条"
+
+msgid "showing the first %Ln"
+msgstr "显示前 %Ln"
+
+msgid "The entries are fetched when you press Fetch now or OK."
+msgstr "当你按“立即获取”或“确定”时，条目会被获取。"
+
+msgid "%Ln entries"
+msgstr "%Ln 条"
+
+msgid "updated %1"
+msgstr "更新了 %1"
+
+msgid "last update failed: %1"
+msgstr "上次更新失败: %1"
+
+msgid "Fetch failed: %1"
+msgstr "获取失败: %1"
+
+msgid "Could not fetch the list:\n%1"
+msgstr "无法获取该列表:\n%1"
+
+msgid "This list is being refreshed. Save again when the refresh has finished."
+msgstr "这个列表正在刷新。刷新完成时再次保存。"
+
+msgid "Failed to store the IP list."
+msgstr "存储 IP 列表失败。"
+
+msgid "Select an IP list…"
+msgstr "选择一个 IP 列表..."
+
+msgid "Export results"
+msgstr "导出结果"
+
+msgid "Name of the new IP list:"
+msgstr "新 IP 列表的名称:"
+
+msgid "%1 results"
+msgstr "%1 个结果"
+
+msgid "%1 - Find resolvers"
+msgstr "%1 - 查找解析器"
+
+msgid "Resume"
+msgstr "继续"
+
+msgid "Pause"
+msgstr "暂停"
+
+msgid "Copied %n entries"
+msgstr "已复制 %n 项"
+
+msgid "Saved %n entries to the IP list \"%1\"."
+msgstr "已保存 %n 项到 IP 列表 \"%1\"。"
+
+msgid "The scan's profile was deleted or is no longer a DNS tunnel profile."
+msgstr "扫描所用的配置档已被删除，或不再是 DNS 隧道配置档。"
+
+msgid "\"%1\" is open in an editor; close it and try again."
+msgstr "“%1” 在编辑器中打开；请将其关闭并再次尝试。"
+
+msgid "Failed to store the profile."
+msgstr "存储配置档失败。"
+
+msgid "\"%1\" now takes resolvers from the IP list \"%2\"."
+msgstr "\"%1\" 现在从 IP 列表 \"%2\" 中获取 DNS 解析器。"
+
+msgid "Pause the scan before changing its settings."
+msgstr "在更改扫描设置前暂停扫描。"
+
+msgid "Failed to store the scan."
+msgstr "存储该扫描失败。"
+
+msgid "The scan no longer exists."
+msgstr "扫描不再存在。"
+
+msgid "The settings could not be saved:\n%1\n\nClose without saving?"
+msgstr "设置无法保存:\n%1\n\n不保存就关闭吗?"
+
+msgid "The targets changed since this scan was paused, so it cannot resume. Start over from the beginning?"
+msgstr "自从暂停这次扫描以来，目标已改变，所以无法继续。要重新从头开始吗？"
+
+msgid "The scan could not be started."
+msgstr "该扫描无法被启动。"
+
+msgid "%1 min"
+msgstr "%1 分"
+
+msgid "updated just now"
+msgstr "刚更新"
+
+msgid "updated %1 min ago"
+msgstr "%1 分钟前更新"
+
+msgid "updated %1 h ago"
+msgstr "%1 小时前更新"
+
+msgid "updated %1 d ago"
+msgstr "%1 天前更新"
+
+msgid "URL %1"
+msgstr "URL %1"
+
+msgid "Result of a deleted scan"
+msgstr "已删除扫描的结果"
+
+msgid "Result of scan %1"
+msgstr "扫描「%1」的结果"
+
+msgid "auto-update every %1"
+msgstr "自动更新每隔 %1"
+
+msgid "never updated"
+msgstr "从不更新"
+
+msgid "Last update failed: %1"
+msgstr "上次更新失败: %1"
+
+msgid "…and %Ln more"
+msgstr "...还有 %Ln"
+
+msgid "Enter an http(s) URL."
+msgstr "输入一个 http(s) URL。"
+
+msgid "IP list"
+msgstr "IP 列表"
+
+msgid "Must be from %1 to %2 minutes."
+msgstr "必须在 %1 到 %2 分钟之间。"
+
+msgid "%Ln unreadable"
+msgstr "%Ln 不可读取"
+
+msgid "No entries yet."
+msgstr "尚无条目。"
+
+msgid "%Ln lines"
+msgstr "%Ln 行"
+
+msgid "%Ln duplicates"
+msgstr "%Ln 个重复项"
+
+msgid "%Ln entries could not be read and will be dropped."
+msgstr "%Ln 条无法读取并将被丢弃。"
+
+msgid "For example: %1"
+msgstr "例如: %1"
+
+msgid "Save the list without them?"
+msgstr "不带它们保存列表吗?"
+
+msgid "%1 ms"
+msgstr "%1 毫秒"
+
+msgid "No results yet."
+msgstr "还没有结果。"
+
+msgid "Showing the first %1 of %2 results"
+msgstr "显示 %2 个结果的前 %1 个"
+
+msgid "%n result(s)"
+msgstr "%n 个结果"
+
+msgid "%1 (%n entries)"
+msgstr "%1 (%n 项)"
+
+msgid "Must be from %1 to %2."
+msgstr "必须在 %1 到 %2 之间。"
+
+msgid "Stop after must be between %1 and %2 results; leave it empty for no limit."
+msgstr "停止量必须在 %1 和 %2 个结果之间；留空表示无限制。"
+
+msgid "Concurrency must be between %1 and %2."
+msgstr "并发数必须在 %1 和 %2 之间。"
+
+msgid "Iran"
+msgstr "伊朗"

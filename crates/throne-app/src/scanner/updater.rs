@@ -247,19 +247,6 @@ impl IpListUpdater {
         std::thread::spawn(move || this.drain());
     }
 
-    /// `RefreshAll`: every refreshable visible list, or only those with auto-update on.
-    pub fn refresh_all(&self, only_auto: bool) {
-        let Ok(db) = Database::open(&self.db_path) else {
-            return;
-        };
-        for list in db.ip_lists(false).unwrap_or_default() {
-            if !refreshable(&list) || (only_auto && !list.auto_update) {
-                continue;
-            }
-            self.refresh(list.id, None);
-        }
-    }
-
     /// `CheckAutoUpdate`: lists whose interval (at least 30 minutes) passed since their last update or last
     /// attempt; 1.4.5 calls it from a timer.
     pub fn check_auto_update(&self) {

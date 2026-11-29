@@ -6,9 +6,6 @@
 //! The runs talk to the core through [`ScanCore`] and build profiles through [`ScanBuilds`], so tests drive
 //! them with fakes; [`EngineCore`] and [`DbBuilds`] are the real ones.
 
-// Not wired into the GUI or the API yet; the re-exports below are its API.
-#![allow(dead_code)] // the IP Lists and Scan Instance dialogs are not wired yet
-
 mod builds;
 mod core;
 mod manager;
@@ -24,7 +21,9 @@ pub use builds::{DbBuilds, ResolverProbe, ScanBuilds, ScanTestBuild};
 #[allow(unused_imports)]
 pub use core::{BoxFut, CoreResult, EngineCore, ScanCore};
 #[allow(unused_imports)]
-pub use manager::{ScanEvent, ScanListener, ScanManager, StartMode, StartResult, status_line};
+pub use manager::{
+    ScanEvent, ScanListener, ScanManager, StartMode, StartResult, row_state, status_line,
+};
 #[allow(unused_imports)]
 pub use updater::{
     Fetcher, HttpFetcher, ImportOutcome, IpListUpdater, fetch_entries, parse_import_bytes,
@@ -64,18 +63,6 @@ pub(crate) struct RunHooks {
     pub finished: Arc<dyn Fn() + Send + Sync>,
     /// `IpListUpdater::NotifyListsChanged`.
     pub lists_changed: Arc<dyn Fn() + Send + Sync>,
-}
-
-impl RunHooks {
-    #[cfg(test)]
-    pub fn none() -> Self {
-        Self {
-            progress: Arc::new(|| {}),
-            results: Arc::new(|| {}),
-            finished: Arc::new(|| {}),
-            lists_changed: Arc::new(|| {}),
-        }
-    }
 }
 
 /// `ScanRun`: one running scan; the manager owns it while it works on tasks of its own.
