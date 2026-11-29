@@ -172,9 +172,8 @@ fn traits(kind: &str, o: &Obj) -> Traits {
             t.has_quic = true;
             t.utls_supported = false;
         }
-        "chain" | "tailscale" | "dnstt" | "masterdns" | "autoselector" | "custom" => {
-            t.server_endpoint = false
-        }
+        "chain" | "tailscale" | "dnstt" | "masterdns" | "autoselector" | "custom" | "direct"
+        | "extracore" => t.server_endpoint = false,
         "hysteria" | "hysteria2" => {
             t.has_tls = true;
             t.must_tls = true;
@@ -863,6 +862,56 @@ fn outbound(out: &mut Out, kind: &str, o: &Obj) {
 
 // ---- per type -----------------------------------------------------------------------------------------
 
+/// `Checks::ExtraCoreArgs`: google/shlex `Split`, as ThroneCore reads the arguments.
+pub fn extra_core_args(text: &str) -> Check {
+    enum St {
+        Start,
+        Word,
+        Escape,
+        Single,
+        Double,
+        DoubleEscape,
+        Comment,
+    }
+    let mut st = St::Start;
+    for c in text.chars() {
+        st = match st {
+            St::Start if c == '#' => St::Comment,
+            St::Start | St::Word if c.is_whitespace() => St::Start,
+            St::Start | St::Word => match c {
+                '\'' => St::Single,
+                '"' => St::Double,
+                '\\' => St::Escape,
+                _ => St::Word,
+            },
+            St::Escape => St::Word,
+            St::Single if c == '\'' => St::Word,
+            St::Double if c == '"' => St::Word,
+            St::Double if c == '\\' => St::DoubleEscape,
+            St::DoubleEscape => St::Double,
+            St::Comment if c == '\n' => St::Start,
+            same => same,
+        };
+    }
+    match st {
+        St::Single | St::Double | St::DoubleEscape => {
+            Some("A quote is not closed; end it with the same quote mark.".into())
+        }
+        St::Escape => Some(
+            "The arguments end with a backslash; remove it or add the character it escapes.".into(),
+        ),
+        _ => None,
+    }
+}
+
+/// `Checks::ExtraCoreConfigArg`: ThroneCore puts the config file's path into the first argument holding %s.
+pub fn extra_core_config_arg(args: &str, config: &str) -> Check {
+    if config.trim().is_empty() || args.contains("%s") {
+        return None;
+    }
+    Some("Add %s to the arguments where the config file path goes; without it the config is not used.".into())
+}
+
 pub(crate) const SHADOWSOCKS_PLUGINS: &[&str] = &["", "obfs-local", "v2ray-plugin"];
 
 /// `shadowsocksPluginArgs`: SIP003 options, first value wins.
@@ -1022,6 +1071,23 @@ pub(crate) const TUIC_CONGESTION: &[&str] = &["cubic", "new_reno", "bbr"];
 
 fn type_issues(out: &mut Out, kind: &str, o: &Obj) {
     match kind {
+        "extracore" => {
+            let (address, args) = (s(o, "socks_address"), s(o, "extra_core_args"));
+            out.err("socks_address", v::host(address, Empty::Required), address);
+            let port = o
+                .get("socks_port")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .to_string();
+            out.err("socks_port", v::port(&port, Empty::Required), &port);
+            out.err("extra_core_path", v::required(s(o, "extra_core_path")), "");
+            out.err("extra_core_args", extra_core_args(args), "");
+            out.err(
+                "extra_core_conf",
+                extra_core_config_arg(args, s(o, "extra_core_conf")),
+                "",
+            );
+        }
         "socks" => {
             let password = s(o, "password");
             if !password.is_empty() {
@@ -1149,8 +1215,26 @@ fn type_issues(out: &mut Out, kind: &str, o: &Obj) {
 }
 
 /// `Validate()` of a bean of a [`ported`] type in its stored shape; empty for the others.
+/// `Validate()` as the window's editor runs it: [`issues`], plus the types that keep their own shape and are not
+/// checked through [`issues`] elsewhere (Tailscale).
+pub fn window_issues(profile_type: &str, bean: &Obj) -> Vec<Issue> {
+    match profile_type {
+        "tailscale" => crate::tailscale::Tailscale::from_json(bean)
+            .unwrap_or_default()
+            .issues(),
+        _ => issues(profile_type, bean),
+    }
+}
+
 pub fn issues(profile_type: &str, bean: &Obj) -> Vec<Issue> {
-    if !ported(profile_type) {
+    // The auto selector keeps its own shape; its window editor runs this `Validate` too.
+    if profile_type == "autoselector" {
+        return crate::autoselector::AutoSelector::parse(bean)
+            .map(|s| s.issues())
+            .unwrap_or_default();
+    }
+    // Direct and Extra Core are edited only in the window, whose editor runs their `Validate` too.
+    if !ported(profile_type) && !matches!(profile_type, "direct" | "extracore") {
         return Vec::new();
     }
     match profile_type {

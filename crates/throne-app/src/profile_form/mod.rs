@@ -10,7 +10,9 @@
 //! when Security turns to tls), so fields the form does not show, and fields it shows but nobody touched,
 //! keep their stored form, as `fragmentLoadedIndex` does for the fragment combo in 1.4.5.
 
-// Wired into the window by the controller; until then only the tests use it.
+pub mod autoselector;
+pub mod new;
+mod simple;
 
 use serde_json::{Map, Value};
 use throne_model::diag::{Issue, Severity, validate};
@@ -29,11 +31,13 @@ pub enum Kind {
     Lines,
     /// A push button; its value is the window action it runs.
     Button,
+    /// Text only: the label, and the value as a wrapped note beside it.
+    Note,
 }
 
 impl Kind {
     /// The `kind` the Slint `ProfileFormRow` takes: 1 check box, 2 text, 3 choice, 4 several lines,
-    /// 5 password, 6 number, 7 button.
+    /// 5 password, 6 number, 7 button, 8 note.
     pub fn code(self) -> i32 {
         match self {
             Kind::Check => 1,
@@ -43,6 +47,7 @@ impl Kind {
             Kind::Password => 5,
             Kind::Number => 6,
             Kind::Button => 7,
+            Kind::Note => 8,
         }
     }
 }
@@ -61,6 +66,8 @@ pub enum Cond {
     Unset(&'static str),
     All(Vec<Cond>),
     Any(Vec<Cond>),
+    /// A test over the other rows that the cases above cannot express.
+    Test(fn(&Ctx) -> bool),
 }
 
 /// The other rows' values while a codec writes.
@@ -92,6 +99,7 @@ impl Ctx<'_> {
             Cond::Unset(k) => !self.set(k),
             Cond::All(cs) => cs.iter().all(|c| self.eval(c)),
             Cond::Any(cs) => cs.iter().any(|c| self.eval(c)),
+            Cond::Test(f) => f(self),
         }
     }
 }
@@ -121,6 +129,8 @@ pub enum Bind {
         &'static [&'static str],
     ),
     Custom(Codec),
+    /// A button: the window action it runs; nothing is stored.
+    Action(&'static str),
 }
 
 #[derive(Clone, Copy)]
@@ -146,7 +156,11 @@ pub struct Row {
     pub groups: &'static [&'static str],
     pub resets: &'static str,
     /// `Validate` issue fields shown under this row besides `key`.
+    /// `Validate` issue fields shown under this row besides `key`; one ending in `*` takes every field
+    /// starting with what precedes it, shown as "rest: message" as 1.4.5's sub-dialog rules list them.
     pub fields: &'static [&'static str],
+    /// The widget's own check of the shown text (a JSON object field, say), before anything is stored.
+    pub check: Option<fn(&str) -> Option<String>>,
 }
 
 impl Row {
@@ -164,6 +178,7 @@ impl Row {
             groups: &[],
             resets: "",
             fields: &[],
+            check: None,
         }
     }
     fn tip(mut self, tip: &'static str) -> Self {
@@ -226,16 +241,45 @@ fn custom(
     Row::new(key, label, kind, Bind::Custom(Codec { get, set }))
 }
 
+/// A line of text (a QLabel in the editor).
+fn note(key: &'static str, text: &'static str) -> Row {
+    Row::new(key, text, Kind::Note, Bind::Action(""))
+}
+
+/// A push button running the window action `action`.
+fn button(key: &'static str, label: &'static str, action: &'static str) -> Row {
+    Row::new(key, label, Kind::Button, Bind::Action(action))
+}
+
 /// `ResolverSourceWidget`'s "Find resolvers": the scan dialog on the profile as last saved.
 fn find_resolvers() -> Row {
-    custom(
-        "find_resolvers",
-        "Find resolvers",
-        Kind::Button,
-        |_| "scan_form_find".into(),
-        |_, _, _| {},
-    )
+    button("find_resolvers", "Find resolvers", "scan_form_find")
+        .tip("Scan for resolvers that relay this profile's tunnel, as last saved.")
 }
+
+/// `ResolverSourceWidget`'s IP list: None or one of the IP lists ([`fill_choices`]), stored as its id.
+fn resolver_list() -> Row {
+    custom(
+        "resolver_list",
+        "IP list",
+        Kind::Choice,
+        |o| match get(o, "resolver_list").and_then(Value::as_i64) {
+            Some(n) if n >= 0 => n.to_string(),
+            _ => String::new(),
+        },
+        |o, v, _| {
+            let id = v.parse::<i64>().ok().filter(|n| *n >= 0);
+            put(o, "resolver_list", id.map(Value::from));
+        },
+    )
+    .tip("Resolvers from this IP list, used after the lines above. Default port: 53.")
+}
+
+/// What a resolver IP list that is gone shows as (`ResolverSourceWidget::setIpList`).
+const MISSING_LIST: &str = "Missing list";
+
+/// The rows picking a resolver IP list.
+const RESOLVER_LISTS: [&str; 2] = ["resolver_list", "streamSettings.xdnsResolverList"];
 
 pub struct Section {
     pub title: &'static str,
@@ -248,6 +292,35 @@ pub struct Form {
     pub sections: Vec<Section>,
     /// Run after an edit is written (what the type's `onEnd` keeps consistent across rows).
     pub finish: Option<fn(&mut Obj, &Ctx)>,
+    /// Groups whose shown rows are written on every save, as 1.4.5 writes a whole sub-dialog's cache back.
+    pub always: &'static [&'static str],
+    /// The editor's own rules beyond `Validate` (1.4.5's `bindValidation` rules), on the values and the bean
+    /// they store; their issues are placed like `Validate`'s.
+    pub rules: Option<Rules>,
+    /// Combo boxes whose items come from the database (OTP entries, IP lists, …), by row key.
+    pub choices: Vec<(&'static str, Choices)>,
+}
+
+/// An editor's own rules: the form, its values and the bean they store, to the issues found.
+pub type Rules = fn(&Form, &[String], &Obj) -> Vec<Issue>;
+
+/// A combo box's items read at run time: the labels shown and the values stored (`currentData()`).
+#[derive(Debug, Clone, Default)]
+pub struct Choices {
+    pub labels: Vec<String>,
+    pub stored: Vec<String>,
+}
+
+impl Choices {
+    fn label(&self, stored: &str) -> Option<&str> {
+        let i = self.stored.iter().position(|s| s == stored)?;
+        self.labels.get(i).map(String::as_str)
+    }
+
+    fn stored(&self, label: &str) -> Option<&str> {
+        let i = self.labels.iter().position(|l| l == label)?;
+        self.stored.get(i).map(String::as_str)
+    }
 }
 
 impl Form {
@@ -265,6 +338,16 @@ impl Form {
 
     pub fn index(&self, key: &str) -> Option<usize> {
         self.rows().position(|r| r.key == key)
+    }
+
+    /// Sets the items of the combo box `key` (labels shown, values stored).
+    pub fn set_choices(&mut self, key: &'static str, labels: Vec<String>, stored: Vec<String>) {
+        self.choices.retain(|(k, _)| *k != key);
+        self.choices.push((key, Choices { labels, stored }));
+    }
+
+    pub fn choices(&self, key: &str) -> Option<&Choices> {
+        self.choices.iter().find(|(k, _)| *k == key).map(|(_, c)| c)
     }
 }
 
@@ -418,9 +501,18 @@ fn parse_int(text: &str) -> Option<i64> {
 
 // ---- Reading and writing rows ------------------------------------------------------------------------
 
-fn read(row: &Row, o: &Obj) -> String {
+fn read(form: &Form, row: &Row, o: &Obj) -> String {
+    let raw = read_raw(row, o);
+    match form.choices(row.key) {
+        Some(c) => c.label(&raw).map_or(raw.clone(), str::to_owned),
+        None => raw,
+    }
+}
+
+fn read_raw(row: &Row, o: &Obj) -> String {
     let path = match row.bind {
         Bind::Custom(c) => return (c.get)(o),
+        Bind::Action(a) => return a.into(),
         Bind::Str(p) | Bind::Text(p) | Bind::Int(p) | Bind::Pos(p) | Bind::Flag(p) => p,
         Bind::List(p, _) | Bind::Lines(p) | Bind::Map(p, _, _) => p,
     };
@@ -448,8 +540,13 @@ fn read(row: &Row, o: &Obj) -> String {
 fn write(row: &Row, o: &mut Obj, value: &str, ctx: &Ctx) {
     let keep_spaces = matches!(row.kind, Kind::Password | Kind::Lines);
     let v = if keep_spaces { value } else { value.trim() };
+    let v = match ctx.form.choices(row.key) {
+        Some(c) => c.stored(v).unwrap_or(v),
+        None => v,
+    };
     match row.bind {
         Bind::Custom(c) => (c.set)(o, v, ctx),
+        Bind::Action(_) => {}
         Bind::Str(p) => put_str(o, p, v),
         Bind::Text(p) => put(o, p, Some(v.into())),
         Bind::Int(p) => {
@@ -488,7 +585,7 @@ fn write(row: &Row, o: &mut Obj, value: &str, ctx: &Ctx) {
 
 /// The values the widgets show for `outbound`.
 pub fn load(form: &Form, outbound: &Obj) -> Vec<String> {
-    form.rows().map(|r| read(r, outbound)).collect()
+    form.rows().map(|r| read(form, r, outbound)).collect()
 }
 
 /// The edited outbound: `original` with the shown rows that changed (and the rows they reset) written.
@@ -504,7 +601,10 @@ pub fn store(form: &Form, values: &[String], original: &Obj) -> Obj {
             continue;
         }
         let changed = *value != loaded[i];
-        let force = row.groups.iter().any(|g| forced.contains(g));
+        let force = row
+            .groups
+            .iter()
+            .any(|g| forced.contains(g) || form.always.contains(g));
         if changed || force {
             write(row, &mut out, value, &ctx);
             wrote = true;
@@ -517,6 +617,127 @@ pub fn store(form: &Form, values: &[String], original: &Obj) -> Obj {
         finish(&mut out, &ctx);
     }
     out
+}
+
+/// The form's values as the editor opens on `original`: the combo boxes filled from the database, the rows
+/// loaded, then what the editor reads from the settings ([`apply_settings`]).
+pub fn prepare(
+    form: &mut Form,
+    original: &Obj,
+    db: &throne_db::Database,
+    settings: &throne_model::Settings,
+    new_profile: bool,
+) -> Vec<String> {
+    fill_choices(form, db, original);
+    let mut values = load(form, original);
+    apply_settings(form, &mut values, original, settings, new_profile);
+    values
+}
+
+/// The items of the rows whose combo boxes list database rows.
+fn fill_choices(form: &mut Form, db: &throne_db::Database, original: &Obj) {
+    // `ResolverSourceWidget::setIpList`: None, the lists, and a gone list kept selected.
+    for key in RESOLVER_LISTS {
+        let Some(row) = form.index(key).and_then(|i| form.row(i)) else {
+            continue;
+        };
+        let current = read_raw(row, original);
+        let (mut labels, mut stored) = (vec!["None".to_owned()], vec![String::new()]);
+        for list in db.ip_lists(false).unwrap_or_default() {
+            labels.push(list.name);
+            stored.push(list.id.to_string());
+        }
+        if !current.is_empty() && !stored.contains(&current) {
+            labels.insert(1, MISSING_LIST.into());
+            stored.insert(1, current);
+        }
+        form.set_choices(key, labels, stored);
+    }
+    // `otp_profile`: None, then the OTP entries by their display names.
+    if form.index("otp_profile_id").is_some() {
+        let (mut labels, mut stored) = (vec!["None".to_owned()], vec![String::new()]);
+        for p in db.otp_profiles().unwrap_or_default() {
+            labels.push(throne_model::otp::display_name(&p.entry));
+            stored.push(p.id.to_string());
+        }
+        form.set_choices("otp_profile_id", labels, stored);
+    }
+}
+
+/// What a 1.4.5 editor reads from the settings when it opens: the multiplex rows show `CustomSettings()` (the
+/// profile's own settings over the Preset Settings' multiplex, all of them when it has none, as the Custom dialog
+/// opens), and a new profile starts with the global uTLS fingerprint where the type can use one.
+pub fn apply_settings(
+    form: &Form,
+    values: &mut [String],
+    original: &Obj,
+    st: &throne_model::Settings,
+    new_profile: bool,
+) {
+    let mut set = |key: &str, v: String| {
+        if let Some(i) = form.index(key) {
+            values[i] = v;
+        }
+    };
+    if form.index("multiplex.protocol").is_some() {
+        let positive = |n: i64| if n > 0 { n.to_string() } else { String::new() };
+        let (mut protocol, mut by_connections) =
+            (st.mux_protocol.clone(), st.mux_mode == "max_connections");
+        let (mut streams, mut connections, mut min) = (
+            st.mux_concurrency,
+            st.mux_max_connections,
+            st.mux_min_streams,
+        );
+        let (mut padding, mut brutal) = (st.mux_padding, st.mux_brutal);
+        let (mut up, mut down) = (st.mux_brutal_up_mbps, st.mux_brutal_down_mbps);
+        if mux_own(original) {
+            let int = |k: &str| {
+                get(original, &format!("multiplex.{k}"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+            };
+            let own = get_str(original, "multiplex.protocol");
+            if !own.is_empty() {
+                protocol = own;
+            }
+            if int("max_connections") > 0 {
+                by_connections = true;
+                connections = int("max_connections");
+                min = int("min_streams");
+            } else if int("max_streams") > 0 {
+                by_connections = false;
+                streams = int("max_streams");
+            }
+            padding = get_bool(original, "multiplex.padding");
+            brutal = get_bool(original, "multiplex.brutal.enabled");
+            if brutal {
+                up = int("brutal.up_mbps");
+                down = int("brutal.down_mbps");
+            }
+        }
+        set("multiplex.protocol", protocol);
+        set(
+            "multiplex.mode",
+            MUX_MODES[usize::from(by_connections)].into(),
+        );
+        set("multiplex.max_streams", positive(streams));
+        set("multiplex.max_connections", positive(connections));
+        set("multiplex.min_streams", positive(min));
+        set("multiplex.padding", padding.to_string());
+        set("multiplex.brutal", brutal.to_string());
+        set("multiplex.brutal.up_mbps", positive(up));
+        set("multiplex.brutal.down_mbps", positive(down));
+    }
+    xray::apply_mux_settings(form, values, original, st);
+    if new_profile && let Some(i) = form.index("tls.utls.fingerprint") {
+        // Only where the row is enabled: a type without uTLS, or with limited TLS, starts with none.
+        let usable = form
+            .row(i)
+            .is_some_and(|r| !matches!(r.enable, Cond::Never));
+        if usable {
+            values[i] = st.utls_fingerprint.trim().to_owned();
+        }
+    }
 }
 
 /// Whether each row is shown and enabled for these values.
@@ -538,8 +759,11 @@ pub fn states(form: &Form, values: &[String]) -> Vec<RowState> {
 
 /// The options a combo box shows: the row's, plus a stored value they lack (1.4.5 adds an unknown
 /// transport the same way, so it is shown and flagged rather than silently replaced).
-pub fn options(row: &Row, value: &str) -> Vec<String> {
-    let mut out: Vec<String> = row.options.iter().map(|s| (*s).to_owned()).collect();
+pub fn options(form: &Form, row: &Row, value: &str) -> Vec<String> {
+    let mut out: Vec<String> = match form.choices(row.key) {
+        Some(c) => c.labels.clone(),
+        None => row.options.iter().map(|s| (*s).to_owned()).collect(),
+    };
     if row.kind == Kind::Choice && !out.iter().any(|o| o == value) {
         out.push(value.to_owned());
     }
@@ -553,6 +777,29 @@ pub fn edit(values: &mut [String], row: usize, text: &str) {
     }
 }
 
+/// The row `key`'s text (a button filling a field, or a test).
+pub fn set_by_key(form: &Form, values: &mut [String], key: &str, text: &str) {
+    if let Some(i) = form.index(key) {
+        edit(values, i, text);
+    }
+}
+
+/// `QUuid::createUuid()` without braces: a random (version 4) UUID.
+pub fn new_uuid() -> String {
+    let mut b = throne_api::protocol::random_bytes::<16>();
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}
+
 /// A check box.
 pub fn toggle(values: &mut [String], row: usize, checked: bool) {
     edit(values, row, if checked { "true" } else { "false" });
@@ -562,7 +809,7 @@ pub fn toggle(values: &mut [String], row: usize, checked: bool) {
 pub fn choose(form: &Form, values: &mut [String], row: usize, index: usize) {
     let Some(r) = form.row(row) else { return };
     let current = values.get(row).cloned().unwrap_or_default();
-    if let Some(option) = options(r, &current).get(index) {
+    if let Some(option) = options(form, r, &current).get(index) {
         edit(values, row, option);
     }
 }
@@ -599,17 +846,23 @@ impl Checked {
     }
 
     fn place(&mut self, form: &Form, shown: &[RowState], issue: &Issue) {
-        let owner = |r: &Row| r.key == issue.field || r.fields.contains(&issue.field.as_str());
-        let row = form
-            .rows()
-            .enumerate()
-            .find(|(i, r)| shown[*i].visible && owner(r))
-            .map(|(i, _)| i);
+        // A row naming the field itself wins over one owning the whole list it is an entry of.
+        let row = (form.rows().enumerate())
+            .find(|(i, r)| shown[*i].visible && owns_exactly(r, &issue.field))
+            .or_else(|| {
+                (form.rows().enumerate()).find(|(i, r)| shown[*i].visible && owns(r, &issue.field))
+            });
         let error = issue.is_error();
         self.has_error |= error;
+        let message = |r: &Row| match prefix_rest(r, &issue.field) {
+            Some(rest) if !rest.is_empty() => format!("{rest}: {}", issue.message),
+            _ => issue.message.clone(),
+        };
         match row {
-            Some(i) if error => join(&mut self.errors[i], &issue.message),
-            Some(i) => join(&mut self.warnings[i], &issue.message),
+            Some((i, r)) if error => join(&mut self.errors[i], &message(r)),
+            // A rule raising a `Validate` warning as an error shows it once.
+            Some((i, r)) if self.errors[i].split('\n').any(|l| l == message(r)) => {}
+            Some((i, r)) => join(&mut self.warnings[i], &message(r)),
             None => {
                 let line = issue.line();
                 if !self.general.contains(&line) {
@@ -630,6 +883,9 @@ fn local_issue(row: &Row, value: &str) -> Option<String> {
     }
     if row.kind == Kind::Number && parse_int(t).is_none() {
         return Some("Must be a whole number.".into());
+    }
+    if let Some(check) = row.check {
+        return check(value);
     }
     if row.key == "transport.headers" || row.key == "extra_headers" {
         if t.contains('|') {
@@ -659,11 +915,41 @@ pub fn check(form: &Form, values: &[String], original: &Obj) -> Checked {
             out.place(form, &shown, &Issue::error(row.key, m));
         }
     }
+    for key in RESOLVER_LISTS {
+        if let Some(i) = form.index(key)
+            && shown[i].visible
+            && values.get(i).is_some_and(|v| v == MISSING_LIST)
+        {
+            out.place(
+                form,
+                &shown,
+                &Issue::new(
+                    Severity::Warning,
+                    key,
+                    "This IP list no longer exists, so it adds no resolvers.",
+                    "",
+                ),
+            );
+        }
+    }
+    // `EditCustom::onEnd`.
+    if form.profile_type == "custom"
+        && let Some(i) = form.index("name")
+        && shown[i].visible
+        && values.get(i).is_some_and(|v| v.trim().is_empty())
+    {
+        out.place(form, &shown, &Issue::error("name", "Name cannot be empty."));
+    }
     if out.has_error {
         return out;
     }
     let bean = store(form, values, original);
-    for issue in validate::issues(&form.profile_type, &bean) {
+    if let Some(rules) = form.rules {
+        for issue in rules(form, values, &bean) {
+            out.place(form, &shown, &issue);
+        }
+    }
+    for issue in validate::window_issues(&form.profile_type, &bean) {
         out.place(form, &shown, &issue);
     }
     out
@@ -685,8 +971,28 @@ pub fn place_refusal(form: &Form, values: &[String], message: &str) -> Checked {
     out
 }
 
+/// Whether the row shows `field`'s issues; a list entry (`servers[1].server`) goes where its list does.
+fn owns_exactly(r: &Row, field: &str) -> bool {
+    r.key == field || r.fields.contains(&field) || prefix_rest(r, field).is_some()
+}
+
 fn owns(r: &Row, field: &str) -> bool {
-    r.key == field || r.fields.contains(&field)
+    let list = field.split('[').next().unwrap_or(field);
+    r.key == field
+        || r.fields.contains(&field)
+        || (list != field && (r.key == list || r.fields.contains(&list)))
+        || prefix_rest(r, field).is_some()
+}
+
+/// What follows a `prefix*` entry of the row's fields in `field`, when one matches.
+fn prefix_rest<'a>(r: &Row, field: &'a str) -> Option<&'a str> {
+    if r.key == field || r.fields.contains(&field) {
+        return None;
+    }
+    r.fields
+        .iter()
+        .filter_map(|f| f.strip_suffix('*'))
+        .find_map(|p| field.strip_prefix(p))
 }
 
 // ---- The view --------------------------------------------------------------------------------------------
@@ -730,7 +1036,7 @@ pub fn view(form: &Form, values: &[String], checked: &Checked) -> Vec<SectionVie
                     let i = index;
                     index += 1;
                     let value = values.get(i).cloned().unwrap_or_default();
-                    let opts = options(r, &value);
+                    let opts = options(form, r, &value);
                     let current = opts
                         .iter()
                         .position(|o| *o == value)
@@ -1538,24 +1844,29 @@ fn tls_boxes(t: Traits, out: &mut Vec<Section>) {
     });
 }
 
+/// The Advanced Settings dialog's Dial Fields box.
+fn dial_rows() -> Vec<Row> {
+    vec![
+        checkbox("reuse_addr", "Reuse address"),
+        checkbox("tcp_fast_open", "TCP Fast Open"),
+        checkbox("tcp_multi_path", "TCP multipath"),
+        checkbox("udp_fragment", "UDP fragment"),
+        checkbox("quic_opener", "QUIC opener")
+            .tip("Sends a decoy packet before each UDP flow to get past QUIC blocking."),
+        text("connect_timeout", "Connect Timeout"),
+        text("bind_interface", "Bind Interface"),
+        text("inet4_bind_address", "IPv4 Bind Address"),
+        text("inet6_bind_address", "IPv6 Bind Address"),
+    ]
+}
+
 /// The Advanced Settings dialog: Dial Fields, TLS and QUIC Parameters (the server address source is the
 /// profile's, not the outbound's, and stays out).
 fn advanced(t: Traits, out: &mut Vec<Section>) {
     if t.server {
         out.push(Section {
             title: "Advanced: Dial Fields",
-            rows: vec![
-                checkbox("reuse_addr", "Reuse address"),
-                checkbox("tcp_fast_open", "TCP Fast Open"),
-                checkbox("tcp_multi_path", "TCP multipath"),
-                checkbox("udp_fragment", "UDP fragment"),
-                checkbox("quic_opener", "QUIC opener")
-                    .tip("Sends a decoy packet before each UDP flow to get past QUIC blocking."),
-                text("connect_timeout", "Connect Timeout"),
-                text("bind_interface", "Bind Interface"),
-                text("inet4_bind_address", "IPv4 Bind Address"),
-                text("inet6_bind_address", "IPv6 Bind Address"),
-            ],
+            rows: dial_rows(),
         });
     }
     if t.tls {
@@ -1709,6 +2020,9 @@ fn assemble_with(
         title: title.into(),
         sections,
         finish: None,
+        always: if t.mux { &["mux"] } else { &[] },
+        choices: Vec::new(),
+        rules: None,
     }
 }
 
@@ -1736,6 +2050,13 @@ pub fn form_for(profile_type: &str) -> Option<Form> {
         "masque" => masque(),
         "dnstt" => dnstt(),
         "masterdns" => masterdns(),
+        "direct" => simple::direct(),
+        "extracore" => simple::extracore(),
+        "custom" => simple::custom_config(),
+        "tailscale" => simple::tailscale(),
+        t @ ("openvpn" | "openconnect") => return vpn::form(t),
+        "xrayvless" => xray::form(),
+        "autoselector" => autoselector::form(),
         _ => return None,
     })
 }
@@ -1895,7 +2216,13 @@ fn vmess() -> Form {
         "vmess",
         "VMess",
         V2,
-        vec![text("uuid", "UUID"), aid, security, encoding],
+        vec![
+            text("uuid", "UUID"),
+            button("uuidgen", "Generate UUID", "pf_uuid:uuid"),
+            aid,
+            security,
+            encoding,
+        ],
     )
 }
 
@@ -1999,6 +2326,7 @@ fn hy_version_get(o: &Obj) -> String {
 fn hy_version_set(o: &mut Obj, v: &str, _: &Ctx) {
     if v == "1" {
         o.insert("type".into(), "hysteria".into());
+        o.remove("realm");
         for k in [
             "password",
             "hop_interval_max",
@@ -2217,7 +2545,226 @@ fn hysteria() -> Form {
         .show(&gecko)
         .groups(HY_OBFS_G),
     ];
-    assemble("hysteria", "Hysteria", QUIC_TLS, own)
+    let mut realm = checkbox_custom("realm", "Realm (NAT traversal)", realm_get, realm_set)
+        .tip("Reach a Hysteria2 server behind NAT through a Hysteria Realm service.")
+        .show(&v2)
+        .groups(HY)
+        .resets("realm");
+    realm.fields = &["realm"];
+    let mut own = own;
+    own.push(realm);
+    let mut form = assemble_with(
+        "hysteria",
+        "Hysteria",
+        QUIC_TLS,
+        Bind::Str("server"),
+        Bind::Pos("server_port"),
+        vec![
+            Section {
+                title: "Hysteria",
+                rows: own,
+            },
+            realm_section(&v2),
+        ],
+    );
+    // `locksServerAddress`: realm carries the endpoint, and port hopping needs a range it forbids.
+    let realm_off = Cond::Any(vec![v1, Cond::Unset("realm")]);
+    for s in &mut form.sections {
+        for r in &mut s.rows {
+            if matches!(
+                r.key,
+                "server" | "server_port" | "server_ports" | "hop_interval" | "hop_interval_max"
+            ) {
+                r.enable = realm_off.clone();
+            }
+        }
+    }
+    form
+}
+
+fn checkbox_custom(
+    key: &'static str,
+    label: &'static str,
+    get: fn(&Obj) -> String,
+    set: fn(&mut Obj, &str, &Ctx),
+) -> Row {
+    custom(key, label, Kind::Check, get, set)
+}
+
+// The Hysteria2 realm (`EditHysteriaRealm`): kept only while realm is on, as `ExportToJson` writes it.
+
+fn realm_get(o: &Obj) -> String {
+    o.get("realm").is_some_and(Value::is_object).to_string()
+}
+
+/// `applyRealmObject`: realm replaces the server address.
+fn realm_set(o: &mut Obj, v: &str, ctx: &Ctx) {
+    if v == "true" && ctx.get("version") == "2" {
+        for key in ["server", "server_port", "server_ports"] {
+            o.remove(key);
+        }
+        if !o.get("realm").is_some_and(Value::is_object) {
+            o.insert(
+                "realm".into(),
+                serde_json::json!({"server_url": "", "realm_id": ""}),
+            );
+        }
+    } else {
+        o.remove("realm");
+    }
+}
+
+fn realm_on(o: &Obj) -> bool {
+    o.get("realm").is_some_and(Value::is_object)
+}
+
+fn realm_section(v2: &Cond) -> Section {
+    const R: &[&str] = &["realm"];
+    const MAP: &[&str] = &["realm", "realm_map"];
+    let mapping_on = Cond::Not("realm.ip_version", &["6"]);
+    let timing = Cond::All(vec![mapping_on.clone(), Cond::Set("realm.port_mapping")]);
+    let mut version = custom(
+        "realm.ip_version",
+        "IP Version",
+        Kind::Choice,
+        |o| match get(o, "realm.ip_version").and_then(Value::as_i64) {
+            Some(n) if n > 0 => n.to_string(),
+            _ => String::new(),
+        },
+        |o, v, _| {
+            if realm_on(o) {
+                put(
+                    o,
+                    "realm.ip_version",
+                    matches!(v, "4" | "6").then(|| v.parse::<i64>().unwrap_or(0).into()),
+                );
+            }
+        },
+    )
+    .show(v2)
+    .groups(R)
+    .resets("realm_map");
+    version.options = &["", "4", "6"];
+    let row = |key: &'static str,
+               label: &'static str,
+               kind: Kind,
+               get: fn(&Obj) -> String,
+               set: fn(&mut Obj, &str, &Ctx)| {
+        custom(key, label, kind, get, set).show(v2).groups(R)
+    };
+    let url = row(
+        "realm.server_url",
+        "Realm URL",
+        Kind::Text,
+        |o| get_str(o, "realm.server_url"),
+        |o, v, _| {
+            if realm_on(o) {
+                put(o, "realm.server_url", Some(v.into()));
+            }
+        },
+    )
+    .tip("The realm is a rendezvous service: it hands out the server's current public addresses so the connection can be hole-punched directly. e.g. https://realm.example.com");
+    let id = row(
+        "realm.realm_id",
+        "Realm ID",
+        Kind::Text,
+        |o| get_str(o, "realm.realm_id"),
+        |o, v, _| {
+            if realm_on(o) {
+                put(o, "realm.realm_id", Some(v.into()));
+            }
+        },
+    )
+    .tip("The slot the target Hysteria2 server registered on the realm.");
+    let token = row(
+        "realm.token",
+        "Realm Token",
+        Kind::Password,
+        |o| get_str(o, "realm.token"),
+        |o, v, _| {
+            if realm_on(o) {
+                put_str(o, "realm.token", v);
+            }
+        },
+    );
+    let stun = row(
+        "realm.stun_servers",
+        "STUN Servers",
+        Kind::Text,
+        |o| list_text(get(o, "realm.stun_servers"), ","),
+        |o, v, _| {
+            if realm_on(o) {
+                let items = split_list(v, ",");
+                put(o, "realm.stun_servers", (!items.is_empty()).then(|| items.into()));
+            }
+        },
+    )
+    .tip("STUN servers (host or host:port, comma-separated) to find public addresses. e.g. stun.example.com:3478,...");
+    let mapping = custom(
+        "realm.port_mapping",
+        "Port mapping",
+        Kind::Check,
+        |o| get_bool(o, "realm.port_mapping.enabled").to_string(),
+        |o, v, ctx| {
+            if !realm_on(o) {
+                return;
+            }
+            if v == "true" && ctx.get("realm.ip_version") != "6" {
+                put(o, "realm.port_mapping.enabled", Some(true.into()));
+            } else {
+                put(o, "realm.port_mapping", None);
+            }
+        },
+    )
+    .tip("Map a UDP port on the router via UPnP or NAT-PMP; IPv4 only.")
+    .show(v2)
+    .enable(&mapping_on)
+    .groups(MAP)
+    .resets("realm_map");
+    let duration = |key: &'static str,
+                    label: &'static str,
+                    tip: &'static str,
+                    get: fn(&Obj) -> String,
+                    set: fn(&mut Obj, &str, &Ctx)| {
+        custom(key, label, Kind::Text, get, set)
+            .tip(tip)
+            .show(v2)
+            .enable(&timing)
+            .groups(MAP)
+    };
+    Section {
+        title: "Realm (NAT Traversal)",
+        rows: vec![
+            url,
+            id,
+            token,
+            stun,
+            version,
+            mapping,
+            duration(
+                "realm.port_mapping.timeout",
+                "Mapping Timeout",
+                "e.g. 10s",
+                |o| get_str(o, "realm.port_mapping.timeout"),
+                |o, v, _| {
+                    if get(o, "realm.port_mapping").is_some() {
+                        put_str(o, "realm.port_mapping.timeout", v);
+                    }
+                },
+            ),
+            duration(
+                "realm.port_mapping.lifetime",
+                "Mapping Lifetime",
+                "e.g. 10m",
+                |o| get_str(o, "realm.port_mapping.lifetime"),
+                |o, v, _| {
+                    if get(o, "realm.port_mapping").is_some() {
+                        put_str(o, "realm.port_mapping.lifetime", v);
+                    }
+                },
+            ),
+        ],
+    }
 }
 
 trait OrZero {
@@ -2276,6 +2823,16 @@ fn amnezia_set(o: &mut Obj, v: &str, _: &Ctx) {
     }
 }
 
+/// `EditWireguard::updateWarpFind`: a WARP peer key, or an address at cloudflareclient.com.
+fn wireguard_is_warp(ctx: &Ctx) -> bool {
+    throne_model::scanner::profiles::is_warp_peer_key(ctx.get("peers.0.public_key").trim())
+        || ctx
+            .get("server")
+            .trim()
+            .to_ascii_lowercase()
+            .ends_with(".cloudflareclient.com")
+}
+
 fn wireguard() -> Form {
     const A: &[&str] = &["amnezia"];
     let on = Cond::Set("enable_amnezia");
@@ -2319,6 +2876,11 @@ fn wireguard() -> Form {
                     amnezia_set,
                 )
                 .resets("amnezia"),
+                button("warp_autogen", "Generate WARP config", "pf_warp:wireguard")
+                    .tip("Create a Cloudflare WARP account and fill in the fields above."),
+                button("warp_find", "Find WARP endpoint", "pf_warp_find")
+                    .tip("Search for a WARP endpoint that works on this network. Only for Cloudflare WARP profiles.")
+                    .enable(&Cond::Test(wireguard_is_warp)),
             ],
         },
         Section {
@@ -2340,6 +2902,21 @@ fn wireguard() -> Form {
                 t("amnezia_wg.i3", "Signature Packet (I3)").fields(&["i3"]),
                 t("amnezia_wg.i4", "Signature Packet (I4)").fields(&["i4"]),
                 t("amnezia_wg.i5", "Signature Packet (I5)").fields(&["i5"]),
+                Row::new(
+                    "quic_signature_domain",
+                    "QUIC signature domain",
+                    Kind::Text,
+                    Bind::Action(""),
+                )
+                .tip("Domain to imitate.")
+                .show(&on),
+                button(
+                    "generate_signature",
+                    "Generate QUIC signature",
+                    "pf_quic_signature",
+                )
+                .tip("Fill I1-I5 with Chrome's first QUIC packets to the given domain.")
+                .show(&on),
                 t("amnezia_wg.header_protection_key", "Header Protection Key")
                     .tip("AmneziaWG 3.0. Base64 key; needs S1-S4 of at least 12.")
                     .fields(&["header_protection_key"]),
@@ -2632,6 +3209,10 @@ fn masque() -> Form {
             .tip("Tunnel addresses, comma-separated, e.g. 172.16.0.2/32,2606:4700::1/128."),
             number("mtu", "MTU"),
             http,
+            button("warp_autogen", "Generate WARP identity", "pf_warp:masque")
+                .tip("Register a Cloudflare WARP device for MASQUE and fill in its fields."),
+            button("warp_find", "Find WARP endpoint", "pf_warp_find")
+                .tip("Search for a WARP endpoint that works on this network."),
         ],
     )
 }
@@ -2773,8 +3354,13 @@ fn dnstt() -> Form {
                     mapped(
                         "record_type",
                         "Record Type",
-                        &["Default", "TXT", "NULL", "CNAME", "A", "AAAA", "MX", "NS", "SRV", "CAA"],
-                        &["", "txt", "null", "cname", "a", "aaaa", "mx", "ns", "srv", "caa"],
+                        &[
+                            "Default", "TXT", "NULL", "CNAME", "A", "AAAA", "MX", "NS", "SRV",
+                            "CAA",
+                        ],
+                        &[
+                            "", "txt", "null", "cname", "a", "aaaa", "mx", "ns", "srv", "caa",
+                        ],
                     )
                     .show(&native),
                     number("client_id_size", "Client ID Size").show(&native),
@@ -2784,9 +3370,9 @@ fn dnstt() -> Form {
             Section {
                 title: "Resolvers",
                 rows: vec![
-                    lines("resolvers", "Resolvers").tip(
-                        "One resolver per line. A resolver IP list chosen in 1.4.5 stays as stored.",
-                    ),
+                    lines("resolvers", "Resolvers")
+                        .tip("One per line. Empty uses the system resolver."),
+                    resolver_list(),
                     find_resolvers(),
                     mapped(
                         "resolver_strategy",
@@ -2922,11 +3508,16 @@ fn masterdns() -> Form {
             Section {
                 title: "Resolvers",
                 rows: vec![
-                    lines("resolvers", "Resolvers").tip(
-                        "One resolver per line. A resolver IP list chosen in 1.4.5 stays as stored.",
-                    ),
+                    lines("resolvers", "Resolvers")
+                        .tip("One per line. Empty uses the system resolver."),
+                    resolver_list(),
                     find_resolvers(),
-                    mapped("balancing_strategy", "Strategy", STRATEGY_LABELS, STRATEGIES),
+                    mapped(
+                        "balancing_strategy",
+                        "Strategy",
+                        STRATEGY_LABELS,
+                        STRATEGIES,
+                    ),
                 ],
             },
             Section {
@@ -2976,7 +3567,11 @@ fn masterdns() -> Form {
                                 .to_string()
                         },
                         |o, v, _| {
-                            put(o, "mtu.auto_remove_low", (v != "true").then_some(false.into()))
+                            put(
+                                o,
+                                "mtu.auto_remove_low",
+                                (v != "true").then_some(false.into()),
+                            )
                         },
                     ),
                 ],
@@ -2984,6 +3579,9 @@ fn masterdns() -> Form {
         ],
     )
 }
+
+mod vpn;
+mod xray;
 
 #[cfg(test)]
 mod tests {
@@ -3372,6 +3970,96 @@ mod tests {
         assert_eq!(row(&f, &v, "obfs"), "ob");
     }
 
+    #[test]
+    fn hysteria2_realm() {
+        let (f, o, mut v) = round_trip(
+            "hysteria",
+            json!({"type": "hysteria2", "tag": "r", "password": "p",
+                   "realm": {"server_url": "https://realm.example.com", "realm_id": "slot",
+                             "stun_servers": ["stun.example.com:3478"], "ip_version": 4,
+                             "port_mapping": {"enabled": true, "timeout": "10s"}},
+                   "tls": {"enabled": true, "server_name": "h.example.com"}}),
+        );
+        assert_eq!(row(&f, &v, "realm"), "true");
+        assert_eq!(row(&f, &v, "realm.stun_servers"), "stun.example.com:3478");
+        assert_eq!(row(&f, &v, "realm.ip_version"), "4");
+        assert_eq!(row(&f, &v, "realm.port_mapping"), "true");
+        let s = states(&f, &v);
+        assert!(
+            !s[f.index("server").unwrap()].enabled,
+            "realm locks the address"
+        );
+        assert!(s[f.index("realm.port_mapping.timeout").unwrap()].enabled);
+        // IPv6 has no gateway mapping.
+        set(&f, &mut v, "realm.ip_version", "6");
+        assert!(!states(&f, &v)[f.index("realm.port_mapping").unwrap()].enabled);
+        let out = store(&f, &v, &o);
+        assert_eq!(
+            out["realm"],
+            json!({"server_url": "https://realm.example.com", "realm_id": "slot",
+                   "stun_servers": ["stun.example.com:3478"], "ip_version": 6})
+        );
+        applies("hysteria", &out).unwrap();
+        set(&f, &mut v, "realm.stun_servers", "");
+        let c = check(&f, &v, &o);
+        assert_eq!(
+            row(&f, &c.errors, "realm"),
+            "Realm needs a URL, an ID and at least one STUN server."
+        );
+        // Off drops the realm, which then needs a server again.
+        set(&f, &mut v, "realm", "false");
+        let out = store(&f, &v, &o);
+        assert!(!out.contains_key("realm"));
+        assert!(!row(&f, &check(&f, &v, &o).errors, "server").is_empty());
+    }
+
+    #[test]
+    fn hysteria2_realm_switched_on() {
+        let f = form_for("hysteria").unwrap();
+        let o = obj(
+            json!({"type": "hysteria2", "server": "h.example.com", "server_port": 443,
+                           "server_ports": ["2000:3000"], "password": "p",
+                           "tls": {"enabled": true, "server_name": "h.example.com"}}),
+        );
+        let mut v = load(&f, &o);
+        assert_eq!(row(&f, &v, "realm"), "false");
+        set(&f, &mut v, "realm", "true");
+        set(
+            &f,
+            &mut v,
+            "realm.server_url",
+            " https://realm.example.com ",
+        );
+        set(&f, &mut v, "realm.realm_id", "slot");
+        set(&f, &mut v, "realm.token", "t");
+        set(
+            &f,
+            &mut v,
+            "realm.stun_servers",
+            "stun1.example.com, stun2.example.com:3478",
+        );
+        set(&f, &mut v, "realm.port_mapping", "true");
+        set(&f, &mut v, "realm.port_mapping.lifetime", "nope");
+        let c = check(&f, &v, &o);
+        assert!(
+            row(&f, &c.errors, "realm").starts_with("Mapping Lifetime: "),
+            "{c:?}"
+        );
+        set(&f, &mut v, "realm.port_mapping.lifetime", "10m");
+        let out = store(&f, &v, &o);
+        assert!(!out.contains_key("server") && !out.contains_key("server_ports"));
+        assert_eq!(
+            out["realm"],
+            json!({"server_url": "https://realm.example.com", "realm_id": "slot", "token": "t",
+                   "stun_servers": ["stun1.example.com", "stun2.example.com:3478"],
+                   "port_mapping": {"enabled": true, "lifetime": "10m"}})
+        );
+        applies("hysteria", &out).unwrap();
+        // Hysteria v1 has no realm.
+        set(&f, &mut v, "version", "1");
+        assert!(!store(&f, &v, &o).contains_key("realm"));
+    }
+
     fn wireguard_sample() -> Value {
         json!({"type": "wireguard", "tag": "wg", "private_key": WG_KEY,
                "address": ["172.16.0.2/32", "fd00::2/128"], "mtu": 1280,
@@ -3567,6 +4255,34 @@ mod tests {
     }
 
     #[test]
+    fn resolver_ip_list() {
+        let mut f = form_for("dnstt").unwrap();
+        f.set_choices(
+            "resolver_list",
+            vec!["None".into(), MISSING_LIST.into(), "Lab".into()],
+            vec![String::new(), "7".into(), "3".into()],
+        );
+        let o = obj(
+            json!({"type": "dnstt", "tag": "d", "domain": "t.example.com",
+                           "public_key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                           "resolvers": ["1.1.1.1"], "resolver_list": 7}),
+        );
+        let mut v = load(&f, &o);
+        assert_eq!(row(&f, &v, "resolver_list"), MISSING_LIST);
+        assert_eq!(store(&f, &v, &o), o);
+        let c = check(&f, &v, &o);
+        assert_eq!(
+            row(&f, &c.warnings, "resolver_list"),
+            "This IP list no longer exists, so it adds no resolvers."
+        );
+        let i = f.index("resolver_list").unwrap();
+        choose(&f, &mut v, i, 2);
+        assert_eq!(store(&f, &v, &o)["resolver_list"], 3);
+        choose(&f, &mut v, i, 0);
+        assert!(!store(&f, &v, &o).contains_key("resolver_list"));
+    }
+
+    #[test]
     fn masterdns_round_trip() {
         let (f, o, mut v) = round_trip(
             "masterdns",
@@ -3642,17 +4358,8 @@ mod tests {
 
     #[test]
     fn uncovered_types() {
-        for t in [
-            "chain",
-            "custom",
-            "xrayvless",
-            "tailscale",
-            "autoselector",
-            "openvpn",
-            "openconnect",
-        ] {
-            assert!(form_for(t).is_none(), "{t}");
-        }
+        // The chain has its own editor (`EditChain`).
+        assert!(form_for("chain").is_none());
     }
 
     #[test]
@@ -3677,6 +4384,14 @@ mod tests {
             "masque",
             "dnstt",
             "masterdns",
+            "direct",
+            "extracore",
+            "custom",
+            "tailscale",
+            "openvpn",
+            "openconnect",
+            "xrayvless",
+            "autoselector",
         ] {
             let f = form_for(t).unwrap();
             let mut keys: Vec<&str> = f.rows().map(|r| r.key).collect();

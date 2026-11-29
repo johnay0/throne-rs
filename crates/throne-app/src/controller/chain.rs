@@ -498,9 +498,10 @@ impl Ctx {
     fn chain_accept(&self) {
         use throne_model::diag::config::{ConfigInput, Refusal, apply};
         let Some(db) = self.db() else { return };
-        let Some((profile_id, draft, ids, name)) = with_edit(|e| {
+        let Some((profile_id, gid, draft, ids, name)) = with_edit(|e| {
             (
                 e.profile_id,
+                e.gid,
                 Self::chain_draft(e),
                 e.hops.iter().map(|h| h.id).collect::<Vec<_>>(),
                 e.name.clone(),
@@ -514,7 +515,19 @@ impl Ctx {
         if name.is_empty() {
             return self.message(tr("Name cannot be empty."));
         }
-        let Some(mut profile) = db.profile(profile_id).ok().flatten() else {
+        // A new chain (New profile's Proxy Chain) is added to the group on OK.
+        let fresh = || {
+            let mut p = Profile::new(gid, throne_model::Outbound::from_json(draft.clone()));
+            p.id = -1;
+            p.profile_type = "chain".into();
+            p
+        };
+        let found = if profile_id < 0 {
+            Some(fresh())
+        } else {
+            db.profile(profile_id).ok().flatten()
+        };
+        let Some(mut profile) = found else {
             self.chain_close();
             return self.message("This profile was deleted while you were editing it.");
         };
@@ -539,11 +552,23 @@ impl Ctx {
             }
         };
         profile.outbound = outbound;
-        if let Err(e) = db.save_profile(&profile) {
+        let saved = if profile_id < 0 {
+            db.insert_profile(&mut profile).map(|id| {
+                let _ =
+                    db.reposition_profiles(&[id], throne_model::group_order::SortInput::Membership);
+            })
+        } else {
+            db.save_profile(&profile).map(|()| {
+                let _ = db.reposition_profiles(
+                    &[profile_id],
+                    throne_model::group_order::SortInput::Config,
+                );
+            })
+        };
+        if let Err(e) = saved {
             with_edit(|ed| ed.save_error = e.to_string());
             return self.chain_render();
         }
-        let _ = db.reposition_profiles(&[profile_id], throne_model::group_order::SortInput::Config);
         for w in warnings {
             self.log(format!("[{}] {w}", profile.name()));
         }

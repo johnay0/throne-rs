@@ -2369,12 +2369,15 @@ impl Ctx {
         if p.profile_type == "chain" {
             return self.open_chain(p);
         }
-        let Some(form) = crate::profile_form::form_for(&p.profile_type) else {
+        let Some(mut form) = crate::profile_form::form_for(&p.profile_type) else {
             return self.open_editor(p);
         };
-        let Some(ui) = self.ui.upgrade() else { return };
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
         let original = p.outbound.json().clone();
-        let values = crate::profile_form::load(&form, &original);
+        let settings = crate::assemble::settings(&db);
+        let values = crate::profile_form::prepare(&mut form, &original, &db, &settings, false);
         let lists: Vec<(i64, String)> = (self.db())
             .and_then(|db| db.ip_lists(false).ok())
             .unwrap_or_default()
@@ -2400,6 +2403,7 @@ impl Ctx {
     /// The form's rows with validation under each; `refusal` places an `ApplyConfig` refusal instead.
     fn render_form(&self, refusal: Option<&str>) {
         use crate::profile_form as pf;
+        self.form_derived();
         let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
             return;
         };
@@ -2520,7 +2524,7 @@ impl Ctx {
 
     /// OK: the stored outbound through `ApplyConfig`'s checks, as the JSON editor saves.
     fn form_accepted(&self) {
-        use throne_model::diag::config::{ConfigInput, Refusal, apply};
+        use throne_model::diag::config::Refusal;
         let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
             return;
         };
@@ -2543,6 +2547,9 @@ impl Ctx {
         if has_error {
             return self.render_form(None);
         }
+        if profile_id < 0 {
+            return self.form_add(out);
+        }
         let Some(mut profile) = db.profile(profile_id).ok().flatten() else {
             ui.set_form_title(SharedString::new());
             self.view.borrow_mut().form = None;
@@ -2554,8 +2561,9 @@ impl Ctx {
                 .flatten()
                 .map(|p| p.profile_type.clone())
         };
-        let input = ConfigInput::Outbound(out);
-        let result = throne_model::diag::validate::with_env(env, || apply(&profile, &input, &hop));
+        let result = throne_model::diag::validate::with_env(env, || {
+            throne_model::diag::config::apply_window(&profile, out, &hop)
+        });
         let (outbound, warnings) = match result {
             Ok(r) => r,
             Err(Refusal::Status(_, _, message)) => return self.render_form(Some(&message)),
@@ -2592,20 +2600,18 @@ impl Ctx {
         }) else {
             return;
         };
-        let Some(p) = self.db().and_then(|db| db.profile(id).ok().flatten()) else {
+        let Some(mut p) = self.db().and_then(|db| db.profile(id).ok().flatten()) else {
             return;
         };
         ui.set_form_title(SharedString::new());
         self.view.borrow_mut().form = None;
+        // The editor opens on what the form holds, so an OpenVPN/OpenConnect OTP binding goes to its OTP row.
+        p.outbound = throne_model::Outbound::from_json(out);
         self.open_editor(&p);
-        let json =
-            serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap_or_default();
         let modes = ui.get_editor_modes().row_count();
         ui.set_editor_mode(modes as i32 - 1);
-        ui.set_editor_text(json.clone().into());
-        if let Some(e) = self.view.borrow_mut().editor.as_mut() {
-            e.json = json;
-        }
+        let json = (self.view.borrow().editor.as_ref()).map(|e| e.json.clone());
+        ui.set_editor_text(json.unwrap_or_default().into());
     }
 
     /// The started profile, or a hop of the started chain, runs the old config until restarted.
@@ -4177,9 +4183,8 @@ impl Ctx {
             return;
         };
         let id = self.view.borrow().wf_profile;
-        let base = self
-            .db()
-            .and_then(|db| db.profile(id).ok().flatten())
+        let base = (self.form_warp_draft(id))
+            .or_else(|| self.db().and_then(|db| db.profile(id).ok().flatten()))
             .ok_or_else(|| crate::i18n::tr("The profile was deleted meanwhile."))
             .and_then(|p| {
                 throne_model::scanner::profiles::clone_warp_scan_base(&p).map_err(crate::i18n::tr)
@@ -4373,6 +4378,9 @@ impl Ctx {
             .unwrap_or_default();
         self.warp_finder_forget();
         ui.set_wf_open(false);
+        if self.form_warp_use(id, &entry, live.warp_junk, live.warp_http2) {
+            return;
+        }
         let title = "Find WARP endpoint";
         let Some(db) = self.db() else { return };
         let Some(mut profile) = db.profile(id).ok().flatten() else {
@@ -5333,7 +5341,7 @@ impl Ctx {
             }
 
             "menu_stop" => self.stop(),
-            "menu_add_from_input" => self.prompt("new_profile", "New profile", "Share link or subscription body", ""),
+            "menu_add_from_input" => self.open_new_profile(),
             "actionAdd_profile_from_File" => self.prompt("import_file", "Import from file", "File path", ""),
             "menu_add_from_clipboard" => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
                 Ok(text) => self.import_text(&text),
@@ -5843,6 +5851,7 @@ impl Ctx {
                 }
             }
             "form_ok" if cfg!(debug_assertions) => self.form_accepted(),
+            a if a.starts_with("pf_") => self.form_action(a),
             set if cfg!(debug_assertions) && set.starts_with("rt_set:") => {
                 if let (Some(ui), Some((field, value))) =
                     (self.ui.upgrade(), set["rt_set:".len()..].split_once(':'))
@@ -6586,6 +6595,7 @@ use crate::data_view::readable_size;
 
 mod chain;
 mod move_group;
+mod profile_forms;
 mod profiles_table;
 mod route_editor;
 mod route_share;

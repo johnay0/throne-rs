@@ -91,6 +91,8 @@ pub(crate) fn entry(value: &Value) -> Entry {
 
 pub(crate) enum Problem {
     Refused(String),
+    // Nothing sing-box outbounds carry is unported now; the importers still report it.
+    #[allow(dead_code)]
     Unported(String),
 }
 
@@ -1825,9 +1827,6 @@ fn hysteria1(o: &Obj) -> Parsed {
 
 fn hysteria2(o: &Obj) -> Parsed {
     let mut out = base(o, "hysteria2");
-    if o.get("realm").is_some_and(Value::is_object) {
-        return Err(Problem::Unported("Hysteria2 realm outbounds".into()));
-    }
     let server_ports = string_list(o.get("server_ports"));
     // As written until `Validate` has seen them; [`stored`] applies `portsToPorts`.
     if !server_ports.is_empty() {
@@ -1892,9 +1891,68 @@ fn hysteria2(o: &Obj) -> Parsed {
         "disable_chrome_parrot",
         b(o, "disable_chrome_parrot"),
     );
+    // `applyRealmObject`: realm replaces the server address.
+    if let Some(Value::Object(r)) = o.get("realm") {
+        for key in ["server", "server_port", "server_ports"] {
+            out.remove(key);
+        }
+        out.insert("realm".into(), hysteria_realm(r).into());
+    }
     out.insert("tls".into(), tls(o, false).json.into());
     quic(o, &mut out);
     Ok(out)
+}
+
+/// `hysteria::ParseFromJson`'s realm fields, written back as `buildRealmObject` writes them.
+pub(crate) fn hysteria_realm(r: &Obj) -> Obj {
+    use crate::diag::{accept_optional, active};
+    let keep = |field: &str, value: &str, problem: Option<String>| {
+        !active() || accept_optional(field, problem, value)
+    };
+    let mut out = Obj::new();
+    out.insert("server_url".into(), s(r, "server_url").trim().into());
+    put_str(&mut out, "token", s(r, "token"));
+    out.insert("realm_id".into(), s(r, "realm_id").into());
+    let stun: Vec<String> = match r.get("stun_servers") {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| v.as_str().unwrap_or_default().trim().to_owned())
+            .collect(),
+        Some(v) => vec![v.as_str().unwrap_or_default().trim().to_owned()],
+        None => Vec::new(),
+    };
+    if !stun.is_empty() {
+        out.insert("stun_servers".into(), json!(stun));
+    }
+    let version = i(r, "ip_version");
+    let version_ok = keep(
+        "realm.ip_version",
+        &version.to_string(),
+        crate::diag::rules::one_of(&version.to_string(), &["0", "4", "6"]),
+    );
+    let version = if version_ok { version } else { 0 };
+    if version == 4 || version == 6 {
+        out.insert("ip_version".into(), version.into());
+    }
+    let mapping = obj(r, "port_mapping");
+    if b(&mapping, "enabled") && version != 6 {
+        let mut m = Obj::new();
+        m.insert("enabled".into(), true.into());
+        for key in ["timeout", "lifetime"] {
+            let value = s(&mapping, key).trim();
+            let field = format!("realm.port_mapping.{key}");
+            if keep(&field, value, crate::diag::rules::duration(value)) {
+                put_str(&mut m, key, value);
+            }
+        }
+        out.insert("port_mapping".into(), m.into());
+    }
+    if let Some(Value::Object(h)) = r.get("http_client")
+        && !h.is_empty()
+    {
+        out.insert("http_client".into(), h.clone().into());
+    }
+    out
 }
 
 /// `Validation::Base64Key(text, bytes)`: standard alphabet, padded.
