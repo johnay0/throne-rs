@@ -259,8 +259,8 @@ export component MainWindow inherits Window {
                         MenuItem { title: @tr("Scan QR code"); activated => { root.action("menu_scan_qr"); } }
                         MenuSeparator { }
                         MenuItem { title: @tr("Start with system"); activated => { root.action("actionStart_with_system"); } }
-                        MenuItem { title: root.remember-last ? "✓ " + @tr("Remember last profile@tr(") : @tr(")Remember last profile"); activated => { root.action("actionRemember_last_proxy"); } }
-                        MenuItem { title: root.allow-lan ? "✓ " + @tr("Allow other devices to connect@tr(") : @tr(")Allow other devices to connect"); activated => { root.action("actionAllow_LAN"); } }
+                        MenuItem { title: root.remember-last ? "✓ " + @tr("Remember last profile") : @tr("Remember last profile"); activated => { root.action("actionRemember_last_proxy"); } }
+                        MenuItem { title: root.allow-lan ? "✓ " + @tr("Allow other devices to connect") : @tr("Allow other devices to connect"); activated => { root.action("actionAllow_LAN"); } }
                         MenuSeparator { }
                         MenuItem { title: @tr("Check for updates"); activated => { root.action("actionCheck_For_Update"); } }
                         MenuItem { title: @tr("About"); activated => { root.action("actionAbout"); } }
@@ -459,7 +459,7 @@ export component MainWindow inherits Window {
                 MenuSeparator { }
                 MenuItem { title: @tr("Reset traffic"); activated => { root.action("menu_reset_traffic"); } }
                 MenuItem { title: @tr("Delete"); activated => { root.action("menu_delete"); } }
-                MenuItem { title: root.current-pinned ? @tr("Unpin@tr(") : @tr(")Pin to top"); activated => { root.action("menu_pin"); } }
+                MenuItem { title: root.current-pinned ? @tr("Unpin") : @tr("Pin to top"); activated => { root.action("menu_pin"); } }
                 if root.group-sorted: MenuItem { title: @tr("Restore original order"); activated => { root.action("restore_original_order"); } }
             }
             table := StandardTableView {

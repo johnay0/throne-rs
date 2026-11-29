@@ -25,7 +25,8 @@ def wrap(expr: str) -> str:
 def mark(text: str) -> str:
     out = []
     for line in text.split('\n'):
-        if '@tr(' in line and 'root.action(' not in line:
+        # A marked line is left alone: between two marked literals the quotes would pair up the wrong way.
+        if '@tr(' in line:
             out.append(line)
             continue
         line = MODEL.sub(lambda m: m.group(1) + wrap(m.group(2)) + m.group(3), line)

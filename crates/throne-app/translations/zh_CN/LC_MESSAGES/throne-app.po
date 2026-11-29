@@ -162,6 +162,12 @@ msgstr "扫描二维码"
 msgid "Start with system"
 msgstr "随系统启动"
 
+msgid "Remember last profile"
+msgstr "记住上次的配置档"
+
+msgid "Allow other devices to connect"
+msgstr "允许其他设备连接"
+
 msgid "Check for updates"
 msgstr "检查更新"
 
@@ -335,6 +341,12 @@ msgstr "重置流量"
 
 msgid "Delete"
 msgstr "删除"
+
+msgid "Unpin"
+msgstr "取消固定"
+
+msgid "Pin to top"
+msgstr "置顶"
 
 msgid "Restore original order"
 msgstr "恢复原顺序"
@@ -1541,9 +1553,6 @@ msgstr "OTP 代码"
 
 msgid "Show window"
 msgstr "显示窗口"
-
-msgid "Allow other devices to connect"
-msgstr "允许其他设备连接"
 
 msgid "Restart"
 msgstr "重启"

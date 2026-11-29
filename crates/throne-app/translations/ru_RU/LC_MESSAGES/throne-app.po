@@ -162,6 +162,12 @@ msgstr "Сканировать QR-код"
 msgid "Start with system"
 msgstr "Запускать вместе с системой"
 
+msgid "Remember last profile"
+msgstr "Запоминать последний профиль"
+
+msgid "Allow other devices to connect"
+msgstr "Разрешить подключаться другим устройствам"
+
 msgid "Check for updates"
 msgstr "Проверить наличие обновлений"
 
@@ -335,6 +341,12 @@ msgstr "Сбросить трафик"
 
 msgid "Delete"
 msgstr "Удалить"
+
+msgid "Unpin"
+msgstr "Открепить"
+
+msgid "Pin to top"
+msgstr "Закрепить вверху"
 
 msgid "Restore original order"
 msgstr "Восстановить исходный порядок"
@@ -1541,9 +1553,6 @@ msgstr "Коды OTP"
 
 msgid "Show window"
 msgstr "Показать окно"
-
-msgid "Allow other devices to connect"
-msgstr "Разрешить подключаться другим устройствам"
 
 msgid "Restart"
 msgstr "Перезапуск"
