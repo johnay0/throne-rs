@@ -115,6 +115,10 @@ fn set_max_log_lines(db: &Database) {
 /// UI-thread-only view state.
 #[derive(Default)]
 struct View {
+    /// Counts the runs; an exit lookup answers for the run it was started for.
+    run_serial: u64,
+    /// `runningCountryInfo`: the running profile's exit location, once the lookup answers.
+    running_detail: String,
     groups: Vec<Group>,
     profiles: Vec<Profile>,
     log_filter: String,
@@ -276,6 +280,7 @@ impl App {
                 boot.resume,
             );
             engine.restore_modes(boot.tun, boot.system_proxy);
+            crate::net::register(&engine);
             let last_target = crate::session::persist_starts(&engine, db_path.clone());
             (engine, last_target)
         };
@@ -391,9 +396,20 @@ impl App {
             let mut notices = engine.subscribe();
             let ctx2 = ctx.clone_sendable();
             let graph = ctx.graph.clone();
+            let db_path = ctx.db_path.clone();
             rt.spawn(async move {
                 let mut samples: u64 = 0;
+                let mut runs: u64 = 0;
                 while let Ok(n) = notices.recv().await {
+                    if let Notice::Running(running) = &n {
+                        runs += 1;
+                        let _ = ctx2.ui.upgrade_in_event_loop(move |ui| {
+                            ui.invoke_action(format!("running_detail:{runs}:").into());
+                        });
+                        if let Some(id) = *running {
+                            crate::net::spawn_exit_lookup(&db_path, id, runs, ctx2.ui.clone());
+                        }
+                    }
                     let line = match &n {
                         Notice::CoreLog(l) => Some(l.clone()),
                         Notice::CoreGaveUp(r) => Some(format!("[ERROR] {r}")),
@@ -1200,10 +1216,16 @@ impl Ctx {
                         .flatten()
                         .map(|g| g.name)
                         .unwrap_or_default();
-                    format!(
+                    let mut text = format!(
                         "[{group}] {}",
                         throne_model::subscription::display_name(&p.outbound)
-                    )
+                    );
+                    let detail = &self.view.borrow().running_detail;
+                    if !detail.is_empty() {
+                        text += "\n";
+                        text += detail;
+                    }
+                    text
                 }
                 None => crate::i18n::tr("Not Running"),
             },
@@ -1338,6 +1360,10 @@ impl Ctx {
                 "{}@{group}",
                 throne_model::subscription::display_type_and_name(p)
             ));
+            let detail = &self.view.borrow().running_detail;
+            if !detail.is_empty() {
+                tooltip.push(detail.clone());
+            }
         }
         tray.update(crate::tray::State {
             icon,
@@ -1565,7 +1591,7 @@ impl Ctx {
                 let ctx = throne_sub::Context {
                     settings: &settings,
                     config_dir: &data_dir,
-                    mixed_proxy: None,
+                    request: crate::net::request_state(),
                     running_profile: running,
                     now: now(),
                 };
@@ -3768,20 +3794,22 @@ impl Ctx {
         if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return self.message("Cannot start\n\nA dashboard download is already running");
         }
-        let insecure = self
+        let settings = self
             .db()
-            .map(|db| crate::assemble::settings(&db).net_insecure)
-            .unwrap_or(false);
+            .map(|db| crate::assemble::settings(&db))
+            .unwrap_or_default();
         let (engine, weak, dir) = (self.engine.clone(), self.ui.clone(), self.data_dir.clone());
         self.rt.spawn(async move {
             let archive = dir.join("throne-dashboard.zip");
             let fetched = tokio::task::spawn_blocking(move || {
-                throne_sub::http_get(
+                // `DownloadAsset(…, useProxy = true)`.
+                throne_sub::http_get_via(
                     crate::dashboard::DOWNLOAD_URL,
                     &[],
                     256 * 1024 * 1024,
                     throne_sub::DEFAULT_USER_AGENT,
-                    insecure,
+                    settings.net_insecure,
+                    crate::net::route(&settings, true),
                 )
             })
             .await
@@ -4147,11 +4175,22 @@ impl Ctx {
             .is_some_and(|v| v == "true");
         let weak = self.ui.clone();
         let data_dir = self.data_dir.clone();
+        let settings = self
+            .db()
+            .map(|db| crate::assemble::settings(&db))
+            .unwrap_or_default();
         self.rt.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
                 let get = |url: &str, headers: &[(&str, String)]| {
                     // Releases carry no checksum or signature, so TLS is all that vouches for them: never insecure.
-                    throne_sub::http_get(url, headers, 16 * 1024 * 1024, throne_sub::DEFAULT_USER_AGENT, false)
+                    throne_sub::http_get_via(
+                        url,
+                        headers,
+                        16 * 1024 * 1024,
+                        throne_sub::DEFAULT_USER_AGENT,
+                        false,
+                        crate::net::route(&settings, false),
+                    )
                 };
                 let (status, _, body) = get(
                     &format!("https://api.github.com/repos/{}/releases", crate::update::REPOSITORY),
@@ -4225,14 +4264,19 @@ impl Ctx {
             return self.message("Cannot start\n\nLast download request has not finished yet");
         }
         let (weak, zip) = (self.ui.clone(), self.data_dir.join("Throne.zip"));
+        let settings = self
+            .db()
+            .map(|db| crate::assemble::settings(&db))
+            .unwrap_or_default();
         self.rt.spawn(async move {
             let error = tokio::task::spawn_blocking(move || {
-                match throne_sub::http_get(
+                match throne_sub::http_get_via(
                     &release.download_url,
                     &[],
                     512 * 1024 * 1024,
                     throne_sub::DEFAULT_USER_AGENT,
                     false,
+                    crate::net::route(&settings, false),
                 ) {
                     Ok((status, _, _)) if !(200..300).contains(&status) => {
                         format!("Download failed: server returned HTTP status {status}.")
@@ -5827,6 +5871,23 @@ impl Ctx {
                     ui.set_current_profile(i);
                 }
             }
+            detail if detail.starts_with("running_detail:") => {
+                let (serial, text) = detail["running_detail:".len()..]
+                    .split_once(':')
+                    .unwrap_or_default();
+                let Ok(serial) = serial.parse::<u64>() else { return };
+                {
+                    let mut view = self.view.borrow_mut();
+                    // A clear starts a run; an answer for an earlier run is dropped.
+                    if text.is_empty() {
+                        view.run_serial = serial;
+                    } else if serial != view.run_serial {
+                        return;
+                    }
+                    view.running_detail = text.to_owned();
+                }
+                self.refresh_labels();
+            }
             tab if tab.starts_with("bottom_tab_") => {
                 if let (Some(ui), Ok(i)) = (self.ui.upgrade(), tab["bottom_tab_".len()..].parse()) {
                     ui.set_bottom_tab(i);
@@ -5919,11 +5980,11 @@ impl Ctx {
                         return self.message("Download geo asset\n\nA geo asset download is already running.");
                     }
                     self.log(format!("Downloading Xray geo asset: {file}"));
-                    let insecure = self.db().map(|db| crate::assemble::settings(&db).net_insecure).unwrap_or(false);
+                    let settings = self.db().map(|db| crate::assemble::settings(&db)).unwrap_or_default();
                     let (path, weak) = (self.assets_dir.join(file), self.ui.clone());
                     self.rt.spawn(async move {
                         let result =
-                            tokio::task::spawn_blocking(move || crate::assets::download_geo(file, &url, &path, insecure))
+                            tokio::task::spawn_blocking(move || crate::assets::download_geo(file, &url, &path, &settings))
                                 .await
                                 .unwrap_or_else(|e| Err(e.to_string()));
                         crate::assets::release_geo(file);

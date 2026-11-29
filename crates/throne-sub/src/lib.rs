@@ -19,7 +19,10 @@ use throne_model::subscription::{
 use throne_model::{Profile, Settings, parse_subscription};
 
 pub use device::device_details;
-pub use fetch::{FetchOptions, Fetched, MixedProxy, fetch, http_get, url_host};
+pub use fetch::{
+    FetchOptions, Fetched, MixedProxy, RequestState, fetch, http_get, http_get_via, request_route,
+    url_host,
+};
 
 /// The User-Agent Throne 1.4.5 sends by default (`SettingsRepo::GetUserAgent`): throne-rs 1.0.0 stands
 /// in for 1.4.5, and panels pick their response format by this string.
@@ -76,8 +79,8 @@ pub struct Context<'a> {
     pub settings: &'a Settings,
     /// Holds the generated device ID where the system has none.
     pub config_dir: &'a Path,
-    /// The running profile's mixed inbound, when one runs.
-    pub mixed_proxy: Option<MixedProxy>,
+    /// Whether downloads go through the running profile.
+    pub request: RequestState,
     /// The id of the running profile, which a refresh never deletes.
     pub running_profile: Option<i64>,
     /// Epoch seconds.
@@ -86,13 +89,7 @@ pub struct Context<'a> {
 
 /// `RequestUsesMixedInbound`: whether downloads go through the running profile, or cannot be made.
 fn route_download(ctx: &Context<'_>) -> Result<Option<MixedProxy>, String> {
-    if !ctx.settings.net_use_proxy {
-        return Ok(None);
-    }
-    match &ctx.mixed_proxy {
-        Some(p) => Ok(Some(p.clone())),
-        None => Err("Request with proxy but no profile started.".into()),
-    }
+    request_route(ctx.settings, false, ctx.request)
 }
 
 /// `GroupService::Add` with a URL, then (when `update`) the first refresh.

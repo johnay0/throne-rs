@@ -92,14 +92,15 @@ pub fn download_geo(
     name: &str,
     url: &str,
     path: &std::path::Path,
-    insecure: bool,
+    settings: &throne_model::Settings,
 ) -> Result<(), String> {
-    let outcome = throne_sub::http_get(
+    let outcome = throne_sub::http_get_via(
         url,
         &[],
         512 * 1024 * 1024,
         throne_sub::DEFAULT_USER_AGENT,
-        insecure,
+        settings.net_insecure,
+        crate::net::route(settings, false),
     )
     .and_then(|(_, _, body)| {
         if body.is_empty() {

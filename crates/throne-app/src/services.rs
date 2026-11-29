@@ -60,7 +60,7 @@ fn usable(parsed: &pb::ParseServiceChecksResponse) -> bool {
 async fn refresh(
     client: &CoreClient,
     dir: &Path,
-    mirror: i64,
+    settings: &throne_model::Settings,
     cached: &mut String,
     parsed: &mut Option<pb::ParseServiceChecksResponse>,
 ) {
@@ -83,19 +83,21 @@ async fn refresh(
         );
     };
     write_meta(&etag);
-    let url = throne_config::jsdelivr_link(CHECKS_URL, mirror);
+    let url = throne_config::jsdelivr_link(CHECKS_URL, settings.ruleset_mirror);
+    let route = crate::net::route(settings, false);
     let mut headers = Vec::new();
     // The ETag is only worth sending while the copy it names is still there.
     if parsed.is_some() && !etag.is_empty() {
         headers.push(("If-None-Match", etag.clone()));
     }
     let fetched = tokio::task::spawn_blocking(move || {
-        throne_sub::http_get(
+        throne_sub::http_get_via(
             &url,
             &headers,
             MAX_BYTES,
             throne_sub::DEFAULT_USER_AGENT,
             false,
+            route,
         )
     })
     .await;
@@ -141,7 +143,7 @@ async fn refresh(
 pub async fn definitions(
     client: &CoreClient,
     dir: &Path,
-    mirror: i64,
+    settings: &throne_model::Settings,
     refresh_now: bool,
 ) -> Result<Definitions, String> {
     let embedded = parse(client, "").await?;
@@ -161,7 +163,7 @@ pub async fn definitions(
         parsed = Some(p);
     }
     if refresh_now {
-        refresh(client, dir, mirror, &mut cached, &mut parsed).await;
+        refresh(client, dir, settings, &mut cached, &mut parsed).await;
     }
     let (text, picked) = match parsed {
         Some(p) if p.revision() > embedded.revision() => (cached, p),
@@ -251,7 +253,7 @@ pub async fn service_test_cancellable(
         .await
         .context("the core is not running")?;
     let dir = db_path.parent().unwrap_or(Path::new("."));
-    let defs = definitions(&client, dir, settings.ruleset_mirror, true)
+    let defs = definitions(&client, dir, &settings, true)
         .await
         .map_err(|e| anyhow::anyhow!("Service check failed: {e}"))?;
     // `Enabled`.

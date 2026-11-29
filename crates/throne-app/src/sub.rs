@@ -47,7 +47,7 @@ pub fn add(db: &mut Database, data_dir: &Path, url: &str, args: &Args) -> Result
     let ctx = Context {
         settings: &settings,
         config_dir: data_dir,
-        mixed_proxy: None,
+        request: Default::default(),
         running_profile: None,
         now: now(),
     };
@@ -80,7 +80,7 @@ pub fn update(db: &mut Database, data_dir: &Path, which: &str) -> Result<()> {
     let ctx = Context {
         settings: &settings,
         config_dir: data_dir,
-        mixed_proxy: None,
+        request: Default::default(),
         running_profile: None,
         now: now(),
     };

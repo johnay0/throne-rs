@@ -1585,10 +1585,10 @@ impl Router {
             }
         }
         let names: Vec<&'static str> = files.iter().map(|(n, ..)| *n).collect();
-        let insecure = self
+        let settings = self
             .db()
-            .map(|db| crate::assemble::settings(&db).net_insecure)
-            .unwrap_or(false);
+            .map(|db| crate::assemble::settings(&db))
+            .unwrap_or_default();
         let results = tokio::task::spawn_blocking(move || {
             files
                 .into_iter()
@@ -1596,7 +1596,7 @@ impl Router {
                     if only_missing && path.is_file() {
                         return json!({"name": name, "ok": true, "skipped": true});
                     }
-                    let outcome = crate::assets::download_geo(name, &url, &path, insecure);
+                    let outcome = crate::assets::download_geo(name, &url, &path, &settings);
                     match outcome {
                         Ok(()) => json!({"name": name, "ok": true}),
                         Err(e) => json!({"name": name, "ok": false, "error": e}),
@@ -2353,7 +2353,7 @@ impl Router {
             let ctx = throne_sub::Context {
                 settings: &settings,
                 config_dir: &data_dir,
-                mixed_proxy: None,
+                request: crate::net::request_state(),
                 running_profile: running,
                 now: now(),
             };
@@ -2802,6 +2802,7 @@ pub async fn run(
     let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
     let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path.clone())), boot.resume);
     engine.restore_modes(boot.tun, false);
+    crate::net::register(&engine);
     let last_target = crate::session::persist_starts(&engine, db_path.clone());
     let (router, shutdown_rx) = new_router(
         engine.clone(),

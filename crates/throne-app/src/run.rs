@@ -304,6 +304,7 @@ pub async fn run(
     tun: bool,
 ) -> Result<()> {
     let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path)), None);
+    crate::net::register(&engine);
     if system_proxy && !engine.set_system_proxy(true).await {
         bail!("the system proxy needs the mixed inbound");
     }

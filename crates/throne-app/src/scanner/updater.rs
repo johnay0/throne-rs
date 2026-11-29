@@ -44,18 +44,25 @@ impl Fetcher for HttpFetcher {
         } else {
             settings.user_agent.clone()
         };
-        throne_sub::http_get(&url, &[], MAX_BYTES, &user_agent, settings.net_insecure)
-            .map(|(_, _, body)| body)
-            .map_err(|e| {
-                if e.starts_with("Response larger than") {
-                    t(
-                        "Response larger than %1 MB",
-                        &[&(MAX_BYTES / (1024 * 1024)).to_string()],
-                    )
-                } else {
-                    e
-                }
-            })
+        throne_sub::http_get_via(
+            &url,
+            &[],
+            MAX_BYTES,
+            &user_agent,
+            settings.net_insecure,
+            crate::net::route(&settings, false),
+        )
+        .map(|(_, _, body)| body)
+        .map_err(|e| {
+            if e.starts_with("Response larger than") {
+                t(
+                    "Response larger than %1 MB",
+                    &[&(MAX_BYTES / (1024 * 1024)).to_string()],
+                )
+            } else {
+                e
+            }
+        })
     }
 }
 

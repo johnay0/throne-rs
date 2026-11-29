@@ -19,6 +19,7 @@ mod i18n;
 mod import;
 mod instance;
 mod logbuf;
+mod net;
 mod palette;
 mod paths;
 mod profile_form;
