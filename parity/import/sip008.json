@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "servers": [
+    {"id": "27b8a625-4f4b-4428-9f0f-8a2317db7c79", "remarks": "Server 1", "server": "198.51.100.1", "server_port": 8388, "password": "pw1", "method": "chacha20-ietf-poly1305", "plugin": "", "plugin_opts": ""},
+    {"id": "7842c068-c667-41f2-8f7d-04feece3cb67", "remarks": "Obfs upper", "server": "ss.example.com", "server_port": 443, "password": "pw2", "method": " AES-256-GCM ", "plugin": "simple-obfs", "plugin_opts": "  obfs=http;obfs-host=www.example.com  "},
+    {"remarks": "v2ray plugin", "server": "v2.example.com", "server_port": 443, "password": "pw3", "method": "aes-128-gcm", "plugin": "v2ray-plugin", "plugin_opts": "tls;host=v2.example.com;path=/ws"},
+    {"remarks": "UoT bool", "server": "2001:db8::1", "server_port": 8389, "password": "pw4", "method": "aes-256-gcm", "uot": true, "udp_over_tcp": false},
+    {"remarks": "UoT object", "server": "uot.example.com", "server_port": 8390, "password": "pw5", "method": "aes-256-gcm", "uot": {"enabled": true, "version": 2}},
+    {"remarks": "2022", "server": "s2022.example.com", "server_port": 8391, "password": "QUJDREVGR0hJSktMTU5PUA==", "method": "2022-blake3-aes-128-gcm"},
+    {"remarks": "Mux", "server": "mux.example.com", "server_port": 8392, "password": "pw6", "method": "aes-256-gcm", "multiplex": {"enabled": true, "protocol": "h2mux", "max_connections": 4}},
+    {"tag": "tag only", "server": "tag.example.com", "server_port": 8393, "password": "pw7", "method": "aes-256-gcm"},
+    {"remarks": 7, "tag": "remarks number", "server": "rn.example.com", "server_port": 8394, "password": "pw8", "method": "aes-256-gcm"},
+    {"remarks": "IDN", "server": "bücher.example", "server_port": 8395, "password": "pw9", "method": "aes-256-gcm", "connect_timeout": "5s", "tcp_fast_open": true},
+    {"remarks": "Usage", "server": "u.example.com", "server_port": 8396, "password": "pw10", "method": "none", "bytes_used": 12345, "bytes_remaining": 1}
+  ],
+  "bytes_used": 274877906944,
+  "bytes_remaining": 824633720832
+}

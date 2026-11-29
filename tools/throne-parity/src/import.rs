@@ -397,7 +397,7 @@ fn compare(r: &Side, c: &Side) -> Vec<Item> {
     items
 }
 
-/// Document kinds throne-rs cannot parse at all yet (Xray/SIP008 JSON, VPN files): everything in them is a gap.
+/// Document kinds throne-rs cannot parse at all yet: everything in them is a gap.
 fn whole_document_gap(report: &Value) -> Option<String> {
     let entries = report["unported"].as_array()?;
     entries

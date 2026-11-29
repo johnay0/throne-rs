@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "servers": [
+    {
+      "remarks": "Server 1",
+      "server": "198.51.100.1",
+      "server_port": 8388,
+      "password": "pw1-changed",
+      "method": "chacha20-ietf-poly1305"
+    },
+    {
+      "remarks": "Obfs upper",
+      "server": "ss.example.com",
+      "server_port": 443,
+      "password": "pw2",
+      "method": "aes-256-gcm",
+      "plugin": "obfs-local",
+      "plugin_opts": "obfs=http;obfs-host=www.example.com"
+    },
+    {
+      "remarks": "New one",
+      "server": "new.example.com",
+      "server_port": 8399,
+      "password": "pw",
+      "method": "aes-128-gcm"
+    },
+    {},
+    {
+      "remarks": "Bad method",
+      "server": "b.example.com",
+      "server_port": 8388,
+      "password": "p",
+      "method": "rot13"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{"version": 1, "servers": [
+  {},
+  42,
+  "ss://not-an-object",
+  null,
+  {"remarks": "No server", "server_port": 8388, "password": "p", "method": "aes-256-gcm"},
+  {"remarks": "Blank server", "server": "", "server_port": 8388, "password": "p", "method": "aes-256-gcm"},
+  {"remarks": "Bad method", "server": "b.example.com", "server_port": 8388, "password": "p", "method": "rot13"},
+  {"remarks": "No password", "server": "b.example.com", "server_port": 8388, "method": "aes-256-gcm"},
+  {"remarks": "Bad port", "server": "b.example.com", "server_port": 0, "password": "p", "method": "aes-256-gcm"},
+  {"remarks": "Port text", "server": "b.example.com", "server_port": "8388", "password": "p", "method": "aes-256-gcm"},
+  {"remarks": "Bad plugin opts", "server": "b.example.com", "server_port": 8388, "password": "p", "method": "aes-256-gcm", "plugin": "obfs-local", "plugin_opts": "obfs=quic"},
+  {"remarks": "Dangling backslash", "server": "b.example.com", "server_port": 8388, "password": "p", "method": "aes-256-gcm", "plugin": "v2ray-plugin", "plugin_opts": "mode=websocket;path=\\"},
+  {"remarks": "Unknown plugin", "server": "b.example.com", "server_port": 8388, "password": "p", "method": "aes-256-gcm", "plugin": "kcptun"},
+  {"remarks": "Bad dial", "server": "b.example.com", "server_port": 8388, "password": "p", "method": "aes-256-gcm", "inet4_bind_address": "x", "connect_timeout": "never"},
+  {"remarks": "Bad mux", "server": "b.example.com", "server_port": 8388, "password": "p", "method": "aes-256-gcm", "multiplex": {"enabled": true, "protocol": "spdy"}},
+  {"remarks": "2022 chacha keys", "server": "b.example.com", "server_port": 8388, "password": "a:b", "method": "2022-blake3-chacha20-poly1305"},
+  {"remarks": "Good", "server": "good.example.com", "server_port": 8388, "password": "p", "method": "aes-256-gcm"}
+]}

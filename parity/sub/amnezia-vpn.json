@@ -1,0 +1,3 @@
+{
+  "steps": [{"body_file": "../import/vpn-links.txt"}, {"body_file": "../import/vpn-links-bad.txt"}]
+}
