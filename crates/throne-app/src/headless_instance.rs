@@ -8,7 +8,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// `ExitCode`.
 pub const EXIT_OK: i32 = 0;
@@ -562,46 +562,10 @@ pub fn run_print_connection(wd: &Path, config_dir: &Path, api_listen: Option<&st
     EXIT_OK
 }
 
-/// `HeadlessApi::StatusBlock` for an API that listens on `listen` (`None`: off) with its key in `key_file`.
-pub fn api_block(
-    listen: Option<std::net::SocketAddr>,
-    key_file: Option<&Path>,
-    source: &str,
-    key_error: Option<&str>,
-) -> Value {
-    let mut block = serde_json::Map::new();
-    block.insert("source".into(), json!(source));
-    match (listen, key_error) {
-        (_, Some(error)) => {
-            block.insert("state".into(), json!("key_invalid"));
-            block.insert("error".into(), json!(error));
-        }
-        (Some(l), None) => {
-            block.insert("state".into(), json!("listening"));
-            block.insert("listen".into(), json!(listen_text(l)));
-        }
-        (None, None) => {
-            block.insert("state".into(), json!("off"));
-        }
-    }
-    if let Some(f) = key_file {
-        block.insert("key_file".into(), json!(f.to_string_lossy()));
-    }
-    Value::Object(block)
-}
-
-/// `headlessApiListenText`: "*:P" for every address, "[V6]:P", "V4:P".
-fn listen_text(l: std::net::SocketAddr) -> String {
-    if l.ip().is_unspecified() {
-        format!("*:{}", l.port())
-    } else {
-        l.to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn replies() {

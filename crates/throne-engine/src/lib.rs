@@ -22,7 +22,7 @@ use tokio::sync::{Mutex, broadcast, watch};
 pub use connections::{AppDelta, Connection};
 pub use killswitch::{GuardInputs, KillSwitch};
 pub use selector::{Prepare, SelectorInfo, SelectorView};
-pub use supervisor::{CoreState, Supervisor};
+pub use supervisor::{Capabilities, CoreState, Supervisor};
 pub use traffic::{Deltas, LiveRates, TrafficGroup};
 
 /// `Engine::ConnectionState`.
@@ -51,6 +51,9 @@ pub enum StartOutcome {
     KillSwitchInactive(String),
     /// The kill switch could not allow the profile's extra core (`ExtraCoreBlocked`).
     ExtraCoreBlocked,
+    /// The Xray config needs geoip.dat / geosite.dat files that are missing or lack a category
+    /// (`GeoAssetsMissing`): the core's error.
+    GeoAssetsMissing(String),
 }
 
 impl StartOutcome {
@@ -69,6 +72,7 @@ impl StartOutcome {
             Self::Exiting => "exiting",
             Self::KillSwitchInactive(_) => "kill_switch_inactive",
             Self::ExtraCoreBlocked => "kill_switch_blocked",
+            Self::GeoAssetsMissing(_) => "geo_assets_missing",
         }
     }
 }
@@ -178,6 +182,17 @@ pub trait Builder: Send + Sync + 'static {
     fn privilege_req_disabled(&self) -> bool {
         false
     }
+
+    /// `AssetUpdates::ClassifyGeoError(...).isGeo`: the core's start error names a geo asset file.
+    fn geo_error(&self, _error: &str) -> bool {
+        false
+    }
+
+    /// `tunBlockedReason`: why Tun cannot be switched on here (another Tun owner on the host); `None` when free.
+    /// `profile_running`: a profile of ours runs, so the DNS port probe is skipped.
+    fn tun_conflict(&self, _profile_running: bool) -> Option<String> {
+        None
+    }
 }
 
 /// The builder as the kill switch sees it.
@@ -235,6 +250,12 @@ pub enum Notice {
     KillSwitch(killswitch::Status),
     /// A start was asked for this existing profile (`lastTarget`), whether or not it starts.
     Target(i64),
+    /// A start of this profile ended (`startFinished`), the boot resume and refused starts included.
+    StartFinished(i64, StartOutcome),
+    /// The core connected (`coreStarted`): `Some(profile)` when it resumes one.
+    CoreStarted(Option<i64>),
+    /// The core exited unexpectedly (`coreExited`): the profile that ran in it, if any.
+    CoreExited(Option<i64>),
 }
 
 struct Shared {
@@ -255,8 +276,14 @@ pub struct Engine {
     core_up: watch::Receiver<bool>,
     core_up_tx: Arc<watch::Sender<bool>>,
     kill_switch: KillSwitch,
-    /// `kill_switch_privilege` of the connected core's privilege probe; `None` until one answered.
-    kill_switch_privilege: Arc<std::sync::Mutex<Option<Option<bool>>>>,
+    /// `KnownCapabilities`: the last privilege report of a core; `None` until one answered.
+    capabilities: Arc<std::sync::Mutex<Option<Capabilities>>>,
+    /// `RuntimeOptions::tunRequired` (headless): a remembered Tun the boot cannot restore holds the boot start.
+    tun_required: Arc<AtomicBool>,
+    /// `m_tunRestoreHeld`: why the remembered Tun could not be restored (degraded `tun_unavailable`).
+    tun_restore_held: Arc<std::sync::Mutex<Option<String>>>,
+    /// Whether the first core (the boot start) has connected yet.
+    booted: Arc<AtomicBool>,
     /// `m_pending.guardWindow`: when the core was last restarted for the guard.
     guard_restart: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     /// `spmode_system_proxy`.
@@ -294,6 +321,30 @@ impl traffic::Sink for TrafficSink {
 pub enum TunError {
     /// The core lacks the privileges Tun needs; grant them (`throne_sys::privileges`) and restart the core.
     NeedsPrivileges,
+    /// Another Tun owner holds this host's Tun (`tunBlockedReason`).
+    Conflict(String),
+    /// The core's capability report says Tun cannot work whatever is granted (`connectionModesTunCapsBlocker`).
+    Unusable(String),
+}
+
+/// `connectionModesTunCapsBlocker`: from the core's capability report, why Tun fails whatever is granted: a
+/// privileged core that still lacks the device or CAP_NET_ADMIN, or (`can_elevate` false) any core lacking them.
+pub fn tun_caps_blocker(caps: Option<&Capabilities>, can_elevate: bool) -> Option<String> {
+    let caps = caps?;
+    if caps.tun_device != Some(false) && caps.net_admin != Some(false) {
+        return None;
+    }
+    if can_elevate && !caps.privileged {
+        return None;
+    }
+    if !caps.detail.is_empty() {
+        return Some(caps.detail.clone());
+    }
+    Some(if caps.tun_device == Some(false) {
+        "the core cannot open /dev/net/tun".to_owned()
+    } else {
+        "the core lacks CAP_NET_ADMIN".to_owned()
+    })
 }
 
 impl Engine {
@@ -332,7 +383,10 @@ impl Engine {
             core_up,
             core_up_tx: core_up_tx.clone(),
             kill_switch,
-            kill_switch_privilege: Arc::default(),
+            capabilities: Arc::default(),
+            tun_required: Arc::default(),
+            tun_restore_held: Arc::default(),
+            booted: Arc::default(),
             guard_restart: Arc::default(),
             system_proxy: Arc::new(AtomicBool::new(false)),
             tun: Arc::new(AtomicBool::new(false)),
@@ -350,12 +404,13 @@ impl Engine {
                     supervisor::Event::Started {
                         client,
                         resume,
-                        privileged,
-                        kill_switch_privilege,
+                        capabilities,
                     } => {
+                        let privileged = capabilities.as_ref().is_some_and(|c| c.privileged);
                         e.privileged.store(privileged, Ordering::SeqCst);
-                        *e.kill_switch_privilege.lock().expect("privilege") =
-                            Some(kill_switch_privilege);
+                        if let Some(caps) = capabilities {
+                            *e.capabilities.lock().expect("capabilities") = Some(caps);
+                        }
                         // `noteCoreUp`.
                         e.guard_restart.lock().expect("guard restart").take();
                         // The core may just have been given root, which the guard needs too.
@@ -363,17 +418,28 @@ impl Engine {
                         {
                             e.kill_switch.apply();
                         }
-                        if !privileged && e.tun.swap(false, Ordering::SeqCst) {
-                            let _ = e.notices.send(Notice::CoreLog(
-                                "[Tun] The remembered Tun mode could not be restored: the core runs without the privileges Tun needs."
-                                    .into(),
-                            ));
-                        }
+                        let boot = !e.booted.swap(true, Ordering::SeqCst);
+                        let held = e.restore_tun(privileged);
                         e.shared.lock().await.client = Some(client);
                         let _ = core_up_tx.send(true);
+                        let _ = e.notices.send(Notice::CoreStarted(resume));
                         if let Some(id) = resume {
                             let e = e.clone();
                             tokio::spawn(async move {
+                                // `takeCoreStart`: the boot start never runs proxy-only in place of a held Tun.
+                                if boot && let Some(why) = held {
+                                    let name = e.builder.profile_name(id);
+                                    let _ = e.notices.send(Notice::Log(format!(
+                                        "[Tun] Not starting {name} without Tun; turn Tun off to run it proxy-only."
+                                    )));
+                                    let _ = e.notices.send(Notice::StartFinished(
+                                        id,
+                                        StartOutcome::TunFailed(format!(
+                                            "Tun could not be restored ({why}); the profile was not started without it."
+                                        )),
+                                    ));
+                                    return;
+                                }
                                 let outcome = e.start(id).await;
                                 if outcome != StartOutcome::Started {
                                     tracing::warn!("resuming profile {id} failed: {outcome:?}");
@@ -390,6 +456,7 @@ impl Engine {
                         drop(s);
                         e.stop_traffic();
                         e.supervisor.set_resume(resume);
+                        let _ = e.notices.send(Notice::CoreExited(resume));
                         e.set_state(ConnectionState::Idle);
                         let _ = e.notices.send(Notice::Running(None));
                     }
@@ -435,7 +502,107 @@ impl Engine {
     /// `kill_switch_privilege` of the connected core's privilege probe: `None` before any core answered,
     /// `Some(None)` when it did not say.
     pub fn core_kill_switch_privilege(&self) -> Option<Option<bool>> {
-        *self.kill_switch_privilege.lock().expect("privilege")
+        self.capabilities
+            .lock()
+            .expect("capabilities")
+            .as_ref()
+            .map(|c| c.kill_switch)
+    }
+
+    /// `KnownCapabilities`: the last core's privilege report, `None` until one answered.
+    pub fn capabilities(&self) -> Option<Capabilities> {
+        self.capabilities.lock().expect("capabilities").clone()
+    }
+
+    /// `RefreshStaleTunDevice`: a report that the core could not open /dev/net/tun is asked again (the device
+    /// can appear later; a running core never gains CAP_NET_ADMIN).
+    pub async fn refresh_stale_tun_device(&self, timeout: Duration) {
+        if cfg!(windows) {
+            return;
+        }
+        if self
+            .capabilities()
+            .is_none_or(|c| c.tun_device != Some(false))
+        {
+            return;
+        }
+        let Some(client) = self.shared.lock().await.client.clone() else {
+            return;
+        };
+        if let Ok(Ok(r)) =
+            tokio::time::timeout(timeout, client.is_privileged(&pb::EmptyReq {})).await
+        {
+            let caps = Capabilities::from_reply(&r);
+            self.privileged.store(caps.privileged, Ordering::SeqCst);
+            *self.capabilities.lock().expect("capabilities") = Some(caps);
+        }
+    }
+
+    /// `RuntimeOptions::tunRequired`: headless holds the boot start when the remembered Tun cannot be restored.
+    pub fn set_tun_required(&self, required: bool) {
+        self.tun_required.store(required, Ordering::SeqCst);
+    }
+
+    /// `tunRestoreHeld`: why the remembered Tun could not be restored at boot, while it holds.
+    pub fn tun_restore_held(&self) -> Option<String> {
+        self.tun_restore_held.lock().expect("tun hold").clone()
+    }
+
+    /// `tunBlockedReason`: why switching Tun on here would collide with another Tun owner; `None` while ours is
+    /// on, starting or stopping.
+    pub async fn tun_blocked_reason(&self) -> Option<String> {
+        if self.tun() {
+            return None;
+        }
+        if matches!(
+            self.state(),
+            ConnectionState::Connecting | ConnectionState::Stopping
+        ) {
+            return None;
+        }
+        let running = self.shared.lock().await.running.is_some();
+        self.builder.tun_conflict(running)
+    }
+
+    /// `onCoreStarted`'s Tun restore: the remembered Tun drops back off when another owner holds it or the core
+    /// cannot use it. Returns why when it held (headless, `tunRequired`).
+    fn restore_tun(&self, privileged: bool) -> Option<String> {
+        if !self.tun() {
+            return None;
+        }
+        let required = self.tun_required.load(Ordering::SeqCst);
+        let caps = self.capabilities();
+        let why = if let Some(conflict) = self.builder.tun_conflict(false) {
+            let _ = self
+                .notices
+                .send(Notice::Log(format!("[Tun] Not enabling Tun: {conflict}")));
+            Some(conflict)
+        } else if let Some(blocker) = tun_caps_blocker(caps.as_ref(), false) {
+            let _ = self.notices.send(Notice::Log(format!(
+                "[Tun] The core cannot use Tun: {blocker}"
+            )));
+            Some(blocker)
+        } else if !privileged {
+            Some("the core lacks the privileges Tun needs".to_owned())
+        } else {
+            None
+        };
+        let why = why?;
+        self.tun.store(false, Ordering::SeqCst);
+        if !required {
+            if !privileged {
+                let _ = self.notices.send(Notice::CoreLog(
+                    "[Tun] The remembered Tun mode could not be restored: the core runs without the privileges Tun needs."
+                        .into(),
+                ));
+            }
+            return None;
+        }
+        *self.tun_restore_held.lock().expect("tun hold") = Some(why.clone());
+        let _ = self.notices.send(Notice::Log(format!(
+            "[Tun] The remembered Tun mode could not be restored: {why} (degraded: tun_unavailable)."
+        )));
+        Some(why)
     }
 
     fn guard_restart_pending(&self) -> bool {
@@ -751,18 +918,39 @@ impl Engine {
     }
 
     /// `setTun`: switches Tun mode, restarting the running profile with it. Ok(true) when a profile restarted.
+    /// Turning it off also releases a restore the boot held.
     pub async fn set_tun(&self, enable: bool) -> Result<bool, TunError> {
+        if !enable {
+            self.tun_restore_held.lock().expect("tun hold").take();
+        }
         if enable == self.tun() {
             return Ok(false);
         }
-        // `ensureTunPrivileges`.
-        if enable && self.builder.privilege_req_disabled() {
-            let _ = self.notices.send(Notice::Log(
-                "User opted for no privilege req, some features may not work".into(),
-            ));
-        } else if enable && !self.core_privileged() {
-            return Err(TunError::NeedsPrivileges);
+        if enable {
+            // Before any privilege check: nothing granted here clears another owner's Tun.
+            if let Some(reason) = self.tun_blocked_reason().await {
+                let _ = self
+                    .notices
+                    .send(Notice::Log(format!("[Tun] Not enabling Tun: {reason}")));
+                return Err(TunError::Conflict(reason));
+            }
+            self.refresh_stale_tun_device(Duration::from_secs(1)).await;
+            if let Some(blocker) = tun_caps_blocker(self.capabilities().as_ref(), true) {
+                let _ = self.notices.send(Notice::Log(format!(
+                    "[Tun] The core cannot use Tun: {blocker}"
+                )));
+                return Err(TunError::Unusable(blocker));
+            }
+            // `ensureTunPrivileges`.
+            if self.builder.privilege_req_disabled() {
+                let _ = self.notices.send(Notice::Log(
+                    "User opted for no privilege req, some features may not work".into(),
+                ));
+            } else if !self.core_privileged() {
+                return Err(TunError::NeedsPrivileges);
+            }
         }
+        self.tun_restore_held.lock().expect("tun hold").take();
         self.tun.store(enable, Ordering::SeqCst);
         let running = self.shared.lock().await.running;
         match running {
@@ -773,6 +961,14 @@ impl Engine {
 
     /// `requestStart`: builds the profile and starts it, replacing the running one.
     pub async fn start(&self, profile_id: i64) -> StartOutcome {
+        let outcome = self.start_inner(profile_id).await;
+        let _ = self
+            .notices
+            .send(Notice::StartFinished(profile_id, outcome.clone()));
+        outcome
+    }
+
+    async fn start_inner(&self, profile_id: i64) -> StartOutcome {
         if let Err(refused) = self.builder.available(profile_id) {
             return refused;
         }
@@ -817,7 +1013,9 @@ impl Engine {
             Err(e) => StartOutcome::CoreUnavailable(e.to_string()),
             Ok(resp) if !resp.error().is_empty() => {
                 let error = resp.error().to_owned();
-                if error.to_ascii_lowercase().contains("fwpm") {
+                if self.builder.geo_error(&error) {
+                    StartOutcome::GeoAssetsMissing(error)
+                } else if error.to_ascii_lowercase().contains("fwpm") {
                     StartOutcome::StrictRouteUnavailable(error)
                 } else if error.contains("configure tun interface") {
                     StartOutcome::TunFailed(error)

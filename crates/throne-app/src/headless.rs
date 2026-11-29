@@ -14,13 +14,16 @@ use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
 use throne_api::{Request, Response, ServerConfig};
 use throne_engine::{ConnectionState, Engine, StartOutcome};
-use throne_ipc::CoreLaunch;
 use tokio::sync::{Mutex, watch};
 
-use crate::run::DbBuilder;
+use crate::edit_locks::Target as EditTarget;
 
+pub(crate) mod resume_guard;
 mod routes_api;
+pub(crate) mod runtime;
+pub(crate) mod supervise;
 pub(crate) use routes_api::Env as RouteEnv;
+pub use supervise::run;
 
 /// `--api-listen` default.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:9095";
@@ -75,6 +78,15 @@ fn warp_check_mode(mode: &str) -> Result<(), Response> {
 }
 
 /// `warpJson`.
+/// `warpServiceEditing`.
+fn warp_editing() -> Response {
+    Response::error(
+        409,
+        "editing",
+        "Routing Settings is open in Throne's window; close it and try again",
+    )
+}
+
 fn warp_json(db: &throne_db::Database) -> Value {
     let s = crate::assemble::settings(db);
     let masque = s.warp_mode == "masque";
@@ -161,7 +173,7 @@ struct Router {
     api_port: Option<u16>,
     /// A settings change waits for the running profile to restart (`restartPending`).
     restart_pending: Arc<std::sync::atomic::AtomicBool>,
-    /// Where the core reads its geo files (`Configs::GetBasePath`, the application directory).
+    /// Where the core reads its geo files (`Configs::GetBasePath`: the directory holding `config/`).
     assets_dir: PathBuf,
     /// Backups being built or read, restores being uploaded (`backups_`, `restores_`).
     transfers: Mutex<crate::backup_api::Transfers>,
@@ -169,6 +181,10 @@ struct Router {
     feeds: Arc<std::sync::Mutex<Feeds>>,
     /// `lastTarget`, for `resolveLastProfile`.
     last_target: crate::session::LastTarget,
+    /// Headless or the window, the resume suppression and the listener's state.
+    host: Arc<supervise::HostState>,
+    /// `IsBeingEdited`: what the window has open in an editor (the window's API only).
+    edits: crate::edit_locks::Probe,
 }
 
 /// Topics of GET /v1/events, in `kTopics` order.
@@ -423,12 +439,15 @@ impl Router {
             None => Value::Null,
         };
         let kill_switch = self.engine.kill_switch().status();
+        let degraded = self.degraded(&settings, &kill_switch);
+        // Empty while this instance's Tun is on.
+        let tun_conflict = self.engine.tun_blocked_reason().await;
         json!({
             "state": state_name(self.engine.state()),
             "profile": profile,
             "last_profile_id": last_profile_id,
             "tun": self.engine.tun(),
-            "tun_conflict": Value::Null,
+            "tun_conflict": tun_conflict,
             "system_proxy": self.engine.system_proxy(),
             "route": route,
             "kill_switch": crate::kill_switch::state_name(settings.kill_switch, &kill_switch),
@@ -439,13 +458,109 @@ impl Router {
                 "address": settings.inbound_address,
                 "port": settings.inbound_socks_port,
             },
-            "capabilities": {"tun": self.engine.core_privileged(), "kill_switch": crate::kill_switch::capability(&self.engine), "headless": true},
+            "capabilities": {"tun": self.tun_capability(), "kill_switch": crate::kill_switch::capability(&self.engine), "headless": self.host.headless},
             "restart_needed": self.restart_pending.load(std::sync::atomic::Ordering::SeqCst),
-            "degraded": crate::kill_switch::degraded(settings.kill_switch, &kill_switch)
-                .or_else(crate::vpn_auth::degraded_reason)
-                .map_or(Value::Null, Value::from),
+            "degraded": degraded,
             "version": "1.4.5",
         })
+    }
+
+    /// `EngineHost::degradedReason`.
+    fn degraded(
+        &self,
+        settings: &throne_model::settings::Settings,
+        kill_switch: &throne_engine::killswitch::Status,
+    ) -> Option<&'static str> {
+        let core = self.engine.core_state();
+        runtime::degraded_reason(&runtime::DegradedInput {
+            headless: self.host.headless,
+            core_gave_up: core == throne_engine::CoreState::GaveUp,
+            core_running: core == throne_engine::CoreState::Connected,
+            kill_switch_failed: crate::kill_switch::degraded(settings.kill_switch, kill_switch)
+                .is_some(),
+            api_unavailable: self.host.api_unavailable(),
+            tun_restore_held: self.engine.tun_restore_held().is_some(),
+            resume_suppressed: self
+                .host
+                .resume_suppressed
+                .load(std::sync::atomic::Ordering::SeqCst),
+            vpn: crate::vpn_auth::degraded_reason(),
+        })
+    }
+
+    /// The degraded reason now, for the runtime's summary.
+    fn degraded_now(&self) -> Option<&'static str> {
+        let settings = self
+            .db()
+            .ok()
+            .map(|db| crate::assemble::settings(&db))
+            .unwrap_or_default();
+        self.degraded(&settings, &self.engine.kill_switch().status())
+    }
+
+    fn flag(&self, key: &str) -> bool {
+        self.db()
+            .ok()
+            .and_then(|db| db.setting(key).ok().flatten())
+            .is_some_and(|v| v == "true")
+    }
+
+    /// `tunCapability`: unknown (null) until a core reported its capabilities.
+    fn tun_capability(&self) -> Value {
+        if self.flag("disable_privilege_req") {
+            return json!(true);
+        }
+        let Some(caps) = self.engine.capabilities() else {
+            return Value::Null;
+        };
+        if cfg!(windows) {
+            return json!(caps.privileged);
+        }
+        json!(caps.privileged && caps.tun_device.unwrap_or(true) && caps.net_admin.unwrap_or(true))
+    }
+
+    /// `tunPrivilegeMessage`.
+    fn tun_privilege_message(&self) -> String {
+        let caps = self.engine.capabilities();
+        match caps {
+            Some(c)
+                if (c.tun_device == Some(false) || c.net_admin == Some(false))
+                    && !c.detail.is_empty() =>
+            {
+                // A privileged core that still lacks the device or CAP_NET_ADMIN gains nothing from more privileges.
+                if c.privileged {
+                    format!("Tun cannot work with Throne's core: {}", c.detail)
+                } else {
+                    format!(
+                        "Tun needs privileges that Throne does not have ({}); grant them in Throne once",
+                        c.detail
+                    )
+                }
+            }
+            _ => "Tun needs privileges that Throne does not have; grant them in Throne once".into(),
+        }
+    }
+
+    /// `MW_show_log`: the log view, and in a headless process the log.
+    fn show_log(&self, line: &str) {
+        if self.host.headless {
+            supervise::show_log(line);
+        } else {
+            crate::logbuf::push(line);
+        }
+    }
+
+    /// `Router::editing`: 409 while the window has it open in an editor.
+    fn editing(what: &str) -> Response {
+        let mut subject = what.to_owned();
+        if let Some(first) = subject.get(..1) {
+            subject = first.to_uppercase() + &subject[1..];
+        }
+        Response::error(
+            409,
+            "editing",
+            format!("{subject} is open in an editor in Throne's window; close it and try again"),
+        )
     }
 
     async fn dispatch(&self, r: Request) -> Response {
@@ -781,6 +896,14 @@ impl Router {
                     StartOutcome::ExtraCoreBlocked => (
                         409,
                         "The kill switch could not allow the profile's extra core".to_owned(),
+                    ),
+                    StartOutcome::GeoAssetsMissing(e) => (
+                        422,
+                        if e.is_empty() {
+                            "The profile needs geoip or geosite files that are missing".to_owned()
+                        } else {
+                            e.clone()
+                        },
                     ),
                     StartOutcome::Started => unreachable!(),
                 };
@@ -1276,6 +1399,13 @@ impl Router {
                 "\"settings\" must be an object of setting values",
             ));
         };
+        if self.edits.is_being_edited(EditTarget::Settings, -1) {
+            return Err(Response::error(
+                409,
+                "editing",
+                "Throne's settings window is open; close it and try again",
+            ));
+        }
         if !matches!(
             self.engine.state(),
             ConnectionState::Idle | ConnectionState::Running
@@ -1448,6 +1578,13 @@ impl Router {
         if self.jobs.lock().await.iter().any(|j| j.state == "running") {
             return Err(busy("A test is running"));
         }
+        if !self.edits.snapshot().is_empty() {
+            return Err(Response::error(
+                409,
+                "editing",
+                "A settings or editor window is open in Throne",
+            ));
+        }
         let to_response = |e: crate::backup::ApplyError| match e {
             crate::backup::ApplyError::Refused(m) => Response::error(422, "invalid_archive", m),
             crate::backup::ApplyError::Failed(m) => Response::error(500, "internal", m),
@@ -1586,7 +1723,7 @@ impl Router {
         Response::ok(json!({"files": files}))
     }
 
-    /// `postGeoAssetsUpdate`: downloads geoip.dat and geosite.dat (or the named ones) next to the core.
+    /// `postGeoAssetsUpdate`: downloads geoip.dat and geosite.dat (or the named ones) into the data directory (`GetBasePath`), where the core reads them.
     async fn post_geo_assets_update(&self, r: &Request) -> Result<Response, Response> {
         let body = body_object(r, false)?;
         let only_missing = read_bool(&body, "only_missing")?.unwrap_or(false);
@@ -1677,6 +1814,9 @@ impl Router {
             let mode = mode.unwrap_or_else(|| settings.warp_mode.clone());
             if enabled == was_enabled && mode == settings.warp_mode {
                 None
+            } else if self.edits.is_being_edited(EditTarget::Routes, -1) {
+                // The dialog writes every warp_* field back on OK.
+                return Err(warp_editing());
             } else {
                 let mut next = settings.clone();
                 next.warp_mode = mode.clone();
@@ -1728,6 +1868,9 @@ impl Router {
             let settings = crate::assemble::settings(&db);
             let mode = mode.unwrap_or_else(|| settings.warp_mode.clone());
             warp_check_mode(&mode)?;
+            if self.edits.is_being_edited(EditTarget::Routes, -1) {
+                return Err(warp_editing());
+            }
             if WARP_REGISTERING.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(Response::error(
                     409,
@@ -2154,22 +2297,54 @@ impl Router {
         let body = body_object(r, false)?;
         let tun = read_bool(&body, "tun")?;
         let system_proxy = read_bool(&body, "system_proxy")?;
-        if system_proxy == Some(true) {
+        if system_proxy == Some(true) && self.host.headless {
             return Err(Response::error(
                 409,
                 "system_proxy_unsupported",
                 "Headless Throne does not set the system proxy; point applications at its inbound",
             ));
         }
-        let Some(tun) = tun.filter(|t| *t != self.engine.tun()) else {
+        let proxy_changes = system_proxy.is_some_and(|p| p != self.engine.system_proxy());
+        let tun_changes = tun.is_some_and(|t| t != self.engine.tun());
+        // A Tun restore the boot held leaves Tun off, so tun:false would otherwise be a no-op that keeps the hold.
+        let clear_held =
+            tun == Some(false) && !tun_changes && self.engine.tun_restore_held().is_some();
+        if !proxy_changes && !tun_changes {
+            if clear_held {
+                let _ = self.engine.set_tun(false).await;
+                self.save_tun(false).await;
+            }
             return Ok(Response::ok(self.status_json().await));
-        };
-        if tun && !self.engine.core_privileged() {
-            return Err(Response::error(
-                412,
-                "needs_privileges",
-                "Tun needs privileges that Throne does not have; grant them in Throne once",
-            ));
+        }
+        if proxy_changes && system_proxy == Some(true) {
+            let disabled = self
+                .db()
+                .map(|db| crate::assemble::settings(&db).disable_mixed_inbound)
+                .unwrap_or(false);
+            if disabled {
+                return Err(Response::error(
+                    409,
+                    "mixed_inbound_disabled",
+                    "The system proxy needs Throne's mixed inbound, which is turned off",
+                ));
+            }
+        }
+        if tun == Some(true) && tun_changes {
+            self.engine
+                .refresh_stale_tun_device(std::time::Duration::from_secs(1))
+                .await;
+            if !self.flag("disable_privilege_req")
+                && (!self.engine.core_privileged() || self.tun_capability() == json!(false))
+            {
+                return Err(Response::error(
+                    412,
+                    "needs_privileges",
+                    self.tun_privilege_message(),
+                ));
+            }
+            if let Some(conflict) = self.engine.tun_blocked_reason().await {
+                return Err(Response::error(409, "tun_conflict", conflict));
+            }
         }
         if !matches!(
             self.engine.state(),
@@ -2181,19 +2356,38 @@ impl Router {
                 "A profile is starting or stopping",
             ));
         }
-        match self.engine.set_tun(tun).await {
-            Ok(_) => {
-                let _guard = self.db_lock.lock().await;
-                let _ = self
-                    .db()?
-                    .set_setting("tun_mode_enabled", if tun { "true" } else { "false" });
-                Ok(Response::ok(self.status_json().await))
+        // System proxy first so that a Tun restart picks it up.
+        if proxy_changes && let Some(enable) = system_proxy {
+            self.engine.set_system_proxy(enable).await;
+            let _guard = self.db_lock.lock().await;
+            let _ = self.db()?.set_setting(
+                "system_proxy_enabled",
+                if enable { "true" } else { "false" },
+            );
+        }
+        if let Some(tun) = tun.filter(|_| tun_changes) {
+            match self.engine.set_tun(tun).await {
+                Ok(_) => self.save_tun(tun).await,
+                Err(throne_engine::TunError::Conflict(conflict)) => {
+                    return Err(Response::error(409, "tun_conflict", conflict));
+                }
+                Err(_) => {
+                    return Err(Response::error(
+                        412,
+                        "needs_privileges",
+                        self.tun_privilege_message(),
+                    ));
+                }
             }
-            Err(_) => Err(Response::error(
-                412,
-                "needs_privileges",
-                "Tun needs privileges that Throne does not have; grant them in Throne once",
-            )),
+        }
+        Ok(Response::ok(self.status_json().await))
+    }
+
+    /// `remember_tun`.
+    async fn save_tun(&self, tun: bool) {
+        let _guard = self.db_lock.lock().await;
+        if let Ok(db) = self.db() {
+            let _ = db.set_setting("tun_mode_enabled", if tun { "true" } else { "false" });
         }
     }
 
@@ -2252,6 +2446,10 @@ impl Router {
         if unchanged {
             return Ok(Response::ok(self.status_json().await));
         }
+        // The editor writes current_route_id back on OK.
+        if self.edits.is_being_edited(EditTarget::Routes, -1) {
+            return Err(Self::editing("the routing profile list"));
+        }
         if !matches!(
             self.engine.state(),
             ConnectionState::Idle | ConnectionState::Running
@@ -2269,7 +2467,12 @@ impl Router {
                 .map_err(|e| Response::error(500, "internal", e.to_string()))?;
         }
         if let Some(running) = self.engine.running_profile().await {
-            let _ = self.engine.start(running).await;
+            match group_keeps_route(&self.engine, &self.db_path).await {
+                Some(line) => self.show_log(&line),
+                None => {
+                    let _ = self.engine.start(running).await;
+                }
+            }
         }
         Ok(Response::ok(self.status_json().await))
     }
@@ -2404,6 +2607,11 @@ impl Router {
                 config_dir: &data_dir,
                 request: crate::net::request_state(),
                 running_profile: running,
+                allow_stopping_active_profile: db
+                    .setting("allow_stopping_active_profile")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|v| v == "true"),
                 now: now(),
                 validator: Some(&validator),
                 country_tester: true,
@@ -2438,6 +2646,7 @@ impl Router {
         for line in &outcome.log {
             crate::logbuf::push(line);
         }
+        self.reconnect_after_refresh(&outcome).await;
         if !outcome.ok() {
             crate::logbuf::push(&format!("[ERROR] {}", outcome.error));
         }
@@ -2457,6 +2666,24 @@ impl Router {
             ));
         }
         outcome
+    }
+
+    /// `allow_stopping_active_profile`: the refresh deleted or replaced the running profile, which stops; its
+    /// successor starts from idle (`subscriptionReplacedRunning`).
+    async fn reconnect_after_refresh(&self, outcome: &throne_sub::UpdateOutcome) {
+        if !outcome.stopped_running {
+            return;
+        }
+        self.engine.stop().await;
+        if let Some(id) = outcome.successor {
+            let engine = self.engine.clone();
+            tokio::spawn(async move {
+                // Whatever was started since the refresh stopped the old profile wins.
+                if engine.state() == ConnectionState::Idle {
+                    let _ = engine.start(id).await;
+                }
+            });
+        }
     }
 
     fn update_json(o: &throne_sub::UpdateOutcome) -> Value {
@@ -2621,6 +2848,33 @@ impl Router {
                 "Throne needs at least one group",
             ));
         }
+        // `GroupService::CheckDelete`: the group, one of its profiles, or a routing profile it brought along.
+        let open = self.edits.snapshot();
+        let mut editing = crate::edit_locks::is_being_edited(&open, EditTarget::Group, gid);
+        if !editing && crate::edit_locks::is_being_edited(&open, EditTarget::Profile, -1) {
+            editing = db
+                .profiles_in_group(gid)
+                .unwrap_or_default()
+                .iter()
+                .any(|p| crate::edit_locks::is_being_edited(&open, EditTarget::Profile, p.id));
+        }
+        if editing {
+            return Err(Response::error(
+                409,
+                "editing",
+                "The group or one of its profiles is open in an editor in Throne's window",
+            ));
+        }
+        if db.route_summaries().unwrap_or_default().iter().any(|r| {
+            r.source_gid == gid
+                && crate::edit_locks::is_being_edited(&open, EditTarget::Routes, r.id)
+        }) {
+            return Err(Response::error(
+                409,
+                "routes_editing",
+                "The group's routing profile is open for editing in Throne's window; close it and try again",
+            ));
+        }
         let running = self.engine.running_profile().await;
         if let Some(r) = running
             && db.profile(r).ok().flatten().is_some_and(|p| p.gid == gid)
@@ -2643,6 +2897,16 @@ impl Router {
                 400,
                 "no_profiles",
                 "The selection matched no profile",
+            ));
+        }
+        if let Some(id) = ids
+            .iter()
+            .find(|id| self.edits.is_being_edited(EditTarget::Profile, **id))
+        {
+            return Err(Response::error(
+                409,
+                "editing",
+                format!("Profile {id} is open in an editor in Throne's window"),
             ));
         }
         let _guard = self.db_lock.lock().await;
@@ -2719,6 +2983,15 @@ impl Router {
                 .flatten()
                 .ok_or_else(|| Response::not_found(format!("Unknown profile {id}")))?;
             cfg::check_edit(&p).map_err(refusal_response)?;
+            if self.edits.is_being_edited(EditTarget::Profile, id) {
+                return Err(Response::error(
+                    409,
+                    "editing",
+                    format!(
+                        "Profile {id} is open in an editor in Throne's window; close it and try again"
+                    ),
+                ));
+            }
             Ok(p)
         };
         check(&self.db()?)?;
@@ -2830,6 +3103,7 @@ pub fn parse_listen(text: &str) -> Result<Option<SocketAddr>> {
 }
 
 /// The API's request handler over an engine (`RemoteApi::Router`): headless mode's, or the window's.
+#[allow(clippy::too_many_arguments)]
 fn new_router(
     engine: Engine,
     db_path: PathBuf,
@@ -2838,8 +3112,14 @@ fn new_router(
     api_port: Option<u16>,
     resume: bool,
     last_target: crate::session::LastTarget,
+    host: Arc<supervise::HostState>,
 ) -> (Arc<Router>, watch::Receiver<bool>) {
     let (shutdown, shutdown_rx) = watch::channel(false);
+    let edits = if host.headless {
+        crate::edit_locks::Probe::default()
+    } else {
+        crate::edit_locks::window_probe()
+    };
     let router = Arc::new(Router {
         engine: engine.clone(),
         db_path,
@@ -2855,8 +3135,85 @@ fn new_router(
         transfers: Mutex::default(),
         assets_dir,
         last_target,
+        host,
+        edits,
     });
     (router, shutdown_rx)
+}
+
+/// `registerPeriodicJobs`: subscriptions, remote routing profiles and IP lists update by themselves, checked
+/// every minute (first after 10 s).
+fn spawn_periodic(router: Arc<Router>) {
+    let ip_lists = crate::scanner::IpListUpdater::new(
+        router.db_path.clone(),
+        Arc::new(crate::scanner::HttpFetcher {
+            db_path: router.db_path.clone(),
+        }),
+        Arc::new(|_| {}),
+    );
+    tokio::spawn(async move {
+        let mut auto = throne_sub::AutoUpdates::default();
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        loop {
+            let due = match router.db() {
+                Ok(db) => {
+                    let settings = crate::assemble::settings(&db);
+                    auto.take_due(&db.groups().unwrap_or_default(), &settings, now())
+                }
+                Err(_) => Vec::new(),
+            };
+            for gid in due {
+                let _guard = router.db_lock.lock().await;
+                router.refresh(gid).await;
+            }
+            // "routing profiles": the remote ones set to auto update.
+            if router
+                .db()
+                .is_ok_and(|db| crate::routes_remote::auto_update_due(&db, now()))
+            {
+                crate::logbuf::push("Auto-update: running routing profiles");
+                let running = router.engine.running_profile().await;
+                let (db_path, pending) = (router.db_path.clone(), router.restart_pending.clone());
+                tokio::spawn(async move {
+                    let batch = tokio::task::spawn_blocking(move || {
+                        crate::routes_remote::update_all(&db_path, true, running, &|| false)
+                    })
+                    .await
+                    .unwrap_or_default();
+                    for line in &batch.log {
+                        crate::logbuf::push(line);
+                    }
+                    if batch.restart {
+                        pending.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                });
+            }
+            // `IpListUpdater::CheckAutoUpdate`: IP lists with a URL source.
+            let lists = ip_lists.clone();
+            let _ = tokio::task::spawn_blocking(move || lists.check_auto_update()).await;
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    });
+}
+
+/// `chooseRoute`: the running profile's group has its own routing profile, which the running config uses, so a
+/// new global choice does not restart it; the line to log then.
+pub(crate) async fn group_keeps_route(engine: &Engine, db_path: &Path) -> Option<String> {
+    let running = engine.running_profile().await?;
+    let route_id = engine.running_rules().await?.route_id;
+    let db = throne_db::Database::open(db_path).ok()?;
+    let profile = db.profile(running).ok().flatten()?;
+    let group = db.group(profile.gid).ok().flatten();
+    let own = group
+        .as_ref()
+        .map(|g| g.route_id)
+        .filter(|r| *r >= 0 && db.route_profile(*r).ok().flatten().is_some())?;
+    (route_id >= 0 && own == route_id).then(|| {
+        format!(
+            "The group \"{}\" uses its own routing profile, so the running profile keeps it.",
+            group.map_or_else(|| profile.gid.to_string(), |g| g.name)
+        )
+    })
 }
 
 /// `pollStatus` / `pollRepos`: what changed in the status and the stored data becomes an event.
@@ -2890,111 +3247,6 @@ fn spawn_status_poll(router: Arc<Router>) {
     });
 }
 
-/// `RuntimeStatus` for `HeadlessRuntime::health`: readiness, how long a start or stop has hung, core restarts.
-struct HealthWatch {
-    booted: std::time::Instant,
-    ready: watch::Receiver<bool>,
-    api: Value,
-    /// The connection state and since when, while connecting or stopping.
-    transition: Arc<std::sync::Mutex<Option<(throne_engine::ConnectionState, std::time::Instant)>>>,
-    core_restarts: Arc<std::sync::atomic::AtomicU64>,
-}
-
-/// `kStuckConnectingMs`, `kStuckStoppingMs`.
-const STUCK_CONNECTING: std::time::Duration = std::time::Duration::from_secs(90);
-const STUCK_STOPPING: std::time::Duration = std::time::Duration::from_secs(45);
-
-impl HealthWatch {
-    fn start(engine: &Engine, ready: watch::Receiver<bool>, api: Value) -> Self {
-        let watch = Self {
-            booted: std::time::Instant::now(),
-            ready,
-            api,
-            transition: Arc::default(),
-            core_restarts: Arc::default(),
-        };
-        let mut notices = engine.subscribe();
-        let transition = watch.transition.clone();
-        tokio::spawn(async move {
-            while let Ok(n) = notices.recv().await {
-                if let throne_engine::Notice::State(state) = n {
-                    *transition.lock().expect("transition") = matches!(
-                        state,
-                        throne_engine::ConnectionState::Connecting
-                            | throne_engine::ConnectionState::Stopping
-                    )
-                    .then(|| (state, std::time::Instant::now()));
-                }
-            }
-        });
-        let mut core = engine.supervisor().state_watch();
-        let restarts = watch.core_restarts.clone();
-        // `restartCount`: every core started after the first, whether or not it connected.
-        tokio::spawn(async move {
-            let mut started_once = *core.borrow() != throne_engine::CoreState::NotStarted;
-            while core.changed().await.is_ok() {
-                if *core.borrow() == throne_engine::CoreState::Starting {
-                    if started_once {
-                        restarts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    }
-                    started_once = true;
-                }
-            }
-        });
-        watch
-    }
-
-    /// `stuckSeconds`: past the limit of a start or stop, rounded up.
-    fn stuck_s(&self) -> u64 {
-        let Some((state, since)) = *self.transition.lock().expect("transition") else {
-            return 0;
-        };
-        let limit = if state == throne_engine::ConnectionState::Connecting {
-            STUCK_CONNECTING
-        } else {
-            STUCK_STOPPING
-        };
-        let over = since.elapsed().saturating_sub(limit);
-        over.as_millis().div_ceil(1000) as u64
-    }
-
-    /// `HeadlessRuntime::health`: the status JSON with the health fields, the API block and `tun_running`.
-    async fn json(&self, router: &Router) -> Value {
-        let mut reply = router.status_json().await;
-        let ready = *self.ready.borrow();
-        let core = router.engine.core_state();
-        let stuck = self.stuck_s();
-        let running = router.engine.running_profile().await.is_some();
-        let ok = ready
-            && core == throne_engine::CoreState::Connected
-            && stuck == 0
-            && crate::kill_switch::healthy(&router.engine.kill_switch().status())
-            && !*router.shutdown.borrow();
-        if let Value::Object(o) = &mut reply {
-            for (k, v) in [
-                ("ok", json!(ok)),
-                ("mode", json!("headless")),
-                ("ready", json!(ready)),
-                ("pid", json!(std::process::id())),
-                ("uptime_s", json!(self.booted.elapsed().as_secs())),
-                ("stuck_s", json!(stuck)),
-                (
-                    "core_restarts",
-                    json!(self.core_restarts.load(std::sync::atomic::Ordering::SeqCst)),
-                ),
-                ("previous_crash", json!(false)),
-                ("headless_dialogs", json!(0)),
-                ("previous_exit", Value::Null),
-                ("api", self.api.clone()),
-                ("tun_running", json!(running && router.engine.tun())),
-            ] {
-                o.insert(k.into(), v);
-            }
-        }
-        reply
-    }
-}
-
 /// `SetApiPort`'s port: loopback replies already pass the guard, and its port-only exemption would also cover other
 /// programs on this port.
 fn guard_api_port(addr: SocketAddr) -> u16 {
@@ -3026,7 +3278,6 @@ async fn spawn_server(
     )))
 }
 
-/// Runs headless until `POST /v1/shutdown`, `POST /v1/restart` or Ctrl-C; true when a restart was asked for.
 /// The Throne API's options from the flags and the environment (`RemoteApi::Overlay`).
 pub struct ApiOptions {
     /// `None`: off.
@@ -3037,8 +3288,10 @@ pub struct ApiOptions {
     /// Why the API does not listen though enabled (`KeyInvalid`).
     pub key_error: Option<String>,
     pub allow: Vec<(std::net::IpAddr, u8)>,
-    /// "flags", "env" or "default".
+    /// "flags", "env", "settings" or "default".
     pub source: &'static str,
+    /// `--api-listen` or `THRONE_API_LISTEN` named the address (`explicitListen`): a failed bind exits.
+    pub explicit: bool,
 }
 
 /// The Throne API's key (`EffectiveConfig`'s key and key file).
@@ -3049,262 +3302,6 @@ pub enum ApiKey {
     File([u8; 32], PathBuf),
     /// The settings' `remote_api_key`, when they enable the API.
     Settings([u8; 32]),
-}
-
-pub async fn run(
-    core: CoreLaunch,
-    data_dir: PathBuf,
-    api: ApiOptions,
-    resume: bool,
-    no_kill_switch: bool,
-) -> Result<bool> {
-    let ApiOptions {
-        listen,
-        admin_lan,
-        key: api_key,
-        key_error,
-        allow,
-        source,
-    } = api;
-    let db_path = data_dir.join("throne.db");
-    let assets_dir = core
-        .core_path
-        .parent()
-        .map_or_else(|| data_dir.clone(), Path::to_path_buf);
-    let (key, key_path) = match api_key {
-        ApiKey::File(key, path) => (key, Some(path)),
-        ApiKey::Settings(key) => (key, None),
-        // Only made when the API listens.
-        ApiKey::DefaultFile if listen.is_none() => ([0; 32], None),
-        ApiKey::DefaultFile => (
-            load_or_create_key(&data_dir)?,
-            Some(data_dir.join("api.key")),
-        ),
-    };
-    crate::stats_guard::startup(&data_dir);
-    let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
-    let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path.clone())), boot.resume);
-    {
-        let (vpn, events) = crate::vpn_auth::install(&engine, db_path.clone());
-        crate::vpn_auth::run_headless_policy(vpn, events);
-    }
-    engine.restore_modes(boot.tun, false);
-    crate::net::register(&engine);
-    // Before the first apply: its state changes reach the log below (`attachKillSwitch`).
-    let mut log = engine.subscribe();
-    // `EngineHost::construct`: the override, the API port, then the first apply, before the core can resume.
-    {
-        let ks = engine.kill_switch();
-        ks.set_override(no_kill_switch);
-        let setting = throne_db::Database::open(&db_path)
-            .ok()
-            .and_then(|db| db.settings().ok())
-            .is_some_and(|s| s.kill_switch);
-        if no_kill_switch && setting {
-            tracing::warn!(
-                "[Kill switch] kill_switch is on, but --no-kill-switch (THRONE_KILL_SWITCH) keeps it off for this run; profiles stay refused until kill_switch is turned off"
-            );
-        }
-        throne_engine::killswitch::set_api_port(listen.map_or(0, guard_api_port));
-        ks.apply();
-    }
-    let last_target = crate::session::persist_starts(&engine, db_path.clone());
-    let (router, shutdown_rx) = new_router(
-        engine.clone(),
-        db_path,
-        data_dir.clone(),
-        assets_dir,
-        listen.map(|a| a.port()),
-        resume,
-        last_target,
-    );
-    // `PeriodicRunner`: subscriptions update by themselves, checked every minute (first after 10 s).
-    {
-        let router = router.clone();
-        tokio::spawn(async move {
-            let mut auto = throne_sub::AutoUpdates::default();
-            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-            loop {
-                let due = match router.db() {
-                    Ok(db) => {
-                        let settings = crate::assemble::settings(&db);
-                        auto.take_due(&db.groups().unwrap_or_default(), &settings, now())
-                    }
-                    Err(_) => Vec::new(),
-                };
-                for gid in due {
-                    let _guard = router.db_lock.lock().await;
-                    router.refresh(gid).await;
-                }
-                // "routing profiles": the remote ones set to auto update.
-                if router
-                    .db()
-                    .is_ok_and(|db| crate::routes_remote::auto_update_due(&db, now()))
-                {
-                    crate::logbuf::push("Auto-update: running routing profiles");
-                    let running = router.engine.running_profile().await;
-                    let (db_path, pending) =
-                        (router.db_path.clone(), router.restart_pending.clone());
-                    tokio::spawn(async move {
-                        let batch = tokio::task::spawn_blocking(move || {
-                            crate::routes_remote::update_all(&db_path, true, running, &|| false)
-                        })
-                        .await
-                        .unwrap_or_default();
-                        for line in &batch.log {
-                            crate::logbuf::push(line);
-                        }
-                        if batch.restart {
-                            pending.store(true, std::sync::atomic::Ordering::SeqCst);
-                        }
-                    });
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            }
-        });
-    }
-    spawn_status_poll(router.clone());
-    let pending = router.restart_pending.clone();
-    tokio::spawn(async move {
-        let mut ks_failed = false;
-        while let Ok(n) = log.recv().await {
-            match n {
-                throne_engine::Notice::CoreLog(line) => {
-                    crate::logbuf::push(&line);
-                    tracing::info!("core: {line}");
-                }
-                throne_engine::Notice::CoreGaveUp(reason) => {
-                    crate::logbuf::push(&format!("[ERROR] {reason}"));
-                    tracing::info!("engine: core gave up: {reason}");
-                }
-                throne_engine::Notice::Log(line) => {
-                    crate::logbuf::push(&line);
-                    tracing::info!("{line}");
-                }
-                // `onKillSwitchStateChanged` → `HeadlessPolicy::killSwitchProblem` on entering Failed.
-                throne_engine::Notice::KillSwitch(status) => {
-                    let failed = status.state == throne_engine::killswitch::State::Failed;
-                    let entered = failed && !ks_failed;
-                    ks_failed = failed;
-                    if entered && let Some(line) = crate::kill_switch::headless_problem(&status) {
-                        crate::logbuf::push(&line);
-                        tracing::warn!("{line}");
-                    }
-                }
-                other => {
-                    // A start or stop applies whatever was pending.
-                    if matches!(other, throne_engine::Notice::Running(_)) {
-                        pending.store(false, std::sync::atomic::Ordering::SeqCst);
-                    }
-                    tracing::info!("engine: {other:?}");
-                }
-            }
-        }
-    });
-    let server = match listen {
-        Some(addr) => Some(
-            spawn_server(
-                router.clone(),
-                addr,
-                ServerConfig {
-                    key,
-                    admin_lan,
-                    allow,
-                },
-                shutdown_rx.clone(),
-            )
-            .await?,
-        ),
-        None => None,
-    };
-    let (ready_tx, ready_rx) = watch::channel(false);
-    // `HeadlessInstance::Install`: HEALTH, HELLO and refused links on the instance socket.
-    let instance_socket = {
-        let wd = data_dir
-            .parent()
-            .map_or_else(|| data_dir.clone(), Path::to_path_buf);
-        crate::host_presence::publish(&crate::paths::clean_path(&wd));
-        let health = Arc::new(HealthWatch::start(
-            &engine,
-            ready_rx.clone(),
-            crate::headless_instance::api_block(
-                listen,
-                key_path.as_deref(),
-                source,
-                key_error.as_deref(),
-            ),
-        ));
-        let router = router.clone();
-        crate::headless_instance::serve(&tokio::runtime::Handle::current(), &wd, move || {
-            let (router, health) = (router.clone(), health.clone());
-            async move { health.json(&router).await }
-        })
-    };
-    // `SupervisorLink`: READY once the API listens and the core is up (or has given up), STATUS after.
-    {
-        crate::sd_notify::start(ready_rx);
-        let engine = engine.clone();
-        tokio::spawn(async move {
-            // `RuntimeStatus::KillSwitchStep`.
-            engine.kill_switch().when_settled().await;
-            let mut core = engine.supervisor().state_watch();
-            let state = core
-                .wait_for(|s| {
-                    matches!(
-                        s,
-                        throne_engine::CoreState::Connected | throne_engine::CoreState::GaveUp
-                    )
-                })
-                .await
-                .map(|s| *s);
-            let status = match state {
-                Ok(throne_engine::CoreState::GaveUp) => "Ready (the core is not running)",
-                _ => "Ready",
-            };
-            crate::sd_notify::ready(status);
-            let _ = ready_tx.send(true);
-        });
-    }
-    let mut stop = shutdown_rx.clone();
-    // SIGHUP restarts, as in 1.4.5's headless runtime.
-    #[cfg(unix)]
-    let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
-    #[cfg(unix)]
-    let hup = hangup.recv();
-    #[cfg(not(unix))]
-    let hup = std::future::pending::<Option<()>>();
-    // SIGTERM (systemd, Docker, `kill`) stops as Ctrl+C does: exit 0 after the profile, core and kill switch.
-    #[cfg(unix)]
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    #[cfg(unix)]
-    let term = terminate.recv();
-    #[cfg(not(unix))]
-    let term = std::future::pending::<Option<()>>();
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = term => {}
-        _ = stop.wait_for(|s| *s) => {}
-        _ = hup => {
-            router.restart.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-    }
-    let restart = router.restart.load(std::sync::atomic::Ordering::SeqCst);
-    let message = if restart {
-        "Exiting to be restarted."
-    } else {
-        "Exiting."
-    };
-    crate::logbuf::push(message);
-    tracing::info!("{message}");
-    crate::headless_instance::remove(instance_socket);
-    // Under systemd a restart exits (code 75) and the unit starts again, so this process always stops.
-    crate::sd_notify::stopping(if restart { "Restarting" } else { "Stopping" });
-    let _ = router.shutdown.send(true);
-    engine.shutdown().await;
-    if let Some(s) = server {
-        let _ = s.await;
-    }
-    Ok(restart)
 }
 
 /// `RemoteApi::ParseAllowList`: addresses or subnets split by commas or spaces; bare IPv4 needs all four parts.
@@ -3341,6 +3338,7 @@ pub struct GuiApi {
     router: Arc<Router>,
     server: tokio::task::JoinHandle<()>,
     shutdown_rx: watch::Receiver<bool>,
+    server_stop: watch::Sender<bool>,
 }
 
 impl GuiApi {
@@ -3388,20 +3386,24 @@ impl GuiApi {
             Some(port),
             true,
             last_target,
+            supervise::HostState::window(),
         );
         spawn_status_poll(router.clone());
         let config = ServerConfig {
             key,
             admin_lan,
             allow: parse_allow_list(&allow),
+            log: Some(Arc::new(|l: &str| crate::logbuf::push(l))),
         };
-        let server = spawn_server(router.clone(), addr, config, shutdown_rx.clone())
+        let (server_stop, server_stop_rx) = watch::channel(false);
+        let server = spawn_server(router.clone(), addr, config, server_stop_rx)
             .await
             .map_err(|e| format!("[API] {e:#}"))?;
         Ok(Some(Self {
             router,
             server,
             shutdown_rx,
+            server_stop,
         }))
     }
 
@@ -3417,6 +3419,7 @@ impl GuiApi {
     /// Stops serving (settings changed, or the window exits).
     pub async fn stop(self) {
         let _ = self.router.shutdown.send(true);
+        let _ = self.server_stop.send(true);
         let _ = self.server.await;
         throne_engine::killswitch::set_api_port(0);
     }

@@ -465,7 +465,10 @@ impl Args {
         if let Some(core) = &self.core {
             launch.core_path = core.clone();
         }
-        launch.asset_dir = data_dir.to_path_buf();
+        // `XRAY_LOCATION_ASSET` = `GetBasePath()`: the directory holding `config/` (1.4.5 sets it to `wd`).
+        launch.asset_dir = data_dir
+            .parent()
+            .map_or_else(|| data_dir.to_path_buf(), std::path::Path::to_path_buf);
         launch.work_dir = Some(data_dir.to_path_buf());
         launch.debug = self.debug;
         Ok(launch)

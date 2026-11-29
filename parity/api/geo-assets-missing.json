@@ -1,0 +1,38 @@
+{
+ "description": "An Xray full config whose routing needs geosite.dat, which is not beside either core: the start answers 422 geo_assets_missing (the core's message names the path, which reads <data>), and the unattended download (from a served 404, so nothing is installed) leaves the profile stopped. Needs no geoip.dat or geosite.dat beside either core.",
+ "serve": {
+  "/": "x"
+ },
+ "sql": [
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (1, 'custom', 'xg', 1, '{\"type\": \"custom\", \"name\": \"xg\", \"subtype\": \"xrayfullconfig\", \"config\": \"{\\n    \\\"routing\\\": {\\n        \\\"rules\\\": [\\n            {\\n                \\\"type\\\": \\\"field\\\",\\n                \\\"domain\\\": [\\n                    \\\"geosite:category-xyz-throne\\\"\\n                ],\\n                \\\"outboundTag\\\": \\\"direct\\\"\\n            }\\n        ]\\n    },\\n    \\\"outbounds\\\": [\\n        {\\n            \\\"protocol\\\": \\\"freedom\\\",\\n            \\\"tag\\\": \\\"direct\\\"\\n        }\\n    ]\\n}\"}')",
+  "UPDATE entity_ids SET profile_last_id = 1",
+  "UPDATE groups SET profiles_json = '[1]' WHERE id = 1",
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('xray_geoip_url', '{serve}/geoip.dat')",
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('xray_geosite_url', '{serve}/geosite.dat')",
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('core_dns_in_port', '38673')",
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('inbound_socks_port', '38674')"
+ ],
+ "calls": [
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 1
+   }
+  ],
+  [
+   "SLEEP",
+   3000
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "GET",
+   "/v1/geo-assets",
+   null
+  ]
+ ]
+}

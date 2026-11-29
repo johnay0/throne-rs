@@ -83,6 +83,11 @@ pub fn claim_geo(name: &str) -> bool {
     true
 }
 
+/// `GeoUpdateRunning`.
+pub fn geo_busy() -> bool {
+    !GEO_BUSY.lock().expect("geo").is_empty()
+}
+
 pub fn release_geo(name: &str) {
     GEO_BUSY.lock().expect("geo").retain(|n| n != name);
 }

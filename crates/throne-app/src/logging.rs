@@ -103,6 +103,8 @@ pub fn init(style: Format, default_filter: &str) {
         .unwrap_or_else(|_| default_filter.into());
     let stderr = tracing_subscriber::fmt::layer()
         .with_writer(std::io::stderr)
+        // A hung-up terminal fails every write; its report would panic on the same stderr.
+        .log_internal_errors(false)
         .with_ansi(false)
         .event_format(StdFormat {
             journal: journal(style),

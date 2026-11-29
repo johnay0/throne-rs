@@ -16,6 +16,10 @@ pub struct DbBuilder {
     last_rollup: std::sync::Mutex<Option<std::time::Instant>>,
     /// Ranks auto selector pools and records their builds.
     selector: crate::autoselector::Controller,
+    /// Headless (`RuntimeOptions::headless`): the Tun conflict is the host's, not a background Throne's.
+    headless: bool,
+    /// `tunBlockedReason`'s cache: (key, when, reason), for 5 s.
+    tun_blocked: std::sync::Mutex<Option<(String, std::time::Instant, Option<String>)>>,
 }
 
 impl DbBuilder {
@@ -24,7 +28,15 @@ impl DbBuilder {
             db_path,
             last_rollup: std::sync::Mutex::new(None),
             selector: crate::autoselector::Controller::default(),
+            headless: false,
+            tun_blocked: std::sync::Mutex::new(None),
         }
+    }
+
+    /// The headless runtime's builder.
+    pub fn headless(mut self) -> Self {
+        self.headless = true;
+        self
     }
 
     fn stats_path(&self) -> PathBuf {
@@ -357,6 +369,43 @@ impl Builder for DbBuilder {
             .ok()
             .and_then(|db| db.setting("disable_privilege_req").ok().flatten())
             .is_some_and(|v| v == "true")
+    }
+
+    fn geo_error(&self, error: &str) -> bool {
+        crate::geo_assets::names_geo_file(error)
+    }
+
+    /// `tunBlockedReason`: headless asks the host (`HostTun::Conflict`), the window a background Throne
+    /// (`HostPresence::OtherHeadless`); cached for 5 s per Tun address and DNS port.
+    fn tun_conflict(&self, profile_running: bool) -> Option<String> {
+        let settings = throne_db::Database::open(&self.db_path)
+            .map(|db| crate::assemble::settings(&db))
+            .unwrap_or_default();
+        let dns_port = if profile_running {
+            0
+        } else {
+            settings.core_dns_in_port
+        };
+        let key = format!("{}|{dns_port}", settings.vpn_tun_ipv4_cidr);
+        let mut cache = self.tun_blocked.lock().expect("tun cache");
+        if let Some((k, at, reason)) = cache.as_ref()
+            && *k == key
+            && at.elapsed() < std::time::Duration::from_secs(5)
+        {
+            return reason.clone();
+        }
+        let reason = if self.headless {
+            crate::preflight::host_tun_conflict(&settings.vpn_tun_ipv4_cidr, dns_port)
+        } else {
+            crate::host_presence::other_headless().map(|h| {
+                format!(
+                    "A background Throne (PID {}) owns Tun on this computer; stop it or use thronectl.",
+                    h.pid
+                )
+            })
+        };
+        *cache = Some((key, std::time::Instant::now(), reason.clone()));
+        reason
     }
 
     fn stats_enabled(&self) -> bool {

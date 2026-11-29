@@ -305,10 +305,9 @@ impl App {
             .flatten()
         };
         let start_hidden = tray.is_some() && setting_on("start_minimal");
-        let assets_dir = core
-            .core_path
-            .parent()
-            .map_or_else(|| data_dir.clone(), std::path::Path::to_path_buf);
+        // `GetBasePath()`: where the core's Xray reads geoip.dat and geosite.dat (`XRAY_LOCATION_ASSET`).
+        let assets_dir = core.asset_dir.clone();
+        let _ = crate::geo_assets::PATHS.set((data_dir.join("throne.db"), assets_dir.clone()));
         // Scan events arrive on worker threads; the window refreshes on its own.
         let scanner = {
             let weak = ui.as_weak();
@@ -391,12 +390,15 @@ impl App {
             let ctx2 = ctx.clone_sendable();
             let graph = ctx.graph.clone();
             let db_path = ctx.db_path.clone();
+            let assets_dir = ctx.assets_dir.clone();
             rt.spawn(async move {
                 let mut samples: u64 = 0;
                 let mut runs: u64 = 0;
                 let mut ks_failed = false;
                 let mut is_running = false;
                 while let Ok(n) = notices.recv().await {
+                    // A start the window did not ask for itself (`HandleXrayGeoError` without a prompt).
+                    crate::geo_assets::gui_notice(&n, &db_path, &assets_dir);
                     if let Notice::Running(running) = &n {
                         is_running = running.is_some();
                         runs += 1;
@@ -804,6 +806,11 @@ impl App {
                 ctx.check_auto_update()
             });
         }
+        // `EditLock`s: what the window's open editors save back on OK, for the API served from the window.
+        {
+            let ctx = ctx.clone();
+            crate::edit_locks::install_window(move || ctx.edit_snapshot());
+        }
         Ok(Self {
             engine,
             db_path,
@@ -851,6 +858,42 @@ struct SendCtx {
 }
 
 impl Ctx {
+    /// The editors open in the window (`EditLock`): Settings for any settings dialog, Routes for the Routing
+    /// Profiles list (all) or one routing profile's editor, a profile's editor or form, a group's dialog.
+    fn edit_snapshot(&self) -> crate::edit_locks::Snapshot {
+        use crate::edit_locks::Target;
+        let mut open = Vec::new();
+        let Some(ui) = self.ui.upgrade() else {
+            return open;
+        };
+        if !ui.get_settings_title().is_empty() {
+            open.push((Target::Settings, -1));
+        }
+        if ui.get_routes_open() {
+            open.push((Target::Routes, -1));
+        }
+        if let Some(id) = route_editor::locked_route() {
+            open.push((Target::Routes, id));
+        }
+        let Ok(v) = self.view.try_borrow() else {
+            return open;
+        };
+        if let Some(e) = &v.editor {
+            match e.target {
+                EditTarget::Profile(id) => open.push((Target::Profile, id)),
+                EditTarget::Route(id) => open.push((Target::Routes, id)),
+                EditTarget::NewRoute => {}
+            }
+        }
+        if let Some(f) = v.form.as_ref().filter(|f| f.profile_id >= 0) {
+            open.push((Target::Profile, f.profile_id));
+        }
+        if let Some(g) = v.group_dialog.as_ref().filter(|g| g.group.id >= 0) {
+            open.push((Target::Group, g.group.id));
+        }
+        open
+    }
+
     fn clone_sendable(&self) -> SendCtx {
         SendCtx {
             ui: self.ui.clone(),
@@ -1400,11 +1443,37 @@ impl Ctx {
         if let Some(ui) = self.ui.upgrade() {
             ui.set_busy(true);
         }
+        let (db_path, assets_dir) = (self.db_path.clone(), self.assets_dir.clone());
         self.rt.spawn(async move {
+            crate::geo_assets::INTERACTIVE.store(id, std::sync::atomic::Ordering::SeqCst);
             let outcome = engine.start(id).await;
+            crate::geo_assets::INTERACTIVE.store(-1, std::sync::atomic::Ordering::SeqCst);
             let ks = engine.kill_switch().state();
+            // `HandleXrayGeoError` with a prompt.
+            let geo = match &outcome {
+                StartOutcome::GeoAssetsMissing(e) => crate::geo_assets::gui_prompt(
+                    e,
+                    &crate::geo_assets::context_name(&db_path, id),
+                    &assets_dir,
+                ),
+                _ => None,
+            };
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_busy(false);
+                if let StartOutcome::GeoAssetsMissing(_) = outcome {
+                    match geo {
+                        Some(crate::geo_assets::Prompt::Warning(title, text)) => {
+                            ui.set_message(format!("{title}\n\n{text}").into());
+                        }
+                        Some(crate::geo_assets::Prompt::Ask(title, text)) => {
+                            ui.set_confirm_action("geo_download".into());
+                            ui.set_confirm_text(format!("{title}\n\n{text}").into());
+                        }
+                        None => {}
+                    }
+                    ui.invoke_action("refresh_labels".into());
+                    return;
+                }
                 // `killSwitchProblem` / `extraCoreNotPermitted` instead of the start failure.
                 if let StartOutcome::KillSwitchInactive(_) | StartOutcome::ExtraCoreBlocked = outcome {
                     if outcome == StartOutcome::ExtraCoreBlocked
@@ -1454,12 +1523,21 @@ impl Ctx {
         self.rt.spawn(async move {
             let r = engine.set_tun(on).await;
             let _ = weak.upgrade_in_event_loop(move |ui| {
-                if r == Err(TunError::NeedsPrivileges) {
-                    ui.set_tun(false);
-                    ui.set_message(
-                        "Tun mode needs the core to run with privileges. Grant them once with `Throne --grant-core` (it asks for your password), then restart Throne."
-                            .into(),
-                    );
+                match r {
+                    Err(TunError::NeedsPrivileges) => {
+                        ui.set_tun(false);
+                        ui.set_message(
+                            "Tun mode needs the core to run with privileges. Grant them once with `Throne --grant-core` (it asks for your password), then restart Throne."
+                                .into(),
+                        );
+                    }
+                    // `PostNotice(Warning, "Tun mode", reason)`: another Tun owner (a background Throne), or a core
+                    // that cannot use Tun whatever is granted; the engine logged it.
+                    Err(TunError::Conflict(why) | TunError::Unusable(why)) => {
+                        ui.set_tun(false);
+                        ui.set_message(format!("{}\n\n{why}", crate::i18n::tr("Tun mode")).into());
+                    }
+                    Ok(_) => {}
                 }
                 ui.invoke_action("refresh_labels".into());
             });
@@ -1513,6 +1591,11 @@ impl Ctx {
                     config_dir: &data_dir,
                     request: crate::net::request_state(),
                     running_profile: running,
+                    allow_stopping_active_profile: db
+                        .setting("allow_stopping_active_profile")
+                        .ok()
+                        .flatten()
+                        .is_some_and(|v| v == "true"),
                     now: now(),
                     validator: Some(&validator),
                     country_tester: true,
@@ -1535,6 +1618,19 @@ impl Ctx {
                 {
                     let engine = engine.clone();
                     rt.spawn(async move { engine.start(id).await });
+                }
+                // `allow_stopping_active_profile`: the deleted or replaced running profile stops, and its
+                // successor starts from idle (`subscriptionReplacedRunning`).
+                if outcome.stopped_running {
+                    let (engine, successor) = (engine.clone(), outcome.successor);
+                    rt.spawn(async move {
+                        engine.stop().await;
+                        if let Some(id) = successor
+                            && engine.state() == throne_engine::ConnectionState::Idle
+                        {
+                            let _ = engine.start(id).await;
+                        }
+                    });
                 }
                 let mut lines = outcome.log.clone();
                 if !outcome.ok() {
@@ -5499,6 +5595,18 @@ impl Ctx {
                     .collect();
                 self.refresh_groups(gids, crate::subpost::Surface::Log);
             }
+            "geo_download" => {
+                let (db_path, assets_dir, weak) =
+                    (self.db_path.clone(), self.assets_dir.clone(), self.ui.clone());
+                self.rt.spawn_blocking(move || {
+                    let done = crate::geo_assets::gui_download(&db_path, &assets_dir);
+                    let _ = weak.upgrade_in_event_loop(move |ui| match done {
+                        Some((title, text)) => ui.set_message(format!("{title}\n\n{text}").into()),
+                        // An API request may have started a download while the question was open.
+                        None => push_log(&ui, "Geo asset files are already being downloaded.".into()),
+                    });
+                });
+            }
             id if id.starts_with("delete_group:") => {
                 if let Ok(gid) = id["delete_group:".len()..].parse() {
                     self.delete_group(gid);
@@ -6620,12 +6728,21 @@ impl Ctx {
             }
             tray if tray.starts_with("tray_route:") => {
                 let Ok(id) = tray["tray_route:".len()..].parse::<i64>() else { return };
+                // `chooseRoute`: the modeless editor writes current_route_id back on OK.
+                if crate::edit_locks::window_is_being_edited(crate::edit_locks::Target::Routes, -1) {
+                    self.log("Close Routing Settings before switching the routing profile.".into());
+                    return;
+                }
                 if let Some(db) = self.db() {
                     let _ = db.set_setting("current_route_id", &id.to_string());
                 }
-                // A new routing profile applies by restarting the running profile (`put_active_route`).
+                // A new routing profile applies by restarting the running profile (`put_active_route`), unless its
+                // group keeps its own.
                 if let Some(running) = self.rt.block_on(self.engine.running_profile()) {
-                    self.start(running);
+                    match self.rt.block_on(crate::headless::group_keeps_route(&self.engine, &self.db_path)) {
+                        Some(line) => self.log(line),
+                        None => self.start(running),
+                    }
                 }
                 self.render_routes();
                 self.refresh_labels();

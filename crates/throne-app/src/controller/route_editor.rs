@@ -98,6 +98,16 @@ thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
+/// The routing profile this editor saves back on OK (`EditLock(Routes, id)`); none for a new one.
+pub(super) fn locked_route() -> Option<i64> {
+    STATE.with(|s| {
+        s.try_borrow().ok().and_then(|s| match s.as_ref()?.target {
+            Target::Edit(id) => Some(id),
+            Target::New => None,
+        })
+    })
+}
+
 /// The result of a Preview or Fetch now, handed from the worker to the window.
 type Fetched = (bool, Result<(RouteDraft, String), String>);
 static FETCHED: Mutex<Option<Fetched>> = Mutex::new(None);
