@@ -4,8 +4,8 @@
 //! database for writing and never creates or changes a file.
 //!
 //! Where throne-rs differs from 1.4.5: the build line names throne-rs and no Qt; TLS is rustls with the
-//! system's CA certificates; the kill switch is reported as 1.4.5 reports it where it has none; Windows' core
-//! grant (the scheduled task) and service manager are not ported, so they never count as available.
+//! system's CA certificates; Windows' core grant (the scheduled task) and service manager are not ported, so
+//! they never count as available.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -285,7 +285,7 @@ fn pid_alive(pid: i64) -> bool {
 
 /// `Configs::KnownAdmin` on Windows: the process token has the high (or system) integrity level.
 #[cfg(windows)]
-fn windows_elevated() -> bool {
+pub(crate) fn windows_elevated() -> bool {
     use std::os::windows::process::CommandExt;
     std::process::Command::new("whoami")
         .arg("/groups")
@@ -1343,8 +1343,9 @@ fn tun(report: &mut Report, core: &Core, values: &Values) {
 
 // ---- 8. kill switch
 
-/// throne-rs has no kill switch yet: reported as 1.4.5 reports it on a platform without one.
-fn kill_switch(report: &mut Report, values: &Values, no_kill_switch: bool) {
+/// `preflightKillSwitch`: whether the core can run the guard (root with CAP_NET_ADMIN and working nftables on
+/// Linux, root on macOS, an elevated Throne on Windows), with what the setting means for this run.
+fn kill_switch(report: &mut Report, core: &Core, values: &Values, no_kill_switch: bool) {
     let setting = if values.kill_switch && no_kill_switch {
         "kill_switch is on in the settings, but --no-kill-switch turns it off for this run"
     } else if values.kill_switch {
@@ -1352,7 +1353,122 @@ fn kill_switch(report: &mut Report, values: &Values, no_kill_switch: bool) {
     } else {
         "kill_switch is off in the settings"
     };
-    report.info(format!("kill switch: not supported on this OS; {setting}"));
+    #[cfg(target_os = "linux")]
+    {
+        let core_path = quote(&core.path);
+        if !core.reported {
+            report.info(format!(
+                "kill switch: not checked (the core did not report); {setting}"
+            ));
+            return;
+        }
+        let privilege = core.flag("kill_switch_privilege");
+        let net_admin = core.flag("net_admin");
+        let nftables = core.flag("nftables");
+        let nftables_error = core.text("nftables_error");
+        let mut problems = Vec::new();
+        let mut fixes = Vec::new();
+        if privilege == Some(false) {
+            if core.int("euid") != 0 {
+                problems.push("the core does not run as root".to_owned());
+                fixes.push(format!(
+                    "run Throne as root (a root systemd unit), or make the core setuid root: sudo chown root:root {core_path} && sudo chmod u+s {core_path}"
+                ));
+                if net_admin == Some(true) {
+                    fixes.push(
+                        "a unit that grants capabilities instead of root cannot use it".to_owned(),
+                    );
+                }
+            } else {
+                problems.push("the core runs as root without CAP_NET_ADMIN".to_owned());
+                fixes.push("in a container: --cap-add NET_ADMIN".to_owned());
+            }
+        }
+        if nftables == Some(false) {
+            problems.push(if nftables_error.is_empty() {
+                "nftables does not work".to_owned()
+            } else {
+                format!("nftables does not work ({nftables_error})")
+            });
+            fixes.push("sudo modprobe nf_tables (the kernel needs nftables support)".to_owned());
+        }
+        if !problems.is_empty() {
+            report.warn(
+                format!(
+                    "kill switch: unavailable: {}; {setting}",
+                    problems.join("; ")
+                ),
+                &fixes,
+            );
+        } else if privilege == Some(true) {
+            let nft = if nftables == Some(true) {
+                ", nftables works".to_owned()
+            } else if nftables_error.is_empty() {
+                String::new()
+            } else {
+                format!(", nftables not checked: {nftables_error}")
+            };
+            report.ok(format!(
+                "kill switch: available (the core runs as root with CAP_NET_ADMIN{nft}); {setting}"
+            ));
+        } else {
+            let detail = core.text("detail");
+            report.info(format!(
+                "kill switch: unknown ({}); {setting}",
+                if detail.is_empty() {
+                    "the core could not tell"
+                } else {
+                    &detail
+                }
+            ));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let core_path = quote(&core.path);
+        if !core.reported {
+            report.info(format!(
+                "kill switch: not checked (the core did not report); {setting}"
+            ));
+            return;
+        }
+        match core.flag("kill_switch_privilege") {
+            Some(true) => report.ok(format!(
+                "kill switch: available (the core runs as root); {setting}"
+            )),
+            Some(false) => report.warn(
+                format!("kill switch: unavailable: the core does not run as root; {setting}"),
+                &[format!(
+                    "sudo chown root:wheel {core_path} && sudo chmod u+s {core_path}"
+                )],
+            ),
+            None => report.info(format!(
+                "kill switch: unknown (the core could not tell); {setting}"
+            )),
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = core;
+        // The core's grant through its scheduled task is not ported: only an elevated Throne counts.
+        if windows_elevated() {
+            report.ok(format!(
+                "kill switch: available (Throne runs elevated); {setting}"
+            ));
+        } else {
+            report.warn(
+                format!(
+                    "kill switch: unavailable: neither Throne nor its core runs elevated; {setting}"
+                ),
+                &["grant the core administrator rights once from the Throne window, run Throne elevated, or as a Windows service (Throne --headless --service)".to_owned()],
+            );
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = core;
+        report.info(format!("kill switch: not supported on this OS; {setting}"));
+    }
 }
 
 // ---- 9. API key and ports
@@ -2354,7 +2470,7 @@ pub fn run(options: Options) -> i32 {
     tls(&mut report);
     let core = core(&mut report, options.core.clone());
     tun(&mut report, &core, &values);
-    kill_switch(&mut report, &values, options.no_kill_switch);
+    kill_switch(&mut report, &core, &values, options.no_kill_switch);
     ports(
         &mut report,
         &values,

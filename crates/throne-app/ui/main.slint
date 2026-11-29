@@ -27,11 +27,13 @@ import { UpdateDialog } from "update_dialog.slint";
 import { WarpFinderDialog } from "warp_finder.slint";
 import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
+import { ChoiceBox, ChoiceButton } from "choice_box.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
 import { ChainEditor, ChainView, ChainHopRow } from "chain_editor.slint";
 import { RouteEditorDialog, RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow } from "route_editor.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
+export { ChoiceButton }
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
@@ -429,6 +431,10 @@ export component MainWindow inherits Window {
     in property <bool> scan-find-available;
     // A message box; empty when none is open.
     in-out property <string> message: "";
+    // A message box with its own buttons (the kill switch's); empty text when none is open.
+    in-out property <string> choice-title: "";
+    in-out property <string> choice-text: "";
+    in property <[ChoiceButton]> choice-buttons;
 
     callback action(string);
     callback group-selected(int);
@@ -1206,6 +1212,18 @@ export component MainWindow inherits Window {
                         clicked => { root.message = ""; }
                     }
                 }
+            }
+        }
+    }
+
+    if root.choice-text != "": ChoiceBox {
+        title: root.choice-title;
+        text: root.choice-text;
+        buttons: root.choice-buttons;
+        chosen(what) => {
+            root.choice-text = "";
+            if (what != "") {
+                root.action(what);
             }
         }
     }
