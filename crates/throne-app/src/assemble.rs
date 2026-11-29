@@ -63,27 +63,49 @@ pub fn build_profile(
     let route = db.route_profile(route_id).map_err(db_err)?;
     let mut groups = db.groups().map_err(db_err)?;
     groups.sort_by_key(|g| g.id);
-    let lookup = |id: i64| {
-        let target = db.profile(id).ok().flatten()?;
-        let group = db.group(target.gid).ok().flatten().unwrap_or_default();
-        Some((target.outbound, group))
-    };
-    let lists = resolver_lists(db, std::slice::from_ref(profile))?;
-    throne_model::dnstunnel::with_resolver_lists(lists, || {
-        throne_config::build(&BuildInput {
-            settings,
-            profile_id: profile.id,
-            profile_name: profile.name(),
-            outbound: &profile.outbound,
-            group: &group,
-            groups: &groups,
-            route: route.as_ref(),
-            tun,
-            host: Host::detect(),
-            lookup: &lookup,
-            rows: &|id| db.profile(id).ok().flatten(),
+    with_build_endpoints(db, &groups, |endpoints| {
+        let lookup = |id: i64| {
+            let target = db.profile(id).ok().flatten()?;
+            let group = db.group(target.gid).ok().flatten().unwrap_or_default();
+            Some((endpoints.apply(&target), group))
+        };
+        let outbound = endpoints.apply(profile);
+        let lists = resolver_lists(db, std::slice::from_ref(profile))?;
+        throne_model::dnstunnel::with_resolver_lists(lists, || {
+            throne_config::build(&BuildInput {
+                settings,
+                profile_id: profile.id,
+                profile_name: profile.name(),
+                outbound: &outbound,
+                group: &group,
+                groups: &groups,
+                route: route.as_ref(),
+                tun,
+                host: Host::detect(),
+                lookup: &lookup,
+                rows: &|id| db.profile(id).ok().flatten().map(|p| endpoints.applied(p)),
+            })
         })
     })
+}
+
+/// `GenerateEndpointScope`: runs one build with the groups' and profiles' endpoint sources applied to every
+/// profile it reads, each profile cloned once; an IP list that supplies no address is logged once.
+pub fn with_build_endpoints<T>(
+    db: &Database,
+    groups: &[throne_model::Group],
+    f: impl FnOnce(&throne_model::endpoint::BuildEndpoints<'_>) -> T,
+) -> T {
+    let sources: std::collections::HashMap<i64, throne_model::endpoint::EndpointSource> =
+        groups.iter().map(|g| (g.id, g.endpoint.clone())).collect();
+    let lists = |id: i64| db.endpoint_list(id);
+    let group_source = |gid: i64| sources.get(&gid).cloned();
+    let log = |line: &str| crate::logbuf::push(line);
+    f(&throne_model::endpoint::BuildEndpoints::new(
+        &lists,
+        &group_source,
+        &log,
+    ))
 }
 
 /// `RouteIdFor`: the group's routing profile while it exists, else the global one.
@@ -131,30 +153,35 @@ pub fn build_test(
                 .unwrap_or_default()
         })
         .collect();
-    let items: Vec<throne_config::TestProfile> = profiles
-        .iter()
-        .zip(&own_groups)
-        .map(|(p, group)| throne_config::TestProfile {
-            id: p.id,
-            name: p.name(),
-            outbound: &p.outbound,
-            group,
-        })
-        .collect();
-    let lookup = |id: i64| {
-        let target = db.profile(id).ok().flatten()?;
-        let group = db.group(target.gid).ok().flatten().unwrap_or_default();
-        Some((target.outbound, group))
-    };
-    let lists = resolver_lists(db, profiles)?;
-    throne_model::dnstunnel::with_resolver_lists(lists, || {
-        throne_config::build_test(&throne_config::TestInput {
-            settings,
-            profiles: &items,
-            route_dns,
-            host: Host::detect(),
-            lookup: &lookup,
-            groups: &groups,
+    with_build_endpoints(db, &groups, |endpoints| {
+        let outbounds: Vec<throne_model::Outbound> =
+            profiles.iter().map(|p| endpoints.apply(p)).collect();
+        let items: Vec<throne_config::TestProfile> = profiles
+            .iter()
+            .zip(&own_groups)
+            .zip(&outbounds)
+            .map(|((p, group), outbound)| throne_config::TestProfile {
+                id: p.id,
+                name: p.name(),
+                outbound,
+                group,
+            })
+            .collect();
+        let lookup = |id: i64| {
+            let target = db.profile(id).ok().flatten()?;
+            let group = db.group(target.gid).ok().flatten().unwrap_or_default();
+            Some((endpoints.apply(&target), group))
+        };
+        let lists = resolver_lists(db, profiles)?;
+        throne_model::dnstunnel::with_resolver_lists(lists, || {
+            throne_config::build_test(&throne_config::TestInput {
+                settings,
+                profiles: &items,
+                route_dns,
+                host: Host::detect(),
+                lookup: &lookup,
+                groups: &groups,
+            })
         })
     })
 }

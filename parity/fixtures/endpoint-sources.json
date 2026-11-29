@@ -1,0 +1,388 @@
+{
+ "description": "Endpoint sources: a group's fixed address and IP lists (best entry, with and without a port, a scan result read best first), a missing, an empty and a hidden list (logged, own address), profiles that inherit, keep their own address or pick a list; the original domain kept as SNI and Host (sing-box TLS, ws/httpupgrade/http transports, Xray tls/reality/ws/xhttp streams, OpenConnect), Hysteria hops and Mieru ports dropped only with a list port, OpenVPN's first remote, WireGuard's peer, and types without a single server (chain, direct, Hysteria2 realm) built as they are; an auto selector's members; chains, routing-rule targets and front proxies reaching overridden profiles.",
+ "groups": [
+  {
+   "name": "Default",
+   "route_id": 2,
+   "profiles": [
+    {
+     "type": "socks",
+     "tag": "plain own",
+     "server": "s.example.com",
+     "server_port": 1080
+    },
+    {
+     "type": "vless",
+     "tag": "vless own list",
+     "server": "v.example.com",
+     "server_port": 443,
+     "uuid": "11111111-2222-3333-4444-555555555555",
+     "tls": {
+      "enabled": true
+     },
+     "transport": {
+      "type": "ws",
+      "path": "/ws"
+     }
+    },
+    {
+     "type": "trojan",
+     "tag": "trojan list no port",
+     "server": "t.example.com",
+     "server_port": 443,
+     "password": "pw",
+     "tls": {
+      "enabled": true,
+      "server_name": "sni.example.com"
+     },
+     "transport": {
+      "type": "httpupgrade",
+      "host": "cdn.example.com"
+     }
+    },
+    {
+     "type": "chain",
+     "name": "chain of fixed",
+     "list": [
+      5,
+      10
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Fixed",
+   "profiles": [
+    {
+     "type": "vmess",
+     "tag": "vmess fixed",
+     "server": "vm.example.com",
+     "server_port": 8443,
+     "uuid": "u",
+     "security": "auto",
+     "tls": {
+      "enabled": true
+     },
+     "transport": {
+      "type": "http",
+      "path": "/h"
+     }
+    },
+    {
+     "type": "hysteria2",
+     "tag": "hy2 hops fixed",
+     "server": "h.example.com",
+     "server_ports": [
+      "20000:30000"
+     ],
+     "hop_interval": "30s",
+     "password": "p",
+     "tls": {
+      "enabled": true
+     }
+    },
+    {
+     "tag": "xray reality fixed",
+     "protocol": "vless",
+     "settings": {
+      "address": "x.example.com",
+      "port": 443,
+      "id": "11111111-2222-3333-4444-555555555555",
+      "encryption": "none",
+      "flow": "xtls-rprx-vision"
+     },
+     "streamSettings": {
+      "network": "raw",
+      "security": "reality",
+      "realitySettings": {
+       "fingerprint": "chrome",
+       "password": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc",
+       "shortId": "ab"
+      }
+     }
+    },
+    {
+     "tag": "xray xhttp fixed",
+     "protocol": "vless",
+     "settings": {
+      "address": "xh.example.com",
+      "port": 443,
+      "id": "11111111-2222-3333-4444-555555555555",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "xhttp",
+      "security": "tls",
+      "xhttpSettings": {
+       "path": "/x"
+      }
+     }
+    },
+    {
+     "type": "wireguard",
+     "tag": "wg fixed",
+     "private_key": "cGs=",
+     "address": [
+      "10.0.0.2"
+     ],
+     "peers": [
+      {
+       "address": "wg.example.com",
+       "port": 51820,
+       "public_key": "cHVi"
+      }
+     ]
+    },
+    {
+     "type": "shadowsocks",
+     "tag": "ss own in fixed",
+     "server": "ss.example.com",
+     "server_port": 8388,
+     "method": "aes-128-gcm",
+     "password": "pw"
+    },
+    {
+     "type": "hysteria2",
+     "tag": "realm in fixed",
+     "password": "p",
+     "tls": {
+      "enabled": true,
+      "server_name": "r.example.com"
+     },
+     "realm": {
+      "server_url": "https://realm.example.com",
+      "token": "t",
+      "realm_id": "r1",
+      "stun_servers": [
+       "stun.example.com:3478"
+      ]
+     }
+    },
+    {
+     "type": "http",
+     "tag": "http ipv4 fixed",
+     "server": "203.0.113.5",
+     "server_port": 3128
+    },
+    {
+     "type": "anytls",
+     "tag": "anytls fixed",
+     "server": "a.example.com",
+     "server_port": 443,
+     "password": "pw",
+     "tls": {
+      "enabled": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "List",
+   "profiles": [
+    {
+     "type": "hysteria2",
+     "tag": "hy2 hops list",
+     "server": "h2.example.com",
+     "server_ports": [
+      "20000:30000"
+     ],
+     "hop_interval": "30s",
+     "hop_interval_max": "60s",
+     "password": "p",
+     "tls": {
+      "enabled": true
+     }
+    },
+    {
+     "type": "mieru",
+     "tag": "mieru list",
+     "server": "m.example.com",
+     "server_ports": [
+      "6000-6010"
+     ],
+     "transport": "TCP",
+     "username": "u",
+     "password": "p",
+     "multiplexing": "MULTIPLEXING_HIGH"
+    },
+    {
+     "type": "openvpn",
+     "tag": "ovpn remotes list",
+     "servers": [
+      {
+       "server": "vpn1.example.com",
+       "server_port": 1194,
+       "network": "tcp"
+      },
+      {
+       "server": "vpn2.example.com",
+       "server_port": 443
+      }
+     ],
+     "remote_random": true
+    },
+    {
+     "type": "tuic",
+     "tag": "tuic list",
+     "server": "tu.example.com",
+     "server_port": 443,
+     "uuid": "u",
+     "password": "p",
+     "tls": {
+      "enabled": true
+     }
+    },
+    {
+     "type": "naive",
+     "tag": "naive list",
+     "server": "n.example.com",
+     "server_port": 443,
+     "username": "u",
+     "password": "p",
+     "tls": {
+      "enabled": true
+     }
+    },
+    {
+     "type": "trojan",
+     "tag": "trojan own in list",
+     "server": "t2.example.com",
+     "server_port": 443,
+     "password": "pw",
+     "tls": {
+      "enabled": true
+     }
+    },
+    {
+     "tag": "xray ws list",
+     "protocol": "vless",
+     "settings": {
+      "address": "xw.example.com",
+      "port": 443,
+      "id": "11111111-2222-3333-4444-555555555555",
+      "encryption": "none"
+     },
+     "streamSettings": {
+      "network": "ws",
+      "security": "tls",
+      "wsSettings": {
+       "path": "/w"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Scan result",
+   "profiles": [
+    {
+     "type": "shadowsocks",
+     "tag": "ss scan list",
+     "server": "ss2.example.com",
+     "server_port": 8388,
+     "method": "aes-128-gcm",
+     "password": "pw"
+    }
+   ]
+  },
+  {
+   "name": "Missing list",
+   "profiles": [
+    {
+     "type": "socks",
+     "tag": "socks missing list",
+     "server": "s2.example.com",
+     "server_port": 1080
+    },
+    {
+     "type": "socks",
+     "tag": "socks missing list 2",
+     "server": "s3.example.com",
+     "server_port": 1080
+    }
+   ]
+  },
+  {
+   "name": "Empty list",
+   "profiles": [
+    {
+     "type": "trojan",
+     "tag": "trojan empty list",
+     "server": "t3.example.com",
+     "server_port": 443,
+     "password": "pw",
+     "tls": {
+      "enabled": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "Snapshot list",
+   "profiles": [
+    {
+     "type": "socks",
+     "tag": "socks snapshot list",
+     "server": "s4.example.com",
+     "server_port": 1080
+    }
+   ]
+  },
+  {
+   "name": "Fronted",
+   "front_proxy_id": 5,
+   "profiles": [
+    {
+     "type": "socks",
+     "tag": "behind fixed front",
+     "server": "s5.example.com",
+     "server_port": 1080
+    }
+   ]
+  },
+  {
+   "name": "Auto",
+   "profiles": [
+    {
+     "type": "autoselector",
+     "name": "auto fixed and list",
+     "gids": [
+      2,
+      3
+     ]
+    }
+   ]
+  }
+ ],
+ "routes": [
+  {
+   "name": "To fixed",
+   "default_outbound_id": -1,
+   "rules": [
+    {
+     "action": "route",
+     "outbound_id": 5,
+     "domain_suffix": [
+      "route.example"
+     ]
+    }
+   ]
+  }
+ ],
+ "sql": [
+  "INSERT INTO ip_lists (id, name, role, sort_order) VALUES (20, 'CF ports', 0, 20), (21, 'CF bare', 0, 21), (22, 'CF scan', 1, 22), (23, 'Nothing', 0, 23), (24, 'Snap', 2, 24)",
+  "INSERT INTO ip_list_entries (ip_list_id, generation, entry_order, cidr, port, latency_ms, loss_pct) VALUES (20,0,0,'104.16.5.5',2053,0,NULL),(20,0,1,'104.16.5.6',443,0,NULL),(21,0,0,'2606:4700::6810:101',0,0,NULL),(22,0,0,'172.64.1.1',0,90,0),(22,0,1,'172.64.1.2',8443,20,0),(24,0,0,'4.4.4.4',0,0,NULL)",
+  "UPDATE groups SET endpoint_json = '{\"address\":\"104.16.1.1\",\"mode\":\"address\"}' WHERE name IN ('Fixed')",
+  "UPDATE groups SET endpoint_json = '{\"list\":20,\"mode\":\"list\"}' WHERE name = 'List'",
+  "UPDATE groups SET endpoint_json = '{\"list\":22,\"mode\":\"list\"}' WHERE name = 'Scan result'",
+  "UPDATE groups SET endpoint_json = '{\"list\":99,\"mode\":\"list\"}' WHERE name = 'Missing list'",
+  "UPDATE groups SET endpoint_json = '{\"list\":23,\"mode\":\"list\"}' WHERE name = 'Empty list'",
+  "UPDATE groups SET endpoint_json = '{\"list\":24,\"mode\":\"list\"}' WHERE name = 'Snapshot list'",
+  "UPDATE groups SET endpoint_json = '{\"mode\":\"own\"}' WHERE name = 'Fronted'",
+  "UPDATE profiles SET endpoint_json = '{\"list\":20,\"mode\":\"list\"}' WHERE name = 'vless own list'",
+  "UPDATE profiles SET endpoint_json = '{\"list\":21,\"mode\":\"list\"}' WHERE name = 'trojan list no port'",
+  "UPDATE profiles SET endpoint_json = '{\"mode\":\"own\"}' WHERE name IN ('ss own in fixed', 'trojan own in list')",
+  "UPDATE profiles SET endpoint_json = '{\"address\":\"9.9.9.9\",\"mode\":\"address\"}' WHERE name = 'plain own'",
+  "UPDATE profiles SET latency = 80, latency_at = strftime('%s','now') - 60 WHERE name IN ('vmess fixed', 'anytls fixed', 'tuic list')"
+ ]
+}
