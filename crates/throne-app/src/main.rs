@@ -46,6 +46,7 @@ mod traffic_graph;
 mod tray;
 mod update;
 mod validity;
+mod vpn_auth;
 mod webdav;
 
 use anyhow::{Context, Result};

@@ -108,8 +108,22 @@ fn resolver_lists(
         .map_err(|e| BuildError::Refused(e.to_string()))
 }
 
-/// `BuildTestConfig(profiles)`: one test box for the batch, DNS from the global routing profile.
+/// `BuildTestConfig(profiles)`: one test box for the batch, DNS from the global routing profile. A test box has no
+/// sign-in poller, so OTP codes are built in (`BuildingTestConfig`), minted when the caller's build environment
+/// resolves them ([`crate::vpn_auth::with_otp`]).
 pub fn build_test(
+    db: &Database,
+    settings: &Settings,
+    profiles: &[Profile],
+) -> Result<throne_config::TestOutput, BuildError> {
+    let env = throne_model::vpn_auth::BuildEnv {
+        test: true,
+        ..throne_model::vpn_auth::current_env()
+    };
+    throne_model::vpn_auth::with_build_env(env, || build_test_in_env(db, settings, profiles))
+}
+
+fn build_test_in_env(
     db: &Database,
     settings: &Settings,
     profiles: &[Profile],

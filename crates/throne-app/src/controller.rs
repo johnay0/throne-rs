@@ -260,6 +260,8 @@ struct Ctx {
     assets_dir: PathBuf,
     /// "Restart Program": main restarts once the event loop ends.
     restart: Rc<std::cell::Cell<bool>>,
+    /// OpenVPN/OpenConnect sign-in prompts and status.
+    vpn: Rc<crate::vpn_auth::gui::Gui>,
 }
 
 fn now() -> i64 {
@@ -274,7 +276,7 @@ impl App {
         let boot = Database::open(&db_path)
             .map(|db| crate::session::gui_boot(&db))
             .unwrap_or_default();
-        let (engine, last_target) = {
+        let (engine, last_target, vpn) = {
             let _guard = rt.enter();
             let engine = Engine::new(
                 core.clone(),
@@ -284,7 +286,8 @@ impl App {
             engine.restore_modes(boot.tun, boot.system_proxy);
             crate::net::register(&engine);
             let last_target = crate::session::persist_starts(&engine, db_path.clone());
-            (engine, last_target)
+            let vpn = crate::vpn_auth::install(&engine, db_path.clone());
+            (engine, last_target, vpn)
         };
         let setting_on = |key: &str| {
             Database::open(&db_path)
@@ -359,6 +362,7 @@ impl App {
             assets_dir,
             graph_seconds: Rc::new(std::cell::Cell::new(120)),
             restart: Rc::new(std::cell::Cell::new(false)),
+            vpn: crate::vpn_auth::gui::Gui::new(ui, rt.clone(), &engine, db_path.clone(), vpn),
         };
         {
             // With a tray, closing the window hides it (`closeEvent`); without one it quits.
@@ -1222,10 +1226,10 @@ impl Ctx {
                         "[{group}] {}",
                         throne_model::subscription::display_name(&p.outbound)
                     );
-                    let detail = &self.view.borrow().running_detail;
+                    let detail = self.running_detail();
                     if !detail.is_empty() {
                         text += "\n";
-                        text += detail;
+                        text += &detail;
                     }
                     text
                 }
@@ -1233,7 +1237,9 @@ impl Ctx {
             },
             _ => crate::i18n::tr("Not Running"),
         };
-        ui.set_running_label(label.into());
+        if !self.vpn.label_held() {
+            ui.set_running_label(label.into());
+        }
         let host = &settings.inbound_address;
         let address = if host.contains(':') {
             format!("[{host}]:{}", settings.inbound_socks_port)
@@ -1362,9 +1368,9 @@ impl Ctx {
                 "{}@{group}",
                 throne_model::subscription::display_type_and_name(p)
             ));
-            let detail = &self.view.borrow().running_detail;
+            let detail = self.running_detail();
             if !detail.is_empty() {
-                tooltip.push(detail.clone());
+                tooltip.push(detail);
             }
         }
         tray.update(crate::tray::State {
@@ -2532,6 +2538,7 @@ impl Ctx {
         {
             outbound.remove("tag");
         }
+        self.vpn.editor_opened(p, &mut outbound);
         let json =
             serde_json::to_string_pretty(&serde_json::Value::Object(outbound)).unwrap_or_default();
         let link = throne_model::export_link(&p.outbound).unwrap_or_default();
@@ -2631,6 +2638,9 @@ impl Ctx {
             }
         };
         profile.outbound = outbound;
+        let mut warnings = warnings;
+        self.vpn
+            .editor_accepted(&mut profile.outbound, &mut warnings);
         if let Err(e) = db.save_profile(&profile) {
             return ui.set_editor_error(e.to_string().into());
         }
@@ -2728,6 +2738,7 @@ impl Ctx {
         ui.set_editor_mode(0);
         ui.set_editor_text(json.as_str().into());
         ui.set_editor_error("".into());
+        ui.set_editor_otp_entries(ModelRc::default());
         ui.set_editor_title(title.into());
         self.view.borrow_mut().editor = Some(EditorState {
             target,
@@ -4942,6 +4953,7 @@ impl Ctx {
         if let Some(m) = &self.scanner {
             state.scanner = m.scanner_panel();
         }
+        state.vpn_endpoint = self.vpn.trouble();
         let content = dv::build(&state);
         let lines: Vec<DataLine> = content
             .lines
@@ -4964,7 +4976,21 @@ impl Ctx {
         ui.set_data_tip(content.tool_tip.into());
     }
 
+    /// `runningContextOf`: the VPN exit's state while it reports one, else the exit country.
+    fn running_detail(&self) -> String {
+        let vpn = self.vpn.exit_state();
+        if vpn.is_empty() {
+            self.view.borrow().running_detail.clone()
+        } else {
+            vpn
+        }
+    }
+
     fn action(&self, name: &str) {
+        if (name.starts_with("vpn_auth_") || name.starts_with("url_test_")) && self.vpn.action(name)
+        {
+            return;
+        }
         match name {
             // Internal refreshes posted from background tasks.
             "refresh_labels" => self.refresh_labels(),

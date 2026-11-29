@@ -157,7 +157,10 @@ pub fn run(out_dir: &Path, appdata: &Path) -> Result<()> {
             "<port>": "a port picked at build time (sing-box <-> Xray bridges; the mixed inbound when random_inbound_port is set)",
             "<volatile>": "a per-build or per-data-dir random value (bridge credentials, the api service secret, auto-selector warm entries)",
         },
-        "notes": [format!("{NOT_PORTED} errors mark features throne-rs does not have yet.")],
+        "notes": [
+            format!("{NOT_PORTED} errors mark features throne-rs does not have yet."),
+            "OTP codes are not resolved; {otp} placeholders stay in the credentials.".to_owned(),
+        ],
     });
     if cfg!(target_os = "linux") {
         manifest["systemd_resolved"] = throne_config::Host::detect().systemd_resolved.into();

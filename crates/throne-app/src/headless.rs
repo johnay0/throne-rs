@@ -421,7 +421,7 @@ impl Router {
             },
             "capabilities": {"tun": self.engine.core_privileged(), "kill_switch": false, "headless": true},
             "restart_needed": self.restart_pending.load(std::sync::atomic::Ordering::SeqCst),
-            "degraded": Value::Null,
+            "degraded": crate::vpn_auth::degraded_reason().map_or(Value::Null, Value::from),
             "version": "1.4.5",
         })
     }
@@ -2812,6 +2812,10 @@ pub async fn run(
     let key = load_or_create_key(&data_dir)?;
     let boot = crate::session::headless_boot(&throne_db::Database::open(&db_path)?, resume);
     let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path.clone())), boot.resume);
+    {
+        let (vpn, events) = crate::vpn_auth::install(&engine, db_path.clone());
+        crate::vpn_auth::run_headless_policy(vpn, events);
+    }
     engine.restore_modes(boot.tun, false);
     crate::net::register(&engine);
     let last_target = crate::session::persist_starts(&engine, db_path.clone());

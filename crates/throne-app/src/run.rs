@@ -129,7 +129,10 @@ impl Builder for DbBuilder {
         {
             return Built::Refused(StartOutcome::GroupUnavailable);
         }
-        match crate::assemble::build_profile(&db, &settings, &profile, None, tun) {
+        let built = crate::vpn_auth::with_otp(&self.db_path, || {
+            crate::assemble::build_profile(&db, &settings, &profile, None, tun)
+        });
+        match built {
             Ok(built) => {
                 // The sing-box config, plus the Xray sidecar's when a hop runs on Xray.
                 let mut req = crate::assemble::load_request(&built);
@@ -161,10 +164,11 @@ impl Builder for DbBuilder {
                 };
                 Built::Request(
                     Box::new(req),
-                    throne_engine::StartInfo {
+                    Box::new(throne_engine::StartInfo {
                         traffic: groups,
                         outbound_names,
                         route_rules,
+                        vpn_endpoints: built.vpn_endpoint_profiles.clone(),
                         auto_selector: built.auto_selector.as_ref().map(|s| {
                             throne_engine::SelectorInfo {
                                 group_tag: s.group_tag.clone(),
@@ -173,7 +177,7 @@ impl Builder for DbBuilder {
                                 upstream: s.upstream,
                             }
                         }),
-                    },
+                    }),
                 )
             }
             Err(e) => Built::Refused(StartOutcome::BuildFailed(e.to_string())),
@@ -260,6 +264,13 @@ impl Builder for DbBuilder {
 
     fn started(&self, _profile_id: i64, info: &throne_engine::StartInfo) {
         crate::autoselector::note_built(&self.db_path, info);
+        crate::vpn_auth::set_endpoint_profiles(info.vpn_endpoints.clone());
+    }
+
+    fn stopping(&self, profile_id: i64, switching: bool) {
+        if let Some(vpn) = crate::vpn_auth::get() {
+            vpn.note_stopping(profile_id, switching);
+        }
     }
 
     fn selector_health(&self, latencies: Vec<(i64, i64)>) {
@@ -303,8 +314,13 @@ pub async fn run(
     system_proxy: bool,
     tun: bool,
 ) -> Result<()> {
-    let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path)), None);
+    let engine = Engine::new(core, Arc::new(DbBuilder::new(db_path.clone())), None);
     crate::net::register(&engine);
+    crate::logbuf::set_sink(|lines| lines.iter().for_each(|l| println!("log: {l}")));
+    {
+        let (vpn, events) = crate::vpn_auth::install(&engine, db_path);
+        crate::vpn_auth::run_headless_policy(vpn, events);
+    }
     if system_proxy && !engine.set_system_proxy(true).await {
         bail!("the system proxy needs the mixed inbound");
     }
