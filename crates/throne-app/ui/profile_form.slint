@@ -1,12 +1,12 @@
 // 1.4.5's per-type profile editor, drawn from the sections and rows `profile_form::view` builds: each section
-// a titled group of rows (a check box, a text field, a combo box or several lines), hidden rows left out,
+// a titled group of rows (a check box, a text field, a combo box, several lines or a button), hidden rows left out,
 // disabled ones greyed, with the problem validation found under the row it concerns.
 import { Button, CheckBox, ComboBox, LineEdit, TextEdit, ScrollView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
 
 export struct ProfileFormRow {
     // The row's index in the form's values; the callbacks pass it back.
     index: int,
-    // 1 check box, 2 text, 3 choice, 4 several lines, 5 password (shown in clear, as 1.4.5 does), 6 number.
+    // 1 check box, 2 text, 3 choice, 4 several lines, 5 password (shown in clear, as 1.4.5 does), 6 number, 7 button.
     kind: int,
     label: string,
     text: string,
@@ -42,6 +42,8 @@ export component ProfileForm inherits Rectangle {
     callback cancelled();
     // 1.4.5's "Edit JSON": the outbound as text, in the JSON editor.
     callback json();
+    // A button row: the window action it runs.
+    callback button(string);
 
     background: #00000080;
     TouchArea { }
@@ -124,6 +126,14 @@ export component ProfileForm inherits Rectangle {
                                             min-height: 90px;
                                             font-size: 12px;
                                             edited(t) => { root.edited(row.index, t); }
+                                        }
+                                    }
+                                    if row.kind == 7: HorizontalLayout {
+                                        alignment: end;
+                                        Button {
+                                            text: row.label;
+                                            enabled: row.enabled;
+                                            clicked => { root.button(row.text); }
                                         }
                                     }
                                     if row.tip != "": Text {

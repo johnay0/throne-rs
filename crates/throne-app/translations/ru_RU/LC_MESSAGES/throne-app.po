@@ -141,6 +141,75 @@ msgstr "Отмена"
 msgid "OK"
 msgstr "ОК"
 
+msgid "IP Lists"
+msgstr "Списки IP"
+
+msgid "Refreshing…"
+msgstr "Обновление…"
+
+msgid "Refresh now"
+msgstr "Обновить сейчас"
+
+msgid "Edit"
+msgstr "Редактировать"
+
+msgid "View"
+msgstr "Просмотреть"
+
+msgid "Delete"
+msgstr "Удалить"
+
+msgid "New"
+msgstr "Создать"
+
+msgid "From text"
+msgstr "Из текста"
+
+msgid "From file"
+msgstr "Из файла"
+
+msgid "From URL"
+msgstr "По URL"
+
+msgid "Add default lists"
+msgstr "Добавить списки по умолчанию"
+
+msgid "Importing…"
+msgstr "Импорт…"
+
+msgid "Import"
+msgstr "Импорт"
+
+msgid "Duplicate"
+msgstr "Дублировать"
+
+msgid "Export"
+msgstr "Экспорт"
+
+msgid "Source"
+msgstr "Источник"
+
+msgid "Manual"
+msgstr "Вручную"
+
+msgid "Auto update"
+msgstr "Автообновление"
+
+msgid "Enable"
+msgstr "Включить"
+
+msgid "Every"
+msgstr "Каждые"
+
+msgid "minutes"
+msgstr "мин."
+
+msgid "Entries"
+msgstr "Записи"
+
+msgid "One entry per line: 1.2.3.4, 1.2.3.0/24, 1.2.3.4:443, [2606:4700::1]:443, 1.2.3.0/24 443 or 1.2.3.1-1.2.3.9"
+msgstr "По одной записи в строке: 1.2.3.4, 1.2.3.0/24, 1.2.3.4:443, [2606:4700::1]:443, 1.2.3.0/24 443 или 1.2.3.1-1.2.3.9"
+
 msgid "Program"
 msgstr "Программа"
 
@@ -261,9 +330,6 @@ msgstr "Управление группами"
 msgid "Routing"
 msgstr "Маршрутизация"
 
-msgid "Edit"
-msgstr "Редактировать"
-
 msgid "Exit through"
 msgstr "Выход через"
 
@@ -318,6 +384,9 @@ msgstr "Фильтр"
 msgid "Find WARP endpoint"
 msgstr "Найти конечную точку WARP"
 
+msgid "Find resolvers"
+msgstr "Найти резолверы"
+
 msgid "Resolve domain"
 msgstr "Преобразовать домен в IP"
 
@@ -341,9 +410,6 @@ msgstr "Дублировать"
 
 msgid "Reset traffic"
 msgstr "Сбросить трафик"
-
-msgid "Delete"
-msgstr "Удалить"
 
 msgid "Unpin"
 msgstr "Открепить"
@@ -371,9 +437,6 @@ msgstr "Закрыть подключение"
 
 msgid "Process / Destination"
 msgstr "Процесс / Пункт назначения"
-
-msgid "Source"
-msgstr "Источник"
 
 msgid "Protocol"
 msgstr "Протокол"
@@ -410,12 +473,6 @@ msgstr "Копировать"
 
 msgid "Add manually"
 msgstr "Добавить вручную"
-
-msgid "Import"
-msgstr "Импорт"
-
-msgid "Export"
-msgstr "Экспорт"
 
 msgid "OTP Entry"
 msgstr "Запись OTP"
@@ -519,8 +576,50 @@ msgstr "Подробности"
 msgid "Use"
 msgstr "Использовать"
 
-msgid "New"
-msgstr "Создать"
+msgid "Address and resolver lists that profiles, groups and DNS tunnels use."
+msgstr "Списки адресов и резолверов для профилей, групп и DNS-туннелей."
+
+msgid "Manage IP lists"
+msgstr "Управление списками IP"
+
+msgid "Each address is tried as the only resolver of this profile; those that relay its tunnel are kept."
+msgstr "Каждый адрес проверяется как единственный резолвер этого профиля; сохраняются те, что пропускают его туннель."
+
+msgid "Base IP list"
+msgstr "Исходный список IP"
+
+msgid "Manage"
+msgstr "Управление"
+
+msgid "Stop after (results)"
+msgstr "Лимит результатов"
+
+msgid "No limit"
+msgstr "Без ограничений"
+
+msgid "Concurrency"
+msgstr "Кол-во потоков"
+
+msgid "Results"
+msgstr "Результаты"
+
+msgid "Loss"
+msgstr "Потери"
+
+msgid "Use as resolvers"
+msgstr "Использовать как резолверы"
+
+msgid "Save as IP list"
+msgstr "Сохранить как список IP"
+
+msgid "Remove selected"
+msgstr "Удалить выбранные"
+
+msgid "Scan from the beginning"
+msgstr "Сканировать с начала"
+
+msgid "Rescan current results"
+msgstr "Перепроверить текущие результаты"
 
 msgid "Waiting for traffic"
 msgstr "Ожидание трафика"
@@ -572,9 +671,6 @@ msgstr "Приложение"
 
 msgid "Endpoint"
 msgstr "Эндпоинт"
-
-msgid "Loss"
-msgstr "Потери"
 
 msgid "Working endpoints appear here"
 msgstr "Здесь появятся рабочие конечные точки"
@@ -1002,9 +1098,6 @@ msgstr "Разрешить другим устройствам в вашей с�
 msgid "Latency Test URL"
 msgstr "URL теста задержки"
 
-msgid "Concurrency"
-msgstr "Кол-во потоков"
-
 msgid "Timeout"
 msgstr "Таймаут"
 
@@ -1043,9 +1136,6 @@ msgstr "Сервис определения IP"
 
 msgid "Auto Update"
 msgstr "Автообновление"
-
-msgid "Enable"
-msgstr "Включить"
 
 msgid "Interval (minute, invalid if less than 30)"
 msgstr "Интервал (мин, не менее 30)"
@@ -2510,3 +2600,276 @@ msgstr "Команды"
 
 msgid "Nothing found"
 msgstr "Ничего не найдено"
+
+msgid "Import IP lists"
+msgstr "Импорт списков IP"
+
+msgid "Every default list is already present."
+msgstr "Все списки по умолчанию уже добавлены."
+
+msgid "%1 copy"
+msgstr "%1 (копия)"
+
+msgid "Duplicate IP list"
+msgstr "Дублировать список IP"
+
+msgid "Name of the copy:"
+msgstr "Название копии:"
+
+msgid "Export IP list"
+msgstr "Экспорт списка IP"
+
+msgid "Delete IP list"
+msgstr "Удалить список IP"
+
+msgid "\"%1\" is being refreshed. Delete it when the refresh has finished."
+msgstr "Список «%1» сейчас обновляется. Удалите его, когда обновление завершится."
+
+msgid "Delete the IP list \"%1\"?"
+msgstr "Удалить список IP «%1»?"
+
+msgid "Scan \"%1\" is running and stores its results in this list. Pause it first."
+msgstr "Сканирование «%1» выполняется и сохраняет результаты в этот список. Сначала приостановите его."
+
+msgid "It holds the results of scan \"%1\", which creates a new result list the next time it runs."
+msgstr "В нем хранятся результаты сканирования «%1», которое при следующем запуске создаст новый список результатов."
+
+msgid "These scans use it as their targets: %1"
+msgstr "Этот список используется как цели в сканированиях: %1"
+
+msgid "Failed to copy the IP list."
+msgstr "Не удалось скопировать список IP."
+
+msgid "Exported %Ln entries to:\n%1"
+msgstr "Экспортирована %Ln запись в:\n%1"
+
+msgid "Cannot write to: %1"
+msgstr "Не удается записать файл: %1"
+
+msgid "%1: cannot be opened"
+msgstr "%1: не удается открыть"
+
+msgid "%1: larger than 50 MB, skipped"
+msgstr "%1: размер превышает 50 МБ, пропущено"
+
+msgid "%1: no addresses found"
+msgstr "%1: адреса не найдены"
+
+msgid "%1: could not be stored"
+msgstr "%1: не удалось сохранить"
+
+msgid "%1: %Ln unreadable entries skipped"
+msgstr "%1: пропущена %Ln нераспознанная запись"
+
+msgid "Nothing could be imported:"
+msgstr "Ничего не удалось импортировать:"
+
+msgid "Imported %Ln list(s)"
+msgstr "Импортирован %Ln список"
+
+msgid "with %Ln entries."
+msgstr "с %Ln записью."
+
+msgid "New IP List"
+msgstr "Новый список IP"
+
+msgid "IP List"
+msgstr "Список IP"
+
+msgid "Edit IP List"
+msgstr "Редактирование списка IP"
+
+msgid "This list no longer exists."
+msgstr "Этот список больше не существует."
+
+msgid "Managed by a scan that no longer exists."
+msgstr "Управляется сканированием, которое больше не существует."
+
+msgid "Managed by scan %1"
+msgstr "Управляется сканированием %1"
+
+msgid "Fetching…"
+msgstr "Загрузка…"
+
+msgid "Fetch now"
+msgstr "Загрузить сейчас"
+
+msgid "Fetched %Ln entries"
+msgstr "Загружена %Ln запись"
+
+msgid "showing the first %Ln"
+msgstr "показана первая %Ln"
+
+msgid "The entries are fetched when you press Fetch now or OK."
+msgstr "Записи загружаются при нажатии «Загрузить сейчас» или OK."
+
+msgid "%Ln entries"
+msgstr "%Ln запись"
+
+msgid "updated %1"
+msgstr "обновлено %1"
+
+msgid "last update failed: %1"
+msgstr "последнее обновление не удалось: %1"
+
+msgid "Fetch failed: %1"
+msgstr "Ошибка загрузки: %1"
+
+msgid "Could not fetch the list:\n%1"
+msgstr "Не удалось загрузить список:\n%1"
+
+msgid "This list is being refreshed. Save again when the refresh has finished."
+msgstr "Этот список сейчас обновляется. Сохраните его снова, когда обновление завершится."
+
+msgid "Failed to store the IP list."
+msgstr "Не удалось сохранить список IP."
+
+msgid "Select an IP list…"
+msgstr "Выберите список IP…"
+
+msgid "Export results"
+msgstr "Экспорт результатов"
+
+msgid "Name of the new IP list:"
+msgstr "Название нового списка IP:"
+
+msgid "%1 results"
+msgstr "Результаты %1"
+
+msgid "%1 - Find resolvers"
+msgstr "%1 - Найти резолверы"
+
+msgid "Resume"
+msgstr "Продолжить"
+
+msgid "Pause"
+msgstr "Приостановить"
+
+msgid "Copied %n entries"
+msgstr "Скопирована %n запись"
+
+msgid "Saved %n entries to the IP list \"%1\"."
+msgstr "Сохранена %n запись в список IP «%1»."
+
+msgid "The scan's profile was deleted or is no longer a DNS tunnel profile."
+msgstr "Профиль сканирования удален или больше не является профилем DNS-туннеля."
+
+msgid "\"%1\" is open in an editor; close it and try again."
+msgstr "«%1» открыт в редакторе; закройте его и повторите попытку."
+
+msgid "Failed to store the profile."
+msgstr "Не удалось сохранить профиль."
+
+msgid "\"%1\" now takes resolvers from the IP list \"%2\"."
+msgstr "«%1» теперь берет резолверы из списка IP «%2»."
+
+msgid "Pause the scan before changing its settings."
+msgstr "Приостановите сканирование, прежде чем менять его настройки."
+
+msgid "Failed to store the scan."
+msgstr "Не удалось сохранить сканирование."
+
+msgid "The scan no longer exists."
+msgstr "Сканирование больше не существует."
+
+msgid "The settings could not be saved:\n%1\n\nClose without saving?"
+msgstr "Не удалось сохранить настройки:\n%1\n\nЗакрыть без сохранения?"
+
+msgid "The targets changed since this scan was paused, so it cannot resume. Start over from the beginning?"
+msgstr "Цели изменились после приостановки сканирования, поэтому продолжить его нельзя. Начать заново?"
+
+msgid "The scan could not be started."
+msgstr "Не удалось запустить сканирование."
+
+msgid "%1 min"
+msgstr "%1 мин."
+
+msgid "updated just now"
+msgstr "обновлено только что"
+
+msgid "updated %1 min ago"
+msgstr "обновлено %1 мин. назад"
+
+msgid "updated %1 h ago"
+msgstr "обновлено %1 ч. назад"
+
+msgid "updated %1 d ago"
+msgstr "обновлено %1 д. назад"
+
+msgid "URL %1"
+msgstr "URL %1"
+
+msgid "Result of a deleted scan"
+msgstr "Результат удаленного сканирования"
+
+msgid "Result of scan %1"
+msgstr "Результат сканирования %1"
+
+msgid "auto-update every %1"
+msgstr "автообновление раз в %1"
+
+msgid "never updated"
+msgstr "не обновлялся"
+
+msgid "Last update failed: %1"
+msgstr "Последнее обновление не удалось: %1"
+
+msgid "…and %Ln more"
+msgstr "…и еще %Ln"
+
+msgid "Enter an http(s) URL."
+msgstr "Введите URL http(s)."
+
+msgid "IP list"
+msgstr "Список IP"
+
+msgid "Must be from %1 to %2 minutes."
+msgstr "Должно быть от %1 до %2 минут."
+
+msgid "%Ln unreadable"
+msgstr "%Ln нераспознанная"
+
+msgid "No entries yet."
+msgstr "Записей пока нет."
+
+msgid "%Ln lines"
+msgstr "%Ln строка"
+
+msgid "%Ln duplicates"
+msgstr "%Ln дубликат"
+
+msgid "%Ln entries could not be read and will be dropped."
+msgstr "%Ln запись не удалось распознать, она будет удалена."
+
+msgid "For example: %1"
+msgstr "Например: %1"
+
+msgid "Save the list without them?"
+msgstr "Сохранить список без них?"
+
+msgid "%1 ms"
+msgstr "%1 мс"
+
+msgid "No results yet."
+msgstr "Результатов пока нет."
+
+msgid "Showing the first %1 of %2 results"
+msgstr "Показаны первые результаты: %1 из %2"
+
+msgid "%n result(s)"
+msgstr "%n результат"
+
+msgid "%1 (%n entries)"
+msgstr "%1 (%n запись)"
+
+msgid "Must be from %1 to %2."
+msgstr "Должно быть от %1 до %2."
+
+msgid "Stop after must be between %1 and %2 results; leave it empty for no limit."
+msgstr "Лимит результатов должен быть от %1 до %2; оставьте поле пустым, чтобы снять ограничение."
+
+msgid "Concurrency must be between %1 and %2."
+msgstr "Кол-во потоков должно быть от %1 до %2."
+
+msgid "Iran"
+msgstr "Иран"

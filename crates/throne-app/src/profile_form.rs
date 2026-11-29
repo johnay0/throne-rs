@@ -27,11 +27,13 @@ pub enum Kind {
     Check,
     Choice,
     Lines,
+    /// A push button; its value is the window action it runs.
+    Button,
 }
 
 impl Kind {
     /// The `kind` the Slint `ProfileFormRow` takes: 1 check box, 2 text, 3 choice, 4 several lines,
-    /// 5 password, 6 number.
+    /// 5 password, 6 number, 7 button.
     pub fn code(self) -> i32 {
         match self {
             Kind::Check => 1,
@@ -40,6 +42,7 @@ impl Kind {
             Kind::Lines => 4,
             Kind::Password => 5,
             Kind::Number => 6,
+            Kind::Button => 7,
         }
     }
 }
@@ -221,6 +224,17 @@ fn custom(
     set: fn(&mut Obj, &str, &Ctx),
 ) -> Row {
     Row::new(key, label, kind, Bind::Custom(Codec { get, set }))
+}
+
+/// `ResolverSourceWidget`'s "Find resolvers": the scan dialog on the profile as last saved.
+fn find_resolvers() -> Row {
+    custom(
+        "find_resolvers",
+        "Find resolvers",
+        Kind::Button,
+        |_| "scan_form_find".into(),
+        |_, _, _| {},
+    )
 }
 
 pub struct Section {
@@ -2773,6 +2787,7 @@ fn dnstt() -> Form {
                     lines("resolvers", "Resolvers").tip(
                         "One resolver per line. A resolver IP list chosen in 1.4.5 stays as stored.",
                     ),
+                    find_resolvers(),
                     mapped(
                         "resolver_strategy",
                         "Strategy",
@@ -2910,6 +2925,7 @@ fn masterdns() -> Form {
                     lines("resolvers", "Resolvers").tip(
                         "One resolver per line. A resolver IP list chosen in 1.4.5 stays as stored.",
                     ),
+                    find_resolvers(),
                     mapped("balancing_strategy", "Strategy", STRATEGY_LABELS, STRATEGIES),
                 ],
             },

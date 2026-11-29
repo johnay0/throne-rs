@@ -25,7 +25,7 @@ def msgids():
                 ids.append(s)
     # Texts the Rust side shows (settings labels, the tray, messages) go through i18n::tr at run time; every
     # literal of these files is a candidate, and only those 1.4.5 translated end up in the catalog.
-    for f in ["controller.rs", "settings_dialog.rs", "tray.rs", "data_view.rs", "profile_form.rs", "route_lookup.rs", "palette.rs"]:
+    for f in ["controller.rs", "settings_dialog.rs", "tray.rs", "data_view.rs", "profile_form.rs", "route_lookup.rs", "palette.rs", "scanner_gui/mod.rs", "scanner_gui/ip_lists.rs", "scanner_gui/scan_instance.rs", "scanner_gui/texts.rs"]:
         src = (ROOT / "crates/throne-app/src" / f).read_text()
         for m in re.finditer(r'(?<![A-Za-z0-9_])"((?:[^"\\]|\\.)*)"', src):
             s = m.group(1).replace('\\"', '"').replace("\\n", "\n")

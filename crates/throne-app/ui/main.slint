@@ -20,6 +20,8 @@ import { WarpFinderDialog } from "warp_finder.slint";
 import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
+import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
+import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
@@ -262,6 +264,34 @@ export component MainWindow inherits Window {
     in property <string> data-tip;
     // `actionAuto_Selector` shows while a selector runs.
     in property <bool> as-available;
+    // IP Lists, Edit IP List and Find resolvers (`scanner_gui`), and the text they ask for.
+    in-out property <bool> ipl-open: false;
+    in property <[IpListRow]> ipl-rows;
+    in-out property <int> ipl-current: -1;
+    in property <bool> ipl-importing;
+    in property <int> ipl-drop-row: -1;
+    in-out property <bool> ipe-open: false;
+    in property <IpEditView> ipe-view;
+    in-out property <string> ipe-name;
+    in-out property <int> ipe-kind;
+    in-out property <string> ipe-url;
+    in-out property <bool> ipe-auto-update;
+    in-out property <string> ipe-interval;
+    in-out property <string> ipe-entries;
+    in-out property <bool> si-open: false;
+    in property <ScanView> si-view;
+    in property <[string]> si-base-lists;
+    in-out property <int> si-base-index;
+    in-out property <string> si-stop-after;
+    in-out property <string> si-concurrency;
+    in property <[ScanResultRow]> si-rows;
+    in-out property <string> sgp-kind: "";
+    in property <string> sgp-title;
+    in property <string> sgp-label;
+    in property <bool> sgp-multiline;
+    in-out property <string> sgp-text;
+    // The Profile menu's "Find resolvers": the selected profile is a DNS tunnel.
+    in property <bool> scan-find-available;
     // A message box; empty when none is open.
     in-out property <string> message: "";
 
@@ -479,6 +509,7 @@ export component MainWindow inherits Window {
                     MenuItem { title: @tr("Stop"); activated => { root.action("menu_stop"); } }
                     MenuItem { title: @tr("Edit"); activated => { root.action("menu_edit"); } }
                     MenuItem { title: @tr("Find WARP endpoint"); enabled: root.warp-finder-available; activated => { root.action("menu_find_warp_endpoint"); } }
+                    MenuItem { title: @tr("Find resolvers"); enabled: root.scan-find-available; activated => { root.action("scan_find_resolvers"); } }
                     MenuSeparator { }
                     Menu {
                         title: @tr("Test");
@@ -773,6 +804,7 @@ export component MainWindow inherits Window {
     if root.routes-open: RoutesManager {
         routes: root.route-rows;
         clicked(what, id) => { root.routes-clicked(what, id); }
+        manage-ip-lists => { root.action("ipl_open"); }
         closed => { root.routes-open = false; }
     }
 
@@ -786,6 +818,7 @@ export component MainWindow inherits Window {
         accepted => { root.form-accepted(); }
         cancelled => { root.form-title = ""; }
         json => { root.form-json(); }
+        button(a) => { root.action(a); }
     }
 
     if root.editor-title != "": ProfileEditor {
@@ -824,6 +857,44 @@ export component MainWindow inherits Window {
         cancelled => { root.group-dialog-open = false; }
         button(b) => { root.group-dialog-button(b); }
         url-edited(t) => { root.group-dialog-url-edited(t); }
+    }
+
+    if root.si-open: ScanInstanceDialog {
+        view: root.si-view;
+        base-lists: root.si-base-lists;
+        base-index <=> root.si-base-index;
+        stop-after <=> root.si-stop-after;
+        concurrency <=> root.si-concurrency;
+        rows: root.si-rows;
+        action(a) => { root.action(a); }
+    }
+
+    if root.ipl-open: IpListsDialog {
+        rows: root.ipl-rows;
+        current <=> root.ipl-current;
+        importing: root.ipl-importing;
+        drop-row: root.ipl-drop-row;
+        action(a) => { root.action(a); }
+    }
+
+    if root.ipe-open: EditIpListDialog {
+        view: root.ipe-view;
+        name <=> root.ipe-name;
+        kind <=> root.ipe-kind;
+        url <=> root.ipe-url;
+        auto-update <=> root.ipe-auto-update;
+        interval <=> root.ipe-interval;
+        entries <=> root.ipe-entries;
+        action(a) => { root.action(a); }
+    }
+
+    if root.sgp-kind != "": ScannerPrompt {
+        title: root.sgp-title;
+        label: root.sgp-label;
+        multiline: root.sgp-multiline;
+        text <=> root.sgp-text;
+        accepted => { root.action("ipl_prompt_ok"); }
+        cancelled => { root.sgp-kind = ""; }
     }
 
     // A question (`QMessageBox::question`).

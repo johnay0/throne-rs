@@ -1,5 +1,6 @@
-// The Routing Profiles list of `DialogManageRoutes`: each profile with its kind; New, Edit, Delete and Use.
-import { Button, ScrollView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+// The Routing Profiles list of `DialogManageRoutes`: each profile with its kind; New, Edit, Delete and Use;
+// and the IP Lists box with its "Manage IP lists" button.
+import { Button, GroupBox, ScrollView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
 
 export struct RouteRow {
     id: int,
@@ -13,6 +14,7 @@ export component RoutesManager inherits Rectangle {
     in property <[RouteRow]> routes;
     // "edit" / "delete" / "use" a profile, or "new".
     callback clicked(string, int);
+    callback manage-ip-lists();
     callback closed();
 
     background: #00000080;
@@ -43,6 +45,25 @@ export component RoutesManager inherits Rectangle {
                             Button { text: @tr("Edit"); clicked => { root.clicked("edit", r.id); } }
                             Button { text: @tr("Delete"); clicked => { root.clicked("delete", r.id); } }
                         }
+                    }
+                }
+            }
+            GroupBox {
+                title: @tr("IP Lists");
+                vertical-stretch: 0;
+                HorizontalLayout {
+                    alignment: stretch;
+                    spacing: 6px;
+                    Text {
+                        text: @tr("Address and resolver lists that profiles, groups and DNS tunnels use.");
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        color: Palette.foreground.transparentize(0.4);
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button { text: @tr("Manage IP lists"); clicked => { root.manage-ip-lists(); } }
                     }
                 }
             }

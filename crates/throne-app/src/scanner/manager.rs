@@ -501,28 +501,6 @@ impl ScanManager {
         self.emit(ScanEvent::ListsChanged);
     }
 
-    /// `EnsureResultList`: a running scan's worker owns its row and creates the list itself.
-    pub fn ensure_result_list(&self, scan_id: i64) -> i64 {
-        let Ok(db) = self.db() else {
-            return -1;
-        };
-        let Some(mut scan) = db.ip_scan(scan_id).ok().flatten() else {
-            return -1;
-        };
-        if self.is_running(scan_id) {
-            return scan.result_list_id;
-        }
-        let previous = scan.result_list_id;
-        let Ok(id) = db.ensure_scan_result_list(&mut scan) else {
-            return -1;
-        };
-        if id != previous {
-            let _ = db.save_ip_scan(&scan);
-            self.emit(ScanEvent::ListsChanged);
-        }
-        id
-    }
-
     pub fn notify_scans_changed(&self) {
         self.emit(ScanEvent::ScansChanged);
     }

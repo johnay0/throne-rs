@@ -151,6 +151,8 @@ struct View {
     rt_request: Option<throne_proto::TestRouteRequest>,
     /// The test the data view follows (`testPanelSeeded` until `testPanelsCleared`).
     test: Option<TestRun>,
+    /// The IP Lists and Find resolvers dialogs.
+    scangui: crate::scanner_gui::State,
 }
 
 struct TestRun {
@@ -2598,6 +2600,8 @@ impl Ctx {
 
     /// `CheckAutoUpdate`: subscriptions whose interval has passed update in the background.
     fn check_auto_update(&self) {
+        // IP lists with a URL source (`IpListUpdater::CheckAutoUpdate`).
+        self.scangui("ipl_check_auto_update");
         let Some(db) = self.db() else { return };
         let groups = db.groups().unwrap_or_default();
         let settings = crate::assemble::settings(&db);
@@ -3496,6 +3500,28 @@ impl Ctx {
                 }
             });
         });
+    }
+
+    /// Forwards an action to the IP Lists and Find resolvers dialogs.
+    fn scangui(&self, name: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let (state, form_profile) = {
+            let v = self.view.borrow();
+            (v.scangui.clone(), v.form.as_ref().map(|f| f.profile_id))
+        };
+        let saved = |id| {
+            self.note_profile_edited(id);
+            self.reload_profiles();
+        };
+        let env = crate::scanner_gui::Env {
+            ui: &ui,
+            db_path: &self.db_path,
+            scanner: self.scanner.as_ref(),
+            current_profile: self.current_profile(),
+            form_profile,
+            profile_saved: &saved,
+        };
+        state.action(&env, name);
     }
 
     /// `DialogWarpFinder::start`: a fresh search from the profile as it is now.
@@ -4666,12 +4692,15 @@ impl Ctx {
                         .is_some_and(|p| throne_model::scanner::profiles::is_warp_scan_profile(&p));
                     ui.set_warp_finder_available(warp && self.scanner.is_some());
                 }
+                self.scangui("scan_refresh_menu");
             }
             "scan_changed" => {
                 self.render_data_view();
                 self.render_warp_finder();
+                self.scangui(name);
             }
-            "scan_lists_changed" => {}
+            // The IP Lists and Find resolvers dialogs (`scanner_gui`).
+            n if n.starts_with("ipl_") || n.starts_with("scan_") => self.scangui(n),
             "wf_run" => {
                 let running = self.view.borrow().wf_run;
                 match (running, &self.scanner) {
