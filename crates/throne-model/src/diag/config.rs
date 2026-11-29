@@ -316,6 +316,86 @@ pub fn apply(
     Ok((outbound, warnings))
 }
 
+/// What the window's editor saves (`DialogEditProfile::accept`, then `ProfileService::Save`): the edited bean
+/// once its `Validate` finds no error. Direct and Extra Core, which `ApplyConfig` takes only from the window, and
+/// OpenVPN/OpenConnect, whose editor may set what only the window can set, are stored as their `ExportToJson`
+/// writes them; the other types go through [`apply`] as the JSON editor does.
+pub fn apply_window(
+    profile: &Profile,
+    bean: Map<String, Value>,
+    hop: HopLookup,
+) -> Result<(Outbound, Vec<String>), Refusal> {
+    let kind = profile.kind().to_owned();
+    let stored = match kind.as_str() {
+        "direct" => {
+            let mut out = bean.clone();
+            out.insert("type".into(), "direct".into());
+            if out.get("tag").and_then(Value::as_str) == Some("") {
+                out.remove("tag");
+            }
+            out
+        }
+        "extracore" => extracore_json(&bean),
+        "openvpn" => crate::vpn::OpenVpn::from_json(&bean, false)
+            .map(|p| p.to_json())
+            .ok_or_else(|| invalid("The outbound is not a valid openvpn outbound".into(), &[]))?,
+        "openconnect" => crate::vpn::OpenConnect::from_json(&bean, false)
+            .map(|p| p.to_json())
+            .ok_or_else(|| {
+                invalid(
+                    "The outbound is not a valid openconnect outbound".into(),
+                    &[],
+                )
+            })?,
+        _ => return apply(profile, &ConfigInput::Outbound(bean), hop),
+    };
+    let issues = super::validate::issues(&kind, &stored);
+    let errors: Vec<String> = issues
+        .iter()
+        .filter(|i| i.is_error())
+        .map(Issue::line)
+        .collect();
+    if !errors.is_empty() {
+        return Err(invalid("The profile is not valid".into(), &errors));
+    }
+    let warnings = issues
+        .iter()
+        .filter(|i| !i.is_error())
+        .map(Issue::line)
+        .collect();
+    Ok((Outbound::from_json(stored), warnings))
+}
+
+/// `extracore::ParseFromJson` + `ExportToJson`: every field written, with the bean's defaults.
+pub fn extracore_json(o: &Map<String, Value>) -> Map<String, Value> {
+    let text = |k: &str, d: &str| -> Value {
+        o.get(k)
+            .map_or(d, |v| v.as_str().unwrap_or_default())
+            .into()
+    };
+    let mut out = Map::new();
+    out.insert("name".into(), text("name", ""));
+    out.insert("type".into(), "extracore".into());
+    out.insert("socks_address".into(), text("socks_address", "127.0.0.1"));
+    let port = o.get("socks_port").map_or(1080, |v| {
+        v.as_i64()
+            .or_else(|| v.as_f64().map(|f| f as i64))
+            .unwrap_or(0)
+    });
+    out.insert("socks_port".into(), port.into());
+    out.insert("extra_core_path".into(), text("extra_core_path", ""));
+    out.insert("extra_core_args".into(), text("extra_core_args", ""));
+    out.insert("extra_core_conf".into(), text("extra_core_conf", ""));
+    out.insert(
+        "no_logs".into(),
+        o.get("no_logs")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            .into(),
+    );
+    out
+}
+
 /// A profile parsed for `ApplyConfig` that keeps its own shape: its `StripForeignState`, `Validate` and
 /// stored bean.
 trait OwnShape {

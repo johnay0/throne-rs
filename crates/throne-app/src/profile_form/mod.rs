@@ -10,8 +10,6 @@
 //! when Security turns to tls), so fields the form does not show, and fields it shows but nobody touched,
 //! keep their stored form, as `fragmentLoadedIndex` does for the fragment combo in 1.4.5.
 
-// Wired into the window by the controller; until then only the tests use it.
-
 use serde_json::{Map, Value};
 use throne_model::diag::{Issue, Severity, validate};
 
@@ -121,6 +119,8 @@ pub enum Bind {
         &'static [&'static str],
     ),
     Custom(Codec),
+    /// A button: the window action it runs; nothing is stored.
+    Action(&'static str),
 }
 
 #[derive(Clone, Copy)]
@@ -226,15 +226,14 @@ fn custom(
     Row::new(key, label, kind, Bind::Custom(Codec { get, set }))
 }
 
+/// A push button running the window action `action`.
+fn button(key: &'static str, label: &'static str, action: &'static str) -> Row {
+    Row::new(key, label, Kind::Button, Bind::Action(action))
+}
+
 /// `ResolverSourceWidget`'s "Find resolvers": the scan dialog on the profile as last saved.
 fn find_resolvers() -> Row {
-    custom(
-        "find_resolvers",
-        "Find resolvers",
-        Kind::Button,
-        |_| "scan_form_find".into(),
-        |_, _, _| {},
-    )
+    button("find_resolvers", "Find resolvers", "scan_form_find")
 }
 
 pub struct Section {
@@ -248,6 +247,29 @@ pub struct Form {
     pub sections: Vec<Section>,
     /// Run after an edit is written (what the type's `onEnd` keeps consistent across rows).
     pub finish: Option<fn(&mut Obj, &Ctx)>,
+    /// Groups whose shown rows are written on every save, as 1.4.5 writes a whole sub-dialog's cache back.
+    pub always: &'static [&'static str],
+    /// Combo boxes whose items come from the database (OTP entries, IP lists, …), by row key.
+    pub choices: Vec<(&'static str, Choices)>,
+}
+
+/// A combo box's items read at run time: the labels shown and the values stored (`currentData()`).
+#[derive(Debug, Clone, Default)]
+pub struct Choices {
+    pub labels: Vec<String>,
+    pub stored: Vec<String>,
+}
+
+impl Choices {
+    fn label(&self, stored: &str) -> Option<&str> {
+        let i = self.stored.iter().position(|s| s == stored)?;
+        self.labels.get(i).map(String::as_str)
+    }
+
+    fn stored(&self, label: &str) -> Option<&str> {
+        let i = self.labels.iter().position(|l| l == label)?;
+        self.stored.get(i).map(String::as_str)
+    }
 }
 
 impl Form {
@@ -265,6 +287,16 @@ impl Form {
 
     pub fn index(&self, key: &str) -> Option<usize> {
         self.rows().position(|r| r.key == key)
+    }
+
+    /// Sets the items of the combo box `key` (labels shown, values stored).
+    pub fn set_choices(&mut self, key: &'static str, labels: Vec<String>, stored: Vec<String>) {
+        self.choices.retain(|(k, _)| *k != key);
+        self.choices.push((key, Choices { labels, stored }));
+    }
+
+    pub fn choices(&self, key: &str) -> Option<&Choices> {
+        self.choices.iter().find(|(k, _)| *k == key).map(|(_, c)| c)
     }
 }
 
@@ -418,9 +450,18 @@ fn parse_int(text: &str) -> Option<i64> {
 
 // ---- Reading and writing rows ------------------------------------------------------------------------
 
-fn read(row: &Row, o: &Obj) -> String {
+fn read(form: &Form, row: &Row, o: &Obj) -> String {
+    let raw = read_raw(row, o);
+    match form.choices(row.key) {
+        Some(c) => c.label(&raw).map_or(raw.clone(), str::to_owned),
+        None => raw,
+    }
+}
+
+fn read_raw(row: &Row, o: &Obj) -> String {
     let path = match row.bind {
         Bind::Custom(c) => return (c.get)(o),
+        Bind::Action(a) => return a.into(),
         Bind::Str(p) | Bind::Text(p) | Bind::Int(p) | Bind::Pos(p) | Bind::Flag(p) => p,
         Bind::List(p, _) | Bind::Lines(p) | Bind::Map(p, _, _) => p,
     };
@@ -448,8 +489,13 @@ fn read(row: &Row, o: &Obj) -> String {
 fn write(row: &Row, o: &mut Obj, value: &str, ctx: &Ctx) {
     let keep_spaces = matches!(row.kind, Kind::Password | Kind::Lines);
     let v = if keep_spaces { value } else { value.trim() };
+    let v = match ctx.form.choices(row.key) {
+        Some(c) => c.stored(v).unwrap_or(v),
+        None => v,
+    };
     match row.bind {
         Bind::Custom(c) => (c.set)(o, v, ctx),
+        Bind::Action(_) => {}
         Bind::Str(p) => put_str(o, p, v),
         Bind::Text(p) => put(o, p, Some(v.into())),
         Bind::Int(p) => {
@@ -488,7 +534,7 @@ fn write(row: &Row, o: &mut Obj, value: &str, ctx: &Ctx) {
 
 /// The values the widgets show for `outbound`.
 pub fn load(form: &Form, outbound: &Obj) -> Vec<String> {
-    form.rows().map(|r| read(r, outbound)).collect()
+    form.rows().map(|r| read(form, r, outbound)).collect()
 }
 
 /// The edited outbound: `original` with the shown rows that changed (and the rows they reset) written.
@@ -504,7 +550,10 @@ pub fn store(form: &Form, values: &[String], original: &Obj) -> Obj {
             continue;
         }
         let changed = *value != loaded[i];
-        let force = row.groups.iter().any(|g| forced.contains(g));
+        let force = row
+            .groups
+            .iter()
+            .any(|g| forced.contains(g) || form.always.contains(g));
         if changed || force {
             write(row, &mut out, value, &ctx);
             wrote = true;
@@ -517,6 +566,109 @@ pub fn store(form: &Form, values: &[String], original: &Obj) -> Obj {
         finish(&mut out, &ctx);
     }
     out
+}
+
+/// The form's values as the editor opens on `original`: the combo boxes filled from the database, the rows
+/// loaded, then what the editor reads from the settings ([`apply_settings`]).
+pub fn prepare(
+    form: &mut Form,
+    original: &Obj,
+    db: &throne_db::Database,
+    settings: &throne_model::Settings,
+    new_profile: bool,
+) -> Vec<String> {
+    fill_choices(form, db);
+    let mut values = load(form, original);
+    apply_settings(form, &mut values, original, settings, new_profile);
+    values
+}
+
+/// The items of the rows whose combo boxes list database rows.
+fn fill_choices(form: &mut Form, db: &throne_db::Database) {
+    // `otp_profile`: None, then the OTP entries by their display names.
+    if form.index("otp_profile_id").is_some() {
+        let (mut labels, mut stored) = (vec!["None".to_owned()], vec![String::new()]);
+        for p in db.otp_profiles().unwrap_or_default() {
+            labels.push(throne_model::otp::display_name(&p.entry));
+            stored.push(p.id.to_string());
+        }
+        form.set_choices("otp_profile_id", labels, stored);
+    }
+}
+
+/// What a 1.4.5 editor reads from the settings when it opens: the multiplex rows show `CustomSettings()` (the
+/// profile's own settings over the Preset Settings' multiplex, all of them when it has none, as the Custom dialog
+/// opens), and a new profile starts with the global uTLS fingerprint where the type can use one.
+pub fn apply_settings(
+    form: &Form,
+    values: &mut [String],
+    original: &Obj,
+    st: &throne_model::Settings,
+    new_profile: bool,
+) {
+    let mut set = |key: &str, v: String| {
+        if let Some(i) = form.index(key) {
+            values[i] = v;
+        }
+    };
+    if form.index("multiplex.protocol").is_some() {
+        let positive = |n: i64| if n > 0 { n.to_string() } else { String::new() };
+        let (mut protocol, mut by_connections) =
+            (st.mux_protocol.clone(), st.mux_mode == "max_connections");
+        let (mut streams, mut connections, mut min) = (
+            st.mux_concurrency,
+            st.mux_max_connections,
+            st.mux_min_streams,
+        );
+        let (mut padding, mut brutal) = (st.mux_padding, st.mux_brutal);
+        let (mut up, mut down) = (st.mux_brutal_up_mbps, st.mux_brutal_down_mbps);
+        if mux_own(original) {
+            let int = |k: &str| {
+                get(original, &format!("multiplex.{k}"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+            };
+            let own = get_str(original, "multiplex.protocol");
+            if !own.is_empty() {
+                protocol = own;
+            }
+            if int("max_connections") > 0 {
+                by_connections = true;
+                connections = int("max_connections");
+                min = int("min_streams");
+            } else if int("max_streams") > 0 {
+                by_connections = false;
+                streams = int("max_streams");
+            }
+            padding = get_bool(original, "multiplex.padding");
+            brutal = get_bool(original, "multiplex.brutal.enabled");
+            if brutal {
+                up = int("brutal.up_mbps");
+                down = int("brutal.down_mbps");
+            }
+        }
+        set("multiplex.protocol", protocol);
+        set(
+            "multiplex.mode",
+            MUX_MODES[usize::from(by_connections)].into(),
+        );
+        set("multiplex.max_streams", positive(streams));
+        set("multiplex.max_connections", positive(connections));
+        set("multiplex.min_streams", positive(min));
+        set("multiplex.padding", padding.to_string());
+        set("multiplex.brutal", brutal.to_string());
+        set("multiplex.brutal.up_mbps", positive(up));
+        set("multiplex.brutal.down_mbps", positive(down));
+    }
+    if new_profile && let Some(i) = form.index("tls.utls.fingerprint") {
+        // Only where the row is enabled: a type without uTLS, or with limited TLS, starts with none.
+        let usable = form
+            .row(i)
+            .is_some_and(|r| !matches!(r.enable, Cond::Never));
+        if usable {
+            values[i] = st.utls_fingerprint.trim().to_owned();
+        }
+    }
 }
 
 /// Whether each row is shown and enabled for these values.
@@ -538,8 +690,11 @@ pub fn states(form: &Form, values: &[String]) -> Vec<RowState> {
 
 /// The options a combo box shows: the row's, plus a stored value they lack (1.4.5 adds an unknown
 /// transport the same way, so it is shown and flagged rather than silently replaced).
-pub fn options(row: &Row, value: &str) -> Vec<String> {
-    let mut out: Vec<String> = row.options.iter().map(|s| (*s).to_owned()).collect();
+pub fn options(form: &Form, row: &Row, value: &str) -> Vec<String> {
+    let mut out: Vec<String> = match form.choices(row.key) {
+        Some(c) => c.labels.clone(),
+        None => row.options.iter().map(|s| (*s).to_owned()).collect(),
+    };
     if row.kind == Kind::Choice && !out.iter().any(|o| o == value) {
         out.push(value.to_owned());
     }
@@ -553,6 +708,29 @@ pub fn edit(values: &mut [String], row: usize, text: &str) {
     }
 }
 
+/// The row `key`'s text (a button filling a field, or a test).
+pub fn set_by_key(form: &Form, values: &mut [String], key: &str, text: &str) {
+    if let Some(i) = form.index(key) {
+        edit(values, i, text);
+    }
+}
+
+/// `QUuid::createUuid()` without braces: a random (version 4) UUID.
+pub fn new_uuid() -> String {
+    let mut b = throne_api::protocol::random_bytes::<16>();
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}
+
 /// A check box.
 pub fn toggle(values: &mut [String], row: usize, checked: bool) {
     edit(values, row, if checked { "true" } else { "false" });
@@ -562,7 +740,7 @@ pub fn toggle(values: &mut [String], row: usize, checked: bool) {
 pub fn choose(form: &Form, values: &mut [String], row: usize, index: usize) {
     let Some(r) = form.row(row) else { return };
     let current = values.get(row).cloned().unwrap_or_default();
-    if let Some(option) = options(r, &current).get(index) {
+    if let Some(option) = options(form, r, &current).get(index) {
         edit(values, row, option);
     }
 }
@@ -730,7 +908,7 @@ pub fn view(form: &Form, values: &[String], checked: &Checked) -> Vec<SectionVie
                     let i = index;
                     index += 1;
                     let value = values.get(i).cloned().unwrap_or_default();
-                    let opts = options(r, &value);
+                    let opts = options(form, r, &value);
                     let current = opts
                         .iter()
                         .position(|o| *o == value)
@@ -1709,6 +1887,8 @@ fn assemble_with(
         title: title.into(),
         sections,
         finish: None,
+        always: if t.mux { &["mux"] } else { &[] },
+        choices: Vec::new(),
     }
 }
 
@@ -1895,7 +2075,13 @@ fn vmess() -> Form {
         "vmess",
         "VMess",
         V2,
-        vec![text("uuid", "UUID"), aid, security, encoding],
+        vec![
+            text("uuid", "UUID"),
+            button("uuidgen", "Generate UUID", "pf_uuid:uuid"),
+            aid,
+            security,
+            encoding,
+        ],
     )
 }
 

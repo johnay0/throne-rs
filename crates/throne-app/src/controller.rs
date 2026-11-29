@@ -2369,12 +2369,15 @@ impl Ctx {
         if p.profile_type == "chain" {
             return self.open_chain(p);
         }
-        let Some(form) = crate::profile_form::form_for(&p.profile_type) else {
+        let Some(mut form) = crate::profile_form::form_for(&p.profile_type) else {
             return self.open_editor(p);
         };
-        let Some(ui) = self.ui.upgrade() else { return };
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
         let original = p.outbound.json().clone();
-        let values = crate::profile_form::load(&form, &original);
+        let settings = crate::assemble::settings(&db);
+        let values = crate::profile_form::prepare(&mut form, &original, &db, &settings, false);
         let lists: Vec<(i64, String)> = (self.db())
             .and_then(|db| db.ip_lists(false).ok())
             .unwrap_or_default()
@@ -2520,7 +2523,7 @@ impl Ctx {
 
     /// OK: the stored outbound through `ApplyConfig`'s checks, as the JSON editor saves.
     fn form_accepted(&self) {
-        use throne_model::diag::config::{ConfigInput, Refusal, apply};
+        use throne_model::diag::config::Refusal;
         let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
             return;
         };
@@ -2554,8 +2557,9 @@ impl Ctx {
                 .flatten()
                 .map(|p| p.profile_type.clone())
         };
-        let input = ConfigInput::Outbound(out);
-        let result = throne_model::diag::validate::with_env(env, || apply(&profile, &input, &hop));
+        let result = throne_model::diag::validate::with_env(env, || {
+            throne_model::diag::config::apply_window(&profile, out, &hop)
+        });
         let (outbound, warnings) = match result {
             Ok(r) => r,
             Err(Refusal::Status(_, _, message)) => return self.render_form(Some(&message)),
@@ -5843,6 +5847,7 @@ impl Ctx {
                 }
             }
             "form_ok" if cfg!(debug_assertions) => self.form_accepted(),
+            a if a.starts_with("pf_") => self.form_action(a),
             set if cfg!(debug_assertions) && set.starts_with("rt_set:") => {
                 if let (Some(ui), Some((field, value))) =
                     (self.ui.upgrade(), set["rt_set:".len()..].split_once(':'))
@@ -6586,6 +6591,7 @@ use crate::data_view::readable_size;
 
 mod chain;
 mod move_group;
+mod profile_forms;
 mod profiles_table;
 mod route_editor;
 mod route_share;
