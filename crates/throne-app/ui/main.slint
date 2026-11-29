@@ -16,12 +16,13 @@ import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
 import { TextViewer } from "text_viewer.slint";
+import { SubscriptionCard, SubscriptionDetails, SubCard, SubDetailRow } from "sub_card.slint";
 import { UpdateDialog } from "update_dialog.slint";
 import { WarpFinderDialog } from "warp_finder.slint";
 import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
 import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow }
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -134,6 +135,13 @@ export component MainWindow inherits Window {
     in property <bool> wf-run-enabled: true;
     // `menu_find_warp_endpoint` is enabled for one WARP profile.
     in property <bool> warp-finder-available;
+    // The subscription info card and its details.
+    in property <SubCard> sub-card;
+    in-out property <string> sub-details-title: "";
+    in property <[SubDetailRow]> sub-details-rows;
+    in property <string> sub-details-announcement;
+    in property <bool> sub-details-website;
+    in property <bool> sub-details-support;
     // The update offer.
     in-out property <string> update-title: "";
     in property <string> update-heading;
@@ -472,6 +480,11 @@ export component MainWindow inherits Window {
                 }
             }
 
+            if root.sub-card.visible: SubscriptionCard {
+                card: root.sub-card;
+                clicked(what) => { root.action("sub_" + what); }
+            }
+
             // `ProfilesTableFilterHeader`: Type, Address (or port=N, port=min:max) and Name.
             if root.filter-open: HorizontalBox {
                 padding: 0;
@@ -694,6 +707,18 @@ export component MainWindow inherits Window {
         notice: root.update-notice;
         can-update: root.update-can-update;
         clicked(what) => { root.update-title = ""; root.action("update_" + what); }
+    }
+
+    if root.sub-details-title != "": SubscriptionDetails {
+        title: root.sub-details-title;
+        rows: root.sub-details-rows;
+        announcement: root.sub-details-announcement;
+        has-website: root.sub-details-website;
+        has-support: root.sub-details-support;
+        clicked(what) => {
+            if (what == "close") { root.sub-details-title = ""; }
+            root.action("sub_details_" + what);
+        }
     }
 
     if root.viewer-title != "": TextViewer {

@@ -5651,6 +5651,7 @@ dependencies = [
  "futures-lite",
  "image",
  "ksni",
+ "md-5",
  "png 0.18.1",
  "qrcodegen",
  "rqrr",

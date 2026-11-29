@@ -522,6 +522,18 @@ msgstr "使用"
 msgid "New"
 msgstr "新建"
 
+msgid "Portal"
+msgstr "门户"
+
+msgid "Support"
+msgstr "支持"
+
+msgid "Announcement"
+msgstr "通告"
+
+msgid "Website"
+msgstr "网站"
+
 msgid "Waiting for traffic"
 msgstr "正在等待流量"
 
@@ -587,6 +599,36 @@ msgstr "可用的端点将显示在这里"
 
 msgid "Use endpoint"
 msgstr "使用此端点"
+
+msgid "Every %1"
+msgstr "每隔 %1"
+
+msgid "Expires: %1"
+msgstr "过期: %1"
+
+msgid "Auto-update: every %1"
+msgstr "自动更新: 每隔 %1"
+
+msgid "Provider"
+msgstr "提供方"
+
+msgid "%1 of %2 used (%3%)"
+msgstr "已用 %1，共 %2（%3%）"
+
+msgid "%1 used, no limit"
+msgstr "已用 %1，无限制"
+
+msgid "Expired"
+msgstr "过期"
+
+msgid "Expires"
+msgstr "过期"
+
+msgid "Last updated"
+msgstr "上次更新"
+
+msgid "Auto-update"
+msgstr "自动更新"
 
 msgid "Not Running"
 msgstr "未在运行"

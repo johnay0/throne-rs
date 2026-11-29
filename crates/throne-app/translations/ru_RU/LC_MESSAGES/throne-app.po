@@ -522,6 +522,18 @@ msgstr "Использовать"
 msgid "New"
 msgstr "Создать"
 
+msgid "Portal"
+msgstr "Портал"
+
+msgid "Support"
+msgstr "Поддержка"
+
+msgid "Announcement"
+msgstr "Объявление"
+
+msgid "Website"
+msgstr "Веб-сайт"
+
 msgid "Waiting for traffic"
 msgstr "Ожидание трафика"
 
@@ -587,6 +599,36 @@ msgstr "Здесь появятся рабочие конечные точки"
 
 msgid "Use endpoint"
 msgstr "Использовать конечную точку"
+
+msgid "Every %1"
+msgstr "Раз в %1"
+
+msgid "Expires: %1"
+msgstr "Истекает: %1"
+
+msgid "Auto-update: every %1"
+msgstr "Автообновление: раз в %1"
+
+msgid "Provider"
+msgstr "Провайдер"
+
+msgid "%1 of %2 used (%3%)"
+msgstr "Использовано %1 из %2 (%3%)"
+
+msgid "%1 used, no limit"
+msgstr "Использовано %1, без ограничений"
+
+msgid "Expired"
+msgstr "Истекла"
+
+msgid "Expires"
+msgstr "Истекает"
+
+msgid "Last updated"
+msgstr "Последнее обновление"
+
+msgid "Auto-update"
+msgstr "Автообновление"
 
 msgid "Not Running"
 msgstr "Не запущен"

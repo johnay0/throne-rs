@@ -33,6 +33,7 @@ mod settings_api;
 mod settings_dialog;
 mod smoke;
 mod sub;
+mod sub_card;
 mod testrunner;
 mod traffic_graph;
 mod tray;

@@ -696,6 +696,7 @@ impl App {
                     ctx.render_auto_selector();
                     ctx.render_data_view();
                     ctx.render_warp_finder();
+                    ctx.render_sub_card();
                     // `POST /v1/shutdown` / `/v1/restart` through the window's API.
                     let exit = ctx.api.borrow().as_ref().and_then(|a| a.exit_requested());
                     if let Some(restart) = exit {
@@ -855,7 +856,227 @@ impl Ctx {
         self.reload_profiles();
     }
 
+    /// `SubscriptionInfoCard::updateData` for the current group.
+    fn render_sub_card(&self) {
+        use crate::sub_card as sc;
+        let Some(ui) = self.ui.upgrade() else { return };
+        let group = self.current_gid().and_then(|gid| {
+            self.view
+                .borrow()
+                .groups
+                .iter()
+                .find(|g| g.id == gid)
+                .cloned()
+        });
+        let Some(group) = group.filter(sc::has_subscription) else {
+            if ui.get_sub_card().visible {
+                ui.set_sub_card(crate::SubCard::default());
+            }
+            return;
+        };
+        let Some(db) = self.db() else { return };
+        let settings = crate::assemble::settings(&db);
+        let s = &group.sub_info;
+        let t = now();
+        let tr = crate::i18n::tr;
+        let pct = sc::percent_used(s);
+        let (interval, source) = throne_sub::resolve_auto_update_plan(&group, &settings);
+        let every =
+            tr("Every %1").replace("%1", &crate::runtime_stats::humanize_duration(interval));
+        let seen: Vec<String> = db
+            .setting("sub_announce_seen")
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        let hash = sc::announcement_hash(&sc::announcement_text(s));
+        let card = crate::SubCard {
+            visible: true,
+            title: group.name.clone().into(),
+            has_quota: s.has_quota,
+            quota_progress: if s.total > 0 {
+                (pct / 100.0) as f32
+            } else {
+                1.0
+            },
+            quota_danger: sc::is_expired(s, t) || (s.total > 0 && pct >= 90.0),
+            quota_text: if s.total > 0 {
+                format!(
+                    "{} · {}%",
+                    sc::quota_usage(s.upload + s.download, s.total),
+                    pct as i64
+                )
+            } else {
+                sc::quota_usage(s.upload + s.download, s.total)
+            }
+            .into(),
+            expiry_text: sc::expiry_text(s.expire, t).into(),
+            expiry_urgent: s.expire > 0 && sc::expiry_urgent(s.expire, t),
+            expiry_tip: tr("Expires: %1")
+                .replace("%1", &display_time(s.expire))
+                .into(),
+            interval_text: if interval > 0 {
+                every.clone()
+            } else {
+                String::new()
+            }
+            .into(),
+            interval_tip: if interval > 0 {
+                std::iter::once(
+                    tr("Auto-update: every %1")
+                        .replace("%1", &crate::runtime_stats::humanize_duration(interval)),
+                )
+                .chain(sc::auto_update_source(source, s))
+                .collect::<Vec<_>>()
+                .join("\n")
+            } else {
+                String::new()
+            }
+            .into(),
+            has_portal: sc::link_url(&s.web_url, false).is_some(),
+            has_support: sc::link_url(&s.support_url, true).is_some(),
+            announce_unseen: !hash.is_empty() && hash != sc::seen_hash(&seen, group.id),
+        };
+        if ui.get_sub_card() != card {
+            ui.set_sub_card(card);
+        }
+    }
+
+    /// `SubscriptionInfoCard::showDetails`: opening it marks the announcement seen.
+    fn show_sub_details(&self) {
+        use crate::sub_card as sc;
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let group = self.current_gid().and_then(|gid| {
+            self.view
+                .borrow()
+                .groups
+                .iter()
+                .find(|g| g.id == gid)
+                .cloned()
+        });
+        let Some(group) = group.filter(sc::has_subscription) else {
+            return;
+        };
+        let s = &group.sub_info;
+        let (t, tr) = (now(), crate::i18n::tr);
+        let announce = sc::announcement_text(s);
+        let hash = sc::announcement_hash(&announce);
+        if !hash.is_empty() {
+            let seen: Vec<String> = db
+                .setting("sub_announce_seen")
+                .ok()
+                .flatten()
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default();
+            if sc::seen_hash(&seen, group.id) != hash {
+                let ids: Vec<i64> = db
+                    .groups()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|g| g.id)
+                    .collect();
+                let stored = sc::store_seen(&seen, group.id, &hash, &ids);
+                let _ = db.set_setting(
+                    "sub_announce_seen",
+                    &serde_json::to_string(&stored).unwrap_or_default(),
+                );
+            }
+        }
+        let mut rows = Vec::new();
+        let mut row = |label: String, text: String, danger: bool| {
+            rows.push(crate::SubDetailRow {
+                label: label.into(),
+                text: text.into(),
+                danger,
+            });
+        };
+        if !s.title.is_empty() && s.title != group.name {
+            row(tr("Provider"), s.title.clone(), false);
+        }
+        if s.has_quota {
+            let used = sc::quota_size(s.upload + s.download);
+            row(
+                tr("Traffic"),
+                if s.total > 0 {
+                    tr("%1 of %2 used (%3%)")
+                        .replacen("%1", &used, 1)
+                        .replacen("%2", &sc::quota_size(s.total), 1)
+                        .replacen("%3", &(sc::percent_used(s) as i64).to_string(), 1)
+                } else {
+                    tr("%1 used, no limit").replace("%1", &used)
+                },
+                false,
+            );
+        }
+        if s.expire > 0 {
+            let when = display_time(s.expire);
+            if sc::is_expired(s, t) {
+                row(tr("Expired"), when, true);
+            } else {
+                row(
+                    tr("Expires"),
+                    format!("{when} ({})", sc::expiry_text(s.expire, t)),
+                    sc::expiry_urgent(s.expire, t),
+                );
+            }
+        }
+        if group.sub_last_update > 0 {
+            row(
+                tr("Last updated"),
+                display_time(group.sub_last_update),
+                false,
+            );
+        }
+        let settings = crate::assemble::settings(&db);
+        let (interval, source) = throne_sub::resolve_auto_update_plan(&group, &settings);
+        if interval > 0 {
+            let lines: Vec<String> = std::iter::once(
+                tr("Every %1").replace("%1", &crate::runtime_stats::humanize_duration(interval)),
+            )
+            .chain(sc::auto_update_source(source, s))
+            .collect();
+            row(tr("Auto-update"), lines.join("\n"), false);
+        }
+        ui.set_sub_details_rows(ModelRc::new(VecModel::from(rows)));
+        ui.set_sub_details_announcement(announce.into());
+        ui.set_sub_details_website(sc::link_url(&s.web_url, false).is_some());
+        ui.set_sub_details_support(sc::link_url(&s.support_url, true).is_some());
+        ui.set_sub_details_title(group.name.clone().into());
+        self.render_sub_card();
+    }
+
+    /// The current group's portal or support link in the browser.
+    fn open_sub_link(&self, support: bool) {
+        let group = self.current_gid().and_then(|gid| {
+            self.view
+                .borrow()
+                .groups
+                .iter()
+                .find(|g| g.id == gid)
+                .cloned()
+        });
+        let Some(g) = group else { return };
+        let link = if support {
+            crate::sub_card::link_url(&g.sub_info.support_url, true)
+        } else {
+            crate::sub_card::link_url(&g.sub_info.web_url, false)
+        };
+        if let Some(url) = link {
+            let opener = if cfg!(windows) {
+                "explorer"
+            } else if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            };
+            let _ = std::process::Command::new(opener).arg(url).spawn();
+        }
+    }
+
     fn reload_profiles(&self) {
+        self.render_sub_card();
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(gid) = self.current_gid() else {
             ui.set_profiles(ModelRc::new(
@@ -4709,6 +4930,10 @@ impl Ctx {
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
             "palette_open" => self.palette_open(),
+            "sub_details" => self.show_sub_details(),
+            "sub_portal" | "sub_details_website" => self.open_sub_link(false),
+            "sub_support" | "sub_details_support" => self.open_sub_link(true),
+            "sub_details_close" => {}
             // `ScreenQr::ScanScreens`: the window steps aside while the screens are captured.
             "menu_scan_qr" => {
                 let Some(ui) = self.ui.upgrade() else { return };

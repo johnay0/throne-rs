@@ -36,6 +36,7 @@ base64 = "0.23.1"
 png = "0.18"
 qrcodegen = "1.8.0"
 rqrr = "0.10"
+md5 = { package = "md-5", version = "0.11" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 
 [lints]
