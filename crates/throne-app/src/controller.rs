@@ -609,6 +609,8 @@ impl App {
                                 "The system proxy needs the mixed inbound, which is disabled."
                                     .into(),
                             );
+                        } else if !on {
+                            ui.invoke_action("system_proxy_turned_off".into());
                         }
                         ui.invoke_action("refresh_labels".into());
                     });
@@ -6796,6 +6798,17 @@ impl Ctx {
                     self.stop();
                 } else {
                     self.profile_start(self.profile_to_start());
+                }
+            }
+            // `setSystemProxy(false)`: with `reset_proxy_on_disable_sp`, the running profile restarts, so
+            // connections opened through the system proxy are dropped.
+            "system_proxy_turned_off" => {
+                let reset = self
+                    .db()
+                    .and_then(|db| db.setting("reset_proxy_on_disable_sp").ok().flatten())
+                    .is_some_and(|v| v == "true");
+                if reset {
+                    self.restart_running();
                 }
             }
             "tray_system_proxy" => {

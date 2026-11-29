@@ -236,7 +236,6 @@ pub struct Field {
     pub tip: &'static str,
 }
 
-const NOT_ACTED_ON: &str = "Stored for Throne 1.4.5; throne-rs does not act on this setting yet.";
 const LOG_LEVELS: &[&str] = &["trace", "debug", "info", "warn", "error", "fatal", "panic"];
 const XRAY_LOG_LEVELS: &[&str] = &["debug", "info", "warning", "error", "none"];
 const EXIT_PROVIDERS: &[&str] = &[
@@ -548,7 +547,7 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             false,
-            NOT_ACTED_ON,
+            "",
         ),
         f(
             "Connection",
@@ -772,7 +771,7 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             false,
-            NOT_ACTED_ON,
+            "Let subscription updates stop the running profile to remove or update it.",
         ),
         f(
             "Subscriptions",
@@ -990,7 +989,7 @@ pub fn fields() -> Vec<Field> {
             Text(Regex),
             "[]",
             false,
-            NOT_ACTED_ON,
+            "Log lines matching this regular expression are dropped before they reach the log.",
         ),
         f(
             "Security",
