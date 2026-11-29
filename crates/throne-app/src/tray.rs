@@ -1,8 +1,8 @@
 //! The tray icon and its menu (`MainWindow::setupTrayMenu`, `Icon::GetTrayIcon`). Linux: a
-//! StatusNotifierItem over D-Bus; elsewhere throne-rs has no tray yet. Menu items send 1.4.5's action
-//! names to the window, as its own menus do.
+//! StatusNotifierItem over D-Bus; Windows and macOS: `tray-icon`. Menu items send 1.4.5's action names to the
+//! window, as its own menus do.
 
-// The icon and menu state only feed the Linux tray so far.
+// The pixmap helpers feed the Linux tray only.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
@@ -354,7 +354,172 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Windows and macOS: `tray-icon`, made and updated on the window's thread, whose event loop it needs.
+#[cfg(any(windows, target_os = "macos"))]
+mod imp {
+    use super::*;
+    use tray_icon::menu::{
+        CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+    };
+    use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+    /// The running tray; it lives on the window's thread.
+    pub struct Handle {
+        tray: TrayIcon,
+        config_dir: PathBuf,
+        icon: std::cell::Cell<Option<(IconStatus, bool)>>,
+    }
+
+    fn icon(config_dir: &Path, state: &State) -> Option<tray_icon::Icon> {
+        let custom = state.custom_icons.then_some(config_dir);
+        let rgba = image::load_from_memory(&icon_png(custom, state.icon))
+            .ok()?
+            .to_rgba8();
+        let (w, h) = rgba.dimensions();
+        tray_icon::Icon::from_rgba(rgba.into_raw(), w, h).ok()
+    }
+
+    /// `&` would mark a mnemonic.
+    fn text(label: &str) -> String {
+        crate::i18n::tr(label).replace('&', "&&")
+    }
+
+    fn item(label: &str, action: &str, enabled: bool) -> MenuItem {
+        MenuItem::with_id(action, text(label), enabled, None)
+    }
+
+    fn check(label: &str, checked: bool, action: &str) -> CheckMenuItem {
+        CheckMenuItem::with_id(action, text(label), true, checked, None)
+    }
+
+    /// `setupTrayMenu`, as the Linux tray builds it.
+    fn menu(s: &State) -> Menu {
+        let menu = Menu::new();
+        let separator = PredefinedMenuItem::separator;
+        let connect = match (s.busy, s.running) {
+            (true, false) => "Connecting",
+            (true, true) => "Disconnecting",
+            (false, true) => "Disconnect",
+            (false, false) => "Connect",
+        };
+        let profiles = Submenu::new(s.profile.replace('&', "&&"), true);
+        for (id, name) in &s.profiles {
+            let _ = profiles.append(&CheckMenuItem::with_id(
+                format!("tray_profile:{id}"),
+                name.replace('&', "&&"),
+                true,
+                s.selected_profile == Some(*id),
+                None,
+            ));
+        }
+        let active = s
+            .routes
+            .iter()
+            .find(|(id, _)| *id == s.active_route)
+            .map_or(String::new(), |(_, n)| n.clone());
+        let routes = Submenu::new(format!("Routing: {active}").replace('&', "&&"), true);
+        for (id, name) in &s.routes {
+            let _ = routes.append(&CheckMenuItem::with_id(
+                format!("tray_route:{id}"),
+                name.replace('&', "&&"),
+                true,
+                *id == s.active_route,
+                None,
+            ));
+        }
+        let program = Submenu::new(text("Program"), true);
+        let _ = program.append_items(&[
+            &item("Start with system", "actionStart_with_system", true) as &dyn IsMenuItem,
+            &check(
+                "Remember last proxy",
+                s.remember_last,
+                "actionRemember_last_proxy",
+            ),
+            &check(
+                "Allow other devices to connect",
+                s.allow_lan,
+                "actionAllow_LAN",
+            ),
+        ]);
+        let restart = Submenu::new(text("Restart"), true);
+        let _ = restart.append_items(&[
+            &item("Restart core", "actionRestart_Proxy", true) as &dyn IsMenuItem,
+            &item("Restart program", "actionRestart_Program", true),
+        ]);
+        let _ = menu.append_items(&[
+            &MenuItem::with_id("tray_status", s.status.replace('&', "&&"), false, None)
+                as &dyn IsMenuItem,
+            &item(
+                connect,
+                "tray_connect",
+                !s.busy && (s.running || s.selected_profile.is_some()),
+            ),
+            &separator(),
+            &profiles,
+            &routes,
+            &separator(),
+            &check("System Proxy", s.system_proxy, "tray_system_proxy"),
+            &check("Tun Mode", s.tun, "tray_tun"),
+            &separator(),
+            &item("OTP codes", "menu_otp_manager", true),
+            &item("Show window", "actionShow_window", true),
+            &program,
+            &restart,
+            &item("Exit", "menu_exit", true),
+        ]);
+        menu
+    }
+
+    impl Handle {
+        pub fn update(&self, state: State) {
+            self.tray.set_menu(Some(Box::new(menu(&state))));
+            let _ = self.tray.set_tooltip(Some(&state.tooltip));
+            let shown = Some((state.icon, state.custom_icons));
+            if self.icon.get() != shown {
+                self.icon.set(shown);
+                let _ = self.tray.set_icon(icon(&self.config_dir, &state));
+            }
+        }
+    }
+
+    /// Makes the tray on this thread (the window's, before its event loop runs); `None` when the system refuses.
+    pub async fn spawn(config_dir: PathBuf, dispatch: Dispatch) -> Option<Handle> {
+        let menu_dispatch = dispatch.clone();
+        MenuEvent::set_event_handler(Some(move |e: MenuEvent| (menu_dispatch)(e.id().0.clone())));
+        // A click opens the window (`trayClickEvent`); the menu is on the other button.
+        TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = e
+            {
+                (dispatch)("tray_toggle_window".into());
+            }
+        }));
+        let state = State::default();
+        let mut builder = TrayIconBuilder::new()
+            .with_menu(Box::new(menu(&state)))
+            .with_menu_on_left_click(false)
+            .with_tooltip("Throne");
+        if let Some(i) = icon(&config_dir, &state) {
+            builder = builder.with_icon(i);
+        }
+        match builder.build() {
+            Ok(tray) => Some(Handle {
+                tray,
+                config_dir,
+                icon: std::cell::Cell::new(Some((state.icon, state.custom_icons))),
+            }),
+            Err(e) => {
+                tracing::info!("No tray: {e}");
+                None
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 mod imp {
     use super::*;
 
