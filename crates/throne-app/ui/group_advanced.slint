@@ -22,6 +22,11 @@ export struct GroupAdvancedForm {
     name-filter: string,
     name-exclude: string,
     country-filter: string,
+    // Server Address: the mode's index in the view's modes (own addresses, fixed address, IP list), the
+    // fixed address and the list's index.
+    endpoint-mode: int,
+    endpoint-address: string,
+    endpoint-list: int,
 }
 
 export struct GroupAdvancedType {
@@ -43,6 +48,10 @@ export struct GroupAdvancedView {
     country-hint: string,
     // Each field's problem: user agent, HWID, OS, OS version, model, keep, remove, countries, interval.
     errors: [string],
+    endpoint-modes: [string],
+    endpoint-lists: [string],
+    endpoint-hint: string,
+    endpoint-error: string,
 }
 
 component Field inherits VerticalLayout {
@@ -76,17 +85,42 @@ export component GroupAdvancedDialog inherits Rectangle {
         border-radius: 6px;
         VerticalBox {
             Text { text: @tr("Advanced Group Settings"); font-weight: 700; }
-            Text {
-                text: @tr("Server Address: throne-rs does not support fixed addresses or IP lists for a group yet.");
-                font-size: 11px;
-                wrap: word-wrap;
-                color: Palette.foreground.transparentize(0.4);
-            }
             ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
+                    alignment: start;
                     spacing: 6px;
                     padding-right: 12px;
+                    Text { text: @tr("Server Address"); font-weight: 700; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ComboBox {
+                            horizontal-stretch: 0;
+                            model: root.view.endpoint-modes;
+                            current-index <=> root.form.endpoint-mode;
+                            selected => { root.edited(); }
+                        }
+                        if root.form.endpoint-mode == 1: LineEdit {
+                            horizontal-stretch: 1;
+                            text <=> root.form.endpoint-address;
+                            placeholder-text: @tr("Host or IP address");
+                            edited => { root.edited(); }
+                        }
+                        if root.form.endpoint-mode == 2: ComboBox {
+                            horizontal-stretch: 1;
+                            model: root.view.endpoint-lists;
+                            current-index <=> root.form.endpoint-list;
+                            selected => { root.edited(); }
+                        }
+                        if root.form.endpoint-mode == 0: Rectangle { horizontal-stretch: 1; }
+                    }
+                    if root.view.endpoint-error != "": Text { text: root.view.endpoint-error; color: #e5484d; font-size: 11px; wrap: word-wrap; }
+                    if root.view.endpoint-hint != "": Text {
+                        text: root.view.endpoint-hint;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        color: Palette.foreground.transparentize(0.4);
+                    }
                     if root.view.subscription: VerticalLayout {
                         spacing: 6px;
                         Text { text: @tr("Request"); font-weight: 700; }
@@ -184,10 +218,6 @@ export component GroupAdvancedDialog inherits Rectangle {
                                 CheckBox { text: @tr("Sort by latency"); enabled: root.form.url-test; checked <=> root.form.sort-by-latency; }
                             }
                         }
-                    }
-                    if !root.view.subscription: Text {
-                        text: @tr("A local group has no subscription options.");
-                        wrap: word-wrap;
                     }
                 }
             }

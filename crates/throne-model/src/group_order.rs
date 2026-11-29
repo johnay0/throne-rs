@@ -409,8 +409,8 @@ pub fn display_type(profile: &Profile) -> String {
     }
 }
 
-/// `DisplayEffectiveAddress` as far as throne-rs has it: the outbound's display address, an auto selector's
-/// tracked groups. Endpoint overrides are not ported (as for the API's `address`).
+/// `DisplayEffectiveAddress` without endpoint sources: the outbound's display address, an auto selector's
+/// tracked groups. [`crate::endpoint::Resolver::display_effective_address`] puts the effective host in.
 pub fn display_effective_address(
     profile: &Profile,
     group_name: &dyn Fn(i64) -> Option<String>,

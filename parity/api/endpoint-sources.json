@@ -1,0 +1,103 @@
+{
+ "description": "Endpoint sources in the API: each profile's address with the host its group's fixed address or IP list (best entry, its port) makes it dial, a profile's own address, list or fixed address, a gone and an empty list, types without a single server (chain, auto selector) as they are; arrivals placed in groups sorted by address by their effective address; the configs both apps then build.",
+ "sql": [
+  "INSERT INTO ip_lists (id, name, role, sort_order) VALUES (20, 'CF ports', 0, 20), (21, 'Nothing', 0, 21)",
+  "INSERT INTO ip_list_entries (ip_list_id, generation, entry_order, cidr, port, latency_ms, loss_pct) VALUES (20,0,0,'104.16.5.5',2053,0,NULL),(20,0,1,'104.16.5.6',443,0,NULL)",
+  "INSERT INTO groups (id, name, profiles_json, sort_method, endpoint_json) VALUES (2, 'Fixed', '[2,3,4,5,6]', 2, '{\"address\":\"104.16.1.1\",\"mode\":\"address\"}')",
+  "INSERT INTO groups (id, name, profiles_json, sort_method, endpoint_json) VALUES (3, 'List', '[7,8,9]', 2, '{\"list\":20,\"mode\":\"list\"}')",
+  "INSERT INTO groups (id, name, profiles_json, endpoint_json) VALUES (4, 'Gone', '[10,11]', '{\"list\":99,\"mode\":\"list\"}')",
+  "UPDATE groups SET profiles_json = '[1,12]' WHERE id = 1",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (1, 'socks', 'own socks', 1, '{\"type\": \"socks\", \"server\": \"s.example.com\", \"server_port\": 1080, \"tag\": \"own socks\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (2, 'vmess', 'vmess fixed', 2, '{\"type\": \"vmess\", \"server\": \"vm.example.com\", \"server_port\": 8443, \"uuid\": \"u\", \"security\": \"auto\", \"tls\": {\"enabled\": true}, \"tag\": \"vmess fixed\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, endpoint_json) VALUES (3, 'socks', 'zz own', 2, '{\"type\": \"socks\", \"server\": \"aaa.example.com\", \"server_port\": 1, \"tag\": \"zz own\"}', '{\"mode\":\"own\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (4, 'wireguard', 'wg fixed', 2, '{\"type\": \"wireguard\", \"private_key\": \"cGs=\", \"address\": [\"10.0.0.2\"], \"peers\": [{\"address\": \"wg.example.com\", \"port\": 51820, \"public_key\": \"cHVi\"}], \"tag\": \"wg fixed\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (5, 'chain', 'chain in fixed', 2, '{\"type\": \"chain\", \"name\": \"chain in fixed\", \"list\": [2]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (6, 'hysteria', 'hy2 hops', 2, '{\"type\": \"hysteria2\", \"server\": \"h.example.com\", \"server_ports\": [\"20000:30000\"], \"password\": \"p\", \"tls\": {\"enabled\": true}, \"tag\": \"hy2 hops\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (7, 'trojan', 'trojan list', 3, '{\"type\": \"trojan\", \"server\": \"t.example.com\", \"server_port\": 443, \"password\": \"pw\", \"tls\": {\"enabled\": true}, \"tag\": \"trojan list\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, endpoint_json) VALUES (8, 'shadowsocks', 'ss empty list', 3, '{\"type\": \"shadowsocks\", \"server\": \"ss.example.com\", \"server_port\": 8388, \"method\": \"aes-128-gcm\", \"password\": \"pw\", \"tag\": \"ss empty list\"}', '{\"list\":21,\"mode\":\"list\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, endpoint_json) VALUES (9, 'socks', 'socks own v6', 3, '{\"type\": \"socks\", \"server\": \"0.example.com\", \"server_port\": 9, \"tag\": \"socks own v6\"}', '{\"address\":\"[2001:db8::7]\",\"mode\":\"address\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (10, 'socks', 'socks gone', 4, '{\"type\": \"socks\", \"server\": \"g.example.com\", \"server_port\": 1080, \"tag\": \"socks gone\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json, endpoint_json) VALUES (11, 'socks', 'socks gone own list', 4, '{\"type\": \"socks\", \"server\": \"g2.example.com\", \"server_port\": 1080, \"tag\": \"socks gone own list\"}', '{\"list\":20,\"mode\":\"list\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (12, 'autoselector', 'auto', 1, '{\"type\": \"autoselector\", \"name\": \"auto\", \"gids\": [2, 3]}')",
+  "DELETE FROM groups_order",
+  "INSERT INTO groups_order (group_id, display_order) VALUES (1, 0), (2, 1), (3, 2), (4, 3)",
+  "UPDATE entity_ids SET profile_last_id = 12, group_last_id = 4"
+ ],
+ "calls": [
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=2"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=3"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=4"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles/2",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/9",
+   null
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 2,
+    "text": "socks5://zzz.example.com:1#arrival\nsocks5://127.0.0.1:2#loopback\n"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "group": 3,
+    "text": "socks5://a.example.com:7#list arrival\n"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=2"
+   ]
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null,
+   [
+    "group=3"
+   ]
+  ]
+ ],
+ "db_order": true,
+ "dump": true
+}

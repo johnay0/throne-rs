@@ -517,7 +517,7 @@ fn positive_duration_problem(text: &str) -> Option<String> {
 }
 
 /// `QHostAddress::toString` of an IPv6 address.
-fn qt_ipv6(address: Ipv6Addr) -> String {
+pub(crate) fn qt_ipv6(address: Ipv6Addr) -> String {
     let a = address.octets();
     let mut embedded_v4 = false;
     if a[..10].iter().all(|x| *x == 0) {

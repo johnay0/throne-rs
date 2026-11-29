@@ -473,7 +473,7 @@ impl Database {
             "SELECT g.id, g.name, COALESCE(g.url, ''), g.archive, g.profiles_json, g.route_id, g.front_proxy_id, g.landing_proxy_id,
                     COALESCE(g.info, ''), g.sub_metadata_json, g.sub_options_json, g.sub_last_update, g.skip_auto_update,
                     g.import_sub_route, g.pinned_json, g.custom_order_json, g.sort_method, g.auto_clear_unavailable,
-                    g.sort_descending, g.test_sort_by, g.traffic_sort_by, g.type_sort_by
+                    g.sort_descending, g.test_sort_by, g.traffic_sort_by, g.type_sort_by, g.endpoint_json
              FROM groups g
              LEFT JOIN groups_order o ON o.group_id = g.id
              ORDER BY o.display_order IS NULL, o.display_order, g.id",
@@ -505,6 +505,9 @@ impl Database {
                 test_sort_by: r.get(19)?,
                 traffic_sort_by: r.get(20)?,
                 type_sort_by: r.get(21)?,
+                endpoint: throne_model::endpoint::EndpointSource::from_json_text(
+                    &r.get::<_, String>(22)?,
+                ),
             })
         })?;
         let mut groups: Vec<Group> = rows.collect::<std::result::Result<_, _>>()?;
@@ -817,7 +820,8 @@ impl Database {
         let n = self.conn.execute(
             "UPDATE groups SET name = ?, url = ?, auto_clear_unavailable = ?, skip_auto_update = ?, import_sub_route = ?,
                 route_id = ?, front_proxy_id = ?, landing_proxy_id = ?, info = ?, sub_metadata_json = ?,
-                sub_options_json = ?, sub_last_update = ?, updated_at = strftime('%s', 'now') WHERE id = ?",
+                sub_options_json = ?, sub_last_update = ?, endpoint_json = ?, updated_at = strftime('%s', 'now')
+                WHERE id = ?",
             params![
                 g.name,
                 g.url,
@@ -831,6 +835,7 @@ impl Database {
                 g.sub_info.to_json().to_string(),
                 g.sub_options.to_json().to_string(),
                 g.sub_last_update,
+                g.endpoint.to_json_text(),
                 g.id
             ],
         )?;
@@ -1201,7 +1206,7 @@ impl Database {
 
 const PROFILE_SELECT: &str = "SELECT id, gid, latency, COALESCE(dl_speed, ''), COALESCE(ul_speed, ''), COALESCE(test_country, ''), \
     COALESCE(ip_out, ''), outbound_json, traffic_dl, traffic_up, type, COALESCE(name, ''), latency_at, \
-    COALESCE(service_checks, '') FROM profiles";
+    COALESCE(service_checks, ''), COALESCE(endpoint_json, '{}') FROM profiles";
 
 type RawProfile = (Profile, String, String, String);
 
@@ -1220,6 +1225,7 @@ fn profile_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RawProfile> {
         traffic_dl: r.get(8)?,
         traffic_up: r.get(9)?,
         service_checks: r.get(13)?,
+        endpoint: throne_model::endpoint::EndpointSource::from_json_text(&r.get::<_, String>(14)?),
     };
     Ok((profile, r.get(7)?, r.get(10)?, r.get(11)?))
 }
@@ -1245,13 +1251,14 @@ fn finish_profile((mut profile, json, kind, name): RawProfile) -> Result<Profile
 
 fn upsert_profile(conn: &Connection, p: &Profile) -> Result<()> {
     conn.execute(
-        "INSERT INTO profiles (id, type, name, gid, latency, dl_speed, ul_speed, test_country, ip_out, outbound_json, traffic_dl, traffic_up)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO profiles (id, type, name, gid, latency, dl_speed, ul_speed, test_country, ip_out, outbound_json, traffic_dl, traffic_up,
+            endpoint_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
             type = excluded.type, name = excluded.name, gid = excluded.gid, latency = excluded.latency,
             dl_speed = excluded.dl_speed, ul_speed = excluded.ul_speed, test_country = excluded.test_country,
             ip_out = excluded.ip_out, outbound_json = excluded.outbound_json,
-            traffic_dl = excluded.traffic_dl, traffic_up = excluded.traffic_up,
+            traffic_dl = excluded.traffic_dl, traffic_up = excluded.traffic_up, endpoint_json = excluded.endpoint_json,
             updated_at = strftime('%s', 'now')",
         params![
             p.id,
@@ -1265,7 +1272,8 @@ fn upsert_profile(conn: &Connection, p: &Profile) -> Result<()> {
             p.ip_out,
             Value::Object(p.outbound.json().clone()).to_string(),
             p.traffic_dl,
-            p.traffic_up
+            p.traffic_up,
+            p.endpoint.to_json_text()
         ],
     )?;
     Ok(())

@@ -149,7 +149,7 @@ fn qt_parse_ipv4(text: &str) -> Option<Ipv4Addr> {
 }
 
 /// `QHostAddress::setAddress`: an IPv6 address (a scope allowed) when there is a ':', else IPv4.
-fn qt_host_address(text: &str) -> Option<IpAddr> {
+pub(crate) fn qt_host_address(text: &str) -> Option<IpAddr> {
     let simplified = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if simplified.is_empty() {
         return None;
