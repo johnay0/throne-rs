@@ -1,0 +1,23 @@
+proxies:
+  - {name: t-trojan-pins, type: trojan, server: t.example.com, port: 443, password: p, sni: t.example.com, fingerprint: "zz, 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", client-fingerprint: Chrome}
+  - {name: t-trojan-fp, type: trojan, server: t2.example.com, port: 443, password: p, client-fingerprint: bogus, smux: {enabled: true, protocol: mplex}}
+  - {name: t-vless-noTLS, type: vless, server: v.example.com, port: 443, uuid: 11111111-2222-3333-4444-555555555555, client-fingerprint: weird, fingerprint: nothex, packet-encoding: odd, flow: xtls-rprx-vision, network: ws, ws-opts: {path: /w}, smux: {enabled: false, protocol: nope}}
+  - {name: t-vless-flow, type: vless, server: v2.example.com, port: 443, uuid: 11111111-2222-3333-4444-555555555555, tls: true, servername: v2.example.com, flow: xtls-rprx-direct}
+  - {name: t-vmess, type: vmess, server: vm.example.com, port: 443, uuid: 11111111-2222-3333-4444-555555555555, cipher: rc4, alterId: 0, packet-encoding: xudp, tls: true, fingerprint: "ab:cd"}
+  - {name: t-http, type: http, server: h.example.com, port: 443, tls: true, fingerprint: bad, client-fingerprint: Firefox}
+  - {name: t-ss-plugin, type: ss, server: s.example.com, port: 8388, cipher: AES-128-GCM, password: p, plugin: kcptun, smux: {enabled: true, protocol: h2mux}}
+  - {name: t-hy1, type: hysteria, server: hy.example.com, port: 443, auth-str: a, up: fast, down: "0", protocol: faketcp, sni: hy.example.com, client-fingerprint: chrome, fingerprint: zz}
+  - {name: t-hy2, type: hysteria2, server: hy2.example.com, port: 443, password: p, up: 100 Mbps, down: lots, obfs: salamander, obfs-password: o}
+  - {name: t-tuic, type: tuic, server: tu.example.com, port: 443, uuid: 11111111-2222-3333-4444-555555555555, password: p, congestion-controller: vegas, udp-relay-mode: raw, heartbeat-interval: 10000}
+  - {name: t-tuic-v4, type: tuic, server: tu4.example.com, port: 443, token: x}
+  - {name: t-anytls, type: anytls, server: a.example.com, port: 443, password: p, client-fingerprint: nope}
+  - {name: t-snell-v5, type: snell, server: sn.example.com, port: 443, psk: k, version: 5}
+  - {name: t-snell-obfs, type: snell, server: sn2.example.com, port: 443, psk: k, obfs-opts: {mode: shadow-tls}}
+  - {name: t-wg-peers, type: wireguard, private-key: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=, ip: "10.0.0.2, 300.1.1.1", ipv6: "fd00::2", persistent-keepalive: x, peers: [{server: wg.example.com, port: 51820, public-key: AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=, allowed-ips: ["10.0.0.0/8", "192.168.0.0/16"]}, {server: wg2.example.com, port: 51820}], amnezia-wg-option: {jc: "x", jmin: "5", jmax: "99999999999", s1: "70000", h1: "1"}}
+  - {name: t-wg-nokeys, type: wireguard, ip: 10.0.0.2/32, keepalive: "9-3", peers: [{port: 51820}]}
+  - {name: t-wg-flat, type: wireguard, server: wgf.example.com, port: 51820, private-key: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=, ip: 10.0.0.2}
+  - {name: t-xray, type: vless, server: x.example.com, port: 443, uuid: 11111111-2222-3333-4444-555555555555, network: xhttp, tls: true, servername: x.example.com, client-fingerprint: bogus, fingerprint: zz, xhttp-opts: {mode: weird, download-settings: {client-fingerprint: hellogolang, reality-opts: {public-key: bad, short-id: zz}}}}
+  - {name: t-xray-tls-leg, type: vless, server: x2.example.com, port: 443, uuid: 11111111-2222-3333-4444-555555555555, network: xhttp, tls: true, servername: x2.example.com, xhttp-opts: {download-settings: {server: dl.example.com, fingerprint: nothex, client-fingerprint: ghost}}}
+  - {name: t-masque-nokey, type: masque, server: m.example.com, port: 443}
+  - {type: direct, name: t-direct, udp: maybe}
+  - {name: t-missing-type, port: x}

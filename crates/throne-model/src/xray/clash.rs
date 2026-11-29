@@ -6,7 +6,7 @@ use yaml_rust2::{Yaml, yaml::Hash};
 
 use super::checks::{self as ck};
 use super::json::{Obj, object, qt_compact};
-use super::stream::{XrayReality, XrayTls, XrayWs, XrayXhttp};
+use super::stream::{XrayReality, XrayTls, XrayWs, XrayXhttp, known_fingerprint};
 use super::{Diag, XrayVless, import_encryption, import_flow};
 use crate::clash::{Unreadable, get, my_bool, my_int, number_text, str_list, str_map, string, sub};
 use crate::singbox::Entry;
@@ -100,7 +100,7 @@ impl Proxy {
     }
 
     /// `xrayTLS::ParseFromClash`.
-    pub(crate) fn xray_tls(&self) -> XrayTls {
+    pub(crate) fn xray_tls(&self, diag: &mut Diag) -> XrayTls {
         let mut t = XrayTls {
             server_name: self.server_name(),
             ..XrayTls::default()
@@ -118,19 +118,21 @@ impl Proxy {
         if no_fingerprint(&self.client_fingerprint) {
             t.fingerprint = "unsafe".into();
         } else if !self.client_fingerprint.is_empty() {
-            t.fingerprint = ck::known_fingerprint(&self.client_fingerprint, false);
+            t.fingerprint =
+                known_fingerprint(&self.client_fingerprint, false, "client-fingerprint", diag);
         }
         t
     }
 
     /// `xrayReality::ParseFromClash`.
-    pub(crate) fn xray_reality(&self) -> XrayReality {
+    pub(crate) fn xray_reality(&self, diag: &mut Diag) -> XrayReality {
         let mut r = XrayReality {
             server_name: self.server_name(),
             ..XrayReality::default()
         };
         if !self.client_fingerprint.is_empty() && !no_fingerprint(&self.client_fingerprint) {
-            r.fingerprint = ck::known_fingerprint(&self.client_fingerprint, true);
+            r.fingerprint =
+                known_fingerprint(&self.client_fingerprint, true, "client-fingerprint", diag);
         }
         if !self.reality_public_key.is_empty() {
             r.password = ck::import_reality_key(&self.reality_public_key);
@@ -283,9 +285,29 @@ impl Proxy {
             })
             .trim()
             .to_owned();
-        let client_fp =
-            present(d, "client-fingerprint").unwrap_or_else(|| self.client_fingerprint.clone());
-        let known = |reality: bool| ck::known_fingerprint(&client_fp, reality);
+        let own_fp = present(d, "client-fingerprint");
+        let client_fp = own_fp
+            .clone()
+            .unwrap_or_else(|| self.client_fingerprint.clone());
+        // Unknown names are dropped as on the upload leg, which has already reported an inherited one it refuses too.
+        let known = |reality: bool, diag: &mut Diag| {
+            let fingerprint = client_fp.trim().to_owned();
+            let Some(message) = ck::xray_fingerprint(&fingerprint, reality) else {
+                return fingerprint;
+            };
+            if own_fp.is_some()
+                || !self.tls
+                || ck::xray_fingerprint(&fingerprint, upload_reality).is_none()
+            {
+                let field = if own_fp.is_some() {
+                    "xhttp-opts.download-settings.client-fingerprint"
+                } else {
+                    "client-fingerprint"
+                };
+                diag.accept(field, Some(message), &fingerprint);
+            }
+            String::new()
+        };
 
         if !public_key.is_empty() {
             object.insert("security".into(), "reality".into());
@@ -295,18 +317,19 @@ impl Proxy {
                 reality.insert("serverName".into(), to_ace_host(&server_name).into());
             }
             if !no_fingerprint(&client_fp) {
-                let fp = known(true);
+                let fp = known(true, diag);
                 if !fp.is_empty() && fp.to_lowercase() != "unsafe" {
                     reality.insert("fingerprint".into(), fp.into());
                 }
             }
             let key = ck::import_reality_key(&public_key);
             if own_reality.is_some() {
+                let at = "xhttp-opts.download-settings.reality-opts.";
                 if let Some(problem) = ck::reality_public_key(&key, true) {
-                    diag.error(problem);
+                    diag.error(&format!("{at}public-key"), problem, "");
                 }
                 if let Some(problem) = ck::reality_short_id(short_id.trim()) {
-                    diag.error(problem);
+                    diag.error(&format!("{at}short-id"), problem, "");
                 }
             }
             reality.insert("publicKey".into(), key.into());
@@ -341,7 +364,7 @@ impl Proxy {
             if no_fingerprint(&client_fp) {
                 tls.insert("fingerprint".into(), "unsafe".into());
             } else {
-                let fp = known(false);
+                let fp = known(false, diag);
                 if !fp.is_empty() {
                     tls.insert("fingerprint".into(), fp.into());
                 }
@@ -359,7 +382,12 @@ impl Proxy {
                 if let Some(problem) = ck::xray_pinned_sha256(&pin)
                     && (own_pin.is_some() || !upload_pinned)
                 {
-                    diag.error(problem);
+                    let field = if own_pin.is_some() {
+                        "xhttp-opts.download-settings.fingerprint"
+                    } else {
+                        "fingerprint"
+                    };
+                    diag.error(field, problem, "");
                 }
             }
             object.insert("tlsSettings".into(), tls.into());
@@ -479,11 +507,8 @@ pub(crate) fn proxy(p: &Proxy) -> Entry {
     }
     v.stream.read_clash(p, &mut diag);
     p.mux(&mut v.mux);
-    v.drop_unusable_flow();
-    if let Some(error) = diag.error {
-        return Entry::Refused(error);
-    }
-    match v.accept() {
+    v.drop_unusable_flow(&mut diag);
+    match v.accept_reported() {
         Ok(o) => Entry::Profile(o),
         Err(reason) => Entry::Refused(reason),
     }

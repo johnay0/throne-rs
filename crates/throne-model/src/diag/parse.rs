@@ -27,7 +27,7 @@ pub(super) fn obj(o: &Obj, key: &str) -> Obj {
         .unwrap_or_default()
 }
 
-pub(super) fn query_of(link: &str) -> LinkQuery {
+pub(crate) fn query_of(link: &str) -> LinkQuery {
     let before_fragment = link.split('#').next().unwrap_or_default();
     LinkQuery::new(before_fragment.split_once('?').map_or("", |(_, q)| q))
 }
@@ -39,7 +39,7 @@ pub(super) fn scheme_of(link: &str) -> String {
 }
 
 /// `ImportTlsFingerprint`: reports a fingerprint that is dropped.
-pub(super) fn tls_fingerprint(raw: &str, field: &str) {
+pub(crate) fn tls_fingerprint(raw: &str, field: &str) {
     let fp = raw.trim();
     if let Some(message) = sing_box_fingerprint(fp)
         && sing_box_fingerprint(&fp.to_lowercase()).is_some()
@@ -91,7 +91,7 @@ fn pins_from_pcs(pcs: &str, field: &str) {
 // ---- links ------------------------------------------------------------------------------------------
 
 /// `DialFields::ParseFromLink`.
-pub(super) fn dial_link(q: &LinkQuery) {
+pub(crate) fn dial_link(q: &LinkQuery) {
     for key in [
         "connect_timeout",
         "inet4_bind_address",
@@ -272,7 +272,7 @@ fn socks_version(text: &str) {
     }
 }
 
-fn packet_encoding(raw: &str) {
+pub(crate) fn packet_encoding(raw: &str) {
     let value = raw.trim();
     if value != "none" && !PACKET_ENCODINGS.contains(&value) {
         warn(
@@ -283,7 +283,7 @@ fn packet_encoding(raw: &str) {
     }
 }
 
-fn vmess_security(raw: &str) {
+pub(crate) fn vmess_security(raw: &str) {
     let value = raw.trim().to_lowercase();
     if !value.is_empty() && !VMESS_SECURITY.contains(&value.as_str()) {
         warn(
@@ -295,14 +295,14 @@ fn vmess_security(raw: &str) {
 }
 
 /// `dropUnusableVlessFlow`.
-fn vless_flow_drop(flow: &str, tls_enabled: bool, transport: &str) {
+pub(crate) fn vless_flow_drop(flow: &str, tls_enabled: bool, transport: &str) {
     if flow == "xtls-rprx-vision-udp443" {
         return;
     }
     accept_optional("flow", vless_flow(flow, tls_enabled, transport), flow);
 }
 
-fn tuic_congestion(raw: &str) {
+pub(crate) fn tuic_congestion(raw: &str) {
     let value = crate::singbox::legacy_combo_value(raw, TUIC_CONGESTION);
     if !value.is_empty() {
         accept_optional(
@@ -313,7 +313,7 @@ fn tuic_congestion(raw: &str) {
     }
 }
 
-fn tuic_relay_mode(raw: &str) {
+pub(crate) fn tuic_relay_mode(raw: &str) {
     let mode = crate::singbox::legacy_combo_value(raw, &["native", "quic"]);
     if !matches!(mode.as_str(), "native" | "quic") && !raw.trim().is_empty() {
         accept_optional(
@@ -601,7 +601,7 @@ pub(crate) fn json_string_list(o: &Obj, key: &str, field: &str) -> Vec<String> {
 }
 
 /// `DialFields::ParseFromJson` (importing).
-pub(super) fn dial_json(o: &Obj) {
+pub(crate) fn dial_json(o: &Obj) {
     for key in [
         "connect_timeout",
         "inet4_bind_address",

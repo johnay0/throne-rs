@@ -19,68 +19,56 @@ pub enum Refusal {
 /// `profileServiceForeignReason`: why only Throne's window may edit the profile, empty when the API may.
 pub fn foreign_reason(profile: &Profile) -> Result<String, Refusal> {
     let bean = profile.outbound.json();
-    let field: Option<&str> = match profile.kind() {
+    let field: Option<String> = match profile.kind() {
         "extracore" => {
             return Ok(
                 "Extra Core profiles run programs, so only Throne's window can edit them".into(),
             );
         }
-        "openvpn" => {
-            crate::vpn::OpenVpn::from_json(bean, false).and_then(|p| p.foreign_state_field())
-        }
-        "openconnect" => {
-            crate::vpn::OpenConnect::from_json(bean, false).and_then(|p| p.foreign_state_field())
-        }
-        "xrayvless" => {
-            if crate::xray::strips_foreign_state(bean) {
-                return Err(Refusal::NotPorted(
-                    "naming what an Xray VLESS profile sets that only Throne's window can set"
-                        .into(),
-                ));
-            }
-            None
-        }
+        "openvpn" => crate::vpn::OpenVpn::from_json(bean, false)
+            .and_then(|p| p.foreign_state_field())
+            .map(str::to_owned),
+        "openconnect" => crate::vpn::OpenConnect::from_json(bean, false)
+            .and_then(|p| p.foreign_state_field())
+            .map(str::to_owned),
+        "xrayvless" => crate::xray::foreign_state(bean)
+            .first()
+            .map(|i| i.field.clone()),
         "custom" => custom_foreign(bean)?,
         _ => None,
     };
     Ok(match field {
         None => String::new(),
+        Some(f) if f.is_empty() => "It sets something only Throne's window can set".into(),
         Some(f) => format!("It sets {f}, which only Throne's window can set"),
     })
 }
 
-/// `Custom::StripForeignState`'s first field, for the cases throne-rs can tell.
-fn custom_foreign(bean: &Map<String, Value>) -> Result<Option<&'static str>, Refusal> {
-    let subtype = bean
-        .get("subtype")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let mut root: Map<String, Value> = bean
-        .get("config")
-        .and_then(Value::as_str)
-        .and_then(|c| serde_json::from_str(c).ok())
-        .unwrap_or_default();
-    let changed = match subtype {
-        "xrayoutbound" => crate::xray::document::strip_outbound(&mut root),
-        "xrayfullconfig" => crate::xray::document::strip_exposure(&mut root),
-        "fullconfig" => {
-            return Err(Refusal::NotPorted(
-                "checking what a custom sing-box config sets that only Throne's window can set"
-                    .into(),
-            ));
-        }
-        // `stripLaunchers` on the outbound: only Tor, OpenConnect and Tailscale outbounds carry launchers.
-        _ => {
-            let kind = root.get("type").and_then(Value::as_str).unwrap_or_default();
-            matches!(kind, "tor" | "openconnect" | "tailscale")
-        }
-    };
-    if changed {
-        return Err(Refusal::NotPorted(
-            "naming what a custom profile sets that only Throne's window can set".into(),
-        ));
+/// `ExportToJson` of a stored profile for the types whose model normalises what the database holds.
+pub fn exported_outbound(profile: &Profile) -> Map<String, Value> {
+    let bean = profile.outbound.json();
+    match profile.kind() {
+        "xrayvless" => crate::xray::XrayVless::load(bean).export(),
+        "custom" => crate::custom::Custom::from_json(bean)
+            .unwrap_or(crate::custom::Custom {
+                name: String::new(),
+                subtype: String::new(),
+                config: String::new(),
+            })
+            .to_json(),
+        "tailscale" => crate::tailscale::Tailscale::from_json(bean)
+            .unwrap_or_default()
+            .to_json(),
+        _ => bean.clone(),
     }
-    Ok(None)
+}
+
+/// `Custom::StripForeignState`'s first field.
+fn custom_foreign(bean: &Map<String, Value>) -> Result<Option<String>, Refusal> {
+    Ok(crate::custom::foreign_state(bean)
+        .map_err(Refusal::NotPorted)?
+        .first()
+        .map(|i| i.field.clone()))
 }
 
 /// `CheckConfigEdit` for an existing profile: the foreign reason as 403.
@@ -190,6 +178,12 @@ pub fn apply(
             format!("{kind} profiles have no share link; send the outbound instead"),
             &[],
         ));
+    }
+    if matches!(
+        kind.as_str(),
+        "xrayvless" | "custom" | "tailscale" | "autoselector"
+    ) {
+        return apply_own(profile, input, &kind);
     }
     if !super::validate::ported(&kind) {
         return Err(Refusal::NotPorted(format!(
@@ -320,6 +314,179 @@ pub fn apply(
         }
     }
     Ok((outbound, warnings))
+}
+
+/// A profile parsed for `ApplyConfig` that keeps its own shape: its `StripForeignState`, `Validate` and
+/// stored bean.
+trait OwnShape {
+    fn foreign(&mut self) -> Vec<Issue>;
+    fn issues(&self) -> Vec<Issue>;
+    fn bean(&self) -> Map<String, Value>;
+    fn name(&self) -> String;
+    fn set_name(&mut self, name: &str);
+}
+
+impl OwnShape for crate::xray::XrayVless {
+    fn foreign(&mut self) -> Vec<Issue> {
+        self.strip_reported()
+    }
+    fn issues(&self) -> Vec<Issue> {
+        self.validate()
+    }
+    fn bean(&self) -> Map<String, Value> {
+        self.export()
+    }
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+    fn set_name(&mut self, name: &str) {
+        self.name = name.to_owned();
+    }
+}
+
+impl OwnShape for crate::custom::Custom {
+    fn foreign(&mut self) -> Vec<Issue> {
+        let (issues, rewritten) = crate::custom::strip(&self.subtype, &self.config);
+        if let Some(config) = rewritten {
+            self.config = config;
+        }
+        issues
+    }
+    fn issues(&self) -> Vec<Issue> {
+        crate::custom::validate(&self.subtype, &self.config)
+    }
+    fn bean(&self) -> Map<String, Value> {
+        self.to_json()
+    }
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+    fn set_name(&mut self, name: &str) {
+        self.name = name.to_owned();
+    }
+}
+
+impl OwnShape for crate::tailscale::Tailscale {
+    fn foreign(&mut self) -> Vec<Issue> {
+        Vec::new()
+    }
+    fn issues(&self) -> Vec<Issue> {
+        crate::tailscale::Tailscale::issues(self)
+    }
+    fn bean(&self) -> Map<String, Value> {
+        self.to_json()
+    }
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+    fn set_name(&mut self, name: &str) {
+        self.name = name.to_owned();
+    }
+}
+
+impl OwnShape for crate::autoselector::AutoSelector {
+    fn foreign(&mut self) -> Vec<Issue> {
+        Vec::new()
+    }
+    fn issues(&self) -> Vec<Issue> {
+        crate::autoselector::AutoSelector::issues(self)
+    }
+    fn bean(&self) -> Map<String, Value> {
+        self.export()
+    }
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+    fn set_name(&mut self, name: &str) {
+        self.name = name.to_owned();
+    }
+}
+
+/// `ApplyConfig` for the types that keep their own shape (Xray VLESS, custom, Tailscale, auto selector), step
+/// by step as 1.4.5 runs it.
+fn apply_own(
+    profile: &Profile,
+    input: &ConfigInput,
+    kind: &str,
+) -> Result<(Outbound, Vec<String>), Refusal> {
+    let link_input = matches!(input, ConfigInput::Link(_));
+    let scope = Scope::new();
+    let mut parsed: Option<Box<dyn OwnShape>> = match (kind, input) {
+        ("xrayvless", ConfigInput::Link(link)) => crate::xray::read_link(link.trim())
+            .ok()
+            .flatten()
+            .map(|v| Box::new(v) as Box<dyn OwnShape>),
+        ("xrayvless", ConfigInput::Outbound(o)) => {
+            crate::xray::XrayVless::parse_import(o).map(|v| Box::new(v) as Box<dyn OwnShape>)
+        }
+        ("tailscale", ConfigInput::Link(link)) => {
+            crate::tailscale::Tailscale::from_link(link.trim())
+                .map(|t| Box::new(t) as Box<dyn OwnShape>)
+        }
+        ("tailscale", ConfigInput::Outbound(o)) => {
+            crate::tailscale::Tailscale::from_json(o).map(|t| Box::new(t) as Box<dyn OwnShape>)
+        }
+        ("autoselector", ConfigInput::Outbound(o)) => {
+            crate::autoselector::AutoSelector::parse(o).map(|s| Box::new(s) as Box<dyn OwnShape>)
+        }
+        ("custom", ConfigInput::Outbound(o)) => {
+            crate::custom::Custom::from_json(o).map(|c| Box::new(c) as Box<dyn OwnShape>)
+        }
+        _ => None,
+    };
+    let issues = scope.take();
+    drop(scope);
+    let mut errors: Vec<String> = issues
+        .iter()
+        .filter(|i| i.is_error())
+        .map(Issue::line)
+        .collect();
+    let Some(outbound) = parsed.as_mut() else {
+        let summary = if link_input {
+            format!("The link is not a {kind} link")
+        } else {
+            format!("The outbound is not a valid {kind} outbound")
+        };
+        return Err(invalid(summary, &errors));
+    };
+    if !errors.is_empty() {
+        return Err(invalid("The profile could not be parsed".into(), &errors));
+    }
+    // A link seldom carries the name the profile has here.
+    if link_input && outbound.name().is_empty() {
+        outbound.set_name(profile.name());
+    }
+    let foreign = outbound.foreign();
+    if !foreign.is_empty() {
+        let mut fields: Vec<String> = Vec::new();
+        for issue in &foreign {
+            let field = if issue.field.is_empty() {
+                kind
+            } else {
+                &issue.field
+            };
+            let line = format!("{field}: only Throne's window can set it");
+            if !fields.contains(&line) {
+                fields.push(line);
+            }
+        }
+        return Err(invalid(
+            "The profile sets what only Throne's window can set".into(),
+            &fields,
+        ));
+    }
+    let mut warnings = Vec::new();
+    for issue in issues.iter().chain(outbound.issues().iter()) {
+        if issue.is_error() {
+            errors.push(issue.line());
+        } else {
+            warnings.push(issue.line());
+        }
+    }
+    if !errors.is_empty() {
+        return Err(invalid("The profile is not valid".into(), &errors));
+    }
+    Ok((Outbound::from_json(outbound.bean()), warnings))
 }
 
 #[cfg(test)]

@@ -1,0 +1,35 @@
+proxies:
+  - {name: p01, type: socks5, server: a.example.com, port: 1080, alpn: [h2, 1]}
+  - {name: p02, type: socks5, server: a.example.com, port: 1080, alpn: [h2, 1.5]}
+  - {name: p03, type: socks5, server: a.example.com, port: 1080, alpn: [true]}
+  - {name: p04, type: socks5, server: a.example.com, port: 1080, alpn: [~]}
+  - {name: p05, type: socks5, server: a.example.com, port: 1080, alpn: [[a]]}
+  - {name: p06, type: socks5, server: a.example.com, port: 1080, alpn: [{a: b}]}
+  - {name: p07, type: socks5, server: a.example.com, port: 1080, ws-opts: {headers: [a]}}
+  - {name: p08, type: socks5, server: a.example.com, port: 1080, ws-opts: {headers: x}}
+  - {name: p09, type: socks5, server: a.example.com, port: 1080, ws-opts: {headers: {a: 1}}}
+  - {name: p10, type: socks5, server: a.example.com, port: 1080, ws-opts: {headers: {1: a}}}
+  - {name: p11, type: socks5, server: a.example.com, port: 1080, ws-headers: [x]}
+  - {name: p12, type: socks5, server: a.example.com, port: 1080, http-opts: {path: x}}
+  - {name: p13, type: socks5, server: a.example.com, port: 1080, http-opts: {headers: {Host: x}}}
+  - {name: p14, type: socks5, server: a.example.com, port: 1080, http-opts: {headers: [1]}}
+  - {name: p15, type: socks5, server: a.example.com, port: 1080, peers: x}
+  - {name: p16, type: socks5, server: a.example.com, port: 1080, peers: {a: 1}}
+  - {name: p17, type: socks5, server: a.example.com, port: 1080, host-key: [1]}
+  - {name: p18, type: socks5, server: a.example.com, port: 1080, xhttp-opts: {headers: [a]}}
+  - {name: p19, type: socks5, server: a.example.com, port: 1080, h2-opts: {host: [1]}}
+  - {name: p20, type: socks5, server: a.example.com, port: 1080, xhttp-opts: {download-settings: {alpn: [1]}}}
+  - {name: p21, type: socks5, server: a.example.com, port: 1080, ws-opts: {headers: ~}}
+  - {name: p22, type: socks5, server: a.example.com, port: 1080, alpn: ~}
+  - {name: p23, type: socks5, server: a.example.com, port: 1080, http-opts: {path: ~}}
+  - {name: p24, type: socks5, server: a.example.com, port: 1080, peers: ~}
+  - {name: p25, type: socks5, server: a.example.com, port: 1080, xhttp-opts: {download-settings: {headers: [x]}}}
+  - {name: p26, type: socks5, server: a.example.com, port: abc, udp: yes, tls: 2, skip-cert-verify: 1.0, alterId: 1.5, smux: {enabled: maybe, max-streams: x, padding: [1]}, version: 1.5, mtu: {a: 1}}
+  - {name: p27, type: ss, server: a.example.com, port: 8388, cipher: aes-128-gcm, password: p, plugin: v2ray-plugin, plugin-opts: {tls: on, mux: 3, mode: websocket}, udp-over-tcp-version: x}
+  - {name: p28, type: vless, uuid: 11111111-2222-3333-4444-555555555555, server: a.example.com, port: 443, network: xhttp, tls: true, servername: a.example.com, xhttp-opts: {no-grpc-header: x, download-settings: {port: y, tls: z, x-padding-obfs-mode: 7}}}
+  - {name: p29, type: wireguard, server: a.example.com, port: 51820, private-key: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=, public-key: AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=, ip: 10.0.0.2/32, peers: [{server: b.example.com, port: q, public-key: AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=}], workers: w, amnezia-wg-option: {random-trailers: r, disable-cookies: 2}}
+  - {name: p30, type: tuic, server: a.example.com, port: 443, uuid: 11111111-2222-3333-4444-555555555555, password: p, reduce-rtt: maybe, heartbeat-interval: 1.5, disable-sni: x}
+  - {name: p31, type: hysteria, server: a.example.com, port: 443, auth-str: x, recv-window: big, recv-window-conn: 1e3, recv_window: x, recv_window_conn: y, disable_mtu_discovery: n, fast-open: f}
+  - {name: p32, type: anytls, server: a.example.com, port: 443, password: p, idle-session-check-interval: s, idle-session-timeout: t, min-idle-session: u, tfo: v, mptcp: w}
+  - {name: p33, type: foo, port: bad}
+  - {type: socks5, server: a.example.com, port: 1080, ws-opts: {max-early-data: m, v2ray-http-upgrade: v}}

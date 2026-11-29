@@ -2602,7 +2602,7 @@ impl Router {
         // every setting, normalized.
         let mut outbound = match throne_model::autoselector::settings_of(&p) {
             Some(selector) => selector.export(),
-            None => p.outbound.json().clone(),
+            None => throne_model::diag::config::exported_outbound(&p),
         };
         if p.outbound.kind() != "tailscale"
             && outbound.get("tag").and_then(Value::as_str) == Some("")

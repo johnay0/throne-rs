@@ -6,7 +6,8 @@
 
 use serde_json::Value;
 
-use super::checks::{Check, xray_lower};
+use super::Issues;
+use super::checks::xray_lower;
 use super::json::{Obj, keys_named, remove_named, text};
 
 pub(crate) type Path = Vec<String>;
@@ -271,38 +272,97 @@ pub fn use_system_ca(outbound: &mut Obj) {
     );
 }
 
-/// `xrayStreamDownloadEndpoint`: what crashes Xray's XHTTP dialer.
-fn download_endpoint_error(root: &Obj, leg: &[Path]) -> Check {
-    let address = last(root, leg, "address", true);
-    let port = last(root, leg, "port", false);
-    let method = last(root, leg, "method", true);
-    let network = last(root, leg, "network", true);
-    let transport = match method {
-        Some(m) if !m.is_null() => Some(m),
-        _ => network,
-    };
-    let name = match &transport {
-        Some(Value::String(s)) => xray_lower(s),
-        None | Some(Value::Null) => "tcp".into(),
-        Some(_) => String::new(),
-    };
-    if name != "xhttp" && name != "splithttp" {
-        return Some("The download leg must use XHTTP too: write \"network\": \"xhttp\".".into());
+/// A node's path in messages: the prefix, then its keys, ending in '.' ("" for the root itself).
+fn node_at(prefix: &str, path: &[String]) -> String {
+    let mut at = prefix.to_owned();
+    for key in path {
+        at.push_str(key);
+        at.push('.');
     }
-    if !matches!(&address, Some(Value::String(s)) if !s.trim().is_empty()) {
-        return Some("Add the download server's address.".into());
-    }
-    let ok = matches!(&port, Some(Value::Number(n)) if n.as_f64().is_some_and(|d| d.fract() == 0.0 && (1.0..=65535.0).contains(&d)));
-    if !ok {
-        return Some("Must be a port number from 1 to 65535, written without quotes.".into());
-    }
-    None
+    at
 }
 
-/// The errors of `Checks::XrayXHTTPDownloadLeg` for an outbound.
-pub(crate) fn download_leg_errors(outbound: &Obj) -> Check {
+/// `xrayStreamLast` with `at`: the value and the path of the spelling it came from.
+fn last_at(
+    root: &Obj,
+    nodes: &[Path],
+    name: &str,
+    pointer: bool,
+    prefix: &str,
+) -> Option<(Value, String)> {
+    let mut result = None;
+    for node in nodes {
+        let Some(o) = at(root, node) else { continue };
+        for key in keys_named(o, name) {
+            let v = &o[&key];
+            if v.is_null() && !pointer {
+                continue;
+            }
+            result = Some((v.clone(), node_at(prefix, node) + &key));
+        }
+    }
+    result
+}
+
+/// `xrayStreamDownloadEndpoint`: what crashes Xray's XHTTP dialer.
+fn download_endpoint_issues(root: &Obj, leg: &[Path], prefix: &str, out: &mut Issues) {
+    let at = leg
+        .last()
+        .map(|p| node_at(prefix, p))
+        .unwrap_or_else(|| prefix.to_owned());
+    let address = last_at(root, leg, "address", true, prefix);
+    let port = last_at(root, leg, "port", false, prefix);
+    let method = last_at(root, leg, "method", true, prefix);
+    let network = last_at(root, leg, "network", true, prefix);
+    let by_method = matches!(&method, Some((v, _)) if !v.is_null());
+    let (transport, transport_at) = if by_method {
+        method.clone().unwrap_or((Value::Null, String::new()))
+    } else {
+        match &network {
+            Some((v, p)) => (v.clone(), p.clone()),
+            None => (Value::Null, at.clone() + "network"),
+        }
+    };
+    let undefined = !by_method && network.is_none();
+    let name = match &transport {
+        Value::String(s) => xray_lower(s),
+        Value::Null => "tcp".into(),
+        _ if undefined => "tcp".into(),
+        _ => String::new(),
+    };
+    if name != "xhttp" && name != "splithttp" {
+        out.err(
+            &transport_at,
+            Some("The download leg must use XHTTP too: write \"network\": \"xhttp\".".into()),
+            &text(Some(&transport)),
+        );
+    }
+    let address_ok = matches!(&address, Some((Value::String(s), _)) if !s.trim().is_empty());
+    if !address_ok {
+        let address_at = address.map_or_else(|| at.clone() + "address", |(_, p)| p);
+        out.err(
+            &address_at,
+            Some(
+                "Add the download server's address, for example \"address\": \"dl.example.com\"."
+                    .into(),
+            ),
+            "",
+        );
+    }
+    let port_ok = matches!(&port, Some((Value::Number(n), _)) if n.as_f64().is_some_and(|d| d.fract() == 0.0 && (1.0..=65535.0).contains(&d)));
+    if !port_ok {
+        let port_at = port.map_or_else(|| at.clone() + "port", |(_, p)| p);
+        out.err(
+            &port_at,
+            Some("Must be a port number from 1 to 65535, written without quotes, for example \"port\": 443.".into()),
+            "",
+        );
+    }
+}
+
+/// `Checks::XrayXHTTPDownloadLeg`: the download leg's problems, paths starting at `prefix`.
+pub(crate) fn download_leg_issues(outbound: &Obj, prefix: &str, out: &mut Issues) {
     let mut copy = outbound.clone();
-    let mut error = None;
     edit_live(
         &mut copy,
         &root(),
@@ -313,13 +373,21 @@ pub(crate) fn download_leg_errors(outbound: &Obj) -> Check {
                 return;
             }
             edit_download_leg(root, streams, &mut |root, leg| {
-                if error.is_none() {
-                    error = download_endpoint_error(root, leg);
-                }
+                download_endpoint_issues(root, leg, prefix, out);
             });
         },
     );
-    error
+}
+
+/// The first error of `Checks::XrayXHTTPDownloadLeg` for an outbound.
+#[cfg(test)]
+fn download_leg_errors(outbound: &Obj) -> super::checks::Check {
+    let mut out = Issues::default();
+    download_leg_issues(outbound, "", &mut out);
+    out.0
+        .iter()
+        .find(|i| i.is_error())
+        .map(|i| i.message.clone())
 }
 
 /// The inbound Throne feeds an Xray full config through.

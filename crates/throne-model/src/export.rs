@@ -474,7 +474,11 @@ pub fn export_link(outbound: &Outbound) -> Option<String> {
         "snell" => snell(bean),
         "mieru" => mieru(bean),
         "trusttunnel" => trusttunnel(bean),
-        "tailscale" => tailscale(bean),
+        "tailscale" => tailscale(
+            &crate::tailscale::Tailscale::from_json(bean)
+                .unwrap_or_default()
+                .to_json(),
+        ),
         "shadowtls" => shadowtls(bean),
         "ssh" => ssh(bean),
         "hysteria" | "hysteria2" => hysteria(bean)?,

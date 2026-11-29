@@ -1,0 +1,1 @@
+{"type": "openconnect", "server": "vpn.example.com", "csd": {"wrapper_path": "/bin/csd.sh"}, "HIP": {"Wrapper_Path": "/bin/hip.sh", "x": 1}, "tncc": {"wrapper_path": ""}}

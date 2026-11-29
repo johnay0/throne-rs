@@ -1,0 +1,232 @@
+{
+ "description": "Profile config editing (PUT /v1/profiles/{id}/config, GET editable/reason) for Tailscale and auto selector profiles: links and outbounds, dial-field and route reports, Validate (control URL, routes, exit node, regexes, country codes, URLs, tiers) and Normalize.",
+ "sql": [
+  "INSERT INTO groups (id, name, profiles_json) VALUES (2, 'Members', '[3]')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (1, 'tailscale', 'ts', 1, '{\"type\": \"tailscale\", \"tag\": \"ts\", \"auth_key\": \"tskey-1\", \"advertise_routes\": [\"10.0.0.0/8\", \"0.0.0.0/0\", \"\"], \"exit_node\": \"100.64.0.1\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (2, 'autoselector', 'auto', 1, '{\"type\": \"autoselector\", \"name\": \"auto\", \"gids\": [2, 2, -3], \"build_limit\": 9999, \"interval_sec\": 1, \"strategy\": \"odd\", \"pool\": [3], \"history\": [{\"id\": 3, \"name\": \"m\", \"builds\": 1, \"fails\": 0, \"first\": 5, \"last\": 6}]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (3, 'socks', 'm', 2, '{\"type\": \"socks\", \"tag\": \"m\", \"server\": \"127.0.0.1\", \"server_port\": 1}')",
+  "UPDATE entity_ids SET profile_last_id = 3, group_last_id = 2"
+ ],
+ "calls": [
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/2/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "ts://tailscale?control_url=headscale.example.com&exit_node=x&advertise_exit_node=true#bad"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "ts://tailscale?control_url=https%3A%2F%2Fhs.example.com%3A99999&connect_timeout=x&advertise_routes=10.1.0.0%2F16%2C%3A%3A%2F0%2Cbogus"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "ts://tailscale?control_url=https%3A%2F%2Fhs.example.com&hostname=box&ephemeral=true&accept_routes=true&global_dns=true&advertise_routes=10.1.0.0%2F16%2C%3A%3A%2F0#renamed"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "garbage"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "socks5://1.2.3.4:99999"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "socks"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {}
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "tailscale",
+     "tag": "t2",
+     "control_url": "ftp://x",
+     "advertise_routes": [
+      "192.168.0.0/16",
+      5,
+      "fd00::/8",
+      "1.2.3.4/40"
+     ],
+     "inet4_bind_address": "zz",
+     "exit_node": "n",
+     "advertise_exit_node": true
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "tailscale",
+     "tag": "t3",
+     "control_url": "http://[::1]:8080",
+     "advertise_routes": "10.0.0.0/8",
+     "exit_node": "y"
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "tailscale",
+     "control_url": "https://",
+     "exit_node_allow_lan_access": true
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "link": "socks5://1.1.1.1:1"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "outbound": {}
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "outbound": {
+     "name": "a2",
+     "gids": [
+      2
+     ],
+     "name_filter": "(abc",
+     "country_filter": "DE, nl,!RU,USA,!x",
+     "test_url": "example.com",
+     "connectivity_url": "https://a b",
+     "strategy": "priority",
+     "tiers": [
+      {
+       "gid": -1,
+       "name_filter": " "
+      },
+      {
+       "gid": 2,
+       "name_filter": "[z"
+      }
+     ]
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "outbound": {
+     "name": "a3",
+     "gids": [
+      2
+     ],
+     "strategy": "priority",
+     "tiers": []
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "outbound": {
+     "name": "a4",
+     "gid": 2,
+     "name_filter": "^m$",
+     "country_filter": "DE,!RU",
+     "test_url": "https://cp.example.com/generate_204",
+     "connectivity_url": "http://1.1.1.1",
+     "build_limit": 0,
+     "expected": 50,
+     "tolerance_ms": 1,
+     "max_rtt_ms": -5,
+     "balance_mode": "x",
+     "tiers": [
+      {
+       "gid": -7,
+       "name_filter": "a"
+      }
+     ]
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/2/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "outbound": {
+     "name_filter": "a(?<n>b)c\\d+",
+     "test_url": "http://h.example.com:0"
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/2/config",
+   null
+  ]
+ ]
+}

@@ -49,15 +49,6 @@ impl ItemDiag {
             bean: scope.bean(),
         }
     }
-
-    fn none() -> Self {
-        Self {
-            issues: Vec::new(),
-            validated: false,
-            unported: Vec::new(),
-            bean: None,
-        }
-    }
 }
 
 /// Runs `parse` under its own diagnostics scope.
@@ -242,14 +233,13 @@ fn document(
 /// `Parser::json`: Xray first (it shares the `outbounds` wrapper), then sing-box, then SIP008.
 fn json(out: &mut ImportOutcome, doc: &Value, text: &str) {
     if let Some(sub) = crate::xray::document::sub_type(doc) {
-        for (source, name, entry) in crate::xray::document::entries(doc, sub) {
-            let mut diag = ItemDiag::none();
-            diag.unported.push(match &entry {
-                singbox::Entry::Profile(o) if crate::xray::is_xray_bean(o.json()) => {
-                    "xrayvless".into()
-                }
-                _ => "custom".into(),
-            });
+        for (source, name, entry, issues) in crate::xray::document::entries(doc, sub) {
+            let diag = ItemDiag {
+                issues,
+                validated: true,
+                unported: Vec::new(),
+                bean: None,
+            };
             accept(out, entry, source, name, diag);
         }
         return;
@@ -265,11 +255,29 @@ fn json(out: &mut ImportOutcome, doc: &Value, text: &str) {
             sing_box(out, &list("outbounds"), false);
             sing_box(out, &list("endpoints"), true);
         }
-        Value::Object(o) if o.contains_key("type") => {
+        Value::Object(_) if doc.get("type").is_some() => {
+            // A single sing-box outbound imports as a custom profile holding the text as written.
             let source = sing_box_source(false, singbox_tag(doc), 1);
-            let (entry, mut diag) = scoped(|| singbox::custom_outbound(text, o));
-            diag.unported.push("custom".into());
-            accept(out, entry, source, String::new(), diag);
+            let mut issues = Vec::new();
+            let profile = crate::custom::Custom {
+                name: String::new(),
+                subtype: crate::custom::OUTBOUND.into(),
+                config: text.to_owned(),
+            }
+            .accept(&mut issues);
+            let diag = ItemDiag {
+                issues,
+                validated: true,
+                unported: Vec::new(),
+                bean: None,
+            };
+            accept(
+                out,
+                singbox::Entry::Profile(profile),
+                source,
+                String::new(),
+                diag,
+            );
         }
         Value::Array(a) if a.first().is_some_and(|f| f.get("type").is_some()) => {
             sing_box(out, a, false);

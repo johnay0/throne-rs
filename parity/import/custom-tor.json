@@ -1,0 +1,1 @@
+{"type": "tor", "tag": "tor out", "executable_path": "/usr/bin/tor", "extra_args": ["--x"], "data_directory": "/var/tor", "torrc": {"ClientTransportPlugin": "obfs4 exec /x", "Bad Name": "1", "clie": "y", "UseBridges": "1"}}

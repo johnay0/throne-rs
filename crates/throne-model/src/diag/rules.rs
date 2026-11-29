@@ -682,6 +682,85 @@ pub fn each_item(
     None
 }
 
+/// `validationUrlPort`: the port text of a `scheme://host:port` URL, empty when it names none.
+fn url_port(t: &str) -> Option<String> {
+    let c: Vec<char> = t.chars().collect();
+    let sep = t.find("://").map(|b| t[..b].chars().count())?;
+    let scheme_char = |x: char| x.is_ascii_alphanumeric() || matches!(x, '+' | '-' | '.');
+    if sep == 0 || !c[0].is_ascii_alphabetic() || !c[..sep].iter().all(|x| scheme_char(*x)) {
+        return None;
+    }
+    let mut end = sep + 3;
+    while end < c.len() && !matches!(c[end], '/' | '?' | '#') {
+        end += 1;
+    }
+    let mut host: &[char] = &c[sep + 3..end];
+    if let Some(at) = host.iter().rposition(|x| *x == '@') {
+        host = &host[at + 1..];
+    }
+    if host.first() == Some(&'[') {
+        let close = host.iter().position(|x| *x == ']')?;
+        if close + 1 >= host.len() || host[close + 1] != ':' {
+            return None;
+        }
+        return Some(host[close + 2..].iter().collect());
+    }
+    let colon = host.iter().rposition(|x| *x == ':')?;
+    Some(host[colon + 1..].iter().collect())
+}
+
+/// `QUrl(t, QUrl::TolerantMode).scheme()`.
+fn url_scheme(t: &str) -> String {
+    let Some(colon) = t.find(':') else {
+        return String::new();
+    };
+    let scheme = &t[..colon];
+    let ok = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    if ok { scheme.to_owned() } else { String::new() }
+}
+
+/// `Validation::Url`.
+pub fn url(text: &str, schemes: &[&str], e: Empty) -> Check {
+    let t = text.trim();
+    if t.is_empty() {
+        return empty(e);
+    }
+    if t.chars().any(char::is_whitespace) {
+        return Some("Must not contain spaces.".into());
+    }
+    let scheme = url_scheme(t);
+    if !schemes.is_empty() && !schemes.iter().any(|s| s.eq_ignore_ascii_case(&scheme)) {
+        let shown: Vec<String> = schemes
+            .iter()
+            .map(|s| format!("{}://", s.to_lowercase()))
+            .collect();
+        let list = if shown.len() == 1 {
+            shown[0].clone()
+        } else {
+            format!(
+                "{} or {}",
+                shown[..shown.len() - 1].join(", "),
+                shown[shown.len() - 1]
+            )
+        };
+        return Some(format!("Must be a URL starting with {list}."));
+    }
+    if let Some(port) = url_port(t).filter(|p| !p.is_empty()) {
+        match parse_int(&port) {
+            Some(v) if (1..=65535).contains(&v) => {}
+            _ => return Some(PORT.into()),
+        }
+    }
+    let valid = url::Url::parse(t).is_ok_and(|u| u.host_str().is_some_and(|h| !h.is_empty()));
+    if !valid || scheme.is_empty() {
+        return Some("Not a valid URL.".into());
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -22,21 +22,20 @@ pub use legs::{
 pub use stream::{XrayStream, XrayTls};
 
 use crate::Outbound;
+use crate::diag::Severity;
 use crate::links::LinkError;
 use crate::settings::Settings;
 use checks::{self as ck, Check, check};
 use json::{Obj, int, object, text};
 
-/// Notes a parse leaves for the importer (`ParseDiag`): only errors refuse a profile.
+/// What a parse is for, and what it noted (`ParseDiag`): an import reports into the diagnostics scope and
+/// normalises or drops values; the DB loader keeps them and reports nothing.
 #[derive(Debug, Default)]
 pub(crate) struct Diag {
     /// `ParseDiag::Active()`: an import, which normalises and drops values; the DB loader keeps them.
     pub importing: bool,
+    /// The first Error reported.
     pub error: Option<String>,
-    /// A value was dropped or ignored with a warning (`!issues.isEmpty()` in `Parser::xrayOutbound`).
-    pub warned: bool,
-    /// Something 1.4.5 imports that throne-rs cannot.
-    pub unported: Option<String>,
 }
 
 impl Diag {
@@ -47,14 +46,54 @@ impl Diag {
         }
     }
 
-    pub(crate) fn error(&mut self, message: String) {
+    /// `ParseDiag::Error`.
+    pub(crate) fn error(&mut self, field: &str, message: impl Into<String>, value: &str) {
+        let message = message.into();
+        if self.importing {
+            crate::diag::error(field, message.clone(), value);
+        }
         if self.error.is_none() {
             self.error = Some(message);
         }
     }
 
-    pub(crate) fn warn(&mut self) {
-        self.warned = true;
+    /// `ParseDiag::Warn`.
+    pub(crate) fn warn(&mut self, field: &str, message: impl Into<String>, value: &str) {
+        if self.importing {
+            crate::diag::warn(field, message, value);
+        }
+    }
+
+    /// `AcceptOptional`: true when acceptable; a dropped value leaves a warning.
+    pub(crate) fn accept(&mut self, field: &str, check: Check, value: &str) -> bool {
+        match check {
+            None => true,
+            Some(m) => {
+                self.warn(field, format!("{m} The value was ignored."), value);
+                false
+            }
+        }
+    }
+}
+
+/// A `Validation::Issues` list being filled (`xrayStreamAdd`: an empty message adds nothing).
+#[derive(Debug, Default)]
+pub(crate) struct Issues(pub Vec<crate::diag::Issue>);
+
+impl Issues {
+    pub(crate) fn add(&mut self, severity: Severity, field: &str, message: Check, value: &str) {
+        if let Some(m) = message {
+            self.0
+                .push(crate::diag::Issue::new(severity, field, m, value));
+        }
+    }
+
+    pub(crate) fn err(&mut self, field: &str, message: Check, value: &str) {
+        self.add(Severity::Error, field, message, value);
+    }
+
+    pub(crate) fn warn(&mut self, field: &str, message: Check, value: &str) {
+        self.add(Severity::Warning, field, message, value);
     }
 }
 
@@ -120,7 +159,7 @@ impl XrayMux {
         }
     }
 
-    fn read_link(&mut self, q: &crate::tls::LinkQuery) {
+    fn read_link(&mut self, q: &crate::tls::LinkQuery, diag: &mut Diag) {
         if let Some(v) = q.get("mux") {
             self.enabled = v.replace('1', "true") == "true";
             self.use_default = false;
@@ -132,7 +171,7 @@ impl XrayMux {
         ] {
             if let Some(v) = q.get(key) {
                 let t = v.trim();
-                if ck::int(t, -1, ck::XRAY_MUX_MAX_COUNT).is_none()
+                if diag.accept(key, ck::int(t, -1, ck::XRAY_MUX_MAX_COUNT), t)
                     && let Some(n) = ck::to_int(t)
                 {
                     *target = Some(n);
@@ -141,7 +180,7 @@ impl XrayMux {
         }
         if let Some(v) = q.get("mux_xudp_proxy_udp443") {
             let t = v.trim();
-            if ck::one_of(t, ck::XUDP_PROXY_UDP443_MODES).is_none() {
+            if diag.accept("mux_xudp_proxy_udp443", ck::xray_xudp_proxy_udp443(t), t) {
                 self.xudp_proxy_udp443 = t.to_owned();
             }
         }
@@ -163,18 +202,23 @@ impl XrayMux {
                 continue;
             }
             let value = int(o.get(key));
-            if importing && ck::int(&value.to_string(), -1, ck::XRAY_MUX_MAX_COUNT).is_some() {
-                diag.warn();
+            let shown = value.to_string();
+            if importing
+                && !diag.accept(
+                    &format!("mux.{key}"),
+                    ck::int(&shown, -1, ck::XRAY_MUX_MAX_COUNT),
+                    &shown,
+                )
+            {
                 continue;
             }
             *target = Some(value);
         }
         if o.contains_key("xudpProxyUDP443") {
             let v = text(o.get("xudpProxyUDP443"));
-            if !importing || ck::one_of(&v, ck::XUDP_PROXY_UDP443_MODES).is_none() {
+            if !importing || diag.accept("mux.xudpProxyUDP443", ck::xray_xudp_proxy_udp443(&v), &v)
+            {
                 self.xudp_proxy_udp443 = v;
-            } else {
-                diag.warn();
             }
         }
         self.drop_legacy_xudp_default();
@@ -249,21 +293,25 @@ impl XrayMux {
         o
     }
 
-    fn validate(&self) -> Check {
+    /// `xrayMultiplex::Validate`.
+    fn issues(&self, out: &mut Issues) {
         if !self.is_custom() {
-            return None;
+            return;
         }
-        for v in [
-            self.concurrency,
-            self.max_connections,
-            self.xudp_concurrency,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            check!(ck::int(&v.to_string(), -1, ck::XRAY_MUX_MAX_COUNT));
+        for (key, value) in [
+            ("mux.concurrency", self.concurrency),
+            ("mux.maxConnections", self.max_connections),
+            ("mux.xudpConcurrency", self.xudp_concurrency),
+        ] {
+            let Some(v) = value else { continue };
+            let text = v.to_string();
+            out.err(key, ck::int(&text, -1, ck::XRAY_MUX_MAX_COUNT), &text);
         }
-        ck::one_of(&self.xudp_proxy_udp443, ck::XUDP_PROXY_UDP443_MODES)
+        out.err(
+            "mux.xudpProxyUDP443",
+            ck::xray_xudp_proxy_udp443(&self.xudp_proxy_udp443),
+            &self.xudp_proxy_udp443,
+        );
     }
 }
 
@@ -342,13 +390,12 @@ impl XrayVless {
         ck::xray_xdrive_flow(&self.flow, &self.stream.network)
     }
 
-    /// `dropUnusableXrayVlessFlow`; true when the flow went.
-    fn drop_unusable_flow(&mut self) -> bool {
-        if self.flow_problem().is_some() {
+    /// `dropUnusableXrayVlessFlow`.
+    fn drop_unusable_flow(&mut self, diag: &mut Diag) {
+        let flow = self.flow.clone();
+        if !diag.accept("flow", self.flow_problem(), &flow) {
             self.flow.clear();
-            return true;
         }
-        false
     }
 
     /// `xrayVless::ParseFromJson`; false lets the importer keep the outbound verbatim as a custom one.
@@ -396,9 +443,7 @@ impl XrayVless {
         if diag.importing {
             self.flow = import_flow(&self.flow);
             self.encryption = import_encryption(&self.encryption);
-            if self.drop_unusable_flow() {
-                diag.warn();
-            }
+            self.drop_unusable_flow(diag);
         }
         parsed
     }
@@ -493,50 +538,105 @@ impl XrayVless {
         Ok(o)
     }
 
-    /// `xrayVless::StripForeignState`.
-    fn strip_foreign_state(&mut self) {
-        self.stream.strip_foreign_state();
+    /// `xrayVless::StripForeignState`: what it removed, as warnings.
+    fn strip_foreign_state(&mut self, out: &mut Issues) {
+        self.stream.strip_foreign_state(out);
     }
 
-    /// The errors of `xrayVless::Validate`.
-    fn validate(&self) -> Check {
+    /// `xrayVless::Validate` with `outbound::Validate` before it; `utls` is the global uTLS fingerprint.
+    fn validate_into(&self, out: &mut Issues, utls: &str) {
         let address = self.server.trim();
         if address.is_empty() {
-            return Some("The server address is missing.".into());
+            out.err("server", Some("The server address is missing.".into()), "");
+        } else {
+            out.err("server", ck::host(address), address);
         }
-        check!(ck::host(address));
+        let port = self.server_port.to_string();
         if self.server_port == 0 {
-            return Some("The server port is missing.".into());
+            out.err(
+                "server_port",
+                Some("The server port is missing.".into()),
+                "",
+            );
+        } else {
+            out.err("server_port", ck::port(&port, true), &port);
         }
-        check!(ck::port(&self.server_port.to_string(), true));
-        check!(self.stream.validate());
-        check!(ck::xray_id(&self.uuid));
-        check!(ck::xray_vless_encryption(&self.encryption));
-        check!(self.flow_problem());
-        check!(ck::xray_xdrive_encryption(
-            &self.encryption,
-            &self.stream.network
-        ));
-        check!(ck::xray_xdrive_mux(self.mux.state(), &self.stream.network));
-        self.mux.validate()
+        self.stream.issues(out, address, utls);
+        out.err("id", ck::xray_id(&self.uuid), "");
+        out.err(
+            "encryption",
+            ck::xray_vless_encryption(&self.encryption),
+            "",
+        );
+        out.err("flow", self.flow_problem(), &self.flow);
+        out.err(
+            "encryption",
+            ck::xray_xdrive_encryption(&self.encryption, &self.stream.network),
+            "",
+        );
+        out.err(
+            "mux",
+            ck::xray_xdrive_mux(self.mux.state(), &self.stream.network),
+            "",
+        );
+        self.mux.issues(out);
     }
 
-    /// The importer's `accept`: strip, then validate; the profile as stored.
-    pub(crate) fn accept(mut self) -> Result<Outbound, String> {
-        self.strip_foreign_state();
-        if let Some(problem) = self.validate() {
-            return Err(problem);
+    /// `xrayVless::ParseFromJson` as an import runs it; `None` when it fails.
+    pub(crate) fn parse_import(o: &Obj) -> Option<Self> {
+        let mut v = Self::default();
+        v.parse_json(o, &mut Diag::import()).then_some(v)
+    }
+
+    /// `StripForeignState`: what it removed, as warnings.
+    pub(crate) fn strip_reported(&mut self) -> Vec<crate::diag::Issue> {
+        let mut out = Issues::default();
+        self.strip_foreign_state(&mut out);
+        out.0
+    }
+
+    /// `Validate()` under the current settings.
+    pub(crate) fn validate(&self) -> Vec<crate::diag::Issue> {
+        let mut out = Issues::default();
+        self.validate_into(&mut out, &crate::diag::validate::env().utls_fingerprint);
+        out.0
+    }
+
+    /// The importer's `accept` for a parsed profile: `StripForeignState`, then `Validate`, appended to
+    /// `issues`; the profile as stored.
+    pub(crate) fn accept(mut self, issues: &mut Vec<crate::diag::Issue>) -> Outbound {
+        let mut out = Issues::default();
+        self.strip_foreign_state(&mut out);
+        issues.append(&mut out.0);
+        issues.extend(self.validate());
+        Outbound::from_json(self.export())
+    }
+
+    /// `StripForeignState` and `Validate` reported into the diagnostics scope; the first error refuses.
+    pub(crate) fn accept_reported(mut self) -> Result<Outbound, String> {
+        let mut out = Issues::default();
+        self.strip_foreign_state(&mut out);
+        for issue in out.0 {
+            crate::diag::report(issue);
         }
-        Ok(Outbound::from_json(self.export()))
+        crate::diag::mark_validate();
+        let found = self.validate();
+        for issue in &found {
+            crate::diag::report(issue.clone());
+        }
+        match found.iter().find(|i| i.is_error()) {
+            Some(e) => Err(e.message.clone()),
+            None => Ok(Outbound::from_json(self.export())),
+        }
     }
 }
 
-/// Whether `xrayVless::StripForeignState` would remove anything from a stored bean.
-pub(crate) fn strips_foreign_state(bean: &Obj) -> bool {
+/// What `xrayVless::StripForeignState` reports for a stored bean (the profile service's clone).
+pub(crate) fn foreign_state(bean: &Obj) -> Vec<crate::diag::Issue> {
     let mut v = XrayVless::load(bean);
-    let before = v.export();
-    v.strip_foreign_state();
-    v.export() != before
+    let mut out = Issues::default();
+    v.strip_foreign_state(&mut out);
+    out.0
 }
 
 /// `profiles.type` of a stored bean: Xray-format beans carry `protocol` where sing-box ones carry `type`.
@@ -560,12 +660,11 @@ pub(crate) fn export_identity(bean: &Obj) -> Value {
     Value::Object(o)
 }
 
-/// `xrayVless::ParseFromLink` and the import checks.
-pub(crate) fn parse_link(link: &str) -> Result<Outbound, LinkError> {
-    let not_parsed = || LinkError::Invalid("Could not be parsed.".into());
+/// `xrayVless::ParseFromLink`, reporting into the diagnostics scope; `None` when 1.4.5's parse fails.
+pub(crate) fn read_link(link: &str) -> Result<Option<XrayVless>, LinkError> {
     let u = crate::links2::QtUrl::parse(link)?;
     if u.bad_port.is_some() {
-        return Err(not_parsed());
+        return Ok(None);
     }
     let q = &u.query;
     let mut diag = Diag::import();
@@ -576,6 +675,8 @@ pub(crate) fn parse_link(link: &str) -> Result<Outbound, LinkError> {
         uuid: u.user.clone(),
         ..XrayVless::default()
     };
+    // outbound::ParseFromLink reads the dial fields, of which Xray keeps only the interface.
+    crate::diag::parse::dial_link(q);
     if let Some(iface) = q.get("bind_interface") {
         v.bind_interface = iface;
     }
@@ -586,17 +687,33 @@ pub(crate) fn parse_link(link: &str) -> Result<Outbound, LinkError> {
         &encryption
     });
     v.flow = import_flow(&q.value("flow"));
+    // The import report names the link after the profile's address and name, parsed or not.
+    let mut label = Obj::new();
+    label.insert("server".into(), v.server.clone().into());
+    label.insert("server_port".into(), v.server_port.into());
+    label.insert("tag".into(), v.name.clone().into());
+    crate::diag::stash_bean(&label);
     if !v.stream.read_link(q, &mut diag) {
-        return Err(LinkError::Invalid(
-            diag.error.unwrap_or_else(|| "Could not be parsed.".into()),
-        ));
+        return Ok(None);
     }
-    v.mux.read_link(q);
-    v.drop_unusable_flow();
+    v.mux.read_link(q, &mut diag);
+    v.drop_unusable_flow(&mut diag);
     if v.uuid.is_empty() || v.server.is_empty() {
-        return Err(not_parsed());
+        return Ok(None);
     }
-    v.accept().map_err(LinkError::Invalid)
+    Ok(Some(v))
+}
+
+/// `xrayVless::ParseFromLink` and the import checks.
+pub(crate) fn parse_link(link: &str) -> Result<Outbound, LinkError> {
+    let not_parsed = || LinkError::Invalid("Could not be parsed.".into());
+    match read_link(link)? {
+        None => {
+            crate::diag::fail_parse();
+            Err(not_parsed())
+        }
+        Some(v) => v.accept_reported().map_err(LinkError::Invalid),
+    }
 }
 
 #[cfg(test)]

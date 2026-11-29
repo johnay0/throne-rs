@@ -4,11 +4,9 @@
 
 use serde_json::Value;
 
-use super::checks::Check;
-use super::checks::check;
 use super::json::{Obj, array, keys_named, object, qt_indented, same_name, text};
-use super::{Diag, XrayVless, finalmask, legs};
-use crate::Outbound;
+use super::{Diag, Issues, XrayVless, finalmask, legs};
+use crate::diag::{Issue, Scope};
 use crate::singbox::Entry;
 
 /// `XraySubType`.
@@ -53,8 +51,9 @@ pub(crate) fn sub_type(doc: &Value) -> Option<Sub> {
     }
 }
 
-/// One entry of the document: its report source, the name an unported entry is listed under, and what it became.
-pub(crate) type Item = (String, String, Entry);
+/// One entry of the document: its report source, the name an unported entry is listed under, what it became
+/// and the issues `Parser::accept` reports with it.
+pub(crate) type Item = (String, String, Entry, Vec<Issue>);
 
 /// `parserElide`.
 fn elide(text: &str) -> String {
@@ -103,7 +102,8 @@ pub(crate) fn entries(doc: &Value, sub: Sub) -> Vec<Item> {
                 } else {
                     format!("Xray config \"{name}\"")
                 };
-                out.push((source, String::new(), custom(FULL_CONFIG, &remarks, cfg)));
+                let (entry, issues) = custom(FULL_CONFIG, &remarks, cfg, Vec::new());
+                out.push((source, String::new(), entry, issues));
             }
         }
         Sub::OutboundInJson | Sub::OutboundArray => {
@@ -132,15 +132,15 @@ fn is_infra(protocol: &str) -> bool {
     )
 }
 
-/// `normalizeXrayVlessForParse`: real Xray VLESS nests the server under settings.vnext[0]. The flag is
-/// whether only the first server or user was taken (a warning).
-fn normalize_vless(out: &Obj) -> Option<(Obj, bool)> {
+/// `normalizeXrayVlessForParse`: real Xray VLESS nests the server under settings.vnext[0]; taking only the
+/// first server or user is noted.
+fn normalize_vless(out: &Obj, notes: &mut Vec<Issue>) -> Option<Obj> {
     if text(out.get("protocol")) != "vless" {
         return None;
     }
     let settings = object(out.get("settings"));
     if settings.contains_key("address") && !settings.contains_key("vnext") {
-        return Some((out.clone(), false));
+        return Some(out.clone());
     }
     let vnext = array(settings.get("vnext"));
     let first = object(vnext.first());
@@ -151,13 +151,24 @@ fn normalize_vless(out: &Obj) -> Option<(Obj, bool)> {
     if users.is_empty() {
         return None;
     }
+    if vnext.len() > 1 {
+        notes.push(Issue::warning(
+            "vnext",
+            format!("Only the first server of {} was imported.", vnext.len()),
+        ));
+    }
+    if users.len() > 1 {
+        notes.push(Issue::warning(
+            "users",
+            format!("Only the first user of {} was imported.", users.len()),
+        ));
+    }
     let user = object(users.first());
     let mut simple = Obj::new();
     for (key, value) in [
         ("address", first.get("address")),
         ("port", first.get("port")),
         ("id", user.get("id")),
-        ("flow", user.get("flow")),
     ] {
         if let Some(v) = value {
             simple.insert(key.into(), v.clone());
@@ -169,9 +180,12 @@ fn normalize_vless(out: &Obj) -> Option<(Obj, bool)> {
             .cloned()
             .unwrap_or_else(|| "none".into()),
     );
+    if let Some(v) = user.get("flow") {
+        simple.insert("flow".into(), v.clone());
+    }
     let mut normalized = out.clone();
     normalized.insert("settings".into(), simple.into());
-    Some((normalized, vnext.len() > 1 || users.len() > 1))
+    Some(normalized)
 }
 
 #[derive(Clone, Copy)]
@@ -193,43 +207,92 @@ fn value_set(v: &Value, kind: Kind) -> bool {
     }
 }
 
-/// An unmodelled key: whether the model reads another spelling of it, and whether it protects the connection.
+/// An unmodelled key (`XrayUnmodelledKey`): its path, the spelling the model reads (empty when it cannot
+/// store the key), and whether losing it weakens the connection.
 struct Unmodelled {
-    modelled: bool,
+    path: String,
+    spelling: &'static str,
     protects: bool,
 }
 
-fn collect(o: &Obj, keys: &[(&str, Kind, bool, bool)], found: &mut Vec<Unmodelled>) {
+fn collect(
+    o: &Obj,
+    at: &str,
+    keys: &[(&'static str, Kind, bool, bool)],
+    found: &mut Vec<Unmodelled>,
+) {
     for (key, value) in o {
         for &(name, kind, modelled, protects) in keys {
             if !same_name(key, name) {
                 continue;
             }
             if (!modelled || key != name) && value_set(value, kind) {
-                found.push(Unmodelled { modelled, protects });
+                found.push(Unmodelled {
+                    path: format!("{at}{key}"),
+                    spelling: if modelled { name } else { "" },
+                    protects,
+                });
             }
             break;
         }
     }
 }
 
+/// `xrayUnmodelledIssue`.
+fn unmodelled_issue(key: &Unmodelled) -> Issue {
+    if key.spelling.is_empty() {
+        return Issue::warning(
+            &key.path,
+            "A VLESS profile cannot store this setting, so it was ignored. Such an outbound is kept as written only when nothing else in it needs fixing.",
+        );
+    }
+    if key.protects {
+        return Issue::error(
+            &key.path,
+            format!(
+                "Rename this key to \"{}\": Throne reads only that spelling, and dropping its value would weaken the connection's security.",
+                key.spelling
+            ),
+        );
+    }
+    Issue::warning(
+        &key.path,
+        format!(
+            "Rename this key to \"{}\": Throne reads only that spelling, so its value was ignored.",
+            key.spelling
+        ),
+    )
+}
+
 /// `xrayUnmodelledKeys`: set security keys Xray reads that the typed VLESS model would drop.
 fn unmodelled_keys(out: &Obj) -> Vec<Unmodelled> {
     use Kind::*;
     let mut found = Vec::new();
-    collect(out, &[("streamSettings", Object, true, true)], &mut found);
+    collect(
+        out,
+        "",
+        &[("streamSettings", Object, true, true)],
+        &mut found,
+    );
     let stream = object(out.get("streamSettings"));
-    collect(&stream, &[("security", Text, true, true)], &mut found);
+    let at = "streamSettings.";
+    collect(&stream, at, &[("security", Text, true, true)], &mut found);
     let security = text(stream.get("security")).trim().to_lowercase();
     let cased = stream
         .iter()
         .any(|(k, v)| k != "security" && same_name(k, "security") && value_set(v, Text));
     if cased || security == "tls" {
-        collect(&stream, &[("tlsSettings", Object, true, true)], &mut found);
+        collect(
+            &stream,
+            at,
+            &[("tlsSettings", Object, true, true)],
+            &mut found,
+        );
     }
     if cased || security == "reality" {
         collect(
             &stream,
+            at,
             &[("realitySettings", Object, true, true)],
             &mut found,
         );
@@ -237,6 +300,7 @@ fn unmodelled_keys(out: &Obj) -> Vec<Unmodelled> {
     if security == "tls" {
         collect(
             &object(stream.get("tlsSettings")),
+            "streamSettings.tlsSettings.",
             &[
                 ("serverName", Text, true, false),
                 ("pinnedPeerCertSha256", Text, true, true),
@@ -256,6 +320,7 @@ fn unmodelled_keys(out: &Obj) -> Vec<Unmodelled> {
     } else if security == "reality" {
         collect(
             &object(stream.get("realitySettings")),
+            "streamSettings.realitySettings.",
             &[
                 ("serverName", Text, true, false),
                 ("fingerprint", Text, true, false),
@@ -345,44 +410,49 @@ fn outbound(out: &Obj, index: usize) -> Option<Item> {
         return None;
     }
     let source = outbound_source(&text(out.get("tag")), index);
-    if protocol == "vless"
-        && let Some((normalized, only_first)) = normalize_vless(out)
-    {
-        let mut diag = Diag::import();
-        let mut typed = XrayVless::default();
-        if typed.parse_json(&normalized, &mut diag) {
-            let name = typed.name.clone();
-            if let Some(what) = diag.unported {
-                return Some((source, name, Entry::Unported("xrayvless".into(), what)));
-            }
-            let unmodelled = unmodelled_keys(out);
-            let typed_fits = unmodelled.is_empty()
-                || typed.validate().is_some()
-                || only_first
-                || diag.warned
-                || typed_repaired(out, &typed);
-            if typed_fits {
-                if unmodelled.iter().any(|u| u.modelled && u.protects) {
-                    return Some((
-                        source,
-                        name,
-                        Entry::Refused(
-                            "Rename this key: Throne reads only Xray's spelling, and dropping its value would weaken the connection's security."
-                                .into(),
-                        ),
-                    ));
-                }
-                let entry = match typed.accept() {
-                    Ok(o) => Entry::Profile(o),
-                    Err(reason) => Entry::Refused(reason),
+    let mut verbatim_issues = Vec::new();
+    if protocol == "vless" {
+        let mut issues = Vec::new();
+        if let Some(normalized) = normalize_vless(out, &mut issues) {
+            let mut typed = XrayVless::default();
+            let scope = Scope::new();
+            let parsed = typed.parse_json(&normalized, &mut Diag::import());
+            issues.extend(scope.take());
+            drop(scope);
+            if parsed {
+                let name = typed.name.clone();
+                let unmodelled = unmodelled_keys(out);
+                let checked = if unmodelled.is_empty() {
+                    Vec::new()
+                } else {
+                    typed.validate()
                 };
-                return Some((source, name, entry));
+                // A verbatim copy keeps the original values, so it fits only when Xray accepts them and the typed
+                // parse fixed nothing.
+                if unmodelled.is_empty()
+                    || crate::diag::has_error(&checked)
+                    || !issues.is_empty()
+                    || typed_repaired(out, &typed)
+                {
+                    issues.extend(unmodelled.iter().map(unmodelled_issue));
+                    let profile = typed.accept(&mut issues);
+                    return Some((source, name, Entry::Profile(profile), issues));
+                }
+                let paths: Vec<&str> = unmodelled.iter().map(|u| u.path.as_str()).collect();
+                verbatim_issues.push(Issue::warning(
+                    "",
+                    format!(
+                        "Imported as a custom Xray outbound to keep {}, which a VLESS profile would drop.",
+                        paths.join(", ")
+                    ),
+                ));
             }
         }
     }
-    // Kept verbatim, so nothing was lost.
+    // Kept verbatim, so nothing was lost; the notes of a failed typed parse no longer apply.
     let tag = text(out.get("tag"));
-    Some((source, String::new(), custom(OUTBOUND, &tag, out.clone())))
+    let (entry, issues) = custom(OUTBOUND, &tag, out.clone(), verbatim_issues);
+    Some((source, String::new(), entry, issues))
 }
 
 const OUTBOUND: &str = "xrayoutbound";
@@ -399,38 +469,53 @@ fn is_blank(v: &Value) -> bool {
     }
 }
 
-/// `stripNamed`: every non-blank spelling removed; true when any went.
-fn strip_named(o: &mut Obj, name: &str) -> bool {
+/// `stripNamed`: every non-blank spelling removed, each with a warning; true when any went.
+fn strip_named(
+    o: &mut Obj,
+    name: &str,
+    at: &str,
+    message: &str,
+    show_value: bool,
+    out: &mut Issues,
+) -> bool {
     let mut removed = false;
     for key in keys_named(o, name) {
         if o.get(&key).is_some_and(is_blank) {
             continue;
         }
+        let value = if show_value {
+            text(o.get(&key))
+        } else {
+            String::new()
+        };
+        out.warn(&format!("{at}{key}"), Some(message.into()), &value);
         o.remove(&key);
         removed = true;
     }
     removed
 }
 
+type EditAt<'a> = &'a mut dyn FnMut(&mut Obj, &str, &mut Issues) -> bool;
+
 /// `editObjectNamed`.
-fn edit_objects(o: &mut Obj, name: &str, edit: &mut dyn FnMut(&mut Obj) -> bool) -> bool {
+fn edit_objects(o: &mut Obj, name: &str, at: &str, out: &mut Issues, edit: EditAt) -> bool {
     let mut changed = false;
     for key in keys_named(o, name) {
         if let Some(Value::Object(inner)) = o.get_mut(&key) {
-            changed |= edit(inner);
+            changed |= edit(inner, &format!("{at}{key}."), out);
         }
     }
     changed
 }
 
 /// `editListNamed`.
-fn edit_lists(o: &mut Obj, name: &str, edit: &mut dyn FnMut(&mut Obj) -> bool) -> bool {
+fn edit_lists(o: &mut Obj, name: &str, at: &str, out: &mut Issues, edit: EditAt) -> bool {
     let mut changed = false;
     for key in keys_named(o, name) {
         if let Some(Value::Array(items)) = o.get_mut(&key) {
-            for item in items.iter_mut() {
+            for (i, item) in items.iter_mut().enumerate() {
                 if let Value::Object(inner) = item {
-                    changed |= edit(inner);
+                    changed |= edit(inner, &format!("{at}{key}[{i}]."), out);
                 }
             }
         }
@@ -439,13 +524,18 @@ fn edit_lists(o: &mut Obj, name: &str, edit: &mut dyn FnMut(&mut Obj) -> bool) -
 }
 
 /// `stripXrayFilePath`: Xray reads "none" as no file.
-fn strip_file_path(o: &mut Obj, name: &str) -> bool {
+fn strip_file_path(o: &mut Obj, name: &str, at: &str, out: &mut Issues) -> bool {
     let mut removed = false;
     for key in keys_named(o, name) {
         let v = &o[&key];
         if is_blank(v) || v.as_str() == Some("none") {
             continue;
         }
+        out.warn(
+            &format!("{at}{key}"),
+            Some(finalmask::WRITES_FILE.into()),
+            &text(Some(v)),
+        );
         o.remove(&key);
         removed = true;
     }
@@ -453,96 +543,127 @@ fn strip_file_path(o: &mut Obj, name: &str) -> bool {
 }
 
 /// `stripXrayKeyLog` (`StripXrayStreamKeyLog`): TLS key logs of a stream, its download leg and xdns resolvers.
-pub(crate) fn strip_stream_key_log(stream: &mut Obj) -> bool {
+pub(crate) fn strip_stream_key_log(stream: &mut Obj, at: &str, out: &mut Issues) -> bool {
     let mut removed = false;
     for name in ["tlsSettings", "realitySettings"] {
-        removed |= edit_objects(stream, name, &mut |security| {
-            strip_file_path(security, "masterKeyLog")
+        removed |= edit_objects(stream, name, at, out, &mut |security, at, out| {
+            strip_file_path(security, "masterKeyLog", at, out)
         });
     }
-    fn strip_download(o: &mut Obj) -> bool {
-        edit_objects(o, "downloadSettings", &mut strip_stream_key_log)
+    fn strip_download(o: &mut Obj, at: &str, out: &mut Issues) -> bool {
+        edit_objects(o, "downloadSettings", at, out, &mut strip_stream_key_log)
     }
     for name in ["xhttpSettings", "splithttpSettings"] {
-        removed |= edit_objects(stream, name, &mut |xhttp| {
-            let a = strip_download(xhttp);
-            let b = edit_objects(xhttp, "extra", &mut strip_download);
+        removed |= edit_objects(stream, name, at, out, &mut |xhttp, at, out| {
+            let a = strip_download(xhttp, at, out);
+            let b = edit_objects(xhttp, "extra", at, out, &mut strip_download);
             a || b
         });
     }
-    removed |= edit_objects(stream, "finalmask", &mut finalmask::strip_key_log);
+    removed |= edit_objects(stream, "finalmask", at, out, &mut finalmask::strip_key_log);
     removed
 }
 
+const XRAY_REVERSE: &str = "Removed the reverse proxy from the imported configuration: it would let the server reach this computer and its network.";
+const OPENS_PORT: &str = "Removed from the imported configuration: it would open a port on this computer that other devices could reach.";
+
 /// `stripXrayOutbound`.
-pub(crate) fn strip_outbound(outbound: &mut Obj) -> bool {
-    let a = edit_objects(outbound, "settings", &mut |settings| {
-        strip_named(settings, "reverse")
+pub(crate) fn strip_outbound(outbound: &mut Obj, at: &str, out: &mut Issues) -> bool {
+    let a = edit_objects(outbound, "settings", at, out, &mut |settings, at, out| {
+        strip_named(settings, "reverse", at, XRAY_REVERSE, false, out)
     });
-    let b = edit_objects(outbound, "streamSettings", &mut strip_stream_key_log);
+    let b = edit_objects(
+        outbound,
+        "streamSettings",
+        at,
+        out,
+        &mut strip_stream_key_log,
+    );
     a || b
 }
 
 /// `stripXrayExposure`: what would open ports, write files or reach out on the sender's behalf.
-pub(crate) fn strip_exposure(root: &mut Obj) -> bool {
-    let mut removed = false;
-    for name in ["inbounds", "api", "metrics", "reverse", "env", "geodata"] {
-        removed |= strip_named(root, name);
-    }
-    removed |= edit_objects(root, "routing", &mut |routing| {
-        edit_lists(routing, "rules", &mut |rule| strip_named(rule, "webhook"))
+pub(crate) fn strip_exposure(root: &mut Obj, out: &mut Issues) -> bool {
+    let mut removed = strip_named(
+        root,
+        "inbounds",
+        "",
+        "Removed the inbounds from the imported configuration: Throne adds its own local inbound, and these could let other devices connect through this computer.",
+        false,
+        out,
+    );
+    removed |= strip_named(root, "api", "", OPENS_PORT, false, out);
+    removed |= strip_named(root, "metrics", "", OPENS_PORT, false, out);
+    removed |= strip_named(root, "reverse", "", XRAY_REVERSE, false, out);
+    removed |= strip_named(
+        root,
+        "env",
+        "",
+        "Removed the environment variables from the imported configuration: they would apply to Throne's core and to the programs it starts.",
+        false,
+        out,
+    );
+    removed |= strip_named(
+        root,
+        "geodata",
+        "",
+        "Removed the geodata updater from the imported configuration: it would download files from addresses the sender chose and replace files in Throne's folder.",
+        false,
+        out,
+    );
+    removed |= edit_objects(root, "routing", "", out, &mut |routing, at, out| {
+        edit_lists(routing, "rules", at, out, &mut |rule, at, out| {
+            strip_named(
+                rule,
+                "webhook",
+                at,
+                "Removed the webhook from this routing rule: it would send the details of every matching connection to an address the sender chose.",
+                false,
+                out,
+            )
+        })
     });
-    removed |= edit_objects(root, "log", &mut |log| {
-        let a = strip_file_path(log, "access");
-        let b = strip_file_path(log, "error");
+    removed |= edit_objects(root, "log", "", out, &mut |log, at, out| {
+        let a = strip_file_path(log, "access", at, out);
+        let b = strip_file_path(log, "error", at, out);
         a || b
     });
-    removed |= edit_lists(root, "outbounds", &mut strip_outbound);
+    removed |= edit_lists(root, "outbounds", "", out, &mut strip_outbound);
     removed
 }
 
-/// `customValueNamed`: the first spelling's value.
-fn value_named<'a>(o: &'a Obj, name: &str) -> Option<&'a Value> {
-    keys_named(o, name).first().and_then(|k| o.get(k))
-}
-
-/// The errors of `Custom::Validate` for the Xray subtypes.
-fn custom_errors(subtype: &str, root: &Obj) -> Check {
+/// The download-leg checks of `Custom::Validate` for the Xray subtypes.
+pub(crate) fn custom_download_legs(subtype: &str, root: &Obj, out: &mut Issues) {
     if subtype == OUTBOUND {
-        if text(value_named(root, "protocol")).trim().is_empty() {
-            return Some("Add the protocol, for example \"protocol\": \"vless\".".into());
-        }
-        return legs::download_leg_errors(root);
-    }
-    if let Some(outbounds) = value_named(root, "outbounds")
-        && !outbounds.is_array()
-    {
-        return Some("\"outbounds\" must be a list, for example \"outbounds\": [].".into());
+        legs::download_leg_issues(root, "", out);
+        return;
     }
     for key in keys_named(root, "outbounds") {
-        for item in array(root.get(&key)) {
-            check!(legs::download_leg_errors(&object(Some(&item))));
+        for (i, item) in array(root.get(&key)).iter().enumerate() {
+            legs::download_leg_issues(&object(Some(item)), &format!("{key}[{i}]."), out);
         }
     }
-    None
 }
 
-/// A custom Xray profile holding `root` as Qt writes it, after `StripForeignState` and `Validate`.
-fn custom(subtype: &str, name: &str, mut root: Obj) -> Entry {
+/// `Custom::StripForeignState` for the Xray subtypes.
+pub(crate) fn custom_strip(subtype: &str, root: &mut Obj, out: &mut Issues) -> bool {
     if subtype == OUTBOUND {
-        strip_outbound(&mut root);
+        strip_outbound(root, "", out)
     } else {
-        strip_exposure(&mut root);
+        strip_exposure(root, out)
     }
-    if let Some(problem) = custom_errors(subtype, &root) {
-        return Entry::Refused(problem);
+}
+
+/// A custom Xray profile holding `root` as Qt writes it, after `StripForeignState` and `Validate`, with the
+/// issues `Parser::accept` reports.
+fn custom(subtype: &str, name: &str, root: Obj, mut issues: Vec<Issue>) -> (Entry, Vec<Issue>) {
+    let profile = crate::custom::Custom {
+        name: name.to_owned(),
+        subtype: subtype.to_owned(),
+        config: qt_indented(&root),
     }
-    let mut o = Obj::new();
-    o.insert("name".into(), name.into());
-    o.insert("type".into(), "custom".into());
-    o.insert("subtype".into(), subtype.into());
-    o.insert("config".into(), qt_indented(&root).into());
-    Entry::Profile(Outbound::from_json(o))
+    .accept(&mut issues);
+    (Entry::Profile(profile), issues)
 }
 
 #[cfg(test)]
@@ -553,7 +674,7 @@ mod tests {
     fn run(doc: Value) -> Vec<Entry> {
         entries(&doc, sub_type(&doc).unwrap())
             .into_iter()
-            .map(|(_, _, e)| e)
+            .map(|(_, _, e, _)| e)
             .collect()
     }
 
