@@ -2403,6 +2403,7 @@ impl Ctx {
     /// The form's rows with validation under each; `refusal` places an `ApplyConfig` refusal instead.
     fn render_form(&self, refusal: Option<&str>) {
         use crate::profile_form as pf;
+        self.form_derived();
         let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
             return;
         };

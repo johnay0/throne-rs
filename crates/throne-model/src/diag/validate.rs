@@ -1216,6 +1216,12 @@ fn type_issues(out: &mut Out, kind: &str, o: &Obj) {
 
 /// `Validate()` of a bean of a [`ported`] type in its stored shape; empty for the others.
 pub fn issues(profile_type: &str, bean: &Obj) -> Vec<Issue> {
+    // The auto selector keeps its own shape; its window editor runs this `Validate` too.
+    if profile_type == "autoselector" {
+        return crate::autoselector::AutoSelector::parse(bean)
+            .map(|s| s.issues())
+            .unwrap_or_default();
+    }
     // Direct and Extra Core are edited only in the window, whose editor runs their `Validate` too.
     if !ported(profile_type) && !matches!(profile_type, "direct" | "extracore") {
         return Vec::new();

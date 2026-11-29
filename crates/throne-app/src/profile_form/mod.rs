@@ -10,6 +10,8 @@
 //! when Security turns to tls), so fields the form does not show, and fields it shows but nobody touched,
 //! keep their stored form, as `fragmentLoadedIndex` does for the fragment combo in 1.4.5.
 
+pub mod autoselector;
+
 use serde_json::{Map, Value};
 use throne_model::diag::{Issue, Severity, validate};
 
@@ -27,11 +29,13 @@ pub enum Kind {
     Lines,
     /// A push button; its value is the window action it runs.
     Button,
+    /// Text only: the label, and the value as a wrapped note beside it.
+    Note,
 }
 
 impl Kind {
     /// The `kind` the Slint `ProfileFormRow` takes: 1 check box, 2 text, 3 choice, 4 several lines,
-    /// 5 password, 6 number, 7 button.
+    /// 5 password, 6 number, 7 button, 8 note.
     pub fn code(self) -> i32 {
         match self {
             Kind::Check => 1,
@@ -41,6 +45,7 @@ impl Kind {
             Kind::Password => 5,
             Kind::Number => 6,
             Kind::Button => 7,
+            Kind::Note => 8,
         }
     }
 }
@@ -251,7 +256,12 @@ pub struct Form {
     pub always: &'static [&'static str],
     /// Combo boxes whose items come from the database (OTP entries, IP lists, …), by row key.
     pub choices: Vec<(&'static str, Choices)>,
+    /// The editor's own rules over the rows and the edited outbound, beside `Validate`'s.
+    pub extra: Option<ExtraCheck>,
 }
+
+/// [`Form::extra`]: the form, its values and the edited outbound to the problems found.
+pub type ExtraCheck = fn(&Form, &[String], &Obj) -> Vec<Issue>;
 
 /// A combo box's items read at run time: the labels shown and the values stored (`currentData()`).
 #[derive(Debug, Clone, Default)]
@@ -841,8 +851,15 @@ pub fn check(form: &Form, values: &[String], original: &Obj) -> Checked {
         return out;
     }
     let bean = store(form, values, original);
-    for issue in validate::issues(&form.profile_type, &bean) {
-        out.place(form, &shown, &issue);
+    let own = form
+        .extra
+        .map(|f| f(form, values, &bean))
+        .unwrap_or_default();
+    for issue in validate::issues(&form.profile_type, &bean)
+        .iter()
+        .chain(&own)
+    {
+        out.place(form, &shown, issue);
     }
     out
 }
@@ -1889,6 +1906,7 @@ fn assemble_with(
         finish: None,
         always: if t.mux { &["mux"] } else { &[] },
         choices: Vec::new(),
+        extra: None,
     }
 }
 
@@ -1916,6 +1934,7 @@ pub fn form_for(profile_type: &str) -> Option<Form> {
         "masque" => masque(),
         "dnstt" => dnstt(),
         "masterdns" => masterdns(),
+        "autoselector" => autoselector::form(),
         _ => return None,
     })
 }
@@ -3833,7 +3852,6 @@ mod tests {
             "custom",
             "xrayvless",
             "tailscale",
-            "autoselector",
             "openvpn",
             "openconnect",
         ] {
@@ -3863,6 +3881,7 @@ mod tests {
             "masque",
             "dnstt",
             "masterdns",
+            "autoselector",
         ] {
             let f = form_for(t).unwrap();
             let mut keys: Vec<&str> = f.rows().map(|r| r.key).collect();
