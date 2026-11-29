@@ -251,24 +251,50 @@ fn full_config_bridge(
     Ok(config)
 }
 
-/// `chainScanError` for the custom Xray full config and Xray hops of a chain.
+/// `chainScanError`: custom full configs, extra cores, custom Xray full configs and Xray hops of a chain.
 fn scan_error(hops: &[Hop]) -> Option<&'static str> {
-    let full: Vec<usize> = hops
-        .iter()
-        .enumerate()
-        .filter(|(_, h)| matches!(h, Hop::XrayFull(_)))
-        .map(|(i, _)| i)
-        .collect();
+    let positions = |pred: &dyn Fn(&Hop) -> bool| -> Vec<usize> {
+        hops.iter()
+            .enumerate()
+            .filter(|(_, h)| pred(h))
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let custom_full = positions(
+        &|h| matches!(h, Hop::Profile(o) if o.kind() == "custom" && o.str("subtype").trim() == "fullconfig"),
+    );
+    let extra = positions(&|h| matches!(h, Hop::Profile(o) if o.kind() == "extracore"));
+    let full = positions(&|h| matches!(h, Hop::XrayFull(_)));
     let xray_hops = hops.iter().filter(|h| is_xray(h)).count();
+    let last = hops.len().saturating_sub(1);
+    if !custom_full.is_empty() {
+        return Some(
+            "Custom full config profiles cannot be used in a chain; only custom outbound profiles are chainable",
+        );
+    }
+    if extra.len() > 1 {
+        return Some("Only one extra-core profile is allowed in a chain");
+    }
     if full.len() > 1 {
         return Some("Only one custom Xray full config profile is allowed in a chain");
+    }
+    if !extra.is_empty() && !full.is_empty() {
+        return Some(
+            "Extra-core and custom Xray full config profiles cannot be combined in a chain",
+        );
     }
     if !full.is_empty() && xray_hops > 0 {
         return Some(
             "Custom Xray full config cannot be combined with other Xray hops in a chain (only one Xray instance is supported at a time)",
         );
     }
-    if full.len() == 1 && hops.len() > 1 && full[0] != hops.len() - 1 {
+    // An extra core is dialed directly through its local socks server, so nothing can come after it.
+    if extra.len() == 1 && hops.len() > 1 && extra[0] != last {
+        return Some(
+            "Extra-core profiles can only be the final hop in a chain (top of the chain editor)",
+        );
+    }
+    if full.len() == 1 && hops.len() > 1 && full[0] != last {
         return Some(
             "Custom Xray full config can only be the final hop in a chain (top of the chain editor)",
         );

@@ -33,7 +33,7 @@ pub use chain_step::{
     step_probes,
 };
 pub use dns::{DnsAddress, parse_dns_address, parse_predefined_dns, split_dns_addresses};
-pub use test::{TestInput, TestOutput, TestProfile, build_test};
+pub use test::{TestInput, TestOutput, TestProfile, build_scan_test, build_test};
 
 /// Tags shared with `include/configs/generate_internal.h`.
 pub mod tags {
@@ -157,6 +157,8 @@ pub struct BuildOutput {
     pub rule_origins: Vec<throne_model::route::RuleOrigin>,
     /// `vpnEndpointProfiles`: the profile behind each OpenVPN/OpenConnect tag the core reports status for.
     pub vpn_endpoint_profiles: BTreeMap<String, i64>,
+    /// `extraCoreData`: the extra core the start runs beside the core, `None` without one.
+    pub extra_core: Option<ExtraCore>,
 }
 
 /// `TrafficChainGroup`: the profiles credited with the bytes counted on `watch_tag`.
@@ -202,6 +204,41 @@ pub(crate) struct Ctx<'a> {
     pub tailscale: Option<bool>,
     /// OpenVPN/OpenConnect endpoints rules can name: their DNS servers, strict tunnel DNS and gates.
     pub vpn: chain::VpnNeeds,
+    /// `HopNeeds::echQueryNames`: names whose ECH list the core looks up through dns-direct.
+    pub ech_query_names: Vec<String>,
+    /// `HopNeeds::echResolvers`: name → the hop's own ECH resolver, first one wins, in name order.
+    pub ech_resolvers: BTreeMap<String, String>,
+    /// The extra core's program (`extraCoreData->path`), empty without one: its own traffic and queries go direct.
+    pub extra_core_path: String,
+    /// A raw routing profile's route (`QString2QJsonObject(rawRoute)`), its numeric outbounds translated.
+    pub raw_route: Option<Map<String, Value>>,
+}
+
+/// `HopNeeds::merge` of the ECH needs, in build order.
+pub(crate) fn merge_ech(
+    names: &mut Vec<String>,
+    resolvers: &mut BTreeMap<String, String>,
+    need: &beans::EchNeed,
+) {
+    match &need.resolver {
+        Some(resolver) => {
+            resolvers
+                .entry(need.name.clone())
+                .or_insert_with(|| resolver.clone());
+        }
+        None if !names.contains(&need.name) => names.push(need.name.clone()),
+        None => {}
+    }
+}
+
+/// `ExtraCoreData`: the program an extra-core profile runs beside the core.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtraCore {
+    /// `QFileInfo::canonicalFilePath`, never empty.
+    pub path: String,
+    pub args: String,
+    pub config: String,
+    pub no_log: bool,
 }
 
 /// `BuildSingBoxConfig` for a run (not a test) build.
@@ -254,15 +291,13 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
             auto_selector: None,
             rule_origins: Vec::new(),
             vpn_endpoint_profiles: BTreeMap::new(),
+            extra_core: None,
         });
     }
     let runs_on_xray = xray::runs_on_xray(outbound) || xray::is_full_config(outbound);
     let is_selector = kind == "autoselector";
     if kind != "chain" && !is_selector && !runs_on_xray && !SUPPORTED_TYPES.contains(&kind) {
         return Err(crate::unported_type(kind));
-    }
-    if kind != "chain" && !is_selector {
-        unported_bean_features(outbound)?;
     }
     let env = chain::ChainEnv {
         lookup,
@@ -280,9 +315,6 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
                 .into(),
         )
     })?;
-    if route.is_raw {
-        return Err(BuildError::NotPorted("raw routing profiles".into()));
-    }
     // The exit in front of every profile; its refusal comes before anything else is built (`exitError`).
     let warp_wrap = settings.exit_through == "warp";
     if warp_wrap && !beans::warp_configured(settings) {
@@ -297,8 +329,12 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         Some(own) => (own.clone(), true),
         None => (RouteDns::global(settings), false),
     };
-    let l3_bridge =
-        tun && settings.vpn_l3_bridge && !(cfg!(windows) && cfg!(target_arch = "aarch64"));
+    // A verbatim raw profile takes no twins.
+    let verbatim = route.is_raw && route.prevent_modifications;
+    let l3_bridge = tun
+        && settings.vpn_l3_bridge
+        && !(cfg!(windows) && cfg!(target_arch = "aarch64"))
+        && !verbatim;
     rules::check_rule_sets(&route.rules)?;
 
     // Routing rules that send traffic to a profile get that profile under a `route-N` tag.
@@ -539,6 +575,27 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
             vpn.aux_tags.push(tag.clone());
         }
     }
+    let (mut ech_query_names, mut ech_resolvers) = (Vec::new(), BTreeMap::new());
+    for need in built.iter().filter_map(|h| h.ech.as_ref()) {
+        merge_ech(&mut ech_query_names, &mut ech_resolvers, need);
+    }
+    // `buildRouteSection` reads the raw route once the outbounds are built; an empty object is no route.
+    let raw_route = if route.is_raw {
+        let raw = route.raw_route_object();
+        if raw.is_empty() {
+            return Err(BuildError::Refused(
+                "Raw routing profile is not a valid JSON object".into(),
+            ));
+        }
+        match throne_model::route_share::translate_raw_outbounds(&Value::Object(raw), &outbound_map)
+        {
+            Value::Object(o) => Some(o),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let extra_core = extra_core_for(&env);
     let (endpoint_hops, outbound_hops): (Vec<_>, Vec<_>) =
         built.into_iter().partition(|h| h.endpoint);
     let route_outbounds: Vec<Map<String, Value>> =
@@ -581,11 +638,13 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
             }
         }
     }
+    // A verbatim raw route cannot host the set.
     let private_ranges_as_rule_set = !settings.disable_private_range_bypass
         && tun
         && host.os == Os::Linux
         && settings.vpn_auto_redirect
-        && !bypassed.is_empty();
+        && !bypassed.is_empty()
+        && !verbatim;
     let ctx = Ctx {
         settings,
         host,
@@ -614,6 +673,13 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
                 .unwrap_or(false)
         }),
         vpn,
+        ech_query_names,
+        ech_resolvers,
+        extra_core_path: extra_core
+            .as_ref()
+            .map(|e| e.path.clone())
+            .unwrap_or_default(),
+        raw_route,
     };
 
     let mut config = Map::new();
@@ -671,8 +737,8 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
     config.insert("outbounds".into(), outbounds.into());
     config.insert("dns".into(), dns::build_dns_section(&ctx));
     let (mut route_section, mut rule_origins) = build_route(&ctx);
-    // The bridges' rules lead, so no other rule takes their traffic.
-    if let Some(Value::Array(rules)) = route_section.get_mut("rules") {
+    // The bridges' rules lead, so no other rule takes their traffic; a verbatim raw route takes none.
+    if let Some(Value::Array(rules)) = route_section.get_mut("rules").filter(|_| !verbatim) {
         let bridge_rules = bridges.sing_route_rules(xray::TagScheme::ByIngress);
         if !rule_origins.is_empty() {
             let bridge = throne_model::route::RuleOrigin::new(
@@ -709,7 +775,72 @@ pub fn build(input: &BuildInput) -> Result<BuildOutput, BuildError> {
         auto_selector,
         rule_origins,
         vpn_endpoint_profiles,
+        extra_core,
     })
+}
+
+/// `resolveExtraCoreProfile` and the `extraCoreData` it gives: the started extra core, or a chain's entry
+/// hop when that is one. A program path that does not resolve (`canonicalFilePath` empty) runs nothing.
+fn extra_core_for(env: &chain::ChainEnv) -> Option<ExtraCore> {
+    let ent = match env.ent.kind() {
+        "extracore" => env.ent.clone(),
+        "chain" => {
+            let first = *chain::chain_list(env.ent).first()?;
+            env.profile(first).filter(|o| o.kind() == "extracore")?
+        }
+        _ => return None,
+    };
+    let bean = ent.json();
+    let text = |k: &str| {
+        bean.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let path = canonical_file_path(&text("extra_core_path"));
+    if path.is_empty() {
+        return None;
+    }
+    Some(ExtraCore {
+        path,
+        args: text("extra_core_args"),
+        config: text("extra_core_conf"),
+        no_log: bean
+            .get("no_logs")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+/// `QFileInfo::canonicalFilePath`: absolute, symlinks resolved, '/' separators; empty when nothing is there.
+pub fn canonical_file_path(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let Ok(canonical) = std::fs::canonicalize(path) else {
+        return String::new();
+    };
+    let text = canonical.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        // Qt never shows the verbatim prefix.
+        let text = if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+        };
+        return text.replace('\\', "/");
+    }
+    text
+}
+
+/// `extraCoreProcessPaths`: sing-box matches `process_path` against the OS-native form.
+pub(crate) fn extra_core_process_paths(path: &str) -> Value {
+    let path = if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path.to_owned()
+    };
+    json!([path])
 }
 
 /// `proxyPathUsesXray` for a started selector, or a chain holding one: a planned member, a member's group
@@ -741,25 +872,6 @@ fn selector_path_uses_xray(
     hops || [group.front_proxy_id, group.landing_proxy_id]
         .into_iter()
         .any(|id| id >= 0 && uses_xray(id))
-}
-
-/// Bean features that change more than the outbound itself.
-pub(crate) fn unported_bean_features(outbound: &Outbound) -> Result<(), BuildError> {
-    let json = outbound.json();
-    // `collectEchQueryName`: ECH without a static config makes the core fetch it over DNS first.
-    if let Some(ech) = json.get("tls").and_then(|t| t.get("ech"))
-        && ech.get("enabled").and_then(Value::as_bool) == Some(true)
-        && ech.get("config").is_none_or(|c| {
-            c.as_array().is_none_or(Vec::is_empty) && c.as_str().is_none_or(str::is_empty)
-        })
-        && ech
-            .get("config_path")
-            .and_then(Value::as_str)
-            .is_none_or(str::is_empty)
-    {
-        return Err(BuildError::NotPorted("ECH configs fetched over DNS".into()));
-    }
-    Ok(())
 }
 
 /// `buildInboundSection`; also returns the Tun's IPv4 CIDR.
@@ -924,6 +1036,46 @@ fn build_route(ctx: &Ctx) -> (Value, Vec<throne_model::route::RuleOrigin>) {
         rules.push(rule);
         origins.push(RuleOrigin::new(kind, name));
     };
+    let raw = ctx.raw_route.as_ref();
+    let raw_origins = |count: usize| -> Vec<RuleOrigin> {
+        (0..count)
+            .map(|i| RuleOrigin {
+                kind: Kind::RawRule,
+                profile_rule: i as i64,
+                name: String::new(),
+            })
+            .collect()
+    };
+    let raw_rules = || -> Vec<Value> {
+        raw.and_then(|r| r.get("rules"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    // A verbatim raw route goes in as written; only the endpoint gates, whose tags the user cannot name, join it.
+    if let Some(raw) = raw.filter(|_| ctx.route.prevent_modifications) {
+        let mut route = raw.clone();
+        let mut raw_rules = raw_rules();
+        origins = raw_origins(raw_rules.len());
+        if !ctx.vpn.aux_tags.is_empty() {
+            for tag in &ctx.vpn.aux_tags {
+                raw_rules.push(json!({"preferred_by": [tag], "action": "route", "outbound": tag}));
+                origins.push(RuleOrigin::new(Kind::EndpointGate, tag));
+            }
+            route.insert("rules".into(), raw_rules.into());
+        }
+        return (Value::Object(route), origins);
+    }
+    // The extra core's own traffic goes out direct.
+    if !ctx.extra_core_path.is_empty() {
+        push(
+            &mut rules,
+            &mut origins,
+            json!({"action": "route", "process_path": extra_core_process_paths(&ctx.extra_core_path), "outbound": tags::DIRECT}),
+            Kind::ExtraCore,
+            "",
+        );
+    }
     if system_dns_inbound(ctx) {
         push(
             &mut rules,
@@ -933,29 +1085,32 @@ fn build_route(ctx: &Ctx) -> (Value, Vec<throne_model::route::RuleOrigin>) {
             "",
         );
     }
-    push(
-        &mut rules,
-        &mut origins,
-        json!({"action": "sniff"}),
-        Kind::Sniff,
-        "",
-    );
-    if !s.resolve_domain_strategy.is_empty() {
+    // A raw route brings its own sniff, resolve and DNS hijack, if any.
+    if raw.is_none() {
         push(
             &mut rules,
             &mut origins,
-            json!({"inbound": [tags::MIXED_IN, tags::TUN_IN], "action": "resolve", "strategy": s.resolve_domain_strategy}),
-            Kind::Resolve,
+            json!({"action": "sniff"}),
+            Kind::Sniff,
+            "",
+        );
+        if !s.resolve_domain_strategy.is_empty() {
+            push(
+                &mut rules,
+                &mut origins,
+                json!({"inbound": [tags::MIXED_IN, tags::TUN_IN], "action": "resolve", "strategy": s.resolve_domain_strategy}),
+                Kind::Resolve,
+                "",
+            );
+        }
+        push(
+            &mut rules,
+            &mut origins,
+            json!({"protocol": "dns", "action": "hijack-dns"}),
+            Kind::DnsHijack,
             "",
         );
     }
-    push(
-        &mut rules,
-        &mut origins,
-        json!({"protocol": "dns", "action": "hijack-dns"}),
-        Kind::DnsHijack,
-        "",
-    );
     push(
         &mut rules,
         &mut origins,
@@ -963,21 +1118,28 @@ fn build_route(ctx: &Ctx) -> (Value, Vec<throne_model::route::RuleOrigin>) {
         Kind::DnsInboundReject,
         "",
     );
-    let (mut profile_rules, sources) =
-        rules::route_rules_indexed(&ctx.route.rules, &ctx.outbound_map, s.adblock_enable);
-    let mut profile_origins: Vec<RuleOrigin> = sources
-        .iter()
-        .map(
-            |&i| match usize::try_from(i).ok().and_then(|i| ctx.route.rules.get(i)) {
-                Some(rule) => RuleOrigin {
-                    kind: Kind::ProfileRule,
-                    profile_rule: i,
-                    name: rule.name.clone(),
+    let (mut profile_rules, mut profile_origins) = if raw.is_some() {
+        let rules = raw_rules();
+        let origins = raw_origins(rules.len());
+        (rules, origins)
+    } else {
+        let (rules, sources) =
+            rules::route_rules_indexed(&ctx.route.rules, &ctx.outbound_map, s.adblock_enable);
+        let origins: Vec<RuleOrigin> = sources
+            .iter()
+            .map(
+                |&i| match usize::try_from(i).ok().and_then(|i| ctx.route.rules.get(i)) {
+                    Some(rule) => RuleOrigin {
+                        kind: Kind::ProfileRule,
+                        profile_rule: i,
+                        name: rule.name.clone(),
+                    },
+                    None => RuleOrigin::new(Kind::AdBlock, ""),
                 },
-                None => RuleOrigin::new(Kind::AdBlock, ""),
-            },
-        )
-        .collect();
+            )
+            .collect();
+        (rules, origins)
+    };
     if ctx.l3_bridge {
         profile_rules = rules::with_l3_bridge_twins_tracked(profile_rules, &mut profile_origins);
     }
@@ -986,15 +1148,22 @@ fn build_route(ctx: &Ctx) -> (Value, Vec<throne_model::route::RuleOrigin>) {
     origins.extend(profile_origins);
 
     let def_out = ctx.route.default_outbound_id;
-    let final_tag = match def_out {
-        BLOCK_ID => tags::DIRECT.to_owned(),
-        WARP_BYPASS_ID => if ctx.warp_wrap {
-            tags::WARP_BYPASS
-        } else {
-            tags::PROXY
-        }
-        .to_owned(),
-        id => outbound_id_to_string(id).to_owned(),
+    let final_tag = match raw {
+        // `QJsonValue::toString`: a final the translation left alone is no tag.
+        Some(raw) => match raw.get("final") {
+            Some(v) => v.as_str().unwrap_or_default().to_owned(),
+            None => tags::PROXY.to_owned(),
+        },
+        None => match def_out {
+            BLOCK_ID => tags::DIRECT.to_owned(),
+            WARP_BYPASS_ID => if ctx.warp_wrap {
+                tags::WARP_BYPASS
+            } else {
+                tags::PROXY
+            }
+            .to_owned(),
+            id => outbound_id_to_string(id).to_owned(),
+        },
     };
     // Each routing-profile endpoint gets its gate unless an endpoint rule the user positioned emitted it.
     let carries_gate = |tag: &str| {
@@ -1008,14 +1177,14 @@ fn build_route(ctx: &Ctx) -> (Value, Vec<throne_model::route::RuleOrigin>) {
         .vpn
         .aux_tags
         .iter()
-        .filter(|tag| !carries_gate(tag))
+        .filter(|tag| raw.is_some() || !carries_gate(tag))
         .map(|tag| json!({"preferred_by": [tag], "action": "route", "outbound": tag}))
         .collect();
     for rule in aux_rules {
         let tag = rule["outbound"].as_str().unwrap_or_default().to_owned();
         push(&mut rules, &mut origins, rule, Kind::EndpointGate, &tag);
     }
-    if ctx.l3_bridge && final_tag == tags::DIRECT && def_out == DIRECT_ID {
+    if ctx.l3_bridge && final_tag == tags::DIRECT && (raw.is_some() || def_out == DIRECT_ID) {
         push(
             &mut rules,
             &mut origins,
@@ -1053,7 +1222,7 @@ fn build_route(ctx: &Ctx) -> (Value, Vec<throne_model::route::RuleOrigin>) {
             &final_tag,
         );
     }
-    if def_out == BLOCK_ID {
+    if raw.is_none() && def_out == BLOCK_ID {
         push(
             &mut rules,
             &mut origins,
@@ -1082,20 +1251,30 @@ fn build_route(ctx: &Ctx) -> (Value, Vec<throne_model::route::RuleOrigin>) {
             "rules": [{"ip_cidr": ctx.bypassed_private_ranges}],
         }));
     }
+    // A raw route's own rule-sets follow ours.
+    if let Some(Value::Array(own)) = raw.and_then(|r| r.get("rule_set")) {
+        rule_sets.extend(own.iter().cloned());
+    }
 
-    let mut route = json!({
-        "rules": rules,
-        "rule_set": rule_sets,
-        "final": final_tag,
-        "default_domain_resolver": direct_domain_resolver(ctx),
-    });
+    // A raw route keeps its own keys; the ones Throne sets fill only what it leaves out.
+    let mut route = raw.cloned().unwrap_or_default();
+    route.insert("rules".into(), rules.into());
+    route.insert("rule_set".into(), rule_sets.into());
+    if raw.is_none() {
+        route.insert("final".into(), final_tag.into());
+    } else {
+        route.entry("final").or_insert_with(|| tags::PROXY.into());
+    }
     if s.enable_stats {
-        route["find_process"] = true.into();
+        route.entry("find_process").or_insert(true.into());
     }
+    route
+        .entry("default_domain_resolver")
+        .or_insert_with(|| direct_domain_resolver(ctx));
     if ctx.tun {
-        route["auto_detect_interface"] = true.into();
+        route.entry("auto_detect_interface").or_insert(true.into());
     }
-    (route, origins)
+    (Value::Object(route), origins)
 }
 
 /// `buildExperimentalSection`.
@@ -1332,21 +1511,128 @@ mod tests {
         let o = throne_model::parse_link("trojan://p@t.example:443#T").unwrap();
         let route = RouteProfile {
             is_raw: true,
+            raw_route: "{}".into(),
             ..RouteProfile::default_chain()
         };
-        assert!(matches!(
+        assert_eq!(
             build(&input(&settings, &o, &Group::default(), &route, false)),
-            Err(BuildError::NotPorted(_))
-        ));
+            Err(BuildError::Refused(
+                "Raw routing profile is not a valid JSON object".into()
+            ))
+        );
         let group = Group::default();
         let mut b = input(&settings, &o, &group, &route, false);
         b.route = None;
         assert!(matches!(build(&b), Err(BuildError::Refused(_))));
-        let wg = Outbound::new("extracore");
+        let bogus = Outbound::new("bogus");
         let r = RouteProfile::default_chain();
         assert_eq!(
-            build(&input(&settings, &wg, &Group::default(), &r, false)),
-            Err(BuildError::NotPorted("extracore profiles".into()))
+            build(&input(&settings, &bogus, &Group::default(), &r, false)),
+            Err(BuildError::NotPorted("bogus profiles".into()))
+        );
+    }
+
+    #[test]
+    fn raw_routes() {
+        let settings = Settings::default();
+        let o = throne_model::parse_link("trojan://p@t.example:443#T").unwrap();
+        let raw = json!({
+            "rules": [{"domain": ["d.example"], "outbound": -2}, {"domain": ["x.example"], "outbound": -9}],
+            "rule_set": [{"type": "inline", "tag": "own", "rules": []}],
+            "find_process": false,
+        });
+        let route = RouteProfile {
+            is_raw: true,
+            raw_route: raw.to_string(),
+            ..RouteProfile::default_chain()
+        };
+        let out = build(&input(&settings, &o, &Group::default(), &route, false)).unwrap();
+        let r = &out.config["route"];
+        let rules = r["rules"].as_array().unwrap();
+        // No sniff, resolve or DNS hijack of Throne's; unknown ids go to the proxy.
+        assert_eq!(rules[0], json!({"inbound": "dns-in", "action": "reject"}));
+        assert_eq!(rules[1]["outbound"], "direct");
+        assert_eq!(rules[2]["outbound"], "proxy");
+        assert_eq!(r["final"], "proxy");
+        assert_eq!(r["find_process"], false);
+        assert_eq!(
+            r["rule_set"],
+            json!([{"type": "inline", "tag": "own", "rules": []}])
+        );
+        assert_eq!(
+            out.rule_origins[1].kind,
+            throne_model::route::RuleOriginKind::RawRule
+        );
+
+        let verbatim = RouteProfile {
+            prevent_modifications: true,
+            ..route
+        };
+        let out = build(&input(&settings, &o, &Group::default(), &verbatim, false)).unwrap();
+        assert_eq!(
+            out.config["route"],
+            json!({
+                "rules": [{"domain": ["d.example"], "outbound": "direct"}, {"domain": ["x.example"], "outbound": "proxy"}],
+                "rule_set": [{"type": "inline", "tag": "own", "rules": []}],
+                "find_process": false,
+            })
+        );
+    }
+
+    #[test]
+    fn extra_core_and_direct() {
+        let settings = Settings::default();
+        let r = RouteProfile::default_chain();
+        let dir = std::env::temp_dir();
+        let xc = Outbound::from_json(
+            json!({"type": "extracore", "name": "x", "socks_port": 2080,
+                   "extra_core_path": dir.to_string_lossy(), "extra_core_args": "%s", "no_logs": true})
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let out = build(&input(&settings, &xc, &Group::default(), &r, false)).unwrap();
+        assert_eq!(
+            out.config["outbounds"][0],
+            json!({"type": "socks", "server": "127.0.0.1", "server_port": 2080, "tag": "proxy"})
+        );
+        let extra = out.extra_core.unwrap();
+        assert_eq!(extra.path, canonical_file_path(&dir.to_string_lossy()));
+        assert!(extra.no_log);
+        let rules = out.config["route"]["rules"].as_array().unwrap();
+        assert_eq!(
+            rules[0]["process_path"],
+            extra_core_process_paths(&extra.path)
+        );
+        assert_eq!(rules[0]["outbound"], "direct");
+        assert!(
+            out.config["dns"]["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["process_path"] == extra_core_process_paths(&extra.path))
+        );
+        // A program that is not there runs nothing.
+        let missing = Outbound::from_json(
+            json!({"type": "extracore", "extra_core_path": "/nonexistent/throne-core"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let out = build(&input(&settings, &missing, &Group::default(), &r, false)).unwrap();
+        assert_eq!(out.extra_core, None);
+        assert_eq!(out.config["outbounds"][0]["server_port"], 1080);
+
+        let direct = Outbound::from_json(
+            json!({"type": "direct", "tag": "d", "bind_interface": "eth9", "inet4_bind_address": " 192.0.2.1 "})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let out = build(&input(&settings, &direct, &Group::default(), &r, false)).unwrap();
+        assert_eq!(
+            out.config["outbounds"][0],
+            json!({"type": "direct", "bind_interface": "eth9", "inet4_bind_address": "192.0.2.1", "tag": "proxy"})
         );
     }
 

@@ -94,7 +94,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | dnstt (`dnst://` readable and JSON forms, VayDNS knobs, SSH keys as PEM, SlipNet `slipnet://` v16+), masterdns (`dnst://`, yptun `v1?`, WhiteDNS/Hidden-Node profiles, lucx-ui TOML) | ✅ | ✅ | ✅ | — | ✅ | ⬜ |
 | custom (raw sing-box outbound or full config; Xray outbound or full config) | — | 🟡 (single outbound → custom; Xray outbounds and full configs → custom Xray) | — | — | ✅ (run and test configs) | ⬜ |
 | chain | — | — | — | — | ✅ | ⬜ |
-| direct, extracore | — | — | — | — | ⬜ | ⬜ |
+| direct, extracore | — | — | — | — | ✅ (direct: its dial fields; extracore: a socks outbound to the program's local server, the program, arguments and config run beside the core) | ⬜ |
 | autoselector (settings, normalization, pool/history, normalized export in the API) | — | — | — | — | ✅ | ⬜ |
 
 | Common block | Source | Status |
@@ -139,7 +139,7 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | DNS: address parsing incl. dhcp and legacy fallback, multi-server races, final direct/remote, IPv6 guards, predefined answers, hosts, FakeIP, underlying/local resolver, cache/expire/reverse/timeout/optimistic, DNS object, UDP/QUIC remote DNS as DoH when the proxy path uses Xray | ✅ |
 | DNS: DNS tunnel domains (dnstt, masterdns hops and rule targets) to dns-direct | ✅ |
 | DNS: VPN endpoint DNS (`dns-vpn-<tag>` servers for the head hop and the profile behind the WARP exit, strict tunnel DNS taking dns-remote's queries) | ✅ |
-| DNS: ECH resolvers, Tailscale, extra core | ⬜ |
+| DNS: ECH resolvers, Tailscale, extra core | ✅ (HTTPS queries of every hop that fetches its ECH list over DNS to dns-direct, a hop's own resolver as `dns-ech-N` (test boxes too); the extra core's `process_path` to dns-direct; fixtures `ech-dns`, `tailscale`, `extracore`) |
 | NTP, certificate store, Clash API, cache file, api service with dashboard and secret | ✅ |
 | Route: sniff/resolve/hijack-dns/dns-in reject, adblock rule and rule-set with mirrors, final per default outbound (proxy/direct/block/warp-bypass), find_process, default resolver strategy, auto_detect_interface | ✅ |
 | Routing profile selection (group route, global `current_route_id`, dangling ids) and per-profile DNS | ✅ |
@@ -149,20 +149,20 @@ full config was started on a real 1.4.5 ThroneCore with traffic and DNS through 
 | Rule-sets given as `.srs` URLs: remote entries with the URL as written, tags from the file name and Qt 6.12's seed-0 `qHash` (SipHash-1-2 / MurmurHash64A) of `QUrl::toEncoded` | ✅ (URLs Qt re-encodes, with percent escapes, user info, non-canonical IP hosts or other characters, are gaps) |
 | Rule effects: DNS selectors (direct, proxy with a direct final DNS), Tun direct IPs and sets, private ranges a rule hijacks | ✅ |
 | Routing-profile endpoints: OpenVPN/OpenConnect tunnels (or chains ending in one, inner VPN hops opened up) under `aux-N`, endpoint rules where the user put them and a gate for the rest, tunnel DNS in rule order, 1.4.5's refusals (not a VPN, Xray or full-config hops, shared with the started profile or a rule target, listed twice, missing) | ✅ |
-| Raw JSON routes | ⬜ (reported as gaps) |
+| Raw JSON routes | ✅ (numeric outbounds and final translated to the built tags, their profiles built as `route-N`, Throne's injected rules, rule-sets and defaults around the raw ones, verbatim profiles with only the endpoint gates, invalid or empty JSON refused; fixture `raw-routes`) |
 | Chain profiles (exit first, `config-N` hops, detours), group front/landing proxies around profiles and chains, SOCKS4 hops' direct resolver, 1.4.5's hop refusals and deleted-hop messages | ✅ |
 | Chains and group proxies behind routing rules (`route-N` numbering across multi-hop targets) | ✅ |
 | Endpoints (WireGuard) as profiles, chain hops (the hop before resolves directly), group proxies and rule targets | ✅ |
 | OpenVPN/OpenConnect endpoints: the gate when the final outbound carries only advertised routes (resolve, `preferred_by`, reject) | ✅ |
 | WARP exit in WireGuard and AmneziaWG modes (identity from settings, `warp-bypass` rules and default, refusal when not generated) | ✅ |
 | Endpoint sources (`generateEndpointApply`): a group's fixed address or IP list, a profile's own choice, every profile a run or test build reads cloned once with the original domain kept as SNI/Host (sing-box TLS and transports, Xray streams, OpenConnect, Hysteria hops and Mieru ports dropped with a list port, OpenVPN's first remote, WireGuard's peer), types without a single server built as they are, a missing, empty or hidden list logged once per build (`%1 dials its own address: %2`), traffic credited to the live profile | ✅ (`throne-parity run` `endpoint-sources`) |
-| WARP exit over MASQUE, extra-core hops | ⬜ (reported as gaps) |
+| WARP exit over MASQUE, extra-core hops | ✅ (MASQUE in HTTP/3, HTTP/2 and auto modes, fixtures `warp-masque*`; extra cores as the started profile, a chain's entry hop or a group proxy, 1.4.5's chain refusals (custom full configs, two extra cores, an extra core not at the entry), fixture `extracore`) |
 | Xray hops (`BuildXray`): sing-box ↔ Xray socks bridges both ways (ports, credentials, `bridge-` inbounds and rules), up to two core switches per chain, `dialerProxy` links, routing-rule targets and group proxies on Xray, WARP in front, custom Xray outbounds, custom Xray full configs (Throne's bridge inbound, listener rules routed through it, generated hops merged in, tag and selector clashes, chain and routing refusals), `xray_use_system_ca`, `xray_mux_default_on`, the Xray domain strategy, the core's Xray config | ✅ |
-| Extra core | ⬜ (reported as gaps) |
+| Extra core | ✅ (`extraCoreData` from the started profile or a chain's entry hop, the canonical program path, empty for a missing program; the direct route and DNS rules for its process; the dump's `extra_core`; the start request's `extra_process_*`; the kill switch's permit ⬜ with the kill switch) |
 | Auto-selector pools and tiers (`AutoSelectorPlan`: tracked groups in display order, eligibility, name/country filters, per-group core switches, persisted pool, fresh-result ranking, latency cap, priority tiers capped per tier, build limit), the `auto-selector` group (`pool-<n>` member chains in their own groups' proxies, warm entries, pin, balance, passive, tiers), chains around a selector (shared `upstream-0`, exit hops, Xray upstreams), the WARP exit in front, Xray members and Xray full-config members as their own instances, Xray lazy start | ✅ (members the core's config check would refuse are not dropped before a start: 1.4.5 asks the running core per member, throne-rs drops only those whose build refuses) |
 | Test configs: batch box with `proxy-<n>-<hop>` chains, group proxies, test DNS policy (direct only, as if Tun), skip/fail numbering, `outbound_tags`/`tag_profiles`, Xray hops behind `bridge-<port>` bridges, custom Xray full configs as their own instances | ✅ |
 | Test configs: chain hop-by-hop probes (`BuildChainStepTestConfig`: each hop on its own and through the hops above it, behind the group's front proxy, the landing proxy after them, `step-<n>` tags, invalid hops left out and ending the path, 1.4.5's refusals, VPN endpoint exits tagged) | ✅ (`throne_config::build_chain_step_test`; the profiles the core refuses are asked by the window, as `invalidProfileIDs` does) |
-| Test configs: scan clones, custom full configs, VPN endpoint tags | ⬜ |
+| Test configs: scan clones, custom full configs, VPN endpoint tags | ✅ (scans: `CloneProfileWithServer` copies under `scan-<n>` tags without group proxies, a VPN base's tags as endpoint tags, `throne_config::build_scan_test`, unit-tested as 1.4.5's dump has no scan configs; custom sing-box and Xray full configs in test boxes and chain-step endpoint tags as above) |
 | Per-type `Build()` rules: vless/vmess `packet_encoding` (default xudp), vmess `security` auto dropped, socks `version` 4/4a only and `uot` → `udp_over_tcp` | ✅ |
 | `-dump-configs OUT -appdata DIR` offline dump, same layout, masking and route-dump profile choice as 1.4.5 | ✅ |
 | api service secret minted per data dir | ✅ |

@@ -195,6 +195,14 @@ fn full_document(
             if has_xray {
                 doc["xray_outbound_dns_strategy"] = out.xray_dns_strategy.into();
             }
+            if let Some(extra) = out.extra_core {
+                doc["extra_core"] = json!({
+                    "path": extra.path,
+                    "args": extra.args,
+                    "config": extra.config,
+                    "no_log": extra.no_log,
+                });
+            }
             doc
         }
         Err(throne_config::BuildError::NotPorted(what)) => not_ported(&what),
@@ -355,7 +363,7 @@ mod tests {
             let ss =
                 throne_model::parse_link("ss://YWVzLTEyOC1nY206dGVzdA@1.2.3.4:8388#A").unwrap();
             db.add_profile(&mut Profile::new(gid, ss)).unwrap();
-            let mut wg = throne_model::Outbound::new("extracore");
+            let mut wg = throne_model::Outbound::new("bogus");
             wg.set_name("W");
             db.add_profile(&mut Profile::new(gid, wg)).unwrap();
         }

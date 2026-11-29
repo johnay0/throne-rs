@@ -1,0 +1,26 @@
+{
+  "description": "Extra Core and Direct profiles. Ids: 1 extra core on an existing program (its socks outbound, the process_path DNS and route rules, the dump's extra_core), 2 extra core on a missing program (no canonical path: no rules), 3 extra core with the default socks address and port, 4 direct with dial fields, 5 chain entering through the extra core, 6 chain with the extra core in the middle (refused), 7 chain with two extra cores (refused), 8 chain through direct, 9 socks, 10 custom full config, 11 chain holding the full config (refused), 12 chain entering through extra core 2, 13 socks in a group whose front proxy is the extra core, 14 extra core in a group with a landing proxy.",
+  "settings": {"direct_dns_disable_ipv6": "true"},
+  "groups": [
+    {"name": "Default", "profiles": [
+      {"type": "extracore", "name": "xc", "socks_address": "127.0.0.1", "socks_port": 2080, "extra_core_path": "/bin/sh", "extra_core_args": "-c 'sleep 1' %s", "extra_core_conf": "{\"a\": 1}", "no_logs": true},
+      {"type": "extracore", "name": "xc missing", "socks_address": "localhost", "socks_port": 7890, "extra_core_path": "/nonexistent/core", "extra_core_args": "run"},
+      {"type": "extracore", "name": "xc defaults", "extra_core_path": "/usr/bin/env"},
+      {"type": "direct", "tag": "dir", "bind_interface": "eth9", "inet4_bind_address": " 192.0.2.10 ", "tcp_fast_open": true, "connect_timeout": "5s"},
+      {"type": "chain", "tag": "xc chain", "name": "xc chain", "list": [1, 9]},
+      {"type": "chain", "tag": "xc middle", "name": "xc middle", "list": [9, 1, 4]},
+      {"type": "chain", "tag": "xc twice", "name": "xc twice", "list": [1, 3]},
+      {"type": "chain", "tag": "via direct", "name": "via direct", "list": [4, 9]},
+      {"type": "socks", "tag": "s", "server": "proxy.example.com", "server_port": 1080, "version": "5"},
+      {"type": "custom", "name": "full", "subtype": "fullconfig", "config": "{\"outbounds\": [{\"type\": \"direct\"}]}"},
+      {"type": "chain", "tag": "with full", "name": "with full", "list": [9, 10]},
+      {"type": "chain", "tag": "xc2 chain", "name": "xc2 chain", "list": [2, 9]}
+    ]},
+    {"name": "Fronted", "front_proxy_id": 1, "profiles": [
+      {"type": "socks", "tag": "behind xc", "server": "192.0.2.20", "server_port": 1080}
+    ]},
+    {"name": "Landed", "landing_proxy_id": 9, "profiles": [
+      {"type": "extracore", "name": "xc landed", "socks_port": 3080, "extra_core_path": "/bin/sh"}
+    ]}
+  ]
+}
