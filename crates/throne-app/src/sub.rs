@@ -100,7 +100,11 @@ pub fn update(db: &mut Database, data_dir: &Path, which: &str) -> Result<()> {
     let mut results = Vec::new();
     let mut failed = false;
     for gid in ids {
+        let before = crate::autoselector::snapshot_group(db, gid);
         let outcome = throne_sub::refresh(db, &ctx, gid);
+        if outcome.ok() {
+            crate::autoselector::after_refresh(db, gid, &before, None);
+        }
         log(&outcome);
         failed |= !outcome.ok();
         let mut row = json!({"id": gid});

@@ -867,6 +867,7 @@ impl Ctx {
         let (db_path, data_dir, weak) =
             (self.db_path.clone(), self.data_dir.clone(), self.ui.clone());
         let running = self.rt.block_on(self.engine.running_profile());
+        let (engine, rt) = (self.engine.clone(), self.rt.clone());
         self.rt.spawn_blocking(move || {
             for gid in gids {
                 let Ok(mut db) = Database::open(&db_path) else {
@@ -880,7 +881,14 @@ impl Ctx {
                     running_profile: running,
                     now: now(),
                 };
+                let before = crate::autoselector::snapshot_group(&db, gid);
                 let outcome = throne_sub::refresh(&mut db, &ctx, gid);
+                if outcome.ok()
+                    && let Some(id) = crate::autoselector::after_refresh(&db, gid, &before, running)
+                {
+                    let engine = engine.clone();
+                    rt.spawn(async move { engine.start(id).await });
+                }
                 let mut lines = outcome.log.clone();
                 if !outcome.ok() {
                     lines.push(format!("[ERROR] {}", outcome.error));

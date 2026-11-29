@@ -2,6 +2,7 @@
 //! accept a parent with that name in their own directory.
 
 mod assemble;
+mod autoselector;
 mod backup;
 mod backup_api;
 mod controller;

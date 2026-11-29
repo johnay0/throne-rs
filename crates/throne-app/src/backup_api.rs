@@ -147,7 +147,7 @@ pub fn read_wait(
 }
 
 /// `readInteger`.
-fn read_integer(body: &Map<String, Value>, key: &str) -> Result<Option<i64>, Response> {
+pub(crate) fn read_integer(body: &Map<String, Value>, key: &str) -> Result<Option<i64>, Response> {
     match body.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v
