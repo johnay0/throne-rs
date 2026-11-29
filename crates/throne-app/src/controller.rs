@@ -15,9 +15,21 @@ use throne_ipc::CoreLaunch;
 use throne_model::{Group, Profile};
 use tokio::runtime::Handle;
 
-use crate::{GroupDialogData, GroupItem, MainWindow};
+use crate::{GroupDialogData, GroupItem, MainWindow, SettingRow};
 
-const MAX_LOG_LINES: usize = 2000;
+/// `max_log_line`: the Logs tab keeps this many lines.
+static MAX_LOG_LINES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(500);
+
+fn set_max_log_lines(db: &Database) {
+    let n = db
+        .setting("max_log_line")
+        .ok()
+        .flatten()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(500);
+    MAX_LOG_LINES.store(n, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// UI-thread-only view state.
 #[derive(Default)]
@@ -32,6 +44,18 @@ struct View {
     group_dialog: Option<GroupDialogState>,
     /// Why the running profile needs a restart (`restartReasons`): "Group", …
     restart_reasons: Vec<&'static str>,
+    /// The open Basic Settings dialog.
+    settings: Option<SettingsState>,
+}
+
+struct SettingsState {
+    fields: Vec<crate::settings_dialog::Field>,
+    loaded: Vec<String>,
+    values: Vec<String>,
+    tab: usize,
+    /// The field behind each shown row; `None` for a section header.
+    row_fields: Vec<Option<usize>>,
+    rows: Rc<VecModel<crate::SettingRow>>,
 }
 
 /// What `DialogEditGroup` keeps beside its widgets.
@@ -48,6 +72,7 @@ pub struct App {
     /// Refreshes the Connections tab while it shows.
     _connections_timer: slint::Timer,
     restart: Rc<std::cell::Cell<bool>>,
+    start_hidden: bool,
 }
 
 #[derive(Clone)]
@@ -86,7 +111,16 @@ impl App {
             crate::session::persist_starts(&engine, db_path.clone());
             engine
         };
-        let tray = {
+        let setting_on = |key: &str| {
+            Database::open(&db_path)
+                .ok()
+                .and_then(|db| db.setting(key).ok().flatten())
+                .is_some_and(|v| v == "true")
+        };
+        // `disable_tray`: no tray, and closing the window quits.
+        let tray = if setting_on("disable_tray") {
+            None
+        } else {
             let weak = ui.as_weak();
             let dispatch: crate::tray::Dispatch = Arc::new(move |name: String| {
                 let _ = weak.upgrade_in_event_loop(move |ui| ui.invoke_action(name.into()));
@@ -98,6 +132,7 @@ impl App {
             .ok()
             .flatten()
         };
+        let start_hidden = tray.is_some() && setting_on("start_minimal");
         let ctx = Ctx {
             engine: engine.clone(),
             rt: rt.clone(),
@@ -239,6 +274,41 @@ impl App {
         }
         {
             let ctx = ctx.clone();
+            ui.on_settings_tab_selected(move |i| ctx.settings_tab(i as usize));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_settings_text_edited(move |row, text| {
+                ctx.settings_set(row as usize, text.to_string())
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_settings_toggled(move |row, on| ctx.settings_set(row as usize, on.to_string()));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_settings_chosen(move |row, choice| {
+                ctx.settings_choose(row as usize, choice as usize)
+            });
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_settings_accepted(move || ctx.settings_accepted());
+        }
+        if let Some(db) = ctx.db() {
+            set_max_log_lines(&db);
+        }
+        // Debug builds: run window actions at startup (`THRONE_GUI_ACTION=a,b`), for screenshots in tests.
+        if cfg!(debug_assertions)
+            && let Ok(actions) = std::env::var("THRONE_GUI_ACTION")
+        {
+            for action in actions.split(',').filter(|a| !a.is_empty()) {
+                ctx.action(action);
+            }
+        }
+        {
+            let ctx = ctx.clone();
             ui.on_group_dialog_button(move |b| ctx.group_dialog_button(b.as_str()));
         }
         {
@@ -265,7 +335,13 @@ impl App {
             db_path,
             _connections_timer: connections_timer,
             restart: ctx.restart.clone(),
+            start_hidden,
         })
+    }
+
+    /// `start_minimal`, when a tray can bring the window back.
+    pub fn start_hidden(&self) -> bool {
+        self.start_hidden
     }
 
     /// "Restart Program" ended the event loop.
@@ -609,6 +685,7 @@ impl Ctx {
                 .flatten()
                 .is_some_and(|v| v == "true"),
             allow_lan: matches!(settings.inbound_address.as_str(), "0.0.0.0" | "::"),
+            custom_icons: db.setting("use_custom_icons").ok().flatten().as_deref() == Some("true"),
             tooltip: tooltip.join("\n"),
         });
     }
@@ -1143,6 +1220,224 @@ impl Ctx {
             .collect()
     }
 
+    /// `DialogBasicSettings`: every field loaded from the settings table.
+    fn open_settings(&self) {
+        let Some(db) = self.db() else { return };
+        let fields = crate::settings_dialog::fields();
+        let loaded = crate::settings_dialog::load(&db, &fields);
+        self.view.borrow_mut().settings = Some(SettingsState {
+            values: loaded.clone(),
+            loaded,
+            fields,
+            tab: 0,
+            row_fields: Vec::new(),
+            rows: Rc::new(VecModel::default()),
+        });
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_settings_tabs(ModelRc::new(VecModel::from(
+                crate::settings_dialog::TABS
+                    .iter()
+                    .map(|t| SharedString::from(*t))
+                    .collect::<Vec<_>>(),
+            )));
+            ui.set_settings_title("Basic Settings".into());
+        }
+        self.settings_tab(0);
+    }
+
+    /// The API ports saved in Integration Settings, which the dialog's ports must not take.
+    fn saved_ports(&self) -> Vec<(i64, &'static str)> {
+        let Some(db) = self.db() else {
+            return Vec::new();
+        };
+        let int = |k: &str| {
+            db.setting(k)
+                .ok()
+                .flatten()
+                .and_then(|v| v.trim().parse::<i64>().ok())
+        };
+        let mut taken = Vec::new();
+        if let Some(p) = int("core_box_clash_api").filter(|p| *p > 0) {
+            taken.push((p, "Clash API"));
+        }
+        if let Some(p) = int("core_box_api_port").filter(|p| *p > 0) {
+            taken.push((p, "sing-box API"));
+        }
+        if db.setting("remote_api_enable").ok().flatten().as_deref() == Some("true") {
+            taken.push((int("remote_api_port").unwrap_or(9095), "Throne API"));
+        }
+        taken
+    }
+
+    fn settings_row(
+        f: &crate::settings_dialog::Field,
+        value: &str,
+        error: Option<String>,
+    ) -> SettingRow {
+        use crate::settings_dialog::Kind;
+        let (kind, options, index) = match f.kind {
+            Kind::Check => (1, Vec::new(), 0),
+            Kind::Text(_) => (2, Vec::new(), 0),
+            Kind::Choice(shown, stored) => {
+                let index = match stored {
+                    Some(stored) => stored.iter().position(|s| *s == value).unwrap_or(0),
+                    None => value.parse().unwrap_or(0),
+                };
+                (
+                    3,
+                    shown.iter().map(|s| SharedString::from(*s)).collect(),
+                    index as i32,
+                )
+            }
+        };
+        SettingRow {
+            kind,
+            label: f.label.into(),
+            text: value.into(),
+            checked: value == "true",
+            options: ModelRc::new(VecModel::from(options)),
+            index,
+            error: error.unwrap_or_default().into(),
+            tip: f.tip.into(),
+        }
+    }
+
+    /// Shows one tab: its section headers and fields.
+    fn settings_tab(&self, tab: usize) {
+        let saved = self.saved_ports();
+        let mut view = self.view.borrow_mut();
+        let Some(st) = view.settings.as_mut() else {
+            return;
+        };
+        let Some(name) = crate::settings_dialog::TABS.get(tab) else {
+            return;
+        };
+        st.tab = tab;
+        let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
+        let (mut rows, mut row_fields, mut section) = (Vec::new(), Vec::new(), "");
+        for (i, f) in st.fields.iter().enumerate().filter(|(_, f)| f.tab == *name) {
+            if f.section != section {
+                section = f.section;
+                rows.push(SettingRow {
+                    kind: 0,
+                    label: section.into(),
+                    ..Default::default()
+                });
+                row_fields.push(None);
+            }
+            rows.push(Self::settings_row(f, &st.values[i], problems[i].clone()));
+            row_fields.push(Some(i));
+        }
+        st.rows = Rc::new(VecModel::from(rows));
+        st.row_fields = row_fields;
+        let model = ModelRc::from(st.rows.clone());
+        drop(view);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_settings_tab(tab as i32);
+            ui.set_settings_rows(model);
+        }
+    }
+
+    /// A field changed: its value, then every shown row's problem (rules depend on other fields).
+    fn settings_set(&self, row: usize, value: String) {
+        let saved = self.saved_ports();
+        let mut view = self.view.borrow_mut();
+        let Some(st) = view.settings.as_mut() else {
+            return;
+        };
+        let Some(Some(field)) = st.row_fields.get(row).copied() else {
+            return;
+        };
+        st.values[field] = value;
+        let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
+        for (r, f) in st.row_fields.iter().enumerate() {
+            let Some(f) = *f else { continue };
+            let Some(mut data) = st.rows.row_data(r) else {
+                continue;
+            };
+            let error: SharedString = problems[f].clone().unwrap_or_default().into();
+            if r == row || data.error != error {
+                data.error = error;
+                if r == row {
+                    data.text = st.values[f].as_str().into();
+                    data.checked = st.values[f] == "true";
+                }
+                st.rows.set_row_data(r, data);
+            }
+        }
+    }
+
+    fn settings_choose(&self, row: usize, choice: usize) {
+        let value = {
+            let view = self.view.borrow();
+            let Some(st) = view.settings.as_ref() else {
+                return;
+            };
+            let Some(Some(field)) = st.row_fields.get(row).copied() else {
+                return;
+            };
+            match st.fields[field].kind {
+                crate::settings_dialog::Kind::Choice(_, Some(stored)) => {
+                    stored.get(choice).copied().unwrap_or_default().to_owned()
+                }
+                _ => choice.to_string(),
+            }
+        };
+        self.settings_set(row, value);
+    }
+
+    /// `accept`: validated, then only the changed keys written (`SettingsService::ApplyEdit`).
+    fn settings_accepted(&self) {
+        let saved = self.saved_ports();
+        let (first_bad, changed, restart) = {
+            let view = self.view.borrow();
+            let Some(st) = view.settings.as_ref() else {
+                return;
+            };
+            let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
+            let first_bad = problems
+                .iter()
+                .position(Option::is_some)
+                .map(|i| st.fields[i].tab);
+            let before = crate::settings_dialog::stored(&st.fields, &st.loaded);
+            let after = crate::settings_dialog::stored(&st.fields, &st.values);
+            let changed: Vec<(&'static str, String)> = after
+                .into_iter()
+                .zip(before)
+                .filter(|(a, b)| a.1 != b.1)
+                .map(|(a, _)| a)
+                .collect();
+            let restart = changed
+                .iter()
+                .any(|(k, _)| st.fields.iter().any(|f| f.key == *k && f.restart));
+            (first_bad, changed, restart)
+        };
+        if let Some(tab) = first_bad {
+            let index = crate::settings_dialog::TABS
+                .iter()
+                .position(|t| *t == tab)
+                .unwrap_or(0);
+            self.settings_tab(index);
+            return;
+        }
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_settings_title("".into());
+        }
+        self.view.borrow_mut().settings = None;
+        let Some(db) = self.db() else { return };
+        for (key, value) in &changed {
+            if let Err(e) = db.set_setting(key, value) {
+                self.message(format!("Could not save {key}: {e}"));
+                return;
+            }
+        }
+        set_max_log_lines(&db);
+        if restart && self.rt.block_on(self.engine.running_profile()).is_some() {
+            self.set_restart_reasons(vec!["Settings"]);
+        }
+        self.refresh_labels();
+    }
+
     /// `showRestartReasons`: the "Settings changed, restart to apply" banner.
     fn set_restart_reasons(&self, reasons: Vec<&'static str>) {
         if let Some(ui) = self.ui.upgrade() {
@@ -1369,6 +1664,13 @@ impl Ctx {
                 "Throne (throne-rs) {}\nA Rust rewrite of Throne 1.4.5.\nhttps://github.com/johnay0/throne-rs",
                 env!("CARGO_PKG_VERSION")
             )),
+            "menu_basic_settings" => self.open_settings(),
+            "settings_accept" => self.settings_accepted(),
+            tab if tab.starts_with("settings_tab_") => {
+                if let Ok(i) = tab["settings_tab_".len()..].parse() {
+                    self.settings_tab(i);
+                }
+            }
             "menu_exit" => {
                 let _ = slint::quit_event_loop();
             }
@@ -1439,7 +1741,7 @@ impl Ctx {
                 "menu_scan_qr" | "menu_qr" => "QR codes",
                 "actionStart_with_system" => "Start with system",
                 "actionCheck_For_Update" => "The updater",
-                "menu_basic_settings" | "menu_routing_settings" | "menu_vpn_settings" | "menu_preset_settings"
+                "menu_routing_settings" | "menu_vpn_settings" | "menu_preset_settings"
                 | "menu_integration_settings" => "The settings dialogs",
                 "menu_edit" => "The profile editor",
                 "menu_find_warp_endpoint" => "The WARP endpoint finder",
@@ -1486,7 +1788,8 @@ fn push_log(ui: &MainWindow, line: String) {
     crate::logbuf::push(&line);
     let model = ui.get_logs();
     if let Some(vec) = model.as_any().downcast_ref::<VecModel<SharedString>>() {
-        if vec.row_count() >= MAX_LOG_LINES {
+        let max = MAX_LOG_LINES.load(std::sync::atomic::Ordering::Relaxed);
+        while vec.row_count() >= max.max(1) {
             vec.remove(0);
         }
         vec.push(line.into());

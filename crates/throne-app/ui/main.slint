@@ -3,7 +3,8 @@
 // over the profiles table; Logs / Connections / Traffic Graph / Runtime Stats below; the status labels last.
 // Every menu item reports its 1.4.5 action name (menu_start, actionUrl_Test_Selected, …) through `action`.
 import { GroupDialog, GroupDialogData } from "group_dialog.slint";
-export { GroupDialogData }
+import { SettingsDialog, SettingRow } from "settings_dialog.slint";
+export { GroupDialogData, SettingRow }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -93,6 +94,16 @@ export component MainWindow inherits Window {
     callback group-dialog-accepted();
     callback group-dialog-button(string);
     callback group-dialog-url-edited(string);
+    // A settings dialog; closed when `settings-title` is empty.
+    in-out property <string> settings-title: "";
+    in property <[string]> settings-tabs;
+    in property <int> settings-tab;
+    in property <[SettingRow]> settings-rows;
+    callback settings-tab-selected(int);
+    callback settings-text-edited(int, string);
+    callback settings-toggled(int, bool);
+    callback settings-chosen(int, int);
+    callback settings-accepted();
     // Why the running profile needs a restart ("Group", …); empty when none.
     in property <string> restart-reasons: "";
     // A message box; empty when none is open.
@@ -424,6 +435,19 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.settings-title != "": SettingsDialog {
+        title: root.settings-title;
+        tabs: root.settings-tabs;
+        current-tab: root.settings-tab;
+        rows: root.settings-rows;
+        tab-selected(i) => { root.settings-tab-selected(i); }
+        text-edited(i, t) => { root.settings-text-edited(i, t); }
+        toggled(i, on) => { root.settings-toggled(i, on); }
+        chosen(i, c) => { root.settings-chosen(i, c); }
+        accepted => { root.settings-accepted(); }
+        cancelled => { root.settings-title = ""; }
     }
 
     if root.group-dialog-open: GroupDialog {
