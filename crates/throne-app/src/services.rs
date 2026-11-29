@@ -34,7 +34,18 @@ pub struct Category {
 pub struct Definitions {
     pub text: String,
     pub categories: Vec<Category>,
-    pub check_ids: Vec<String>,
+    pub checks: Vec<crate::service_view::CheckInfo>,
+}
+
+impl Definitions {
+    /// `ServiceChecks::Enabled`: the listed checks not turned off in the settings.
+    pub fn enabled(&self, disabled: &[String]) -> Vec<String> {
+        self.checks
+            .iter()
+            .map(|c| c.id.clone())
+            .filter(|id| !disabled.contains(id))
+            .collect()
+    }
 }
 
 fn now() -> i64 {
@@ -180,8 +191,28 @@ pub async fn definitions(
                 icon: c.icon().to_owned(),
             })
             .collect(),
-        check_ids: picked.checks.iter().map(|c| c.id().to_owned()).collect(),
+        checks: picked
+            .checks
+            .iter()
+            .map(|c| crate::service_view::CheckInfo {
+                id: c.id().to_owned(),
+                name: c.name().to_owned(),
+                category: c.category().to_owned(),
+            })
+            .collect(),
     })
+}
+
+/// `ServiceChecks::Current`: the definitions in use, without a download (Basic Settings' list).
+pub async fn current(engine: &Engine, db_path: &Path) -> Result<Definitions, String> {
+    let db = throne_db::Database::open(db_path).map_err(|e| e.to_string())?;
+    let settings = crate::assemble::settings(&db);
+    let client = engine
+        .client(throne_engine::supervisor::CONNECT_TIMEOUT)
+        .await
+        .ok_or_else(|| "the core is not running".to_owned())?;
+    let dir = db_path.parent().unwrap_or(Path::new("."));
+    definitions(&client, dir, &settings, false).await
 }
 
 /// `ServiceChecks::ResultJson`: what a profile stores in `service_checks`.
@@ -235,19 +266,22 @@ fn rpc_timeout(tags: usize) -> Duration {
     Duration::from_millis(rounds * 200_000 + 60_000)
 }
 
-/// `runServiceSession`: up to 100 profiles, 25 a batch; an aborted check keeps the previous result.
-pub async fn service_test_cancellable(
-    engine: &Engine,
-    db_path: &Path,
-    ids: &[i64],
-    ctl: &crate::testrunner::Control,
-) -> Result<usize> {
+/// What a session needs before it checks anything: the core, the definitions (refreshed at most once a
+/// day) and the enabled checks.
+struct Session {
+    db: throne_db::Database,
+    settings: throne_model::Settings,
+    client: CoreClient,
+    defs: Definitions,
+    only: Vec<String>,
+}
+
+async fn session(engine: &Engine, db_path: &Path) -> Result<Session> {
     let db = throne_db::Database::open(db_path)?;
     let settings = crate::assemble::settings(&db);
-    let disabled: Vec<String> = db
-        .setting("service_check_disabled")?
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-        .unwrap_or_default();
+    let disabled = crate::service_view::parse_disabled(
+        &db.setting("service_check_disabled")?.unwrap_or_default(),
+    );
     let client = engine
         .client(throne_engine::supervisor::CONNECT_TIMEOUT)
         .await
@@ -256,18 +290,88 @@ pub async fn service_test_cancellable(
     let defs = definitions(&client, dir, &settings, true)
         .await
         .map_err(|e| anyhow::anyhow!("Service check failed: {e}"))?;
-    // `Enabled`.
-    let only: Vec<String> = defs
-        .check_ids
-        .iter()
-        .filter(|id| !disabled.contains(id))
-        .cloned()
-        .collect();
+    let only = defs.enabled(&disabled);
     if only.is_empty() {
         anyhow::bail!(
             "No services are selected for the service check. Choose them in Basic Settings."
         );
     }
+    Ok(Session {
+        db,
+        settings,
+        client,
+        defs,
+        only,
+    })
+}
+
+fn aborted(error: &str) -> bool {
+    error.contains("test aborted") || error.contains("context canceled")
+}
+
+/// `runCurrentServiceCheck`: the running profile, checked through the running instance (`test_current`).
+/// Returns whether a result was stored; none when the running profile changed under the check.
+pub async fn service_test_current(
+    engine: &Engine,
+    db_path: &Path,
+    id: i64,
+    ctl: &crate::testrunner::Control,
+) -> Result<bool> {
+    let Session {
+        db,
+        client,
+        defs,
+        only,
+        ..
+    } = session(engine, db_path).await?;
+    // The runner skips auto selectors.
+    if db
+        .profile(id)?
+        .is_none_or(|p| p.profile_type == "autoselector")
+    {
+        return Ok(false);
+    }
+    let req = pb::ServiceTestRequest {
+        test_current: Some(true),
+        max_concurrency: Some(CONCURRENCY),
+        test_timeout_ms: Some(REQUEST_TIMEOUT_MS),
+        checks: Some(defs.text.clone()),
+        only,
+        ..Default::default()
+    };
+    let resp = client
+        .call::<_, pb::ServiceTestResponse>("ServiceTest", &req, rpc_timeout(1))
+        .await
+        .map_err(|e| anyhow::anyhow!("Service check failed: {e}"))?;
+    // The live instance changed under the check, so its answers may describe another exit.
+    if engine.running_profile().await != Some(id) {
+        return Ok(false);
+    }
+    let Some(r) = resp.results.first() else {
+        return Ok(false);
+    };
+    if ctl.stopped() || aborted(r.error()) {
+        return Ok(false);
+    }
+    db.set_service_checks(id, &result_json(r, &defs.categories, now()))?;
+    ctl.progressed();
+    Ok(true)
+}
+
+/// `runServiceSession`: up to 100 profiles, 25 a batch; an aborted check keeps the previous result.
+pub async fn service_test_cancellable(
+    engine: &Engine,
+    db_path: &Path,
+    ids: &[i64],
+    ctl: &crate::testrunner::Control,
+) -> Result<usize> {
+    let Session {
+        db,
+        settings,
+        client,
+        defs,
+        only,
+    } = session(engine, db_path).await?;
     let mut profiles = Vec::new();
     for &id in ids {
         if let Some(p) = db.profile(id)?
@@ -311,8 +415,7 @@ pub async fn service_test_cancellable(
                 .await
             {
                 for r in &resp.results {
-                    let error = r.error();
-                    if error.contains("test aborted") || error.contains("context canceled") {
+                    if aborted(r.error()) {
                         continue;
                     }
                     db.set_service_checks(*id, &result_json(r, &defs.categories, now()))?;
@@ -366,7 +469,7 @@ pub async fn service_test_cancellable(
                 continue;
             };
             let error = r.error();
-            if error.contains("test aborted") || error.contains("context canceled") {
+            if aborted(error) {
                 continue;
             }
             if !error.is_empty() {

@@ -9,7 +9,8 @@ import { ManageGroups, ManagedGroup } from "manage_groups.slint";
 import { TrafficGraph, GraphLine } from "traffic_graph.slint";
 import { ProfileEditor } from "profile_editor.slint";
 import { RoutesManager, RouteRow } from "routes_manager.slint";
-import { RuntimeStats, StatRow } from "runtime_stats.slint";
+import { RuntimeStats, StatRow, StatServices } from "runtime_stats.slint";
+import { ProfilesTable, ProfileRow } from "profiles_table.slint";
 import { QrDialog } from "qr_dialog.slint";
 import { BackupDialog, BackupParts } from "backup_dialog.slint";
 import { WebDavOverlay, WebDavForm } from "webdav_dialog.slint";
@@ -106,7 +107,16 @@ export component MainWindow inherits Window {
 
     in property <[GroupItem]> groups;
     in-out property <int> current-group: 0;
-    in property <[[StandardListViewItem]]> profiles;
+    in property <[ProfileRow]> profiles;
+    // The profiles table's shown columns (the group's `visible_columns`) and where Exit IP is among them.
+    in-out property <[TableColumn]> profile-columns: [
+        { title: @tr("Type"), min-width: 90px },
+        { title: @tr("Address"), min-width: 190px },
+        { title: @tr("Name"), min-width: 240px },
+        { title: @tr("Latency"), min-width: 90px },
+        { title: @tr("Traffic"), min-width: 100px },
+    ];
+    in property <int> profile-services-column: -1;
     // The Connections tab: rows, and the bottom tab shown (1 = Connections), so they refresh only while seen.
     in property <[[StandardListViewItem]]> connections;
     in-out property <int> bottom-tab;
@@ -295,6 +305,7 @@ export component MainWindow inherits Window {
     callback filter-changed();
     // The Runtime Stats tab.
     in property <[StatRow]> stat-rows;
+    in property <StatServices> stat-services;
     // The Traffic Graph tab.
     in property <[string]> graph-paths: ["", "", "", ""];
     in property <[GraphLine]> graph-grid;
@@ -642,16 +653,11 @@ export component MainWindow inherits Window {
                     MenuItem { title: root.current-pinned ? @tr("Unpin") : @tr("Pin to top"); activated => { root.action("menu_pin"); } }
                     if root.group-sorted: MenuItem { title: @tr("Restore original order"); activated => { root.action("restore_original_order"); } }
                 }
-                table := StandardTableView {
+                table := ProfilesTable {
                     width: 100%;
                     height: 100%;
-                    columns: [
-                        { title: @tr("Type"), min-width: 90px },
-                        { title: @tr("Address"), min-width: 190px },
-                        { title: @tr("Name"), min-width: 240px },
-                        { title: @tr("Latency"), min-width: 90px },
-                        { title: @tr("Traffic"), min-width: 100px },
-                    ];
+                    columns <=> root.profile-columns;
+                    services-column: root.profile-services-column;
                     rows: root.profiles;
                     // `sectionClicked`: the group keeps the sort; clicking the same column again flips it.
                     sort-ascending(column) => { root.sort-column(column); }
@@ -746,7 +752,11 @@ export component MainWindow inherits Window {
                 }
                 Tab {
                     title: @tr("Runtime Stats");
-                    RuntimeStats { rows: root.stat-rows; }
+                    RuntimeStats {
+                        rows: root.stat-rows;
+                        services: root.stat-services;
+                        check-services => { root.action("runtime_service_check"); }
+                    }
                 }
             }
 
@@ -1002,6 +1012,7 @@ export component MainWindow inherits Window {
         cancelled => { root.settings-title = ""; }
         extra-buttons: root.settings-extra-buttons;
         extra(b) => { root.action("settings_extra:" + b); }
+        service-toggled(id, on) => { root.action("settings_service:" + (on ? "1:" : "0:") + id); }
     }
 
     if root.group-dialog-open: GroupDialog {
