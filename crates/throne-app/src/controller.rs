@@ -2143,6 +2143,12 @@ impl Ctx {
             (crate::settings_dialog::Dialog::Tun, _) => {
                 vec!["Restore default ranges".into(), "Restart core".into()]
             }
+            // `api_key_copy`, `api_key_regenerate`, `api_copy_env`.
+            (crate::settings_dialog::Dialog::Integration, "Throne API") => vec![
+                "Copy key".into(),
+                "Regenerate key".into(),
+                "Copy for scripts".into(),
+            ],
             _ => Vec::new(),
         };
         let model = ModelRc::from(st.rows.clone());
@@ -2151,6 +2157,34 @@ impl Ctx {
             ui.set_settings_tab(tab as i32);
             ui.set_settings_rows(model);
             ui.set_settings_extra_buttons(ModelRc::new(VecModel::from(extra)));
+        }
+    }
+
+    /// The open settings dialog's value of `key` as typed (its default when empty).
+    fn settings_value(&self, key: &str) -> Option<String> {
+        let view = self.view.borrow();
+        let st = view.settings.as_ref()?;
+        let i = st.fields.iter().position(|f| f.key == key)?;
+        let v = st.values[i].trim();
+        Some(if v.is_empty() {
+            st.fields[i].default.to_owned()
+        } else {
+            v.to_owned()
+        })
+    }
+
+    /// The shown row of `key`'s field.
+    fn settings_row_of(&self, key: &str) -> Option<usize> {
+        let view = self.view.borrow();
+        let st = view.settings.as_ref()?;
+        let f = st.fields.iter().position(|f| f.key == key)?;
+        st.row_fields.iter().position(|r| *r == Some(f))
+    }
+
+    /// `QApplication::clipboard()->setText`.
+    fn copy_text(&self, text: &str) {
+        if let Err(e) = arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_owned())) {
+            self.message(format!("Could not set the clipboard: {e}"));
         }
     }
 
@@ -6131,6 +6165,45 @@ impl Ctx {
                     });
                 }
                 // `on_restore_default_ranges_clicked`.
+                "Copy key" => {
+                    let key = self.settings_value("remote_api_key").unwrap_or_default();
+                    self.copy_text(&key);
+                }
+                // `regenerateApiKey`: a saved key is replaced only after asking.
+                "Regenerate key" => {
+                    let key = self.settings_value("remote_api_key").unwrap_or_default();
+                    let saved = self
+                        .db()
+                        .and_then(|db| db.setting("remote_api_key").ok().flatten())
+                        .unwrap_or_default();
+                    if !saved.is_empty() && key == saved {
+                        self.confirm(
+                            "Regenerate key\n\nGenerate a new key?\n\nScripts using the current key will stop working.",
+                            "settings_extra:regenerate_key_yes",
+                        );
+                    } else {
+                        self.action("settings_extra:regenerate_key_yes");
+                    }
+                }
+                "regenerate_key_yes" => {
+                    if let Some(row) = self.settings_row_of("remote_api_key") {
+                        let key = throne_api::protocol::key_to_text(&throne_api::protocol::generate_key());
+                        self.settings_set(row, key);
+                    }
+                }
+                // `copyForScripts`: the LAN address when the API listens on the local network.
+                "Copy for scripts" => {
+                    let mut host = "127.0.0.1".to_owned();
+                    if self.settings_value("remote_api_lan").as_deref() == Some("true") {
+                        let lan = crate::lan::lan_address();
+                        if !lan.is_empty() {
+                            host = lan;
+                        }
+                    }
+                    let port = self.settings_value("remote_api_port").unwrap_or_default();
+                    let key = self.settings_value("remote_api_key").unwrap_or_default();
+                    self.copy_text(&format!("THRONE_ADDR={host}:{port}\nTHRONE_KEY={key}"));
+                }
                 "Restore default ranges" => {
                     let row = {
                         let view = self.view.borrow();
