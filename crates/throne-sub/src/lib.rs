@@ -612,8 +612,24 @@ fn delete_profiles(
 /// `ResolveAutoUpdate`: a subscription's automatic update interval in seconds, 0 for none. A group's own
 /// choices stand alone; inherited ones follow the global switch (`sub_auto_update` of 30 minutes or more).
 pub fn resolve_auto_update(group: &throne_model::Group, settings: &throne_model::Settings) -> i64 {
+    resolve_auto_update_plan(group, settings).0
+}
+
+/// `AutoUpdatePlan::Source`: where an automatic update interval comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanSource {
+    Server,
+    Group,
+    Global,
+}
+
+/// `ResolveAutoUpdate` with its source; `(0, Global)` for none.
+pub fn resolve_auto_update_plan(
+    group: &throne_model::Group,
+    settings: &throne_model::Settings,
+) -> (i64, PlanSource) {
     if group.url.is_empty() || group.archive || group.skip_auto_update {
-        return 0;
+        return (0, PlanSource::Global);
     }
     let options = &group.sub_options;
     let global_on = settings.sub_auto_update >= 30;
@@ -622,15 +638,15 @@ pub fn resolve_auto_update(group: &throne_model::Group, settings: &throne_model:
         .unwrap_or(global_on && settings.sub_respect_server_interval)
         && group.sub_info.server_interval > 0
     {
-        return group.sub_info.server_interval * 3600;
+        return (group.sub_info.server_interval * 3600, PlanSource::Server);
     }
     if options.update_interval > 0 {
-        return options.update_interval.max(30) * 60;
+        return (options.update_interval.max(30) * 60, PlanSource::Group);
     }
     if !global_on {
-        return 0;
+        return (0, PlanSource::Global);
     }
-    settings.sub_auto_update * 60
+    (settings.sub_auto_update * 60, PlanSource::Global)
 }
 
 /// `GroupUpdater`'s automatic updates (`CheckAutoUpdate`, `NextAutoUpdate`): a failed attempt waits the

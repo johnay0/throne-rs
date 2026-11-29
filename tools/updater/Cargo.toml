@@ -1,0 +1,15 @@
+[package]
+name = "updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Installs a downloaded Throne release: waits for Throne to exit, unpacks Throne.zip over its folder and starts it again."
+
+[dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true
