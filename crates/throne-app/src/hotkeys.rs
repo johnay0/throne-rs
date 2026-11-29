@@ -1,12 +1,18 @@
 //! `GlobalHotkeys` and `MainWindow::RegisterHotkey`: the Integration Settings' global hotkeys registered with the
-//! desktop (X11, Windows, macOS through the `global-hotkey` crate). A Wayland session has no global grabs here;
-//! 1.4.5's KDE GlobalAccel backend is not ported.
+//! desktop: X11, Windows and macOS through the `global-hotkey` crate; a KDE Wayland session through `kglobalaccel`
+//! (`GlobalHotkeysKde.cpp`). Other Wayland sessions have none, as in 1.4.5.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+
+#[cfg(target_os = "linux")]
+mod kde;
+
+/// `GlobalHotkeyBackend_Taken`.
+const TAKEN: &str = "Another application or a system shortcut already uses it.";
 
 /// `RegisterHotkey`'s actions: id, label, stored key, and the window action each runs (`HotkeyEvent`).
 pub const ACTIONS: &[(&str, &str, &str, &str)] = &[
@@ -52,6 +58,11 @@ static ROUTES: Mutex<Option<HashMap<u32, &'static str>>> = Mutex::new(None);
 pub struct Hotkeys {
     manager: Option<GlobalHotKeyManager>,
     registered: Vec<HotKey>,
+    #[cfg(target_os = "linux")]
+    kde: Option<kde::Kde>,
+    /// The KDE slots registered now.
+    #[cfg(target_os = "linux")]
+    kde_slots: Vec<usize>,
 }
 
 /// `GlobalHotkeyBackend_WaylandSession`: the session decides; under XWayland, X11 grabs only fire while an X11
@@ -101,9 +112,81 @@ fn hotkey_of(seq: &str) -> Result<HotKey, String> {
         .map_err(|_| "This key can't be used in a global hotkey.".to_owned())
 }
 
+/// `QKeyCombination::toCombined()` of a stored sequence: Qt's key code with its modifier bits.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn qt_key(seq: &str) -> Result<i32, String> {
+    const SHIFT: i32 = 0x0200_0000;
+    const CTRL: i32 = 0x0400_0000;
+    const ALT: i32 = 0x0800_0000;
+    const META: i32 = 0x1000_0000;
+    let normalized = crate::shortcuts::normalize(seq);
+    let unsupported = || "This key can't be used in a global hotkey.".to_owned();
+    let (mods, key) = match normalized.strip_suffix("++") {
+        // `Ctrl++`: the plus key.
+        Some(rest) => (rest, "+"),
+        None => normalized
+            .rsplit_once('+')
+            .unwrap_or(("", normalized.as_str())),
+    };
+    let mut bits = 0;
+    for m in mods.split('+').filter(|m| !m.is_empty()) {
+        bits |= match m {
+            "Ctrl" => CTRL,
+            "Alt" => ALT,
+            "Shift" => SHIFT,
+            "Meta" => META,
+            _ => return Err(unsupported()),
+        };
+    }
+    let code = match key {
+        "Esc" | "Escape" => 0x0100_0000,
+        "Tab" => 0x0100_0001,
+        "Backspace" => 0x0100_0003,
+        "Return" => 0x0100_0004,
+        "Enter" => 0x0100_0005,
+        "Ins" | "Insert" => 0x0100_0006,
+        "Del" | "Delete" => 0x0100_0007,
+        "Pause" => 0x0100_0008,
+        "Print" => 0x0100_0009,
+        "Home" => 0x0100_0010,
+        "End" => 0x0100_0011,
+        "Left" => 0x0100_0012,
+        "Up" => 0x0100_0013,
+        "Right" => 0x0100_0014,
+        "Down" => 0x0100_0015,
+        "PgUp" | "PageUp" => 0x0100_0016,
+        "PgDown" | "PageDown" => 0x0100_0017,
+        "Space" => 0x20,
+        k if k.len() > 1 && k.starts_with('F') => match k[1..].parse::<i32>() {
+            Ok(n @ 1..=35) => 0x0100_0030 + n - 1,
+            _ => return Err(unsupported()),
+        },
+        k => {
+            let mut chars = k.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if c.is_ascii_graphic() => c.to_ascii_uppercase() as i32,
+                _ => return Err(unsupported()),
+            }
+        }
+    };
+    Ok(bits | code)
+}
+
 impl Hotkeys {
     /// The backend, with its presses sent to the window as `hotkey:<action>`.
     pub fn new(ui: slint::Weak<crate::MainWindow>) -> Self {
+        // `GlobalHotkeyBackend_WaylandSession() ? CreateKde() : CreateX11()`.
+        #[cfg(target_os = "linux")]
+        let kde = if wayland_session() {
+            let ui = ui.clone();
+            kde::Kde::new(move |slot| {
+                if let Some((_, _, _, action)) = ACTIONS.get(slot) {
+                    let _ = ui.upgrade_in_event_loop(move |ui| ui.invoke_action((*action).into()));
+                }
+            })
+        } else {
+            None
+        };
         let manager = if wayland_session() {
             None
         } else {
@@ -132,11 +215,19 @@ impl Hotkeys {
         Self {
             manager,
             registered: Vec::new(),
+            #[cfg(target_os = "linux")]
+            kde,
+            #[cfg(target_os = "linux")]
+            kde_slots: Vec::new(),
         }
     }
 
     /// `isSupported`.
     pub fn supported(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.kde.is_some() {
+            return true;
+        }
         self.manager.is_some()
     }
 
@@ -147,6 +238,37 @@ impl Hotkeys {
             let _ = m.unregister_all(&self.registered);
         }
         self.registered.clear();
+        #[cfg(target_os = "linux")]
+        if let Some(kde) = &self.kde {
+            for slot in self.kde_slots.drain(..) {
+                kde.remove(slot);
+            }
+            let mut failures = Vec::new();
+            let mut owners: HashMap<i32, &str> = HashMap::new();
+            for (slot, (name, label, key, _)) in ACTIONS.iter().enumerate() {
+                let seq = stored(key).trim().to_owned();
+                if seq.is_empty() {
+                    continue;
+                }
+                let result = (|| {
+                    if crate::settings_dialog::global_hotkey_problem(&seq).is_some() {
+                        return Err("It needs Ctrl, Alt or Meta, otherwise it would block typing in other applications.".to_owned());
+                    }
+                    let code = qt_key(&seq)?;
+                    if let Some(owner) = owners.get(&code) {
+                        return Err(format!("\"{owner}\" already uses it."));
+                    }
+                    kde.add(slot, name, &crate::i18n::tr(label), code)?;
+                    owners.insert(code, label);
+                    Ok(())
+                })();
+                match result {
+                    Ok(()) => self.kde_slots.push(slot),
+                    Err(why) => failures.push(format!("{label} ({seq}): {why}")),
+                }
+            }
+            return failures;
+        }
         let mut routes = HashMap::new();
         let mut owners: HashMap<u32, &str> = HashMap::new();
         let mut failures = Vec::new();
@@ -170,9 +292,7 @@ impl Hotkeys {
                 }
                 manager.register(hotkey).map_err(|e| match e {
                     // `GlobalHotkeyBackend_Taken`.
-                    global_hotkey::Error::AlreadyRegistered(_) => {
-                        "Another application or a system shortcut already uses it.".to_owned()
-                    }
+                    global_hotkey::Error::AlreadyRegistered(_) => TAKEN.to_owned(),
                     e => format!("Registration failed: {e}"),
                 })?;
                 owners.insert(hotkey.id(), label);
@@ -209,5 +329,18 @@ mod tests {
             HotKey::new(Some(Modifiers::META | Modifiers::SHIFT), Code::Delete)
         );
         assert!(hotkey_of("Ctrl+Ü").is_err());
+    }
+
+    #[test]
+    fn qt_codes() {
+        assert_eq!(qt_key("Ctrl+Alt+G"), Ok(0x0400_0000 | 0x0800_0000 | 0x47));
+        assert_eq!(qt_key("Meta+F7"), Ok(0x1000_0000 | 0x0100_0036));
+        assert_eq!(
+            qt_key("Ctrl+Shift+Del"),
+            Ok(0x0400_0000 | 0x0200_0000 | 0x0100_0007)
+        );
+        assert_eq!(qt_key("Ctrl+t"), Ok(0x0400_0000 | 0x54));
+        assert_eq!(qt_key("Alt+1"), Ok(0x0800_0000 | 0x31));
+        assert!(qt_key("Ctrl+Ü").is_err());
     }
 }
