@@ -59,49 +59,6 @@ fn qr_image(text: &str) -> Result<slint::Image, String> {
     Ok(slint::Image::from_rgb8(buffer))
 }
 
-/// `ProfilesFilterProxyModel`'s type, address and name filters (the test-results term is not ported).
-struct ProfileFilter {
-    kind: String,
-    address: String,
-    name: String,
-}
-
-impl ProfileFilter {
-    /// `portMatches`: `port=N`, or `port=min:max` with either end open.
-    fn port_matches(&self, port: i64) -> bool {
-        let val = &self.address["port=".len()..];
-        let int = |s: &str| s.trim().parse::<i64>().unwrap_or(0);
-        match val.split_once(':') {
-            None => !val.is_empty() && port == int(val),
-            Some((lo, hi)) => {
-                (lo.is_empty() || port >= int(lo)) && (hi.is_empty() || port <= int(hi))
-            }
-        }
-    }
-
-    #[cfg(test)]
-    fn accepts(&self, p: &Profile) -> bool {
-        self.accepts_with(p, "")
-    }
-
-    /// `effective`: the host an endpoint source makes the profile dial (`EffectiveEndpointHost`), which the
-    /// address filter also matches.
-    fn accepts_with(&self, p: &Profile, effective: &str) -> bool {
-        let has = |hay: &str, needle: &str| hay.to_lowercase().contains(&needle.to_lowercase());
-        if !self.address.is_empty() {
-            if self.address.starts_with("port=") {
-                if !self.port_matches(i64::from(p.outbound.server_port())) {
-                    return false;
-                }
-            } else if !has(&p.outbound.address(), &self.address) && !has(effective, &self.address) {
-                return false;
-            }
-        }
-        (self.name.is_empty() || has(p.name(), &self.name))
-            && (self.kind.is_empty() || has(&p.profile_type, &self.kind))
-    }
-}
-
 /// The Traffic Graph's time ranges, in seconds.
 const GRAPH_RANGES: [usize; 4] = [60, 120, 300, 600];
 
@@ -495,22 +452,6 @@ impl App {
         }
         {
             let ctx = ctx.clone();
-            ui.on_profile_activated(move |row| ctx.start_row(row));
-        }
-        {
-            let ctx = ctx.clone();
-            ui.on_profile_clicked(move |row| {
-                let now = std::time::Instant::now();
-                let double = matches!(ctx.view.borrow().last_click,
-                    Some((r, at)) if r == row && now.duration_since(at) < std::time::Duration::from_millis(400));
-                ctx.view.borrow_mut().last_click = if double { None } else { Some((row, now)) };
-                if double && !ctx.select_pick_row(row as usize) {
-                    ctx.action("menu_edit");
-                }
-            });
-        }
-        {
-            let ctx = ctx.clone();
             ui.on_editor_mode_chosen(move |mode| ctx.editor_mode(mode));
         }
         {
@@ -609,8 +550,8 @@ impl App {
             ui.on_start_stop(move || {
                 if ctx.engine.state() == throne_engine::ConnectionState::Running {
                     ctx.stop();
-                } else if let Some(ui) = ctx.ui.upgrade() {
-                    ctx.start_row(ui.get_current_profile());
+                } else {
+                    ctx.profile_start(ctx.profile_to_start());
                 }
             });
         }
@@ -911,13 +852,9 @@ impl Ctx {
             .map(|g| g.id)
     }
 
+    /// The one selected profile (`profiles_table`).
     fn current_profile(&self) -> Option<Profile> {
-        let ui = self.ui.upgrade()?;
-        self.view
-            .borrow()
-            .profiles
-            .get(ui.get_current_profile() as usize)
-            .cloned()
+        self.single_selected()
     }
 
     fn reload_groups(&self) {
@@ -1167,110 +1104,6 @@ impl Ctx {
         }
     }
 
-    fn reload_profiles(&self) {
-        self.render_sub_card();
-        let Some(ui) = self.ui.upgrade() else { return };
-        let Some(gid) = self.current_gid() else {
-            ui.set_profiles(ModelRc::new(VecModel::<crate::ProfileRow>::default()));
-            return;
-        };
-        // The selection follows its profile when the rows move.
-        let selected = self.current_profile().map(|p| p.id);
-        let filter = ProfileFilter {
-            kind: ui.get_filter_type().to_string(),
-            address: ui.get_filter_address().to_string(),
-            name: ui.get_filter_name().to_string(),
-        };
-        // `DisplayedProfiles`: pins first, then the kept sort or the arrangement; the Address column shows
-        // `DisplayEffectiveAddress`.
-        let names: std::collections::HashMap<i64, String> = (self.view.borrow().groups.iter())
-            .map(|g| (g.id, g.name.clone()))
-            .collect();
-        let group_name = |gid: i64| names.get(&gid).cloned();
-        let (profiles, addresses): (Vec<Profile>, Vec<String>) = self
-            .db()
-            .map(|db| {
-                db.with_endpoints(|endpoints| {
-                    (db.displayed_profiles(gid).unwrap_or_default().into_iter())
-                        .filter(|p| filter.accepts_with(p, &endpoints.effective_host(p)))
-                        .map(|p| {
-                            let address = endpoints.display_effective_address(&p, &group_name);
-                            (p, address)
-                        })
-                        .unzip()
-                })
-            })
-            .unwrap_or_default();
-        let running = self.rt.block_on(self.engine.running_profile());
-        let (settings, show_security) = self
-            .db()
-            .map(|db| {
-                let on = db
-                    .setting("show_config_security")
-                    .ok()
-                    .flatten()
-                    .is_some_and(|v| v == "true");
-                (crate::assemble::settings(&db), on)
-            })
-            .unwrap_or_default();
-        let table = services_gui::Table::new(self.db().as_ref(), gid);
-        let rows: Vec<crate::ProfileRow> = profiles
-            .iter()
-            .zip(addresses)
-            .map(|(p, address)| {
-                // `ProfilesTableModel`'s Type column: `DisplayType`, with the security when shown.
-                let mut kind = throne_model::group_order::display_type(p);
-                if show_security {
-                    let sec = throne_model::security::display_security(&p.outbound, &settings);
-                    if !sec.is_empty() {
-                        kind = format!("{kind} ({sec})");
-                    }
-                }
-                let latency = crate::i18n::tr(&p.display_latency());
-                let traffic = if p.traffic_dl + p.traffic_up == 0 {
-                    String::new()
-                } else {
-                    format!(
-                        "{}↑ {}↓",
-                        readable_size(p.traffic_up),
-                        readable_size(p.traffic_dl)
-                    )
-                };
-                let name = if running == Some(p.id) {
-                    format!("✓ {}", p.name())
-                } else {
-                    p.name().to_owned()
-                };
-                // The flag and address behind `DisplayExitIP`'s left-to-right override, which Slint draws as a box.
-                let exit_ip = p
-                    .display_exit_ip()
-                    .trim_start_matches('\u{202D}')
-                    .to_owned();
-                let cells = [
-                    kind,
-                    address,
-                    name,
-                    latency,
-                    exit_ip,
-                    p.display_speed(),
-                    traffic,
-                ];
-                table.row(p, cells)
-            })
-            .collect();
-        table.apply(&ui, &rows);
-        ui.set_profiles(ModelRc::new(VecModel::from(rows)));
-        match selected.and_then(|id| profiles.iter().position(|p| p.id == id)) {
-            Some(row) => ui.set_current_profile(row as i32),
-            None if ui.get_current_profile() as usize >= profiles.len() => {
-                ui.set_current_profile(-1)
-            }
-            None => {}
-        }
-        self.view.borrow_mut().profiles = profiles;
-        self.refresh_sort_state();
-    }
-
     /// `label_running`, `label_inbound`, the switches.
     fn refresh_labels(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
@@ -1358,15 +1191,15 @@ impl Ctx {
         self.refresh_tray(db.as_ref(), &settings, running);
     }
 
-    /// The profile Connect starts (`get_profile_to_start`): the selected row, else the last one started.
-    /// `get_profile_to_start`: the selected row, else the last target, the remembered profile, or the
-    /// current group's first profile, each only while it exists.
+    /// `get_profile_to_start`: the one selected profile; with none selected the last target, the remembered
+    /// profile, or the current group's first profile, each only while it exists; nothing with several.
     fn profile_to_start(&self) -> Option<i64> {
-        let ui = self.ui.upgrade()?;
-        let view = self.view.borrow();
-        if let Some(p) = view.profiles.get(ui.get_current_profile() as usize) {
-            return Some(p.id);
+        match self.selected_ids().as_slice() {
+            [id] => return Some(*id),
+            [] => {}
+            _ => return None,
         }
+        let view = self.view.borrow();
         let db = self.db()?;
         let exists = |id: i64| id >= 0 && db.profile(id).ok().flatten().is_some();
         let last = self.last_target.load(std::sync::atomic::Ordering::Relaxed);
@@ -1575,13 +1408,6 @@ impl Ctx {
             lines.drain(..lines.len() - max);
         }
         ui.set_logs(ModelRc::new(VecModel::from(lines)));
-    }
-
-    fn start_row(&self, row: i32) {
-        let Some(id) = self.view.borrow().profiles.get(row as usize).map(|p| p.id) else {
-            return;
-        };
-        self.profile_start(Some(id));
     }
 
     fn start(&self, id: i64) {
@@ -3616,9 +3442,12 @@ impl Ctx {
             return;
         };
         ui.set_group_sorted(throne_model::group_order::keeps_sorted(&group));
-        let pinned = self
-            .current_profile()
-            .is_some_and(|p| throne_model::group_order::is_pinned(&group, p.id));
+        // `refresh_pin_action`: Unpin when every selected profile is pinned.
+        let selected = self.selected_ids();
+        let pinned = !selected.is_empty()
+            && selected
+                .iter()
+                .all(|id| throne_model::group_order::is_pinned(&group, *id));
         ui.set_current_pinned(pinned);
     }
 
@@ -5400,6 +5229,9 @@ impl Ctx {
         {
             return;
         }
+        if self.profiles_table_action(name) {
+            return;
+        }
         match name {
             // Internal refreshes posted from background tasks.
             "refresh_labels" => self.refresh_labels(),
@@ -5420,7 +5252,6 @@ impl Ctx {
                 self.close_connections(ids);
             }
 
-            "menu_start" => self.profile_start(self.current_profile().map(|p| p.id)),
             "menu_stop" => self.stop(),
             "menu_add_from_input" => self.prompt("new_profile", "New profile", "Share link or subscription body", ""),
             "actionAdd_profile_from_File" => self.prompt("import_file", "Import from file", "File path", ""),
@@ -5520,33 +5351,9 @@ impl Ctx {
             "actionUpdate_All_Subscriptions" => {
                 self.confirm("Update all subscriptions?", "update_all_confirmed")
             }
-            "actionUrl_Test_Selected" => {
-                if let Some(p) = self.current_profile() {
-                    self.url_test(vec![p.id]);
-                }
-            }
-            "actionService_Check_Selected" => {
-                if let Some(p) = self.current_profile() {
-                    self.service_check(vec![p.id]);
-                }
-            }
-            "actionService_Check_Group" => {
-                let ids = self.view.borrow().profiles.iter().map(|p| p.id).collect();
-                self.service_check(ids);
-            }
-            "actionSpeedtest_Selected" => {
-                if let Some(p) = self.current_profile() {
-                    self.speed_test(vec![p.id]);
-                }
-            }
             "actionSpeedtest_Group" => {
                 let ids = self.view.borrow().profiles.iter().map(|p| p.id).collect();
                 self.speed_test(ids);
-            }
-            "actionResolve_Selected_Out_IP" => {
-                if let Some(p) = self.current_profile() {
-                    self.ip_test(vec![p.id]);
-                }
             }
             "actionResolve_Out_IP" => {
                 let ids = self.view.borrow().profiles.iter().map(|p| p.id).collect();
@@ -5556,36 +5363,12 @@ impl Ctx {
                 let ids = self.view.borrow().profiles.iter().map(|p| p.id).collect();
                 self.url_test(ids);
             }
-            "actionClear_Test_Result" | "menu_clear_test_result" => {
-                let ids: Vec<i64> = if name == "actionClear_Test_Result" {
-                    self.current_profile().map(|p| vec![p.id]).unwrap_or_default()
-                } else {
-                    self.view.borrow().profiles.iter().map(|p| p.id).collect()
-                };
+            "menu_clear_test_result" => {
+                let ids: Vec<i64> = self.view.borrow().profiles.iter().map(|p| p.id).collect();
                 if let Some(db) = self.db() {
                     for id in ids {
                         let _ = db.clear_test_results(id);
                     }
-                }
-                self.reload_profiles();
-            }
-            "menu_copy_links" => {
-                let Some(p) = self.current_profile() else { return };
-                // A type without a share link (XDRIVE, custom) is copied as a throne://add/ link, as 1.4.5 does.
-                let link = throne_model::export_link(&p.outbound)
-                    .unwrap_or_else(|| throne_model::export_json_link(&p.outbound));
-                match arboard::Clipboard::new().and_then(|mut c| c.set_text(link)) {
-                    Ok(()) => self.log(format!("Copied the link of {}", p.name())),
-                    Err(e) => self.message(format!("Could not set the clipboard: {e}")),
-                }
-            }
-            "menu_clone" => {
-                let Some(p) = self.current_profile() else { return };
-                if let Some(mut db) = self.db() {
-                    // `CloneProfiles`: the copy keeps the endpoint source.
-                    let mut copy = Profile::new(p.gid, p.outbound.clone());
-                    copy.endpoint = p.endpoint.clone();
-                    let _ = db.add_profile(&mut copy);
                 }
                 self.reload_profiles();
             }
@@ -5607,12 +5390,6 @@ impl Ctx {
                     .filter_map(|i| i.parse().ok())
                     .collect();
                 self.delete_ids(stop, ids);
-            }
-            "menu_delete" => {
-                let Some(p) = self.current_profile() else { return };
-                let Some(db) = self.db() else { return };
-                let warning = hop_warning(&db, &[p.id].into_iter().collect(), -1);
-                self.confirm_delete(format!("Remove {} item(s) ?", 1) + &warning, &[p.id], true);
             }
             "menu_delete_repeat" => {
                 let profiles = self.view.borrow().profiles.clone();
@@ -5694,14 +5471,6 @@ impl Ctx {
                     &ids,
                     true,
                 );
-            }
-            "menu_reset_traffic" => {
-                if let (Some(db), Some(mut p)) = (self.db(), self.current_profile()) {
-                    p.traffic_dl = 0;
-                    p.traffic_up = 0;
-                    let _ = db.save_profile(&p);
-                }
-                self.reload_profiles();
             }
             "actionRemember_last_proxy" => {
                 if let Some(db) = self.db() {
@@ -5903,11 +5672,6 @@ impl Ctx {
                     });
                 });
             }
-            "menu_resolve_selected" => {
-                if let Some(p) = self.current_profile() {
-                    self.resolve_domains(vec![p]);
-                }
-            }
             "menu_resolve_domain" => {
                 if !self.view.borrow().profiles.is_empty() {
                     self.confirm(
@@ -5951,24 +5715,6 @@ impl Ctx {
                 ui.set_viewer_texts(ModelRc::new(VecModel::from(texts)));
                 ui.set_viewer_current(0);
                 ui.set_viewer_title(crate::i18n::tr("Export Config").into());
-            }
-            // `actionCopy_Test_Result`: the selected profiles' results, one a line.
-            "actionCopy_Test_Result" => {
-                let Some(p) = self.current_profile() else { return };
-                let text: Vec<String> = [p]
-                    .iter()
-                    .map(|p| p.display_test_result().trim().to_owned())
-                    .filter(|t| !t.is_empty())
-                    .collect();
-                let joined = text.iter().map(|t| format!("{t}\n")).collect::<String>();
-                match arboard::Clipboard::new().and_then(|mut c| c.set_text(joined)) {
-                    Ok(()) => self.log(format!(
-                        "{}{}",
-                        text.len(),
-                        crate::i18n::tr(" Test result(s) copied to clipboard!")
-                    )),
-                    Err(e) => self.message(format!("Could not set the clipboard: {e}")),
-                }
             }
             "palette_enter" if cfg!(debug_assertions) => {
                 if let Some(ui) = self.ui.upgrade() {
@@ -6052,15 +5798,6 @@ impl Ctx {
                 self.render_traffic_stats();
             }
             "traffic_stats_refresh" => self.render_traffic_stats(),
-            // `Pin to top` / `Unpin`.
-            "menu_pin" => {
-                if let (Some(db), Some(gid), Some(p)) = (self.db(), self.current_gid(), self.current_profile())
-                    && let Err(e) = db.toggle_pins(gid, &[p.id])
-                {
-                    self.message(e.to_string());
-                }
-                self.reload_profiles();
-            }
             "refresh_sort_state" => {
                 self.refresh_sort_state();
                 // `warpFinderTarget`.
@@ -6257,15 +5994,6 @@ impl Ctx {
                 state.action(&env, n);
             }
             "menu_qr" => self.render_qr(false),
-            // `ExportJsonLink` for each selected profile.
-            "menu_copy_links_nkr" => {
-                let Some(p) = self.current_profile() else { return };
-                let link = throne_model::export_json_link(&p.outbound);
-                match arboard::Clipboard::new().and_then(|mut c| c.set_text(link)) {
-                    Ok(()) => self.log(format!("Copied the deep link of {}", p.name())),
-                    Err(e) => self.message(format!("Could not set the clipboard: {e}")),
-                }
-            }
             // `Configs::ActiveRouteId()`.
             "menu_edit_route" => {
                 if let Some(db) = self.db() {
@@ -6322,11 +6050,6 @@ impl Ctx {
                 self.render_routes();
                 self.refresh_labels();
             }
-            "menu_edit" => {
-                if let Some(p) = self.current_profile() {
-                    self.open_form_or_editor(&p);
-                }
-            }
             "menu_vpn_settings" => self.open_settings(crate::settings_dialog::Dialog::Tun),
                         "menu_preset_settings" => self.open_settings(crate::settings_dialog::Dialog::Preset),
             "menu_routing_settings" => self.open_settings(crate::settings_dialog::Dialog::Routing),
@@ -6364,8 +6087,8 @@ impl Ctx {
                 self.editor_mode(1);
             }
             row if row.starts_with("select_profile_") => {
-                if let (Some(ui), Ok(i)) = (self.ui.upgrade(), row["select_profile_".len()..].parse()) {
-                    ui.set_current_profile(i);
+                if let Ok(i) = row["select_profile_".len()..].parse() {
+                    self.select_rows(&[i]);
                 }
             }
             detail if detail.starts_with("running_detail:") => {
@@ -6781,6 +6504,7 @@ fn display_time(secs: i64) -> String {
 use crate::data_view::readable_size;
 
 mod chain;
+mod profiles_table;
 mod route_share;
 mod services_gui;
 
@@ -6811,27 +6535,6 @@ fn show_log_lines(ui: &MainWindow, lines: &[String], filter: &str) {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn profile_filter() {
-        let p = throne_model::Profile::new(
-            1,
-            throne_model::links::parse_link("socks5://1.2.3.4:1080#Home Proxy").unwrap(),
-        );
-        let f = |kind: &str, address: &str, name: &str| super::ProfileFilter {
-            kind: kind.into(),
-            address: address.into(),
-            name: name.into(),
-        };
-        assert!(f("", "", "").accepts(&p));
-        assert!(f("SOCKS", "1.2.3", "home").accepts(&p));
-        assert!(!f("", "", "work").accepts(&p));
-        assert!(f("", "port=1080", "").accepts(&p));
-        assert!(f("", "port=1000:2000", "").accepts(&p));
-        assert!(f("", "port=:1080", "").accepts(&p));
-        assert!(!f("", "port=1081:", "").accepts(&p));
-        assert!(!f("", "port=", "").accepts(&p));
-    }
-
     #[test]
     fn quota_and_time() {
         assert_eq!(super::quota_size(512), "512 B");
