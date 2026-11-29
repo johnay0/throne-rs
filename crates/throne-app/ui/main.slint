@@ -293,6 +293,8 @@ export component MainWindow inherits Window {
     in-out property <bool> routes-open: false;
     in property <[RouteRow]> route-rows;
     callback routes-clicked(string, int);
+    // The Update button's progress text while remote routing profiles update; empty otherwise.
+    in-out property <string> routes-update-text: "";
     // Manage Groups.
     in-out property <bool> manage-groups-open: false;
     in property <[ManagedGroup]> managed-groups;
@@ -300,6 +302,9 @@ export component MainWindow inherits Window {
     // A Yes/No question; Yes runs `confirm-action`.
     in-out property <string> confirm-text: "";
     in-out property <string> confirm-action: "";
+    // A check box under the question when not empty (`MessageBoxCheck`), and its state.
+    in-out property <string> confirm-check: "";
+    in-out property <bool> confirm-checked: false;
     // A settings dialog; closed when `settings-title` is empty.
     in-out property <string> settings-title: "";
     in property <[string]> settings-tabs;
@@ -466,7 +471,12 @@ export component MainWindow inherits Window {
                             MenuSeparator { }
                             MenuItem { title: @tr("Route lookup"); activated => { root.action("actionRule_Tester"); } }
                             MenuItem { title: @tr("Update rule-sets"); activated => { root.action("actionUpdate_Rule_Sets"); } }
-                            MenuItem { title: @tr("Download routing profile"); activated => { root.action("menu_download_route"); } }
+                            Menu {
+                                title: @tr("Download routing profile");
+                                MenuItem { title: @tr("China"); activated => { root.action("rshare:download:China"); } }
+                                MenuItem { title: @tr("Iran"); activated => { root.action("rshare:download:Iran"); } }
+                                MenuItem { title: @tr("Russia"); activated => { root.action("rshare:download:Russia"); } }
+                            }
                             MenuItem { title: @tr("Routing Profiles"); activated => { root.action("menu_routing_profiles"); } }
                         }
                     }
@@ -881,6 +891,7 @@ export component MainWindow inherits Window {
 
     if root.routes-open: RoutesManager {
         routes: root.route-rows;
+        update-text: root.routes-update-text;
         clicked(what, id) => { root.routes-clicked(what, id); }
         manage-ip-lists => { root.action("ipl_open"); }
         closed => { root.routes-open = false; }
@@ -987,16 +998,21 @@ export component MainWindow inherits Window {
             confirm-box := VerticalBox {
                 Text { text: @tr("Confirmation"); font-weight: 700; }
                 Text { text: root.confirm-text; wrap: word-wrap; }
+                if root.confirm-check != "": CheckBox {
+                    text: root.confirm-check;
+                    checked <=> root.confirm-checked;
+                }
                 HorizontalBox {
                     alignment: end;
                     padding: 0;
-                    Button { text: @tr("No"); clicked => { root.confirm-text = ""; } }
+                    Button { text: @tr("No"); clicked => { root.confirm-text = ""; root.confirm-check = ""; } }
                     Button {
                         text: @tr("Yes");
                         primary: true;
                         clicked => {
                             root.confirm-text = "";
                             root.action(root.confirm-action);
+                            root.confirm-check = "";
                         }
                     }
                 }

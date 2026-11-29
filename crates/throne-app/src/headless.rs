@@ -2373,6 +2373,7 @@ impl Router {
                             ..Default::default()
                         },
                         None,
+                        false,
                     );
                 }
             };
@@ -2385,17 +2386,27 @@ impl Router {
                 now: now(),
             };
             let before = crate::autoselector::snapshot_group(&db, gid);
-            let outcome = throne_sub::refresh(&mut db, &ctx, gid);
+            let mut outcome = throne_sub::refresh(&mut db, &ctx, gid);
+            let routing = crate::routes_remote::import_subscription_route(
+                &db,
+                &db_path,
+                &mut outcome,
+                running,
+            );
             let restart = if outcome.ok() {
                 crate::autoselector::after_refresh(&db, gid, &before, running)
             } else {
                 None
             };
-            (outcome, restart)
+            (outcome, restart, routing)
         })
         .await
         .unwrap_or_default();
-        let (outcome, restart) = result;
+        let (outcome, restart, routing) = result;
+        if routing {
+            self.restart_pending
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         if let Some(id) = restart {
             let engine = self.engine.clone();
             tokio::spawn(async move { engine.start(id).await });
@@ -2862,6 +2873,29 @@ pub async fn run(
                     if !outcome.ok() {
                         crate::logbuf::push(&format!("[ERROR] {}", outcome.error));
                     }
+                }
+                // "routing profiles": the remote ones set to auto update.
+                if router
+                    .db()
+                    .is_ok_and(|db| crate::routes_remote::auto_update_due(&db, now()))
+                {
+                    crate::logbuf::push("Auto-update: running routing profiles");
+                    let running = router.engine.running_profile().await;
+                    let (db_path, pending) =
+                        (router.db_path.clone(), router.restart_pending.clone());
+                    tokio::spawn(async move {
+                        let batch = tokio::task::spawn_blocking(move || {
+                            crate::routes_remote::update_all(&db_path, true, running)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        for line in &batch.log {
+                            crate::logbuf::push(line);
+                        }
+                        if batch.restart {
+                            pending.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    });
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }

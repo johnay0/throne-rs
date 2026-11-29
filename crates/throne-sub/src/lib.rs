@@ -3,7 +3,8 @@
 //!
 //! Not ported yet, and reported instead of silently skipped: the post-update URL test (and the removal of
 //! unavailable profiles and latency sort that follow it), removal of invalid profiles,
-//! the exit-country IP test, imported routing profiles, and keeping a sorted group sorted.
+//! the exit-country IP test, and keeping a sorted group sorted. The subscription's routing profile is
+//! handed back in [`UpdateOutcome::routing`] for the caller to import.
 
 mod device;
 mod fetch;
@@ -54,6 +55,9 @@ pub struct UpdateOutcome {
     pub report: throne_model::diag::report::ImportReport,
     /// Profile types whose import diagnostics throne-rs does not port (the report may lack their issues).
     pub diagnostics_unported: Vec<String>,
+    /// `RouteUpdate::ImportSubscriptionRoute`'s input when the group imports the subscription's routing
+    /// profile and the refresh succeeded: the `routing` header, else the link shipped in the body.
+    pub routing: Option<String>,
 }
 
 impl UpdateOutcome {
@@ -179,15 +183,21 @@ fn refresh_group(db: &mut Database, ctx: &Context<'_>, gid: i64) -> UpdateOutcom
         gid,
         ..Default::default()
     };
-    if group.import_sub_route {
-        outcome.log.push(
-            "Importing the subscription's routing profile is not supported by throne-rs yet."
-                .into(),
-        );
+    // "off" means the header carries nothing; the link may then sit in the body instead.
+    let import_route = group.import_sub_route;
+    let mut routing = fetched.routing.clone();
+    if import_route && (routing.is_empty() || routing.eq_ignore_ascii_case("off")) {
+        let shipped = throne_model::route_remote::shipped_routing_link(&fetched.body);
+        if !shipped.is_empty() {
+            routing = shipped;
+        }
     }
     if let Err(e) = apply_refresh(db, ctx, group, fetched, &mut outcome) {
         outcome.failure = Some(Failure::Database);
         outcome.error = e.to_string();
+    }
+    if import_route && outcome.ok() {
+        outcome.routing = Some(routing);
     }
     outcome
 }

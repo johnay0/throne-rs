@@ -64,7 +64,9 @@ pub fn add(db: &mut Database, data_dir: &Path, url: &str, args: &Args) -> Result
         !args.sub_no_update,
     )
     .map_err(anyhow::Error::msg)?;
-    if let Some(o) = &outcome {
+    let mut outcome = outcome;
+    if let Some(o) = &mut outcome {
+        crate::routes_remote::import_subscription_route(db, &data_dir.join("throne.db"), o, None);
         log(o);
     }
     let report = json!({
@@ -101,7 +103,13 @@ pub fn update(db: &mut Database, data_dir: &Path, which: &str) -> Result<()> {
     let mut failed = false;
     for gid in ids {
         let before = crate::autoselector::snapshot_group(db, gid);
-        let outcome = throne_sub::refresh(db, &ctx, gid);
+        let mut outcome = throne_sub::refresh(db, &ctx, gid);
+        crate::routes_remote::import_subscription_route(
+            db,
+            &data_dir.join("throne.db"),
+            &mut outcome,
+            None,
+        );
         if outcome.ok() {
             crate::autoselector::after_refresh(db, gid, &before, None);
         }
