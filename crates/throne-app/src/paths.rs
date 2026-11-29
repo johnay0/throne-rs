@@ -39,6 +39,8 @@ pub struct Args {
     pub api_admin_lan: bool,
     /// `--print-connection`: print THRONE_ADDR and THRONE_KEY_FILE for thronectl.
     pub print_connection: bool,
+    /// `--health`: ask the running headless Throne for its health (exit 0 healthy, 1 not, 2 none answered).
+    pub health: bool,
     /// `--export-links`: print every profile's share link as JSON (`{"id": "link"}`), headless.
     pub export_links: bool,
     /// `--sub-add URL [--name NAME] [--no-update] [--no-auto-update]`: add a subscription group, headless.
@@ -91,6 +93,7 @@ impl Args {
                 "--api-listen" => a.api_listen = Some(value("--api-listen")?),
                 "--api-admin-lan" => a.api_admin_lan = true,
                 "--print-connection" => a.print_connection = true,
+                "--health" => a.health = true,
                 "--no-resume" => a.no_resume = true,
                 "--restart-mode" => {
                     let v = value("--restart-mode")?;

@@ -15,6 +15,7 @@ mod data_view;
 mod dump;
 mod group_advanced;
 mod headless;
+mod headless_instance;
 mod i18n;
 mod import;
 mod instance;
@@ -121,23 +122,22 @@ fn main() -> Result<()> {
         .worker_threads(2)
         .build()?;
 
-    if args.print_connection {
-        let listen = args
-            .api_listen
-            .as_deref()
-            .unwrap_or(headless::DEFAULT_LISTEN);
-        println!("export THRONE_ADDR={listen}");
-        println!(
-            "export THRONE_KEY_FILE={}",
-            data_dir.join("api.key").display()
-        );
-        return Ok(());
-    }
     // `ClaimDataDir`: one Throne per data directory; a second window hands its payload to the first.
     let wd = data_dir
         .parent()
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| data_dir.clone());
+    // Clients of a running headless Throne: they ask its instance socket.
+    if args.health {
+        std::process::exit(headless_instance::run_health(&wd));
+    }
+    if args.print_connection {
+        std::process::exit(headless_instance::run_print_connection(
+            &wd,
+            &data_dir,
+            args.api_listen.as_deref(),
+        ));
+    }
     let server_name = instance::server_name(&wd);
     let payload = instance::launch_payload(&args.positional);
     let claim_deadline = std::time::Instant::now()
@@ -154,8 +154,18 @@ fn main() -> Result<()> {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             instance::Claim::Busy(owner) => {
-                let pid = owner["pid"].as_i64().unwrap_or(0);
-                if owner["mode"] == "headless" {
+                let mut pid = owner["pid"].as_i64().unwrap_or(0);
+                // The owner record may be unreadable; a headless owner still answers HELLO on its own socket.
+                let headless_pid = if owner["mode"] == "headless" {
+                    None
+                } else {
+                    headless_instance::hello(&wd, if args.headless { "headless" } else { "gui" })
+                        .filter(|p| *p > 0)
+                };
+                if let Some(p) = headless_pid {
+                    pid = i64::from(p);
+                }
+                if owner["mode"] == "headless" || headless_pid.is_some() {
                     let text = if pid > 0 {
                         format!(
                             "Throne is running in the background (PID {pid}). Stop the service or use thronectl."

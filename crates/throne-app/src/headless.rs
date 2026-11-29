@@ -2800,6 +2800,109 @@ fn spawn_status_poll(router: Arc<Router>) {
     });
 }
 
+/// `RuntimeStatus` for `HeadlessRuntime::health`: readiness, how long a start or stop has hung, core restarts.
+struct HealthWatch {
+    booted: std::time::Instant,
+    ready: watch::Receiver<bool>,
+    api: Value,
+    /// The connection state and since when, while connecting or stopping.
+    transition: Arc<std::sync::Mutex<Option<(throne_engine::ConnectionState, std::time::Instant)>>>,
+    core_restarts: Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// `kStuckConnectingMs`, `kStuckStoppingMs`.
+const STUCK_CONNECTING: std::time::Duration = std::time::Duration::from_secs(90);
+const STUCK_STOPPING: std::time::Duration = std::time::Duration::from_secs(45);
+
+impl HealthWatch {
+    fn start(engine: &Engine, ready: watch::Receiver<bool>, api: Value) -> Self {
+        let watch = Self {
+            booted: std::time::Instant::now(),
+            ready,
+            api,
+            transition: Arc::default(),
+            core_restarts: Arc::default(),
+        };
+        let mut notices = engine.subscribe();
+        let transition = watch.transition.clone();
+        tokio::spawn(async move {
+            while let Ok(n) = notices.recv().await {
+                if let throne_engine::Notice::State(state) = n {
+                    *transition.lock().expect("transition") = matches!(
+                        state,
+                        throne_engine::ConnectionState::Connecting
+                            | throne_engine::ConnectionState::Stopping
+                    )
+                    .then(|| (state, std::time::Instant::now()));
+                }
+            }
+        });
+        let mut core = engine.supervisor().state_watch();
+        let restarts = watch.core_restarts.clone();
+        tokio::spawn(async move {
+            let mut connected_once = false;
+            while core.changed().await.is_ok() {
+                if *core.borrow() == throne_engine::CoreState::Connected {
+                    if connected_once {
+                        restarts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    connected_once = true;
+                }
+            }
+        });
+        watch
+    }
+
+    /// `stuckSeconds`: past the limit of a start or stop, rounded up.
+    fn stuck_s(&self) -> u64 {
+        let Some((state, since)) = *self.transition.lock().expect("transition") else {
+            return 0;
+        };
+        let limit = if state == throne_engine::ConnectionState::Connecting {
+            STUCK_CONNECTING
+        } else {
+            STUCK_STOPPING
+        };
+        let over = since.elapsed().saturating_sub(limit);
+        over.as_millis().div_ceil(1000) as u64
+    }
+
+    /// `HeadlessRuntime::health`: the status JSON with the health fields, the API block and `tun_running`.
+    async fn json(&self, router: &Router) -> Value {
+        let mut reply = router.status_json().await;
+        let ready = *self.ready.borrow();
+        let core = router.engine.core_state();
+        let stuck = self.stuck_s();
+        let running = router.engine.running_profile().await.is_some();
+        let ok = ready
+            && core == throne_engine::CoreState::Connected
+            && stuck == 0
+            && !*router.shutdown.borrow();
+        if let Value::Object(o) = &mut reply {
+            for (k, v) in [
+                ("ok", json!(ok)),
+                ("mode", json!("headless")),
+                ("ready", json!(ready)),
+                ("pid", json!(std::process::id())),
+                ("uptime_s", json!(self.booted.elapsed().as_secs())),
+                ("stuck_s", json!(stuck)),
+                (
+                    "core_restarts",
+                    json!(self.core_restarts.load(std::sync::atomic::Ordering::SeqCst)),
+                ),
+                ("previous_crash", json!(false)),
+                ("headless_dialogs", json!(0)),
+                ("previous_exit", Value::Null),
+                ("api", self.api.clone()),
+                ("tun_running", json!(running && router.engine.tun())),
+            ] {
+                o.insert(k.into(), v);
+            }
+        }
+        reply
+    }
+}
+
 /// Binds the listener and serves the Throne API until `shutdown`.
 async fn spawn_server(
     router: Arc<Router>,
@@ -2939,9 +3042,25 @@ pub async fn run(
         ),
         None => None,
     };
+    let (ready_tx, ready_rx) = watch::channel(false);
+    // `HeadlessInstance::Install`: HEALTH, HELLO and refused links on the instance socket.
+    let instance_socket = {
+        let wd = data_dir
+            .parent()
+            .map_or_else(|| data_dir.clone(), Path::to_path_buf);
+        let health = Arc::new(HealthWatch::start(
+            &engine,
+            ready_rx.clone(),
+            crate::headless_instance::api_block(listen, &data_dir.join("api.key")),
+        ));
+        let router = router.clone();
+        crate::headless_instance::serve(&tokio::runtime::Handle::current(), &wd, move || {
+            let (router, health) = (router.clone(), health.clone());
+            async move { health.json(&router).await }
+        })
+    };
     // `SupervisorLink`: READY once the API listens and the core is up (or has given up), STATUS after.
     {
-        let (ready_tx, ready_rx) = watch::channel(false);
         crate::sd_notify::start(ready_rx);
         let engine = engine.clone();
         tokio::spawn(async move {
@@ -2986,6 +3105,7 @@ pub async fn run(
     };
     crate::logbuf::push(message);
     tracing::info!("{message}");
+    crate::headless_instance::remove(instance_socket);
     // Under systemd a restart exits (code 75) and the unit starts again, so this process always stops.
     crate::sd_notify::stopping(if restart { "Restarting" } else { "Stopping" });
     let _ = router.shutdown.send(true);
