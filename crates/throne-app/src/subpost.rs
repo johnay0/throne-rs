@@ -236,12 +236,12 @@ pub fn popup(
         .then(|| (title, report_text(&outcome.report)))
 }
 
-/// `IsBeingEdited(EditTarget::Routes)`: whether the window has the routing profiles open for editing, asked
-/// from a worker thread.
+/// `IsBeingEdited(EditTarget::Routes)`: whether the window has the routing profiles (or one routing profile's
+/// editor) open for editing, asked from a worker thread.
 pub fn routes_being_edited(ui: &slint::Weak<crate::MainWindow>) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     let asked = ui.upgrade_in_event_loop(move |ui| {
-        let _ = tx.send(ui.get_routes_open());
+        let _ = tx.send(ui.get_routes_open() || ui.get_route_editor_open());
     });
     asked.is_ok()
         && rx
