@@ -2,7 +2,7 @@
 //! `Subscription::GroupUpdater` (`src/configs/sub/GroupUpdater.cpp`) does for one refresh.
 //!
 //! Not ported yet, and reported instead of silently skipped: the post-update URL test (and the removal of
-//! unavailable profiles and latency sort that follow it), removal of insecure and invalid profiles,
+//! unavailable profiles and latency sort that follow it), removal of invalid profiles,
 //! the exit-country IP test, imported routing profiles, and keeping a sorted group sorted.
 
 mod device;
@@ -481,7 +481,9 @@ fn apply_refresh(
         change.push(format!("Filtered out {filtered_out} profiles."));
     }
 
-    // removeFlagged: duplicates (the bean without its name), first one kept.
+    // removeFlagged: each profile is listed under the first enabled action that claims it.
+    let mut flagged: HashSet<i64> = HashSet::new();
+    // Duplicates (the bean without its name), first one kept.
     if options.remove_duplicates {
         let current = db.profiles_in_group(gid)?;
         let mut seen = HashSet::new();
@@ -494,6 +496,7 @@ fn apply_refresh(
                 doomed.push(p.id);
             }
         }
+        flagged.extend(doomed.iter().copied());
         if !doomed.is_empty() {
             let (deleted, kept) = delete_profiles(db, ctx, &doomed)?;
             change.push(format!("Removed {} duplicate profiles.", deleted.len()));
@@ -501,8 +504,37 @@ fn apply_refresh(
             kept_ids.extend(kept);
         }
     }
+    // Insecure: `EffectiveSecurity().isInsecure()`, which skip_cert alone never makes true.
+    if options.remove_insecure {
+        let current = db.profiles_in_group(gid)?;
+        let mut doomed = Vec::new();
+        let mut names = Vec::new();
+        for p in current
+            .iter()
+            .filter(|p| !sticky_ids.contains(&p.id) && !flagged.contains(&p.id))
+        {
+            if throne_model::security::effective_security(&p.outbound, ctx.settings).is_insecure() {
+                doomed.push(p.id);
+                names.push(display_type_and_name(p));
+            }
+        }
+        if !doomed.is_empty() {
+            let (deleted, kept) = delete_profiles(db, ctx, &doomed)?;
+            change.push(format!("Removed {} insecure profiles:", names.len()));
+            // `notice`: a thousand names or more are counted instead.
+            if names.len() >= 1000 {
+                change.push(format!("[-] removed {}", names.len()));
+            } else {
+                change.extend(names.iter().map(|n| format!("[-] {n}")));
+            }
+            if !kept.is_empty() {
+                change.push("The running profile was kept.".into());
+            }
+            result.removed += deleted.len();
+            kept_ids.extend(kept);
+        }
+    }
     for (on, what) in [
-        (options.remove_insecure, "Removing insecure profiles"),
         (options.remove_invalid, "Removing invalid profiles"),
         (options.url_test, "The URL test after an update"),
     ] {

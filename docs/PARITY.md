@@ -121,7 +121,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | Subscription metadata: Subscription-UserInfo, update interval, title, web page, support, announce (headers, `base64:` values, `#key: value` body lines, base64 bodies) | `GroupUpdater.cpp`, `Group.cpp` | ✅ |
 | Subscription refresh: reconcile keeping ids (content, identity, name), auto selectors kept in place, empty and web-page responses leave the group, `sub_clear`, keep working, name/type filters, duplicates, country rules on known countries | `GroupUpdater.cpp`, `SubscriptionReconcile.cpp`, `SubscriptionFilter.cpp` | ✅ |
 | Subscription refresh: kept sorts re-applied (and the arrivals placed) | `GroupUpdater.cpp` | ✅ |
-| Subscription refresh: post-update URL test (remove unavailable, sort by latency), remove insecure/invalid, exit-country IP test, imported routing profiles, chains losing deleted hops, auto-update schedule, import report and diff popup | `GroupUpdater.cpp`, `RouteUpdater.cpp` | ⬜ (reported, never silent) |
+| Subscription refresh: post-update URL test (remove unavailable, sort by latency), remove insecure/invalid, exit-country IP test, imported routing profiles, chains losing deleted hops, auto-update schedule, import report and diff popup | `GroupUpdater.cpp`, `RouteUpdater.cpp` | ⬜ (reported, never silent; remove insecure ✅ by `EffectiveSecurity().isInsecure()`, proven by `throne-parity sub` `remove-insecure`) |
 | Remote routing profiles | `RouteUpdater.cpp` | ⬜ |
 
 ## 4. Config generation (`src/configs/generate*.cpp`)
