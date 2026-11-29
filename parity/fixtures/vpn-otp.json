@@ -1,0 +1,105 @@
+{
+  "description": "OpenVPN/OpenConnect profiles bound to an OTP entry. Runs leave the codes to the sign-in poller: OpenVPN asks for the whole login (query_credentials, auth_nocache, auth_retry interact) when a credential holds {otp}, keeps a static challenge live, and an OpenConnect form entry holding {otp} is withheld; test boxes build the code in. The dump resolves no code, so {otp} stays. Also an unbound {otp}, an OTP-bound hop in a chain and an OTP-bound routing-profile endpoint. Ids: 1 ovpn static challenge, 2 ovpn password {otp}, 3 ovpn user {otp} + challenge, 4 oc form {otp}, 5 oc unbound, 6 trojan, 7 chain 6 -> 2, 8 oc endpoint.",
+  "settings": {
+    "current_route_id": "2"
+  },
+  "routes": [
+    {
+      "name": "OTP endpoint",
+      "endpoint_profile_ids": [
+        8
+      ],
+      "rules": [
+        {
+          "type": 13,
+          "action": "route",
+          "outbound_id": 8,
+          "name": "oc prefer"
+        }
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "name": "Default",
+      "profiles": [
+        {
+          "type": "openvpn",
+          "tag": "static challenge",
+          "server": "a.example.com",
+          "server_port": 1194,
+          "username": "alice",
+          "password": "pw",
+          "static_challenge": "Enter OTP",
+          "static_challenge_echo": true,
+          "tls": {"certificate": ["-----BEGIN CERTIFICATE-----", "MIIB", "-----END CERTIFICATE-----"]},
+          "otp_profile_id": 2
+        },
+        {
+          "type": "openvpn",
+          "tag": "password otp",
+          "server": "b.example.com",
+          "server_port": 1194,
+          "username": "bob",
+          "password": "pw{otp}",
+          "auth_retry": "none",
+          "tls": {"certificate": ["-----BEGIN CERTIFICATE-----", "MIIB", "-----END CERTIFICATE-----"]},
+          "otp_profile_id": 1
+        },
+        {
+          "type": "openvpn",
+          "tag": "user otp challenge",
+          "server": "c.example.com",
+          "server_port": 1194,
+          "username": "bob{otp}",
+          "password": "pw",
+          "static_challenge": "Code",
+          "tls": {"certificate": ["-----BEGIN CERTIFICATE-----", "MIIB", "-----END CERTIFICATE-----"]},
+          "otp_profile_id": 1
+        },
+        {
+          "type": "openconnect",
+          "tag": "form otp",
+          "server": "oc.example.com",
+          "username": "dave{otp}",
+          "password": "pw{otp}",
+          "token": {"mode": "totp", "secret": "JBSWY3DPEHPK3PXP", "pin": "{otp}", "password": "x{otp}"},
+          "form_entries": [
+            {"form_id": "main", "name": "secondary_password", "value": "{otp}"},
+            {"submission_key": "group", "value": "ops"},
+            {"submission_key": "answer", "value": "a{otp}b"}
+          ],
+          "otp_profile_id": 1
+        },
+        {
+          "type": "openconnect",
+          "tag": "unbound",
+          "server": "oc2.example.com",
+          "password": "{otp}",
+          "form_entries": [
+            {"form_id": "main", "name": "secondary_password", "value": "{otp}"}
+          ]
+        },
+        {
+          "type": "trojan",
+          "tag": "front",
+          "server": "t.example.com",
+          "server_port": 443,
+          "password": "p"
+        },
+        {"type": "chain", "tag": "chain to otp", "name": "chain to otp", "list": [6, 2]},
+        {
+          "type": "openconnect",
+          "tag": "endpoint otp",
+          "server": "oc3.example.com",
+          "username": "erin",
+          "password": "{otp}",
+          "form_entries": [
+            {"submission_key": "token", "value": "{otp}"}
+          ],
+          "otp_profile_id": 3
+        }
+      ]
+    }
+  ]
+}

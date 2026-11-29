@@ -21,6 +21,7 @@ mod singbox;
 pub(crate) mod tailscale;
 mod tls;
 pub mod vpn;
+pub mod vpn_auth;
 mod wireguard;
 pub mod xray;
 pub use singbox::to_ace_host;

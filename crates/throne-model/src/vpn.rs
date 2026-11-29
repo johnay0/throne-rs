@@ -4,9 +4,9 @@
 //!
 //! Beans are read with [`OpenVpn::from_json`] / [`OpenConnect::from_json`] (`ParseFromJson`; `importing`
 //! is an active `ParseDiag` scope), stored with `to_json` (`ExportToJson`), checked with `problem` (the
-//! errors of `Validate`) and built with `build_fields` (`Build()` without the dial fields and the tag).
-//! A profile bound to an OTP entry needs the OTP database, which throne-rs does not have yet; its build
-//! is reported as not ported. Interactive sign-in challenges are a runtime feature.
+//! errors of `Validate`) and built with `build_fields_for` (`Build()` without the dial fields and the tag);
+//! a profile bound to an OTP entry takes its codes from the build environment of [`crate::vpn_auth`].
+//! Interactive sign-in challenges are a runtime feature (throne-app's `vpn_auth`).
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -1499,14 +1499,16 @@ impl OpenVpn {
         put_positive(o, "udp_nat_max", self.udp_nat_max);
     }
 
-    /// Whether the build needs the OTP database (`otp_profile_id` bound).
-    pub fn needs_otp(&self) -> bool {
-        self.otp_profile_id >= 0
+    /// [`Self::build_fields_for`] of no saved profile: no in-memory credentials apply.
+    pub fn build_fields(&self) -> Obj {
+        self.build_fields_for(-1)
     }
 
-    /// `openvpn::Build` after the dial fields and the tag, for a profile without an OTP entry and without
-    /// in-memory credentials: the server or the remote list, credentials, and every option the core reads.
-    pub fn build_fields(&self) -> Obj {
+    /// `openvpn::Build` after the dial fields and the tag: the server or the remote list, credentials (the
+    /// in-memory override of `profile_id`, an OTP code where the build environment resolves one), and every
+    /// option the core reads.
+    pub fn build_fields_for(&self, profile_id: i64) -> Obj {
+        use crate::vpn_auth::{OTP_PLACEHOLDER, substitute_otp};
         let mut o = Obj::new();
         o.insert("type".into(), "openvpn-client".into());
         if self.servers.is_empty() {
@@ -1523,17 +1525,58 @@ impl OpenVpn {
             o.insert("servers".into(), remotes.into());
             put_true(&mut o, "remote_random", self.remote_random);
         }
-        put_str(&mut o, "username", &self.username);
-        put_str(&mut o, "password", &self.password);
-        put_str(&mut o, "static_challenge", &self.static_challenge);
-        put_true(&mut o, "static_challenge_echo", self.static_challenge_echo);
+        let creds =
+            crate::vpn_auth::resolve_credentials(profile_id, &self.username, &self.password);
+        // Only a test box, which has no poller, gets a code built in; anywhere else it would be replayed on every
+        // reconnect. Live, the core forgets each session's credentials and asks again (for the whole login when it
+        // holds {otp}), and the poller answers with a fresh code.
+        let live_otp = self.otp_profile_id >= 0 && !crate::vpn_auth::building_test();
+        let query_credentials = live_otp
+            && (creds.username.contains(OTP_PLACEHOLDER)
+                || creds.password.contains(OTP_PLACEHOLDER));
+        let live_challenge = query_credentials || (live_otp && !self.static_challenge.is_empty());
+        let code = if live_otp {
+            String::new()
+        } else {
+            crate::vpn_auth::resolve_otp_code(self.otp_profile_id)
+        };
+        let user = substitute_otp(&creds.username, &code);
+        let mut pass = substitute_otp(&creds.password, &code);
+        // Upstream packs a static-challenge answer as SCRV1:<b64 password>:<b64 answer>.
+        let packed_challenge = !code.is_empty() && !self.static_challenge.is_empty();
+        if packed_challenge {
+            use base64::Engine;
+            let b64 = |t: &str| base64::engine::general_purpose::STANDARD.encode(t.as_bytes());
+            pass = format!("SCRV1:{}:{}", b64(&pass), b64(&code));
+        }
+        if query_credentials {
+            o.insert("query_credentials".into(), true.into());
+            // The username only prefills the prompt. Beside a static challenge it would make the core ask for the
+            // secret alone and pack it with an empty password.
+            if !user.contains(OTP_PLACEHOLDER) && self.static_challenge.is_empty() {
+                put_str(&mut o, "username", &user);
+            }
+        } else {
+            put_str(&mut o, "username", &user);
+            put_str(&mut o, "password", &pass);
+        }
+        put_true(&mut o, "auth_nocache", live_challenge);
+        if !packed_challenge {
+            put_str(&mut o, "static_challenge", &self.static_challenge);
+            put_true(&mut o, "static_challenge_echo", self.static_challenge_echo);
+        }
         put_str(&mut o, "mode", &self.mode);
         put_str(&mut o, "network", &self.network);
         put_list(&mut o, "address", &self.address);
         put_str(&mut o, "peer_address", &self.peer_address);
         put_str(&mut o, "peer_address_ipv6", &self.peer_address_ipv6);
         put_str(&mut o, "topology", &self.topology);
-        put_str(&mut o, "auth_retry", &self.auth_retry);
+        // "none" makes a rejected login terminal; anything else re-raises the challenge instead.
+        if !self.auth_retry.is_empty() {
+            o.insert("auth_retry".into(), self.auth_retry.clone().into());
+        } else if live_challenge {
+            o.insert("auth_retry".into(), "interact".into());
+        }
         put_list(&mut o, "static_key", &self.static_key);
         put_str(&mut o, "static_key_path", &self.static_key_path);
         put_str(&mut o, "key_direction", &self.key_direction);
@@ -3163,25 +3206,64 @@ impl OpenConnect {
         put_positive(o, "udp_nat_max", self.udp_nat_max);
     }
 
-    /// Whether the build needs the OTP database (`otp_profile_id` bound).
-    pub fn needs_otp(&self) -> bool {
-        self.otp_profile_id >= 0
+    /// [`Self::build_fields_for`] of no saved profile: no in-memory credentials apply.
+    pub fn build_fields(&self) -> Obj {
+        self.build_fields_for(-1)
     }
 
-    /// `openconnect::Build` after the dial fields and the tag, for a profile without an OTP entry and
-    /// without in-memory credentials.
-    pub fn build_fields(&self) -> Obj {
+    /// `openconnect::Build` after the dial fields and the tag. Credentials are the in-memory override of
+    /// `profile_id`, else the stored ones; `{otp}` takes the code the build environment resolves (OpenConnect reads
+    /// credentials once, so even a live build mints one), except in form entries of a live build, which are withheld
+    /// so the poller answers them with a fresh code.
+    pub fn build_fields_for(&self, profile_id: i64) -> Obj {
+        use crate::vpn_auth::{OTP_PLACEHOLDER, substitute_otp};
         let mut o = Obj::new();
         o.insert("type".into(), "openconnect".into());
         put_str(&mut o, "server", &self.compose_server());
-        put_str(&mut o, "username", &self.username);
-        put_str(&mut o, "password", &self.password);
+        let creds =
+            crate::vpn_auth::resolve_credentials(profile_id, &self.username, &self.password);
+        let code = crate::vpn_auth::resolve_otp_code(self.otp_profile_id);
+        put_str(&mut o, "username", &substitute_otp(&creds.username, &code));
+        put_str(&mut o, "password", &substitute_otp(&creds.password, &code));
         put_str(&mut o, "flavor", &self.flavor);
         put_str(&mut o, "auth_group", &self.auth_group);
         put_str(&mut o, "cookie", &self.cookie);
-        put_obj(&mut o, "token", self.token.to_json());
-        self.put_options(&mut o, self.tls.build(), self.form_entries_json(true));
+        let mut token = self.token.to_json();
+        for key in ["pin", "password"] {
+            if let Some(Value::String(v)) = token.get_mut(key) {
+                *v = substitute_otp(v, &code);
+            }
+        }
+        put_obj(&mut o, "token", token);
+        // A form entry is never re-asked, so a baked code would be replayed forever.
+        let withhold = self.otp_profile_id >= 0 && !crate::vpn_auth::building_test();
+        let entries: Vec<Value> = self
+            .form_entries_json(true)
+            .into_iter()
+            .filter_map(|mut e| {
+                let raw = e["value"].as_str().unwrap_or_default().to_owned();
+                if withhold && raw.contains(OTP_PLACEHOLDER) {
+                    return None;
+                }
+                e["value"] = substitute_otp(&raw, &code).into();
+                Some(e)
+            })
+            .collect();
+        self.put_options(&mut o, self.tls.build(), entries);
         o
+    }
+
+    /// The form entries as the sign-in poller matches them against a challenge.
+    pub fn auth_form_entries(&self) -> Vec<crate::vpn_auth::FormEntry> {
+        self.form_entries
+            .iter()
+            .map(|e| crate::vpn_auth::FormEntry {
+                submission_key: e.submission_key.clone(),
+                name: e.name.clone(),
+                value: e.value.clone(),
+                promote: e.promote,
+            })
+            .collect()
     }
 
     /// The first error of `openconnect::Validate` (the base server checks included).

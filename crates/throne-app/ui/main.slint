@@ -14,6 +14,7 @@ import { QrDialog } from "qr_dialog.slint";
 import { BackupDialog, BackupParts } from "backup_dialog.slint";
 import { WebDavOverlay, WebDavForm } from "webdav_dialog.slint";
 import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
+import { VpnAuthDialog, VpnAuthView, VpnAuthField } from "vpn_auth_dialog.slint";
 import { TrafficStats } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
@@ -261,6 +262,9 @@ export component MainWindow inherits Window {
     callback otp-clicked(string, int);
     callback otp-form-changed();
     callback otp-form-accepted();
+    // The VPN sign-in prompt (`DialogVpnAuth`); its buttons are `vpn_auth_*` actions.
+    in-out property <VpnAuthView> vpn-auth;
+    in-out property <[VpnAuthField]> vpn-auth-fields;
     // The Backup dialog.
     in-out property <bool> backup-open: false;
     in-out property <BackupParts> backup-create-parts;
@@ -314,6 +318,8 @@ export component MainWindow inherits Window {
     in-out property <int> editor-mode;
     in-out property <string> editor-text;
     in property <string> editor-error;
+    in property <[string]> editor-otp-entries;
+    in-out property <int> editor-otp-index;
     callback editor-mode-chosen(int);
     callback editor-accepted();
     // The Routing menu's checks.
@@ -967,6 +973,8 @@ export component MainWindow inherits Window {
         title: root.editor-title;
         modes: root.editor-modes;
         mode <=> root.editor-mode;
+        otp-entries: root.editor-otp-entries;
+        otp-index <=> root.editor-otp-index;
         text <=> root.editor-text;
         error: root.editor-error;
         mode-chosen(m) => { root.editor-mode-chosen(m); }
@@ -1049,6 +1057,12 @@ export component MainWindow inherits Window {
         text <=> root.sgp-text;
         accepted => { root.action("ipl_prompt_ok"); }
         cancelled => { root.sgp-kind = ""; }
+    }
+
+    if root.vpn-auth.title != "": VpnAuthDialog {
+        view: root.vpn-auth;
+        fields <=> root.vpn-auth-fields;
+        action(a) => { root.action("vpn_auth_" + a); }
     }
 
     // A question (`QMessageBox::question`).
