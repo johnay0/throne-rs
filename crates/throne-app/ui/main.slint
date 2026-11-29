@@ -9,7 +9,8 @@ import { ManageGroups, ManagedGroup } from "manage_groups.slint";
 import { TrafficGraph, GraphLine } from "traffic_graph.slint";
 import { ProfileEditor } from "profile_editor.slint";
 import { RoutesManager, RouteRow } from "routes_manager.slint";
-import { RuntimeStats, StatRow, StatServices } from "runtime_stats.slint";
+import { RuntimeStats, StatRow, StatServices, Spark, EndpointRow, EndpointDetailRow, EndpointDetailsDialog } from "runtime_stats.slint";
+import { ChartLine, ChartHover, ChartDot, ChartCardLine } from "live_chart.slint";
 import { ProfilesTable, ProfileRow, ProfilesTableState } from "profiles_table.slint";
 import { TipArea } from "service_icons.slint";
 import { QrDialog } from "qr_dialog.slint";
@@ -34,6 +35,7 @@ import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt }
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
+export { Spark, EndpointRow, EndpointDetailRow, ChartLine, ChartHover, ChartDot, ChartCardLine }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -329,6 +331,17 @@ export component MainWindow inherits Window {
     // The Runtime Stats tab.
     in property <[StatRow]> stat-rows;
     in property <StatServices> stat-services;
+    in property <Spark> stat-cpu;
+    in property <Spark> stat-ram;
+    in property <[EndpointRow]> stat-endpoints;
+    in-out property <string> stat-endpoint-selected;
+    in-out property <length> stat-scroll;
+    out property <float> stat-spark-width: runtime-stats.spark-width;
+    out property <float> stat-spark-height: runtime-stats.spark-height;
+    callback stat-spark-hovered(int, float, float);
+    // The endpoint details dialog (`DialogEndpointDetails`); closed when `ed-title` is empty.
+    in-out property <string> ed-title;
+    in property <[EndpointDetailRow]> ed-rows;
     // The Traffic Graph tab.
     in property <[string]> graph-paths: ["", "", "", ""];
     in property <[GraphLine]> graph-grid;
@@ -787,10 +800,17 @@ export component MainWindow inherits Window {
                 }
                 Tab {
                     title: @tr("Runtime Stats");
-                    RuntimeStats {
+                    runtime-stats := RuntimeStats {
                         rows: root.stat-rows;
                         services: root.stat-services;
+                        cpu: root.stat-cpu;
+                        ram: root.stat-ram;
+                        endpoints: root.stat-endpoints;
+                        endpoint-selected <=> root.stat-endpoint-selected;
+                        viewport-y <=> root.stat-scroll;
                         check-services => { root.action("runtime_service_check"); }
+                        spark-hovered(i, x, y) => { root.stat-spark-hovered(i, x, y); }
+                        endpoint-details(tag) => { root.action("rts:details:" + tag); }
                     }
                 }
             }
@@ -949,6 +969,13 @@ export component MainWindow inherits Window {
         steps: root.rt-steps;
         test => { root.action("rt_test"); }
         closed => { root.rt-open = false; }
+    }
+
+    if root.ed-title != "": EndpointDetailsDialog {
+        title: root.ed-title;
+        rows: root.ed-rows;
+        copy => { root.action("rts:copy"); }
+        closed => { root.action("rts:close"); }
     }
 
     if root.as-open: AutoSelectorDialog {

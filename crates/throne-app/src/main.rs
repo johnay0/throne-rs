@@ -14,6 +14,7 @@ mod controller;
 mod dashboard;
 mod data_view;
 mod dump;
+mod endpoint_details;
 mod group_advanced;
 mod headless;
 mod headless_cli;
@@ -24,6 +25,8 @@ mod i18n;
 mod import;
 mod instance;
 mod lan;
+#[allow(dead_code)] // The Traffic Graph uses the rest.
+mod live_chart;
 mod logbuf;
 mod logging;
 mod net;

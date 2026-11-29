@@ -450,6 +450,10 @@ impl App {
 
         {
             let ctx = ctx.clone();
+            ui.on_stat_spark_hovered(move |i, x, y| ctx.spark_hovered(i, x, y));
+        }
+        {
+            let ctx = ctx.clone();
             ui.on_group_selected(move |_| {
                 ctx.reload_profiles();
                 ctx.render_move_targets();
@@ -2942,7 +2946,9 @@ impl Ctx {
         use crate::runtime_stats::{format_cpu, humanize_duration, next_update};
         let Some(ui) = self.ui.upgrade() else { return };
         if ui.get_bottom_tab() != 3 {
-            self.view.borrow_mut().stats_shown = false;
+            if std::mem::replace(&mut self.view.borrow_mut().stats_shown, false) {
+                self.runtime_extras_hidden(&ui);
+            }
             return;
         }
         let egress = self.view.borrow().egress.clone();
@@ -2972,6 +2978,7 @@ impl Ctx {
             .map(|p| metrics.sample(p))
             .unwrap_or_default();
         drop(metrics);
+        let endpoints = self.runtime_extras(&ui, &own, &core);
         let running = self.rt.block_on(self.engine.running_profile());
         let config = running
             .and_then(|id| db.profile(id).ok().flatten())
@@ -3032,12 +3039,16 @@ impl Ctx {
             .borrow()
             .next(&db.groups().unwrap_or_default(), &settings);
         let t = now();
-        let rows = vec![
+        let mut rows = vec![
             section("Process"),
             row("Throne RAM", ram(&own)),
             row("Throne CPU", format_cpu(&own)),
             row("Core RAM", ram(&core)),
             row("Core CPU", format_cpu(&core)),
+            StatRow {
+                charts: true,
+                ..Default::default()
+            },
             section("Running Config"),
             row(
                 "Config",
@@ -3049,6 +3060,10 @@ impl Ctx {
             StatRow {
                 label: "Services".into(),
                 services: true,
+                ..Default::default()
+            },
+            StatRow {
+                endpoints,
                 ..Default::default()
             },
             section("Network"),
@@ -3092,6 +3107,8 @@ impl Ctx {
                 ),
             ),
         ];
+        // `groupEndpoints` hides without endpoints.
+        rows.retain(|r| !r.label.is_empty() || r.charts || r.endpoints);
         // Row by row, so the rows (the Services row's Check and tool tips) are not rebuilt each second.
         let model = ui.get_stat_rows();
         if model.row_count() == rows.len() {
@@ -6163,6 +6180,7 @@ impl Ctx {
             "editor_accept" => self.editor_accepted(),
             cmd if cmd.starts_with("rshare:") => self.route_share_action(&cmd["rshare:".len()..]),
             cmd if cmd.starts_with("chain:") => self.chain_action(&cmd["chain:".len()..]),
+            cmd if cmd.starts_with("rts:") => self.runtime_extras_action(&cmd["rts:".len()..]),
             cmd if cmd.starts_with("redit:") => self.route_editor_action(&cmd["redit:".len()..]),
             cmd if cmd.starts_with("routes_clicked:") => {
                 if let Some((what, id)) = cmd["routes_clicked:".len()..].split_once(':') {
@@ -6599,6 +6617,7 @@ mod profile_forms;
 mod profiles_table;
 mod route_editor;
 mod route_share;
+mod runtime_extras;
 mod services_gui;
 
 /// The log search, lower-cased, for the log sink (which runs on any thread).
