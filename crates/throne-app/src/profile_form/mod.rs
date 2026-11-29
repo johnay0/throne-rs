@@ -10,6 +10,8 @@
 //! when Security turns to tls), so fields the form does not show, and fields it shows but nobody touched,
 //! keep their stored form, as `fragmentLoadedIndex` does for the fragment combo in 1.4.5.
 
+mod simple;
+
 use serde_json::{Map, Value};
 use throne_model::diag::{Issue, Severity, validate};
 
@@ -27,11 +29,13 @@ pub enum Kind {
     Lines,
     /// A push button; its value is the window action it runs.
     Button,
+    /// Text only: the value when it has one, else the label.
+    Note,
 }
 
 impl Kind {
     /// The `kind` the Slint `ProfileFormRow` takes: 1 check box, 2 text, 3 choice, 4 several lines,
-    /// 5 password, 6 number, 7 button.
+    /// 5 password, 6 number, 7 button, 8 note.
     pub fn code(self) -> i32 {
         match self {
             Kind::Check => 1,
@@ -41,6 +45,7 @@ impl Kind {
             Kind::Password => 5,
             Kind::Number => 6,
             Kind::Button => 7,
+            Kind::Note => 8,
         }
     }
 }
@@ -224,6 +229,11 @@ fn custom(
     set: fn(&mut Obj, &str, &Ctx),
 ) -> Row {
     Row::new(key, label, kind, Bind::Custom(Codec { get, set }))
+}
+
+/// A line of text (a QLabel in the editor).
+fn note(key: &'static str, text: &'static str) -> Row {
+    Row::new(key, text, Kind::Note, Bind::Action(""))
 }
 
 /// A push button running the window action `action`.
@@ -837,11 +847,19 @@ pub fn check(form: &Form, values: &[String], original: &Obj) -> Checked {
             out.place(form, &shown, &Issue::error(row.key, m));
         }
     }
+    // `EditCustom::onEnd`.
+    if form.profile_type == "custom"
+        && let Some(i) = form.index("name")
+        && shown[i].visible
+        && values.get(i).is_some_and(|v| v.trim().is_empty())
+    {
+        out.place(form, &shown, &Issue::error("name", "Name cannot be empty."));
+    }
     if out.has_error {
         return out;
     }
     let bean = store(form, values, original);
-    for issue in validate::issues(&form.profile_type, &bean) {
+    for issue in validate::window_issues(&form.profile_type, &bean) {
         out.place(form, &shown, &issue);
     }
     out
@@ -1716,24 +1734,29 @@ fn tls_boxes(t: Traits, out: &mut Vec<Section>) {
     });
 }
 
+/// The Advanced Settings dialog's Dial Fields box.
+fn dial_rows() -> Vec<Row> {
+    vec![
+        checkbox("reuse_addr", "Reuse address"),
+        checkbox("tcp_fast_open", "TCP Fast Open"),
+        checkbox("tcp_multi_path", "TCP multipath"),
+        checkbox("udp_fragment", "UDP fragment"),
+        checkbox("quic_opener", "QUIC opener")
+            .tip("Sends a decoy packet before each UDP flow to get past QUIC blocking."),
+        text("connect_timeout", "Connect Timeout"),
+        text("bind_interface", "Bind Interface"),
+        text("inet4_bind_address", "IPv4 Bind Address"),
+        text("inet6_bind_address", "IPv6 Bind Address"),
+    ]
+}
+
 /// The Advanced Settings dialog: Dial Fields, TLS and QUIC Parameters (the server address source is the
 /// profile's, not the outbound's, and stays out).
 fn advanced(t: Traits, out: &mut Vec<Section>) {
     if t.server {
         out.push(Section {
             title: "Advanced: Dial Fields",
-            rows: vec![
-                checkbox("reuse_addr", "Reuse address"),
-                checkbox("tcp_fast_open", "TCP Fast Open"),
-                checkbox("tcp_multi_path", "TCP multipath"),
-                checkbox("udp_fragment", "UDP fragment"),
-                checkbox("quic_opener", "QUIC opener")
-                    .tip("Sends a decoy packet before each UDP flow to get past QUIC blocking."),
-                text("connect_timeout", "Connect Timeout"),
-                text("bind_interface", "Bind Interface"),
-                text("inet4_bind_address", "IPv4 Bind Address"),
-                text("inet6_bind_address", "IPv6 Bind Address"),
-            ],
+            rows: dial_rows(),
         });
     }
     if t.tls {
@@ -1916,6 +1939,10 @@ pub fn form_for(profile_type: &str) -> Option<Form> {
         "masque" => masque(),
         "dnstt" => dnstt(),
         "masterdns" => masterdns(),
+        "direct" => simple::direct(),
+        "extracore" => simple::extracore(),
+        "custom" => simple::custom_config(),
+        "tailscale" => simple::tailscale(),
         _ => return None,
     })
 }
@@ -2185,6 +2212,7 @@ fn hy_version_get(o: &Obj) -> String {
 fn hy_version_set(o: &mut Obj, v: &str, _: &Ctx) {
     if v == "1" {
         o.insert("type".into(), "hysteria".into());
+        o.remove("realm");
         for k in [
             "password",
             "hop_interval_max",
@@ -2403,7 +2431,226 @@ fn hysteria() -> Form {
         .show(&gecko)
         .groups(HY_OBFS_G),
     ];
-    assemble("hysteria", "Hysteria", QUIC_TLS, own)
+    let mut realm = checkbox_custom("realm", "Realm (NAT traversal)", realm_get, realm_set)
+        .tip("Reach a Hysteria2 server behind NAT through a Hysteria Realm service.")
+        .show(&v2)
+        .groups(HY)
+        .resets("realm");
+    realm.fields = &["realm"];
+    let mut own = own;
+    own.push(realm);
+    let mut form = assemble_with(
+        "hysteria",
+        "Hysteria",
+        QUIC_TLS,
+        Bind::Str("server"),
+        Bind::Pos("server_port"),
+        vec![
+            Section {
+                title: "Hysteria",
+                rows: own,
+            },
+            realm_section(&v2),
+        ],
+    );
+    // `locksServerAddress`: realm carries the endpoint, and port hopping needs a range it forbids.
+    let realm_off = Cond::Any(vec![v1, Cond::Unset("realm")]);
+    for s in &mut form.sections {
+        for r in &mut s.rows {
+            if matches!(
+                r.key,
+                "server" | "server_port" | "server_ports" | "hop_interval" | "hop_interval_max"
+            ) {
+                r.enable = realm_off.clone();
+            }
+        }
+    }
+    form
+}
+
+fn checkbox_custom(
+    key: &'static str,
+    label: &'static str,
+    get: fn(&Obj) -> String,
+    set: fn(&mut Obj, &str, &Ctx),
+) -> Row {
+    custom(key, label, Kind::Check, get, set)
+}
+
+// The Hysteria2 realm (`EditHysteriaRealm`): kept only while realm is on, as `ExportToJson` writes it.
+
+fn realm_get(o: &Obj) -> String {
+    o.get("realm").is_some_and(Value::is_object).to_string()
+}
+
+/// `applyRealmObject`: realm replaces the server address.
+fn realm_set(o: &mut Obj, v: &str, ctx: &Ctx) {
+    if v == "true" && ctx.get("version") == "2" {
+        for key in ["server", "server_port", "server_ports"] {
+            o.remove(key);
+        }
+        if !o.get("realm").is_some_and(Value::is_object) {
+            o.insert(
+                "realm".into(),
+                serde_json::json!({"server_url": "", "realm_id": ""}),
+            );
+        }
+    } else {
+        o.remove("realm");
+    }
+}
+
+fn realm_on(o: &Obj) -> bool {
+    o.get("realm").is_some_and(Value::is_object)
+}
+
+fn realm_section(v2: &Cond) -> Section {
+    const R: &[&str] = &["realm"];
+    const MAP: &[&str] = &["realm", "realm_map"];
+    let mapping_on = Cond::Not("realm.ip_version", &["6"]);
+    let timing = Cond::All(vec![mapping_on.clone(), Cond::Set("realm.port_mapping")]);
+    let mut version = custom(
+        "realm.ip_version",
+        "IP Version",
+        Kind::Choice,
+        |o| match get(o, "realm.ip_version").and_then(Value::as_i64) {
+            Some(n) if n > 0 => n.to_string(),
+            _ => String::new(),
+        },
+        |o, v, _| {
+            if realm_on(o) {
+                put(
+                    o,
+                    "realm.ip_version",
+                    matches!(v, "4" | "6").then(|| v.parse::<i64>().unwrap_or(0).into()),
+                );
+            }
+        },
+    )
+    .show(v2)
+    .groups(R)
+    .resets("realm_map");
+    version.options = &["", "4", "6"];
+    let row = |key: &'static str,
+               label: &'static str,
+               kind: Kind,
+               get: fn(&Obj) -> String,
+               set: fn(&mut Obj, &str, &Ctx)| {
+        custom(key, label, kind, get, set).show(v2).groups(R)
+    };
+    let url = row(
+        "realm.server_url",
+        "Realm URL",
+        Kind::Text,
+        |o| get_str(o, "realm.server_url"),
+        |o, v, _| {
+            if realm_on(o) {
+                put(o, "realm.server_url", Some(v.into()));
+            }
+        },
+    )
+    .tip("The realm is a rendezvous service: it hands out the server's current public addresses so the connection can be hole-punched directly. e.g. https://realm.example.com");
+    let id = row(
+        "realm.realm_id",
+        "Realm ID",
+        Kind::Text,
+        |o| get_str(o, "realm.realm_id"),
+        |o, v, _| {
+            if realm_on(o) {
+                put(o, "realm.realm_id", Some(v.into()));
+            }
+        },
+    )
+    .tip("The slot the target Hysteria2 server registered on the realm.");
+    let token = row(
+        "realm.token",
+        "Realm Token",
+        Kind::Password,
+        |o| get_str(o, "realm.token"),
+        |o, v, _| {
+            if realm_on(o) {
+                put_str(o, "realm.token", v);
+            }
+        },
+    );
+    let stun = row(
+        "realm.stun_servers",
+        "STUN Servers",
+        Kind::Text,
+        |o| list_text(get(o, "realm.stun_servers"), ","),
+        |o, v, _| {
+            if realm_on(o) {
+                let items = split_list(v, ",");
+                put(o, "realm.stun_servers", (!items.is_empty()).then(|| items.into()));
+            }
+        },
+    )
+    .tip("STUN servers (host or host:port, comma-separated) to find public addresses. e.g. stun.example.com:3478,...");
+    let mapping = custom(
+        "realm.port_mapping",
+        "Port mapping",
+        Kind::Check,
+        |o| get_bool(o, "realm.port_mapping.enabled").to_string(),
+        |o, v, ctx| {
+            if !realm_on(o) {
+                return;
+            }
+            if v == "true" && ctx.get("realm.ip_version") != "6" {
+                put(o, "realm.port_mapping.enabled", Some(true.into()));
+            } else {
+                put(o, "realm.port_mapping", None);
+            }
+        },
+    )
+    .tip("Map a UDP port on the router via UPnP or NAT-PMP; IPv4 only.")
+    .show(v2)
+    .enable(&mapping_on)
+    .groups(MAP)
+    .resets("realm_map");
+    let duration = |key: &'static str,
+                    label: &'static str,
+                    tip: &'static str,
+                    get: fn(&Obj) -> String,
+                    set: fn(&mut Obj, &str, &Ctx)| {
+        custom(key, label, Kind::Text, get, set)
+            .tip(tip)
+            .show(v2)
+            .enable(&timing)
+            .groups(MAP)
+    };
+    Section {
+        title: "Realm (NAT Traversal)",
+        rows: vec![
+            url,
+            id,
+            token,
+            stun,
+            version,
+            mapping,
+            duration(
+                "realm.port_mapping.timeout",
+                "Mapping Timeout",
+                "e.g. 10s",
+                |o| get_str(o, "realm.port_mapping.timeout"),
+                |o, v, _| {
+                    if get(o, "realm.port_mapping").is_some() {
+                        put_str(o, "realm.port_mapping.timeout", v);
+                    }
+                },
+            ),
+            duration(
+                "realm.port_mapping.lifetime",
+                "Mapping Lifetime",
+                "e.g. 10m",
+                |o| get_str(o, "realm.port_mapping.lifetime"),
+                |o, v, _| {
+                    if get(o, "realm.port_mapping").is_some() {
+                        put_str(o, "realm.port_mapping.lifetime", v);
+                    }
+                },
+            ),
+        ],
+    }
 }
 
 trait OrZero {
@@ -3558,6 +3805,96 @@ mod tests {
         assert_eq!(row(&f, &v, "obfs"), "ob");
     }
 
+    #[test]
+    fn hysteria2_realm() {
+        let (f, o, mut v) = round_trip(
+            "hysteria",
+            json!({"type": "hysteria2", "tag": "r", "password": "p",
+                   "realm": {"server_url": "https://realm.example.com", "realm_id": "slot",
+                             "stun_servers": ["stun.example.com:3478"], "ip_version": 4,
+                             "port_mapping": {"enabled": true, "timeout": "10s"}},
+                   "tls": {"enabled": true, "server_name": "h.example.com"}}),
+        );
+        assert_eq!(row(&f, &v, "realm"), "true");
+        assert_eq!(row(&f, &v, "realm.stun_servers"), "stun.example.com:3478");
+        assert_eq!(row(&f, &v, "realm.ip_version"), "4");
+        assert_eq!(row(&f, &v, "realm.port_mapping"), "true");
+        let s = states(&f, &v);
+        assert!(
+            !s[f.index("server").unwrap()].enabled,
+            "realm locks the address"
+        );
+        assert!(s[f.index("realm.port_mapping.timeout").unwrap()].enabled);
+        // IPv6 has no gateway mapping.
+        set(&f, &mut v, "realm.ip_version", "6");
+        assert!(!states(&f, &v)[f.index("realm.port_mapping").unwrap()].enabled);
+        let out = store(&f, &v, &o);
+        assert_eq!(
+            out["realm"],
+            json!({"server_url": "https://realm.example.com", "realm_id": "slot",
+                   "stun_servers": ["stun.example.com:3478"], "ip_version": 6})
+        );
+        applies("hysteria", &out).unwrap();
+        set(&f, &mut v, "realm.stun_servers", "");
+        let c = check(&f, &v, &o);
+        assert_eq!(
+            row(&f, &c.errors, "realm"),
+            "Realm needs a URL, an ID and at least one STUN server."
+        );
+        // Off drops the realm, which then needs a server again.
+        set(&f, &mut v, "realm", "false");
+        let out = store(&f, &v, &o);
+        assert!(!out.contains_key("realm"));
+        assert!(!row(&f, &check(&f, &v, &o).errors, "server").is_empty());
+    }
+
+    #[test]
+    fn hysteria2_realm_switched_on() {
+        let f = form_for("hysteria").unwrap();
+        let o = obj(
+            json!({"type": "hysteria2", "server": "h.example.com", "server_port": 443,
+                           "server_ports": ["2000:3000"], "password": "p",
+                           "tls": {"enabled": true, "server_name": "h.example.com"}}),
+        );
+        let mut v = load(&f, &o);
+        assert_eq!(row(&f, &v, "realm"), "false");
+        set(&f, &mut v, "realm", "true");
+        set(
+            &f,
+            &mut v,
+            "realm.server_url",
+            " https://realm.example.com ",
+        );
+        set(&f, &mut v, "realm.realm_id", "slot");
+        set(&f, &mut v, "realm.token", "t");
+        set(
+            &f,
+            &mut v,
+            "realm.stun_servers",
+            "stun1.example.com, stun2.example.com:3478",
+        );
+        set(&f, &mut v, "realm.port_mapping", "true");
+        set(&f, &mut v, "realm.port_mapping.lifetime", "nope");
+        let c = check(&f, &v, &o);
+        assert!(
+            row(&f, &c.errors, "realm").starts_with("Mapping Lifetime: "),
+            "{c:?}"
+        );
+        set(&f, &mut v, "realm.port_mapping.lifetime", "10m");
+        let out = store(&f, &v, &o);
+        assert!(!out.contains_key("server") && !out.contains_key("server_ports"));
+        assert_eq!(
+            out["realm"],
+            json!({"server_url": "https://realm.example.com", "realm_id": "slot", "token": "t",
+                   "stun_servers": ["stun1.example.com", "stun2.example.com:3478"],
+                   "port_mapping": {"enabled": true, "lifetime": "10m"}})
+        );
+        applies("hysteria", &out).unwrap();
+        // Hysteria v1 has no realm.
+        set(&f, &mut v, "version", "1");
+        assert!(!store(&f, &v, &o).contains_key("realm"));
+    }
+
     fn wireguard_sample() -> Value {
         json!({"type": "wireguard", "tag": "wg", "private_key": WG_KEY,
                "address": ["172.16.0.2/32", "fd00::2/128"], "mtu": 1280,
@@ -3830,9 +4167,7 @@ mod tests {
     fn uncovered_types() {
         for t in [
             "chain",
-            "custom",
             "xrayvless",
-            "tailscale",
             "autoselector",
             "openvpn",
             "openconnect",
@@ -3863,6 +4198,10 @@ mod tests {
             "masque",
             "dnstt",
             "masterdns",
+            "direct",
+            "extracore",
+            "custom",
+            "tailscale",
         ] {
             let f = form_for(t).unwrap();
             let mut keys: Vec<&str> = f.rows().map(|r| r.key).collect();

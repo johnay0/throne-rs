@@ -1215,6 +1215,17 @@ fn type_issues(out: &mut Out, kind: &str, o: &Obj) {
 }
 
 /// `Validate()` of a bean of a [`ported`] type in its stored shape; empty for the others.
+/// `Validate()` as the window's editor runs it: [`issues`], plus the types that keep their own shape and are not
+/// checked through [`issues`] elsewhere (Tailscale).
+pub fn window_issues(profile_type: &str, bean: &Obj) -> Vec<Issue> {
+    match profile_type {
+        "tailscale" => crate::tailscale::Tailscale::from_json(bean)
+            .unwrap_or_default()
+            .issues(),
+        _ => issues(profile_type, bean),
+    }
+}
+
 pub fn issues(profile_type: &str, bean: &Obj) -> Vec<Issue> {
     // Direct and Extra Core are edited only in the window, whose editor runs their `Validate` too.
     if !ported(profile_type) && !matches!(profile_type, "direct" | "extracore") {

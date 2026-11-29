@@ -6,7 +6,8 @@ import { Button, CheckBox, ComboBox, LineEdit, TextEdit, ScrollView, HorizontalB
 export struct ProfileFormRow {
     // The row's index in the form's values; the callbacks pass it back.
     index: int,
-    // 1 check box, 2 text, 3 choice, 4 several lines, 5 password (shown in clear, as 1.4.5 does), 6 number, 7 button.
+    // 1 check box, 2 text, 3 choice, 4 several lines, 5 password (shown in clear, as 1.4.5 does), 6 number, 7 button,
+    // 8 a line of text.
     kind: int,
     label: string,
     text: string,
@@ -135,6 +136,11 @@ export component ProfileForm inherits Rectangle {
                                             enabled: row.enabled;
                                             clicked => { root.button(row.text); }
                                         }
+                                    }
+                                    if row.kind == 8: Text {
+                                        text: row.text != "" ? row.text : row.label;
+                                        wrap: word-wrap;
+                                        color: Palette.foreground.transparentize(0.2);
                                     }
                                     if row.tip != "": Text {
                                         text: row.tip;

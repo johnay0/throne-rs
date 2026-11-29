@@ -122,6 +122,37 @@ pub(crate) fn hysteria_obfs_type(raw: &str) -> String {
     }
 }
 
+/// `Checks::HysteriaRealm`.
+pub fn hysteria_realm(
+    url: &str,
+    id: &str,
+    stun: &[String],
+    port_mapping: bool,
+    ip_version: i64,
+    timeout: &str,
+    lifetime: &str,
+) -> Check {
+    if url.trim().is_empty() || id.trim().is_empty() || stun.is_empty() {
+        return Some("Realm needs a URL, an ID and at least one STUN server.".into());
+    }
+    if let Some(m) = v::url(url, &["http", "https"], Empty::Required) {
+        return Some(format!("Realm URL: {m}"));
+    }
+    let hosts = |t: &str| v::host_port(t, false, Empty::Required);
+    if let Some(m) = v::each_item(&stun.join(","), Split::Comma, hosts, Empty::Allowed, true) {
+        return Some(format!("STUN Servers: {m}"));
+    }
+    if port_mapping && ip_version != 6 {
+        if let Some(m) = v::duration(timeout) {
+            return Some(format!("Mapping Timeout: {m}"));
+        }
+        if let Some(m) = v::duration(lifetime) {
+            return Some(format!("Mapping Lifetime: {m}"));
+        }
+    }
+    None
+}
+
 fn hysteria(out: &mut Out, kind: &str, o: &Obj) {
     let realm = kind == "hysteria2" && o.get("realm").is_some_and(Value::is_object);
     let ports = list(o, "server_ports");
@@ -171,6 +202,24 @@ fn hysteria(out: &mut Out, kind: &str, o: &Obj) {
         hop_maximum_ignored(hopping, interval, interval_max),
         "",
     );
+    if realm {
+        let r = obj(o, "realm");
+        let stun = list(&r, "stun_servers");
+        let mapping = obj(&r, "port_mapping");
+        out.err(
+            "realm",
+            hysteria_realm(
+                s(&r, "server_url"),
+                s(&r, "realm_id"),
+                &stun,
+                b(&mapping, "enabled"),
+                i(&r, "ip_version"),
+                s(&mapping, "timeout"),
+                s(&mapping, "lifetime"),
+            ),
+            "",
+        );
+    }
     let obfs = obj(o, "obfs");
     let obfs_type = if obfs.contains_key("type") {
         hysteria_obfs_type(s(&obfs, "type"))
