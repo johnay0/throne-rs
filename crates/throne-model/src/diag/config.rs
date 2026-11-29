@@ -18,13 +18,24 @@ pub enum Refusal {
 
 /// `profileServiceForeignReason`: why only Throne's window may edit the profile, empty when the API may.
 pub fn foreign_reason(profile: &Profile) -> Result<String, Refusal> {
-    let bean = profile.outbound.json();
-    let field: Option<String> = match profile.kind() {
-        "extracore" => {
-            return Ok(
-                "Extra Core profiles run programs, so only Throne's window can edit them".into(),
-            );
-        }
+    if profile.kind() == "extracore" {
+        return Ok(
+            "Extra Core profiles run programs, so only Throne's window can edit them".into(),
+        );
+    }
+    Ok(
+        match foreign_field(profile.kind(), profile.outbound.json()) {
+            None => String::new(),
+            Some(f) if f.is_empty() => "It sets something only Throne's window can set".into(),
+            Some(f) => format!("It sets {f}, which only Throne's window can set"),
+        },
+    )
+}
+
+/// The field of the first issue `StripForeignState` reports for a stored bean of `kind` (loaded as
+/// `ParseFromJson` loads a database row, on a clone); `None` when it removes nothing.
+pub fn foreign_field(kind: &str, bean: &Map<String, Value>) -> Option<String> {
+    match kind {
         "openvpn" => crate::vpn::OpenVpn::from_json(bean, false)
             .and_then(|p| p.foreign_state_field())
             .map(str::to_owned),
@@ -34,14 +45,11 @@ pub fn foreign_reason(profile: &Profile) -> Result<String, Refusal> {
         "xrayvless" => crate::xray::foreign_state(bean)
             .first()
             .map(|i| i.field.clone()),
-        "custom" => custom_foreign(bean)?,
+        "custom" => crate::custom::foreign_state(bean)
+            .first()
+            .map(|i| i.field.clone()),
         _ => None,
-    };
-    Ok(match field {
-        None => String::new(),
-        Some(f) if f.is_empty() => "It sets something only Throne's window can set".into(),
-        Some(f) => format!("It sets {f}, which only Throne's window can set"),
-    })
+    }
 }
 
 /// `ExportToJson` of a stored profile for the types whose model normalises what the database holds.
@@ -61,14 +69,6 @@ pub fn exported_outbound(profile: &Profile) -> Map<String, Value> {
             .to_json(),
         _ => bean.clone(),
     }
-}
-
-/// `Custom::StripForeignState`'s first field.
-fn custom_foreign(bean: &Map<String, Value>) -> Result<Option<String>, Refusal> {
-    Ok(crate::custom::foreign_state(bean)
-        .map_err(Refusal::NotPorted)?
-        .first()
-        .map(|i| i.field.clone()))
 }
 
 /// `CheckConfigEdit` for an existing profile: the foreign reason as 403.
@@ -580,5 +580,23 @@ mod tests {
             json!({"type": "socks", "server": "s", "server_port": 1}),
         );
         assert_eq!(foreign_reason(&s).unwrap(), "");
+        let c = profile(
+            "custom",
+            json!({"type": "custom", "subtype": "xrayfullconfig", "config": "{\"env\": {\"A\": \"1\"}}"}),
+        );
+        assert_eq!(
+            foreign_reason(&c).unwrap(),
+            "It sets env, which only Throne's window can set"
+        );
+        let x = profile(
+            "xrayvless",
+            json!({"protocol": "vless", "settings": {"address": "a", "port": 1, "id": "i"},
+                   "streamSettings": {"network": "xhttp", "xhttpSettings": {"extra": {"downloadSettings":
+                       {"address": "d", "tlsSettings": {"masterKeyLog": "/k"}}}}}}),
+        );
+        assert_eq!(
+            foreign_reason(&x).unwrap(),
+            "It sets streamSettings.xhttpSettings.extra.downloadSettings.tlsSettings.masterKeyLog, which only Throne's window can set"
+        );
     }
 }

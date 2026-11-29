@@ -1,0 +1,11 @@
+throne://add/%%%
+throne://add/!!!
+json://x#WzEsMl0
+throne://add/eyJ0eXBlIjoiY2hhaW4iLCJuYW1lIjoiYyIsImxpc3QiOlsxLDJdfQ
+throne://add/eyJ0eXBlIjoiZXh0cmFjb3JlIiwibmFtZSI6ImUifQ
+throne://add/eyJ0eXBlIjoiYXV0b3NlbGVjdG9yIiwibmFtZSI6ImEifQ
+throne://add/eyJwcm90b2NvbCI6InRyb2phbiIsInRhZyI6InQifQ
+throne://add/eyJ0YWciOiJ1bnR5cGVkIn0
+throne://add/eyJ0eXBlIjoiYm9ndXMiLCJ0YWciOiJiIn0
+json://h:99999#eyJ0eXBlIjoiY3VzdG9tIn0
+throne://add/eyJ0eXBlIjoiY3VzdG9tIiwibmFtZSI6ImtlcHQiLCJzdWJ0eXBlIjoib3V0Ym91bmQiLCJjb25maWciOiJ7XG4gICAgXCJ0eXBlXCI6IFwic29ja3NcIixcbiAgICBcInRhZ1wiOiBcInNcIixcbiAgICBcInNlcnZlclwiOiBcInMuZXhhbXBsZS5jb21cIixcbiAgICBcInNlcnZlcl9wb3J0XCI6IDEwODBcbn0ifQ

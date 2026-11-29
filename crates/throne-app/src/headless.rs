@@ -1428,7 +1428,6 @@ impl Router {
         }
         let to_response = |e: crate::backup::ApplyError| match e {
             crate::backup::ApplyError::Refused(m) => Response::error(422, "invalid_archive", m),
-            crate::backup::ApplyError::NotPorted(what) => Response::not_ported(&what),
             crate::backup::ApplyError::Failed(m) => Response::error(500, "internal", m),
         };
         // The content check comes before the stop, so a refused archive leaves the running profile alone.
