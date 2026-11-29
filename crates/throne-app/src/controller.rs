@@ -510,6 +510,26 @@ impl App {
         }
         {
             let ctx = ctx.clone();
+            ui.on_key_shortcut(move |text, ctrl, alt, shift, meta| {
+                let Some(seq) = crate::shortcuts::from_event(&text, ctrl, alt, shift, meta) else {
+                    return false;
+                };
+                let table = ctx
+                    .db()
+                    .and_then(|db| db.setting("shortcuts").ok().flatten())
+                    .map(|j| crate::shortcuts::table(&j))
+                    .unwrap_or_else(|| crate::shortcuts::table("{}"));
+                match table.get(&seq) {
+                    Some(action) => {
+                        ctx.action(action);
+                        true
+                    }
+                    None => false,
+                }
+            });
+        }
+        {
+            let ctx = ctx.clone();
             ui.on_palette_edited(move |q| ctx.palette_render(q.as_str()));
         }
         {

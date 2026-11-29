@@ -193,6 +193,8 @@ export component MainWindow inherits Window {
         if (family != "") { root.default-font-family = family; }
         if (points > 0) { root.default-font-size = points * 4px / 3; }
     }
+    // A key the window's shortcuts may claim; true when one ran.
+    callback key-shortcut(string, bool, bool, bool, bool) -> bool;
     // The command palette.
     in-out property <bool> palette-open: false;
     in property <[PaletteRow]> palette-rows;
@@ -357,11 +359,11 @@ export component MainWindow inherits Window {
     callback prompt-accepted(string, string, string);
     callback log-filter(string);
 
-    // Ctrl+K: Search Settings (`commandPaletteAction`), from wherever the focus is.
-    FocusScope {
+    // The window's shortcuts (`loadShortcuts`), for keys the focused widget leaves alone.
+    shortcut-scope := FocusScope {
+        init => { self.focus(); }
         key-pressed(e) => {
-            if (e.modifiers.control && (e.text == "k" || e.text == "K")) {
-                root.action("palette_open");
+            if (root.key-shortcut(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta)) {
                 return accept;
             }
             reject

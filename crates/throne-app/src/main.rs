@@ -33,6 +33,7 @@ mod services;
 mod session;
 mod settings_api;
 mod settings_dialog;
+mod shortcuts;
 mod smoke;
 mod sub;
 mod sub_card;
