@@ -548,7 +548,8 @@ impl Ctx {
                 let (db_path, weak) = (self.db_path.clone(), self.ui.clone());
                 let running = self.rt.block_on(self.engine.running_profile());
                 self.rt.spawn_blocking(move || {
-                    let batch = routes_remote::update_all(&db_path, true, running);
+                    let editing = || crate::subpost::routes_being_edited(&weak);
+                    let batch = routes_remote::update_all(&db_path, true, running, &editing);
                     let _ = weak.upgrade_in_event_loop(move |ui| {
                         for line in batch.log {
                             push_log(&ui, line);

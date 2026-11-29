@@ -1,0 +1,37 @@
+{
+ "description": "The URL test after a subscription update with sort_by_latency alone: nothing is removed, the group keeps the latency sort with the unavailable profiles last.",
+ "serve": {
+  "/sub": "socks5://127.0.0.1:1#dead one\n{serve}#live\nsocks5://127.0.0.1:2#dead two\n",
+  "/generate_204": ""
+ },
+ "serve_delay_ms": 20,
+ "sql": [
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('test_url', '{serve}/generate_204')",
+  "UPDATE groups SET url = '{serve}/sub', sub_options_json = '{\"url_test\":true,\"sort_by_latency\":true}' WHERE id = 1"
+ ],
+ "calls": [
+  [
+   "POST",
+   "/v1/groups/1/update",
+   null
+  ],
+  [
+   "SLEEP",
+   8000
+  ],
+  [
+   "GET",
+   "/v1/groups",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles",
+   null
+  ]
+ ],
+ "mask": [
+  "latency_ms",
+  "updated_at"
+ ]
+}

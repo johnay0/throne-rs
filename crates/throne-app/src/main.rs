@@ -50,6 +50,7 @@ mod smoke;
 mod stats_guard;
 mod sub;
 mod sub_card;
+mod subpost;
 mod testrunner;
 mod theme;
 mod traffic_graph;
@@ -123,10 +124,10 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if let Some(url) = &args.sub_add {
-        return sub::add(&mut db, &data_dir, url, &args);
+        return sub::add(&mut db, &data_dir, &core, url, &args);
     }
     if let Some(which) = &args.sub_update {
-        return sub::update(&mut db, &data_dir, which);
+        return sub::update(&mut db, &data_dir, &core, which);
     }
 
     // `EngineHost`: the dashboards the core serves.

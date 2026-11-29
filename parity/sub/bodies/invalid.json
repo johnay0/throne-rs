@@ -1,0 +1,6 @@
+{"outbounds":[
+{"protocol":"vless","tag":"good","settings":{"vnext":[{"address":"192.0.2.10","port":443,"users":[{"id":"b831381d-6324-4d53-ad4f-8cda48b30811","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"a.example.com"}}},
+{"protocol":"vless","tag":"good copy","settings":{"vnext":[{"address":"192.0.2.10","port":443,"users":[{"id":"b831381d-6324-4d53-ad4f-8cda48b30811","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"a.example.com"}}},
+{"protocol":"socks","tag":"bad port","settings":{"servers":[{"address":"192.0.2.11","port":"notaport"}]}},
+{"protocol":"socks","tag":"xray socks","settings":{"servers":[{"address":"192.0.2.12","port":1080}]}}
+]}

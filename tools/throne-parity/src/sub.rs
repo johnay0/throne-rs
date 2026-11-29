@@ -16,6 +16,7 @@
 //! step before that step's refresh, on both databases while no app holds them; `{gid}` is the group's id.
 //! `"sort_method": N` is short for setting the group's kept sort. `"routes": true` also compares the routing
 //! profiles, their rules and the groups' routing after every step (a subscription's own routing profile).
+//! The group row includes the country verdicts the group remembers (`sub_country_verdicts`).
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -356,6 +357,16 @@ fn snapshot(db: &Path, gid: i64, update: Value, requests: Vec<Value>) -> Result<
             }))
         },
     )?;
+    // `GroupsRepo::CountryVerdicts`: the exit countries the country rules remember, by content key.
+    let verdicts: Option<String> = conn
+        .query_row(
+            "SELECT verdicts_json FROM sub_country_verdicts WHERE gid = ?",
+            [gid],
+            |r| r.get(0),
+        )
+        .ok();
+    let mut group = group;
+    group["country_verdicts"] = verdicts.map_or(Value::Null, parse);
     let mut stmt = conn.prepare(
         "SELECT id, type, COALESCE(name, ''), gid, latency, COALESCE(test_country, ''), outbound_json FROM profiles ORDER BY id",
     )?;

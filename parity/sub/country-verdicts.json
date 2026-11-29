@@ -1,0 +1,21 @@
+{
+ "description": "Country rules by earlier exit-country results, and the per-group verdict cache (sub_country_verdicts, keyed by content): a refused member is removed and its verdict remembered with the accepted ones; a later refresh whose rules refuse every remembered country leaves the group as it was (the probe reads the cache).",
+ "steps": [
+  {"body": "trojan://pw@a.example.com:443#A\ntrojan://pw@b.example.com:443#B\ntrojan://pw@c.example.com:443#C\ntrojan://pw@d.example.com:443#D\n"},
+  {
+   "sql": [
+    "UPDATE profiles SET test_country = CASE name WHEN 'A' THEN 'DE' WHEN 'B' THEN 'US' WHEN 'C' THEN 'fr' ELSE 'DE' END WHERE gid = {gid}",
+    "UPDATE groups SET sub_options_json = '{\"country_filter\":\"DE,FR\"}' WHERE id = {gid}"
+   ],
+   "body": "trojan://pw@a.example.com:443#A\ntrojan://pw@b.example.com:443#B\ntrojan://pw@c.example.com:443#C\ntrojan://pw@d.example.com:443#D\n"
+  },
+  {
+   "sql": ["UPDATE groups SET sub_options_json = '{\"country_filter\":\"JP\"}' WHERE id = {gid}"],
+   "body": "trojan://pw@a.example.com:443#A\ntrojan://pw@b.example.com:443#B\ntrojan://pw@c.example.com:443#C\ntrojan://pw@d.example.com:443#D\n"
+  },
+  {
+   "sql": ["UPDATE groups SET sub_options_json = '{\"country_filter\":\"!US\"}' WHERE id = {gid}"],
+   "body": "trojan://pw@a.example.com:443#A\ntrojan://pw@c.example.com:443#C\ntrojan://pw@d.example.com:443#D\n"
+  }
+ ]
+}

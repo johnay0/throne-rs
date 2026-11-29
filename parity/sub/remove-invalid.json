@@ -1,0 +1,8 @@
+{
+ "description": "Remove duplicates and remove invalid (the core's CheckConfig, IsValid): each profile under the first action that claims it, deleted at once; the second refresh removes the arrivals again.",
+ "options": {"remove_invalid": true, "remove_duplicates": true},
+ "steps": [
+  {"body_file": "bodies/invalid.json"},
+  {"body_file": "bodies/invalid.json"}
+ ]
+}

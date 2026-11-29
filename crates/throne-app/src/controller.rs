@@ -1494,13 +1494,14 @@ impl Ctx {
         self.reload_profiles();
     }
 
-    /// A subscription refresh on a blocking thread.
-    fn refresh_groups(&self, gids: Vec<i64>) {
+    /// A subscription refresh on a blocking thread; `surface` is where it shows what it did.
+    fn refresh_groups(&self, gids: Vec<i64>, surface: crate::subpost::Surface) {
         let (db_path, data_dir, weak) =
             (self.db_path.clone(), self.data_dir.clone(), self.ui.clone());
         let running = self.rt.block_on(self.engine.running_profile());
         let (engine, rt) = (self.engine.clone(), self.rt.clone());
         self.rt.spawn_blocking(move || {
+            let validator = crate::subpost::validator(engine.clone(), db_path.clone());
             for gid in gids {
                 let Ok(mut db) = Database::open(&db_path) else {
                     return;
@@ -1512,14 +1513,19 @@ impl Ctx {
                     request: crate::net::request_state(),
                     running_profile: running,
                     now: now(),
+                    validator: Some(&validator),
+                    country_tester: true,
                 };
                 let before = crate::autoselector::snapshot_group(&db, gid);
                 let mut outcome = throne_sub::refresh(&mut db, &ctx, gid);
+                let editing =
+                    outcome.routing.is_some() && crate::subpost::routes_being_edited(&weak);
                 let routing = crate::routes_remote::import_subscription_route(
                     &db,
                     &db_path,
                     &mut outcome,
                     running,
+                    editing,
                 );
                 if outcome.ok()
                     && let Some(id) = crate::autoselector::after_refresh(&db, gid, &before, running)
@@ -1531,6 +1537,25 @@ impl Ctx {
                 if !outcome.ok() {
                     lines.push(format!("[ERROR] {}", outcome.error));
                 }
+                let popup =
+                    crate::subpost::popup(&outcome, surface, settings.sub_show_change_popup);
+                if outcome.ok() && !outcome.post.is_empty() {
+                    let weak = weak.clone();
+                    rt.spawn(crate::subpost::run(
+                        engine.clone(),
+                        db_path.clone(),
+                        gid,
+                        std::mem::take(&mut outcome.post),
+                        move |lines| {
+                            let _ = weak.upgrade_in_event_loop(move |ui| {
+                                for l in lines {
+                                    push_log(&ui, l);
+                                }
+                                ui.invoke_action("reload_profiles".into());
+                            });
+                        },
+                    ));
+                }
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     for l in lines {
                         push_log(&ui, l);
@@ -1538,6 +1563,9 @@ impl Ctx {
                     ui.invoke_action("reload_groups".into());
                     if routing {
                         ui.invoke_action("rshare:restart".into());
+                    }
+                    if let Some((title, text)) = popup {
+                        crate::subpost::show_popup(&ui, &title, &text);
                     }
                 });
             }
@@ -3158,7 +3186,7 @@ impl Ctx {
             .borrow_mut()
             .take_due(&groups, &settings, now());
         if !due.is_empty() {
-            self.refresh_groups(due);
+            self.refresh_groups(due, crate::subpost::Surface::Log);
         }
         self.route_share_action("auto_update");
     }
@@ -3878,7 +3906,7 @@ impl Ctx {
 
     fn manage_groups_clicked(&self, what: &str, gid: i64) {
         match what {
-            "update" => self.refresh_groups(vec![gid]),
+            "update" => self.refresh_groups(vec![gid], crate::subpost::Surface::Diff),
             "edit" => {
                 if let Some(g) = self.db().and_then(|db| db.group(gid).ok().flatten()) {
                     self.open_group_dialog(g, false);
@@ -5372,7 +5400,7 @@ impl Ctx {
                     .filter(|g| !g.url.is_empty() && !g.archive)
                     .map(|g| g.id)
                     .collect();
-                self.refresh_groups(gids);
+                self.refresh_groups(gids, crate::subpost::Surface::Log);
             }
             id if id.starts_with("delete_group:") => {
                 if let Ok(gid) = id["delete_group:".len()..].parse() {
@@ -5381,7 +5409,7 @@ impl Ctx {
             }
             "menu_update_subscription" => {
                 if let Some(gid) = self.current_gid() {
-                    self.refresh_groups(vec![gid]);
+                    self.refresh_groups(vec![gid], crate::subpost::Surface::Diff);
                 }
             }
             "actionUpdate_All_Subscriptions" => {

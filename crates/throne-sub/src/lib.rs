@@ -1,13 +1,13 @@
 //! Subscription groups: download, parse and reconcile into the group, as Throne 1.4.5's
 //! `Subscription::GroupUpdater` (`src/configs/sub/GroupUpdater.cpp`) does for one refresh.
 //!
-//! Not ported yet, and reported instead of silently skipped: the post-update URL test (and the removal of
-//! unavailable profiles and latency sort that follow it), removal of invalid profiles,
-//! the exit-country IP test, and keeping a sorted group sorted. The subscription's routing profile is
-//! handed back in [`UpdateOutcome::routing`] for the caller to import.
+//! The tests that follow a refresh need the core, so the caller runs them: [`UpdateOutcome::post`] names
+//! them, and [`after_country_test`] and [`after_url_test`] are the steps after each. The subscription's
+//! routing profile is handed back in [`UpdateOutcome::routing`] for the caller to import.
 
 mod device;
 mod fetch;
+mod post;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -24,6 +24,7 @@ pub use fetch::{
     FetchOptions, Fetched, MixedProxy, RequestState, fetch, http_get, http_get_via, request_route,
     url_host,
 };
+pub use post::{AfterTest, after_country_test, after_url_test};
 
 /// The User-Agent Throne 1.4.5 sends by default (`SettingsRepo::GetUserAgent`): throne-rs 1.0.0 stands
 /// in for 1.4.5, and panels pick their response format by this string.
@@ -61,7 +62,33 @@ pub struct UpdateOutcome {
     /// `RouteUpdate::ImportSubscriptionRoute`'s input when the group imports the subscription's routing
     /// profile and the refresh succeeded: the `routing` header, else the link shipped in the body.
     pub routing: Option<String>,
+    /// The group's name, for the report's and the change popup's titles.
+    pub name: String,
+    /// `change_text`: what the refresh changed, as 1.4.5 logs it after "Change of NAME:".
+    pub change: String,
+    /// The tests that follow the refresh.
+    pub post: PostUpdate,
 }
+
+/// What follows a successful refresh (`applyRefresh`'s tail): first the exit-country test of the members the
+/// country rules wait for, then [`after_country_test`]; or else the group's URL test, then [`after_url_test`].
+#[derive(Debug, Clone, Default)]
+pub struct PostUpdate {
+    /// Members whose exit country the rules need (`countryTest(untested, …)`).
+    pub country_test: Vec<i64>,
+    /// Members to URL-test (`startUrlTest`) when no country test comes first.
+    pub url_test: Option<Vec<i64>>,
+}
+
+impl PostUpdate {
+    pub fn is_empty(&self) -> bool {
+        self.country_test.is_empty() && self.url_test.is_none()
+    }
+}
+
+/// `IsValid` over the profiles a refresh would remove as invalid: the ids the core refuses, `None` when the
+/// core could not be asked.
+pub type Validator<'a> = &'a dyn Fn(&[Profile]) -> Option<HashSet<i64>>;
 
 impl UpdateOutcome {
     pub fn ok(&self) -> bool {
@@ -89,6 +116,11 @@ pub struct Context<'a> {
     pub running_profile: Option<i64>,
     /// Epoch seconds.
     pub now: i64,
+    /// `IsValid` for "remove invalid"; without one, as with an unreachable core, the profiles stay.
+    pub validator: Option<Validator<'a>>,
+    /// Whether the caller runs the exit-country test the country rules wait for (`countryTester`): without
+    /// one, the rules decide on the countries already known.
+    pub country_tester: bool,
 }
 
 /// `RequestUsesMixedInbound`: whether downloads go through the running profile, or cannot be made.
@@ -152,15 +184,22 @@ fn refresh_group(db: &mut Database, ctx: &Context<'_>, gid: i64) -> UpdateOutcom
         device_details(ctx.config_dir),
         Some(&group.sub_options),
     );
+    // The report a window shows for a failed download (`fetchFailure`).
+    let fetch_failed = |e: String| {
+        let mut outcome = UpdateOutcome::fail(
+            gid,
+            Failure::Fetch,
+            format!("Failed to download the subscription: {e}"),
+        );
+        outcome.name = group.name.clone();
+        outcome
+            .report
+            .add_fatal(&format!("Could not download the subscription: {e}"));
+        outcome
+    };
     let proxy = match route_download(ctx) {
         Ok(p) => p,
-        Err(e) => {
-            return UpdateOutcome::fail(
-                gid,
-                Failure::Fetch,
-                format!("Failed to download the subscription: {e}"),
-            );
-        }
+        Err(e) => return fetch_failed(e),
     };
     let options = FetchOptions {
         insecure: ctx.settings.net_insecure,
@@ -168,16 +207,11 @@ fn refresh_group(db: &mut Database, ctx: &Context<'_>, gid: i64) -> UpdateOutcom
     };
     let fetched = match fetch(group.url.trim(), &identity, &options) {
         Ok(f) => f,
-        Err(e) => {
-            return UpdateOutcome::fail(
-                gid,
-                Failure::Fetch,
-                format!("Failed to download the subscription: {e}"),
-            );
-        }
+        Err(e) => return fetch_failed(e.to_string()),
     };
     let mut outcome = UpdateOutcome {
         gid,
+        name: group.name.clone(),
         ..Default::default()
     };
     // "off" means the header carries nothing; the link may then sit in the body instead.
@@ -206,7 +240,45 @@ fn looks_like_web_page(body: &[u8]) -> bool {
     lower.starts_with("<!doctype html") || lower.starts_with("<html")
 }
 
-type DbResult<T> = Result<T, throne_db::DbError>;
+use post::DbResult;
+
+/// `admitted`: whether the group's filters let `p` in; a country an earlier IP test found for the same
+/// content (`key`) counts as known and is stamped on it.
+fn admitted(
+    filter: &ImportFilter,
+    verdicts: &HashMap<Vec<u8>, String>,
+    p: &mut Profile,
+    key: &[u8],
+) -> bool {
+    let country = if key.is_empty() {
+        None
+    } else {
+        verdicts.get(key)
+    };
+    if filter.judge(
+        &p.profile_type,
+        &p.outbound,
+        country.map_or("", String::as_str),
+    ) != Verdict::Keep
+    {
+        return false;
+    }
+    if let Some(country) = country {
+        p.test_country = country.clone();
+    }
+    true
+}
+
+/// `logImportReport`.
+fn report_text(report: &throne_model::diag::report::ImportReport) -> String {
+    let mut text = report.summary();
+    let details = report.details(50);
+    if !details.is_empty() {
+        text += "\n";
+        text += &details;
+    }
+    text
+}
 
 /// `GroupUpdater::applyRefresh`.
 fn apply_refresh(
@@ -217,6 +289,7 @@ fn apply_refresh(
     result: &mut UpdateOutcome,
 ) -> DbResult<()> {
     let gid = group.id;
+    let running = ctx.running_profile;
     let options = group.sub_options.clone();
     let filter = ImportFilter::new(&options);
     for warning in &filter.warnings {
@@ -224,6 +297,12 @@ fn apply_refresh(
             .log
             .push(format!("Filters of {}: {warning}", group.name));
     }
+    let country_rules = filter.countries().active();
+    let mut verdicts = if country_rules {
+        db.country_verdicts(gid)?
+    } else {
+        HashMap::new()
+    };
 
     let parsed = parse_subscription(&String::from_utf8_lossy(&fetched.body));
     result.failed = parsed.failed.clone();
@@ -258,19 +337,32 @@ fn apply_refresh(
         .into_iter()
         .map(|o| Profile::new(gid, o))
         .collect();
-    let judge = |p: &Profile| filter.judge(&p.profile_type, &p.outbound, "") == Verdict::Keep;
     let kept_count = arrivals
         .iter()
-        .filter(|p| !filter.active() || judge(p))
+        .filter(|p| {
+            if !filter.active() {
+                return true;
+            }
+            let country = if verdicts.is_empty() {
+                None
+            } else {
+                verdicts.get(&content_key(&p.outbound))
+            };
+            filter.judge(
+                &p.profile_type,
+                &p.outbound,
+                country.map_or("", String::as_str),
+            ) == Verdict::Keep
+        })
         .count();
-    if arrivals.is_empty() || kept_count == 0 {
-        let mut reasons = Vec::new();
-        if arrivals.is_empty() && looks_like_web_page(&fetched.body) {
-            reasons.push("The server returned a web page instead of a subscription. If it is a CAPTCHA or a bot check, try another TLS version, HTTP version or User Agent in the group's Advanced settings.".to_owned());
+    if arrivals.is_empty() {
+        if looks_like_web_page(&fetched.body) {
+            result.report.add_fatal("The server returned a web page instead of a subscription. If it is a CAPTCHA or a bot check, try another TLS version, HTTP version or User Agent in the group's Advanced settings.");
         }
+        // Panels answer a device or quota limit with an empty list and an announcement saying why.
         if fetched.info.valid {
-            if arrivals.is_empty() && !fetched.info.announce.is_empty() {
-                reasons.push(format!(
+            if !fetched.info.announce.is_empty() {
+                result.report.add_fatal(&format!(
                     "Announcement from {}: {}",
                     group.name, fetched.info.announce
                 ));
@@ -279,17 +371,34 @@ fn apply_refresh(
             group.info.clear();
             db.save_group_subscription(&group)?;
         }
-        reasons.push(if arrivals.is_empty() {
-            format!(
-                "No profiles found in the subscription: {} was left unchanged.",
-                group.name
-            )
-        } else {
-            "The filters remove every profile of the subscription, so the group was left unchanged."
-                .to_owned()
-        });
+        result.report.add_fatal(&format!(
+            "No profiles found in the subscription: {} was left unchanged.",
+            group.name
+        ));
+        result.log.push(report_text(&result.report));
         result.failure = Some(Failure::Empty);
-        result.error = reasons.join("\n");
+        result.error = result.report.fatal.join("\n");
+        return Ok(());
+    }
+    // Likewise when the filters leave nothing: a provider renaming its servers must not empty the group.
+    if kept_count == 0 {
+        if fetched.info.valid {
+            group.sub_info = fetched.info.clone();
+            group.info.clear();
+            db.save_group_subscription(&group)?;
+        }
+        let mut filtered = throne_model::diag::report::ImportReport::default();
+        filtered.add_fatal(&format!(
+            "The filters of {} remove all {} profiles of the subscription, so the group was left unchanged.",
+            group.name,
+            arrivals.len()
+        ));
+        result.log.push(report_text(&filtered));
+        result.report = filtered;
+        result.failure = Some(Failure::Empty);
+        result.error =
+            "The filters remove every profile of the subscription, so the group was left unchanged."
+                .to_owned();
         return Ok(());
     }
 
@@ -317,22 +426,29 @@ fn apply_refresh(
             .filter(|id| !sticky_ids.contains(id))
             .collect()
     };
-    let is_working = |p: &Profile| p.latency > 0 || p.latency == -2;
     let keeps =
         |p: &Profile| filter.judge(&p.profile_type, &p.outbound, &p.test_country) == Verdict::Keep;
 
     let mut kept_ids: HashSet<i64> = HashSet::new();
+    let mut cleared_hops = Vec::new();
     let mut cleared = false;
     if ctx.settings.sub_clear {
         result.log.push("Clearing profiles...".into());
         let mut doomed = members(&group.profile_order);
         if options.keep_working {
-            doomed.retain(|id| !by_id.get(id).is_some_and(|p| is_working(p) && keeps(p)));
+            // The filters win over keep_working.
+            doomed.retain(|id| {
+                !by_id
+                    .get(id)
+                    .is_some_and(|p| post::is_working(p) && keeps(p))
+            });
         }
-        let (deleted, kept) = delete_profiles(db, ctx, &doomed)?;
-        result.removed = deleted.len();
-        kept_ids.extend(kept);
+        let removal = post::delete_profiles(db, running, &doomed)?;
+        result.removed = removal.deleted.len();
+        kept_ids.extend(removal.kept);
+        cleared_hops.extend(removal.hops);
         group = db.group(gid)?.unwrap_or(group);
+        // A survivor still belongs to the subscription: fall through to the diff.
         cleared = members(&group.profile_order).is_empty();
     }
 
@@ -348,22 +464,34 @@ fn apply_refresh(
                 display: display_type_and_name(p),
                 name: p.name().to_owned(),
             });
-            if options.keep_working && is_working(p) && keeps(p) {
+            if options.keep_working && post::is_working(p) && keeps(p) {
                 working.insert(id);
             }
         }
     }
 
-    // ImportSink: identical arrivals reuse an old row; the rest are stored, in arrival order.
+    // ImportSink: identical arrivals reuse an old row; the rest are stored, in arrival order. A
+    // filtered-out profile never reaches the database; an old one that no longer passes goes stale below.
     let mut index = ContentIndex::new(&old);
     let mut entries: Vec<NewEntry> = Vec::new();
     let mut fresh: Vec<Profile> = Vec::new();
     let mut fresh_entry: Vec<usize> = Vec::new();
     let mut filtered_out = 0;
-    for p in arrivals {
-        if filter.active() && !judge(&p) {
-            filtered_out += 1;
-            continue;
+    let keyed = country_rules || !cleared;
+    let mut arrived: HashSet<Vec<u8>> = HashSet::new();
+    for mut p in arrivals {
+        let mut key = Vec::new();
+        if filter.active() {
+            if keyed {
+                key = content_key(&p.outbound);
+            }
+            if country_rules {
+                arrived.insert(key.clone());
+            }
+            if !admitted(&filter, &verdicts, &mut p, &key) {
+                filtered_out += 1;
+                continue;
+            }
         }
         let mut entry = NewEntry {
             id: -1,
@@ -371,7 +499,11 @@ fn apply_refresh(
             ..Default::default()
         };
         if !cleared {
-            entry.content = content_key(&p.outbound);
+            entry.content = if key.is_empty() {
+                content_key(&p.outbound)
+            } else {
+                key
+            };
             index.note_arrival(&entry.content);
             entry.content_known = index.knows(&entry.content);
             if let Some(old_id) = index.claim(&entry.content) {
@@ -389,6 +521,10 @@ fn apply_refresh(
         entries.push(entry);
         fresh.push(p);
     }
+    // Verdicts for content the subscription no longer sends would only grow the table.
+    if country_rules {
+        verdicts.retain(|k, _| arrived.contains(k));
+    }
     result.report.imported = entries.len();
     let ids = db.add_profiles(gid, &mut fresh)?;
     // `ImportSink::finish`: a sorted group places the arrivals. A sort throne-rs cannot run is reported by
@@ -402,13 +538,15 @@ fn apply_refresh(
     }
     group = db.group(gid)?.unwrap_or(group);
 
-    let mut change = Vec::new();
+    let mut change = String::new();
     if cleared {
         result.added = entries.iter().filter(|e| e.id >= 0).count();
         if entries.len() >= 1000 {
-            change.push(format!("[+] {} profiles", entries.len()));
+            change += &format!("[+] {} profiles\n", entries.len());
         } else {
-            change.extend(entries.iter().map(|e| format!("[+] {}", e.display)));
+            for e in &entries {
+                change += &format!("[+] {}\n", e.display);
+            }
         }
     } else {
         let plan = reconcile(&old, &entries, &index);
@@ -427,6 +565,9 @@ fn apply_refresh(
             db.save_profile(&target)?;
             if u.by_name {
                 db.clear_test_results(u.old_id)?;
+                if !source.test_country.is_empty() {
+                    db.set_exit_ip(u.old_id, "", &source.test_country)?;
+                }
             }
         }
 
@@ -440,24 +581,45 @@ fn apply_refresh(
         }
         db.save_group_order(&group)?;
 
-        let (deleted, kept) = delete_profiles(db, ctx, &stale)?;
-        let deleted_set: HashSet<i64> = deleted.iter().copied().collect();
+        let removal = post::delete_profiles(db, running, &stale)?;
+        let deleted_set: HashSet<i64> = removal.deleted.iter().copied().collect();
+        // stale also lists the fresh rows that only carried an update into an old id.
         result.removed += old.iter().filter(|e| deleted_set.contains(&e.id)).count();
+        cleared_hops.extend(removal.hops);
         group = db.group(gid)?.unwrap_or(group);
         // Nothing rebuilds the order from the rows: a survivor left out here is orphaned.
-        for id in kept.iter().chain(kept_working.iter()) {
-            kept_ids.insert(*id);
-            if group.profile_order.contains(id) {
-                continue;
+        let restore = |group: &mut throne_model::Group, id: i64| {
+            if group.profile_order.contains(&id) {
+                return false;
             }
             let at = previous
                 .iter()
-                .position(|p| p == id)
+                .position(|p| *p == id)
                 .map_or(group.profile_order.len(), |p| {
                     p.min(group.profile_order.len())
                 });
-            group.profile_order.insert(at, *id);
+            group.profile_order.insert(at, id);
+            true
+        };
+        let mut notice_kept = String::new();
+        for id in &removal.kept {
+            kept_ids.insert(*id);
+            if restore(&mut group, *id)
+                && let Some(p) = db.profile(*id)?
+            {
+                notice_kept += &format!("[=] {}\n", display_type_and_name(&p));
+            }
         }
+        let mut working_names = Vec::new();
+        for id in &kept_working {
+            kept_ids.insert(*id);
+            if restore(&mut group, *id)
+                && let Some(p) = db.profile(*id)?
+            {
+                working_names.push(display_type_and_name(&p));
+            }
+        }
+        // Deleted profiles leave the pins and the custom arrangement; the rest keep their order there.
         throne_model::group_order::normalize_pins(&mut group);
         db.save_group_order(&group)?;
 
@@ -470,150 +632,194 @@ fn apply_refresh(
                 .map(|e| e.display.clone())
                 .collect();
         }
-        change.push(format!("Added {} profiles:", plan.added.len()));
-        change.extend(plan.added.iter().map(|n| format!("[+] {n}")));
-        change.push(format!("Updated {} profiles:", plan.updates.len()));
-        change.extend(plan.updated.iter().map(|n| format!("[~] {n}")));
-        change.push(format!("Deleted {} Profiles:", deleted_names.len()));
-        change.extend(deleted_names.iter().map(|n| format!("[-] {n}")));
+        change = format!(
+            "\nAdded {} profiles:\n{}\nUpdated {} profiles:\n{}\nDeleted {} Profiles:\n{}",
+            plan.added.len(),
+            post::notice(&plan.added, "[+]", "added"),
+            plan.updates.len(),
+            post::notice(&plan.updated, "[~]", "updated"),
+            deleted_names.len(),
+            post::notice(&deleted_names, "[-]", "deleted"),
+        );
+        if !notice_kept.is_empty() {
+            change += &format!("\nStill in use, so kept instead of deleted:\n{notice_kept}");
+        }
+        if !working_names.is_empty() {
+            change += &format!(
+                "\nWorking, so kept instead of deleted:\n{}",
+                post::notice(&working_names, "[=]", "kept")
+            );
+        }
         if plan.added.is_empty()
             && plan.updates.is_empty()
             && deleted_names.is_empty()
             && kept_working.is_empty()
         {
-            change = vec!["Nothing".into()];
+            change = "Nothing".into();
         }
     }
+    change += &post::hop_notice(&cleared_hops);
     if filtered_out > 0 {
-        change.push(format!("Filtered out {filtered_out} profiles."));
+        change += &format!("\nFiltered out {filtered_out} profiles.");
     }
 
-    // removeFlagged: each profile is listed under the first enabled action that claims it.
-    let mut flagged: HashSet<i64> = HashSet::new();
-    // Duplicates (the bean without its name), first one kept.
-    if options.remove_duplicates {
-        let current = db.profiles_in_group(gid)?;
-        let mut seen = HashSet::new();
-        let mut doomed = Vec::new();
-        for p in current.iter().filter(|p| !sticky_ids.contains(&p.id)) {
-            let mut bean = p.outbound.json().clone();
-            bean.remove("tag");
-            let key = serde_json::to_string(&serde_json::Value::Object(bean)).unwrap_or_default();
-            if !seen.insert(key) {
-                doomed.push(p.id);
-            }
-        }
-        flagged.extend(doomed.iter().copied());
-        if !doomed.is_empty() {
-            let (deleted, kept) = delete_profiles(db, ctx, &doomed)?;
-            change.push(format!("Removed {} duplicate profiles.", deleted.len()));
-            result.removed += deleted.len();
-            kept_ids.extend(kept);
-        }
-    }
-    // Insecure: `EffectiveSecurity().isInsecure()`, which skip_cert alone never makes true.
-    if options.remove_insecure {
-        let current = db.profiles_in_group(gid)?;
-        let mut doomed = Vec::new();
-        let mut names = Vec::new();
-        for p in current
-            .iter()
-            .filter(|p| !sticky_ids.contains(&p.id) && !flagged.contains(&p.id))
-        {
-            if throne_model::security::effective_security(&p.outbound, ctx.settings).is_insecure() {
-                doomed.push(p.id);
-                names.push(display_type_and_name(p));
-            }
-        }
-        if !doomed.is_empty() {
-            let (deleted, kept) = delete_profiles(db, ctx, &doomed)?;
-            change.push(format!("Removed {} insecure profiles:", names.len()));
-            // `notice`: a thousand names or more are counted instead.
-            if names.len() >= 1000 {
-                change.push(format!("[-] removed {}", names.len()));
-            } else {
-                change.extend(names.iter().map(|n| format!("[-] {n}")));
-            }
-            if !kept.is_empty() {
-                change.push("The running profile was kept.".into());
-            }
-            result.removed += deleted.len();
-            kept_ids.extend(kept);
-        }
-    }
-    for (on, what) in [
-        (options.remove_invalid, "Removing invalid profiles"),
-        (options.url_test, "The URL test after an update"),
-    ] {
-        if on {
-            change.push(format!("{what} is not supported by throne-rs yet."));
-        }
-    }
-    // Country rules: members whose earlier IP test found a refused country (the test itself is not ported).
-    if filter.countries().active() {
-        let current = db.profiles_in_group(gid)?;
-        let mut accepted = 0;
-        let mut refused = Vec::new();
-        for p in current.iter().filter(|p| !sticky_ids.contains(&p.id)) {
-            let country = p.test_country.trim().to_uppercase();
-            if country.is_empty() {
-                continue;
-            }
-            if filter.countries().accepts(&country) {
-                accepted += 1;
-            } else {
-                refused.push(p.id);
-            }
-        }
-        if !refused.is_empty() && accepted == 0 {
-            change.push(format!(
-                "The country rules accept none of the {} tested profiles, so none were removed.",
-                refused.len()
-            ));
-        } else if !refused.is_empty() {
-            let (deleted, kept) = delete_profiles(db, ctx, &refused)?;
-            change.push(format!(
-                "Removed {} profiles outside the country rules.",
-                deleted.len()
-            ));
-            result.removed += deleted.len();
-            kept_ids.extend(kept);
-        }
+    let group_now = db.group(gid)?.unwrap_or(group);
+    let flagged = remove_flagged(
+        db,
+        ctx,
+        &members(&group_now.profile_order),
+        &options,
+        &mut change,
+        &mut result.log,
+    )?;
+    result.removed += flagged.deleted.len();
+    kept_ids.extend(flagged.kept);
+
+    // Country rules judge by an IP test: members with a known country are settled here, the rest once
+    // tested.
+    let mut untested = Vec::new();
+    if country_rules {
+        let group_now = db.group(gid)?.unwrap_or(group_now.clone());
+        let countries = post::apply_country_rules(
+            db,
+            running,
+            &group_now,
+            filter.countries(),
+            &mut verdicts,
+            !ctx.country_tester,
+            &mut change,
+        )?;
+        untested = countries.untested;
+        result.removed += countries.removal.deleted.len();
+        kept_ids.extend(countries.removal.kept);
     }
     result.kept = kept_ids.len();
 
     // The subscription's own order replaced the group's above.
     db.resort_group(gid)?;
-    let mut group = db.group(gid)?.unwrap_or(group);
+    let mut group = db.group(gid)?.unwrap_or(group_now);
     // `GroupsRepo::Save` writes the whole row: the kept sort as loaded (an unknown method reads as Raw).
     db.save_group_sort(&group)?;
     group.sub_last_update = ctx.now;
     db.save_group_subscription(&group)?;
-    result.log.push(format!("Change of {}:", group.name));
-    result.log.extend(change);
-    // `logImportReport`.
+    result
+        .log
+        .push(format!("<<<<<<<< Change of {}:\n{change}", group.name));
     if result.report.has_problems() {
-        let mut text = result.report.summary();
-        let details = result.report.details(50);
-        if !details.is_empty() {
-            text += "\n";
-            text += &details;
-        }
-        result.log.push(text);
+        result.log.push(report_text(&result.report));
+    }
+    result.change = change;
+
+    // The URL test waits for the country test, so it skips the profiles that one removes.
+    if !untested.is_empty() && ctx.country_tester {
+        result.post.country_test = untested;
+    } else if options.url_test {
+        result.post.url_test = Some(
+            post::members_without_selectors(db, &group)?
+                .iter()
+                .map(|p| p.id)
+                .collect(),
+        );
     }
     Ok(())
 }
 
-/// `deleteProfiles`: the running profile is kept rather than deleted. Returns (deleted, kept).
-fn delete_profiles(
+/// `removeFlagged`: duplicates, insecure and invalid profiles, each listed under the first enabled action
+/// that claims it, then deleted at once.
+fn remove_flagged(
     db: &mut Database,
     ctx: &Context<'_>,
     ids: &[i64],
-) -> DbResult<(Vec<i64>, Vec<i64>)> {
-    let (kept, doomed): (Vec<i64>, Vec<i64>) =
-        ids.iter().partition(|id| Some(**id) == ctx.running_profile);
-    let deleted = db.delete_profiles(&doomed)?;
-    Ok((deleted, kept))
+    options: &throne_model::subscription::SubscriptionOptions,
+    report: &mut String,
+    log: &mut Vec<String>,
+) -> DbResult<post::Removal> {
+    if !options.remove_duplicates && !options.remove_insecure && !options.remove_invalid {
+        return Ok(post::Removal::default());
+    }
+    let mut rows = db.profiles_by_ids(ids)?;
+    let profiles: Vec<Profile> = ids.iter().filter_map(|id| rows.remove(id)).collect();
+
+    let mut f = Flagging::default();
+
+    // Duplicates (the bean without its name), first one kept.
+    if options.remove_duplicates {
+        let mut seen = HashSet::new();
+        let mut dupes = HashSet::new();
+        for p in &profiles {
+            let mut bean = p.outbound.json().clone();
+            bean.remove("tag");
+            let key = serde_json::to_string(&serde_json::Value::Object(bean)).unwrap_or_default();
+            if !seen.insert(key) {
+                dupes.insert(p.id);
+            }
+        }
+        f.collect(&profiles, "Removed %1 duplicate profiles:", &|p| {
+            dupes.contains(&p.id)
+        });
+    }
+    // Insecure: `EffectiveSecurity().isInsecure()`, which skip_cert alone never makes true.
+    if options.remove_insecure {
+        f.collect(&profiles, "Removed %1 insecure profiles:", &|p| {
+            throne_model::security::effective_security(&p.outbound, ctx.settings).is_insecure()
+        });
+    }
+    if options.remove_invalid {
+        let unchecked: Vec<Profile> = profiles
+            .iter()
+            .filter(|p| !f.flagged.contains(&p.id))
+            .cloned()
+            .collect();
+        // Every check fails while the core is down: deleting on that verdict would empty the group.
+        match ctx.validator.and_then(|check| check(&unchecked)) {
+            None => log.push("Skipped removing invalid profiles: the core is unreachable.".into()),
+            Some(invalid) => {
+                f.collect(&profiles, "Removed %1 invalid profiles:", &|p| {
+                    invalid.contains(&p.id)
+                });
+            }
+        }
+    }
+
+    if f.doomed.is_empty() {
+        return Ok(post::Removal::default());
+    }
+    let removal = post::delete_profiles(db, ctx.running_profile, &f.doomed)?;
+    *report += &f.sections;
+    if !removal.kept.is_empty() {
+        *report += "\nThe running profile was kept.";
+    }
+    *report += &post::hop_notice(&removal.hops);
+    Ok(removal)
+}
+
+/// `removeFlagged`'s `collect`: what the actions so far claimed.
+#[derive(Default)]
+struct Flagging {
+    flagged: HashSet<i64>,
+    doomed: Vec<i64>,
+    sections: String,
+}
+
+impl Flagging {
+    fn collect(&mut self, profiles: &[Profile], heading: &str, matches: &dyn Fn(&Profile) -> bool) {
+        let mut names = Vec::new();
+        for p in profiles {
+            if self.flagged.contains(&p.id) || !matches(p) {
+                continue;
+            }
+            self.flagged.insert(p.id);
+            self.doomed.push(p.id);
+            names.push(display_type_and_name(p));
+        }
+        if !names.is_empty() {
+            self.sections += &format!(
+                "\n{}\n{}",
+                heading.replace("%1", &names.len().to_string()),
+                post::notice(&names, "[-]", "removed")
+            );
+        }
+    }
 }
 
 /// `ResolveAutoUpdate`: a subscription's automatic update interval in seconds, 0 for none. A group's own

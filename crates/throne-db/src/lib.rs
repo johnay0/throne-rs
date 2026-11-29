@@ -135,6 +135,10 @@ CREATE TABLE IF NOT EXISTS route_profiles (
     created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
     updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
 );
+CREATE TABLE IF NOT EXISTS sub_country_verdicts (
+    gid INTEGER NOT NULL PRIMARY KEY,
+    verdicts_json TEXT NOT NULL DEFAULT '{}'
+);
 CREATE TABLE IF NOT EXISTS route_rules (
     route_profile_id INTEGER NOT NULL,
     rule_order INTEGER NOT NULL,
@@ -288,6 +292,8 @@ pub struct Database {
     conn: Connection,
     /// `ClearHopReferences`' log lines since the last `take_hop_log`.
     hop_log: Vec<String>,
+    /// The references `ClearHopReferences` cleared since the last `take_cleared_hops`.
+    cleared_hops: Vec<HopReference>,
 }
 
 /// A group that chains a profile as its front or landing proxy (`HopReference`).
@@ -323,6 +329,7 @@ impl Database {
         let db = Self {
             conn,
             hop_log: Vec::new(),
+            cleared_hops: Vec::new(),
         };
         for (table, column, decl) in ADDED_COLUMNS {
             if !db.column_exists(table, column)? {
@@ -554,6 +561,7 @@ impl Database {
         };
         tx.execute("DELETE FROM profiles WHERE gid = ?", [id])?;
         tx.execute("DELETE FROM groups_order WHERE group_id = ?", [id])?;
+        tx.execute("DELETE FROM sub_country_verdicts WHERE gid = ?", [id])?;
         if tx.execute("DELETE FROM groups WHERE id = ?", [id])? == 0 {
             return Err(DbError::NoSuchGroup(id));
         }
@@ -614,6 +622,7 @@ impl Database {
                     r.group_name,
                     if r.front { "front" } else { "landing" }
                 ));
+                self.cleared_hops.push(r);
             }
         }
         Ok(())
@@ -622,6 +631,71 @@ impl Database {
     /// The `[Groups] …: front proxy removed` lines of the deletes since the last call.
     pub fn take_hop_log(&mut self) -> Vec<String> {
         std::mem::take(&mut self.hop_log)
+    }
+
+    /// The references the deletes since the last call cleared (`BatchDeleteProfiles`' `clearedHops`).
+    pub fn take_cleared_hops(&mut self) -> Vec<HopReference> {
+        std::mem::take(&mut self.cleared_hops)
+    }
+
+    /// `GroupsRepo::CountryVerdicts`: the exit countries earlier IP tests found for the group's content keys
+    /// (`contentKeyOf`), stored base64-keyed in `sub_country_verdicts`.
+    pub fn country_verdicts(&self, gid: i64) -> Result<HashMap<Vec<u8>, String>> {
+        use base64::Engine as _;
+        let mut verdicts = HashMap::new();
+        let json: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT verdicts_json FROM sub_country_verdicts WHERE gid = ?",
+                [gid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(Value::Object(map)) = json.and_then(|j| serde_json::from_str(&j).ok()) else {
+            return Ok(verdicts);
+        };
+        for (key, country) in map {
+            // `QByteArray::fromBase64` is lenient: what it cannot read yields no key.
+            let key = base64::engine::general_purpose::STANDARD
+                .decode(key.as_bytes())
+                .unwrap_or_default();
+            if let Some(country) = country.as_str().filter(|c| !c.is_empty())
+                && !key.is_empty()
+            {
+                verdicts.insert(key, country.to_owned());
+            }
+        }
+        Ok(verdicts)
+    }
+
+    /// `GroupsRepo::SetCountryVerdicts`: none deletes the row.
+    pub fn set_country_verdicts(
+        &self,
+        gid: i64,
+        verdicts: &HashMap<Vec<u8>, String>,
+    ) -> Result<()> {
+        use base64::Engine as _;
+        if verdicts.is_empty() {
+            self.conn
+                .execute("DELETE FROM sub_country_verdicts WHERE gid = ?", [gid])?;
+            return Ok(());
+        }
+        // `QJsonObject` keeps its keys sorted.
+        let map: std::collections::BTreeMap<String, Value> = verdicts
+            .iter()
+            .map(|(k, v)| {
+                (
+                    base64::engine::general_purpose::STANDARD.encode(k),
+                    Value::String(v.clone()),
+                )
+            })
+            .collect();
+        self.conn.execute(
+            "INSERT INTO sub_country_verdicts (gid, verdicts_json) VALUES (?, ?)
+             ON CONFLICT(gid) DO UPDATE SET verdicts_json = excluded.verdicts_json",
+            params![gid, serde_json::to_string(&map).unwrap_or_default()],
+        )?;
+        Ok(())
     }
 
     /// Writes a group's subscription state: metadata, the legacy info text, options and last update.
@@ -1394,6 +1468,32 @@ fn id_list_json(ids: &[i64]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn country_verdicts_round_trip() {
+        let mut db = super::Database::open_in_memory().unwrap();
+        let g = db.add_group("G", "").unwrap();
+        assert!(db.country_verdicts(g).unwrap().is_empty());
+        let mut v = std::collections::HashMap::new();
+        v.insert(vec![0xfb, 0xff, 1], "DE".to_owned());
+        v.insert(b"key".to_vec(), "US".to_owned());
+        db.set_country_verdicts(g, &v).unwrap();
+        assert_eq!(db.country_verdicts(g).unwrap(), v);
+        // As 1.4.5 writes it: base64 keys, sorted, compact.
+        let json: String = db
+            .conn
+            .query_row(
+                "SELECT verdicts_json FROM sub_country_verdicts WHERE gid = ?",
+                [g],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(json, r#"{"+/8B":"DE","a2V5":"US"}"#);
+        db.delete_group(g).unwrap();
+        assert!(db.country_verdicts(g).unwrap().is_empty());
+        db.set_country_verdicts(g, &std::collections::HashMap::new())
+            .unwrap();
+    }
+
     #[test]
     fn group_columns_default_and_update() {
         let db = super::Database::open_in_memory().unwrap();

@@ -190,8 +190,14 @@ fn commit(
 }
 
 /// `UI_update_all_remote_routes`: every remote routing profile with a URL (only those set to auto update
-/// when `only_allowed`), fetched one after the other and saved; `running` is the running profile.
-pub(crate) fn update_all(db_path: &Path, only_allowed: bool, running: Option<i64>) -> UpdateBatch {
+/// when `only_allowed`), fetched one after the other and saved; `running` is the running profile. `editing`
+/// says whether the window has the routing profiles open for editing (`IsBeingEdited`), which refuses the save.
+pub(crate) fn update_all(
+    db_path: &Path,
+    only_allowed: bool,
+    running: Option<i64>,
+    editing: &dyn Fn() -> bool,
+) -> UpdateBatch {
     let mut batch = UpdateBatch::default();
     let Ok(db) = Database::open(db_path) else {
         return batch;
@@ -222,6 +228,15 @@ pub(crate) fn update_all(db_path: &Path, only_allowed: bool, running: Option<i64
                 continue;
             }
         };
+        if db.route_draft(original.id).ok().flatten().as_ref() == Some(original) && editing() {
+            let e = "the routing profiles are open for editing";
+            batch.failures.push(format!("{}: {e}", copy.name));
+            batch.log.push(format!(
+                "<<<<<<<< Remote routing profile {} failed: {e}",
+                copy.name
+            ));
+            continue;
+        }
         let (saved, changed) = commit(&db, db_path, original, &copy);
         if !saved {
             continue;
@@ -349,12 +364,14 @@ pub(crate) fn auto_update_due(db: &Database, now: i64) -> bool {
 
 /// `RouteUpdate::ImportSubscriptionRoute` after a refresh that hands back the subscription's routing
 /// profile: creates or refreshes the group's own routing profile, logging into the outcome. Whether the
-/// running profile needs a routing restart.
+/// running profile needs a routing restart. `editing`: the window has the routing profiles open for editing
+/// (`IsBeingEdited(EditTarget::Routes)`), which leaves them alone.
 pub(crate) fn import_subscription_route(
     db: &Database,
     db_path: &Path,
     outcome: &mut throne_sub::UpdateOutcome,
     running: Option<i64>,
+    editing: bool,
 ) -> bool {
     let Some(value) = outcome.routing.take() else {
         return false;
@@ -375,6 +392,13 @@ pub(crate) fn import_subscription_route(
         ));
         return false;
     };
+    if editing {
+        outcome.log.push(format!(
+            "[Routing] {}: the routing profile the subscription provides was not applied, the routing profiles are open for editing.",
+            group.name
+        ));
+        return false;
+    }
     let counts = if parsed.dropped > 0 {
         format!("{} entries, {} skipped", parsed.imported, parsed.dropped)
     } else {
