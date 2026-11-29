@@ -72,5 +72,8 @@
    "/v1/tests/1",
    null
   ]
+ ],
+ "mask": [
+  "latency_ms"
  ]
 }
