@@ -161,6 +161,8 @@ struct View {
     test: Option<TestRun>,
     /// The IP Lists and Find resolvers dialogs.
     scangui: crate::scanner_gui::State,
+    /// The Backup dialog's WebDAV part.
+    webdav: crate::webdav::gui::State,
 }
 
 struct TestRun {
@@ -5760,6 +5762,24 @@ impl Ctx {
                         let _ = slint::quit_event_loop();
                     }
                 }
+            }
+            // The Backup dialog's WebDAV part (`webdav::gui`).
+            n if n.starts_with("webdav_") => {
+                let Some(ui) = self.ui.upgrade() else { return };
+                let state = self.view.borrow().webdav.clone();
+                let running = || self.rt.block_on(self.engine.running_profile()).is_some();
+                let log = |line: String| self.log(line);
+                let env = crate::webdav::gui::Env {
+                    ui: &ui,
+                    db_path: &self.db_path,
+                    data_dir: &self.data_dir,
+                    rt: &self.rt,
+                    running: &running,
+                    system_proxy: self.engine.system_proxy(),
+                    tun: self.engine.tun(),
+                    log: &log,
+                };
+                state.action(&env, n);
             }
             "menu_qr" => self.render_qr(false),
             // `ExportJsonLink` for each selected profile.

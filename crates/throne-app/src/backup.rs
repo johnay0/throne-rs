@@ -148,7 +148,7 @@ fn parts_from_meta(version: u32, meta: &serde_json::Map<String, Value>, files: &
 }
 
 /// `ThisDevice`: the device id (minted once) and name.
-fn this_device(db: &throne_db::Database) -> (String, String) {
+pub(crate) fn this_device(db: &throne_db::Database) -> (String, String) {
     let id = match db
         .setting("device_id")
         .ok()
@@ -172,7 +172,7 @@ fn this_device(db: &throne_db::Database) -> (String, String) {
     (id, name)
 }
 
-fn uuid_v4() -> String {
+pub(crate) fn uuid_v4() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut bytes = [0u8; 16];
     for chunk in bytes.chunks_mut(8) {
@@ -197,7 +197,7 @@ fn uuid_v4() -> String {
     )
 }
 
-fn host_name() -> String {
+pub(crate) fn host_name() -> String {
     std::env::var("HOSTNAME")
         .ok()
         .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
@@ -207,7 +207,7 @@ fn host_name() -> String {
 }
 
 /// `QSysInfo::kernelType()`.
-fn kernel_type() -> &'static str {
+pub(crate) fn kernel_type() -> &'static str {
     if cfg!(windows) {
         "winnt"
     } else if cfg!(target_os = "macos") {

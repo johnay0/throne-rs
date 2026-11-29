@@ -38,6 +38,12 @@ qrcodegen = "1.8.0"
 rqrr = "0.10"
 md5 = { package = "md-5", version = "0.11" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
+# WebDAV backup (`webdav`): the HTTP stack throne-sub uses, streamed uploads, PROPFIND and the index's dates.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+futures-core = "0.3"
+roxmltree = "0.21.2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [lints]
 workspace = true
