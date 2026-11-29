@@ -7,9 +7,11 @@ CAND=$(realpath "$2")
 T=$REL/thronectl
 W=$(realpath -m "$3"); rm -rf "$W"; mkdir -p "$W"
 start() { # bin dir port
+  # The previous instance on this port may still be shutting down (a restore exits, then restarts).
+  for i in $(seq 40); do python3 -c "import socket,sys; s=socket.socket(); s.bind(('127.0.0.1',$3))" 2>/dev/null && break; sleep 0.25; done
   QT_QPA_PLATFORM=offscreen "$1" --headless --no-resume --restart-mode exit --api-listen 127.0.0.1:$3 --data-dir "$2" > "$2.log" 2>&1 &
-  for i in $(seq 60); do $T --addr 127.0.0.1:$3 --key-file "$2/config/api.key" status >/dev/null 2>&1 && return; sleep 0.25; done
-  echo "no start $1"; }
+  for i in $(seq 120); do $T --addr 127.0.0.1:$3 --key-file "$2/config/api.key" status >/dev/null 2>&1 && return; sleep 0.25; done
+  echo "no start $1"; tail -20 "$2.log"; }
 ctl() { local d=$1 p=$2; shift 2; $T --addr 127.0.0.1:$p --key-file "$d/config/api.key" "$@"; }
 printf 'trojan://pw@t.example.com:443#from-ref\nsocks5://1.2.3.4:1080#ref-socks\n' > $W/links.txt
 # 1. 1.4.5 makes a backup.
