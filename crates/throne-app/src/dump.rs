@@ -93,17 +93,27 @@ pub fn run(out_dir: &Path, appdata: &Path) -> Result<()> {
         .filter(|p| p.profile_type == "custom" && p.outbound.str("subtype").trim() == "fullconfig")
         .map(|p| p.id)
         .collect();
-    let can_build_routes = |e: &Value| {
-        e["config"].get("error").is_none()
-            && e["type"] != "autoselector"
+    // An entry Throne could pick but throne-rs cannot build leaves the choice unknown: a gap.
+    let not_ported = |e: &Value| {
+        e["config"]["error"]
+            .as_str()
+            .is_some_and(|m| m.starts_with(NOT_PORTED))
+    };
+    let eligible = |e: &Value| {
+        e["type"] != "autoselector"
             && !e["id"]
                 .as_i64()
                 .is_some_and(|id| full_configs.contains(&id))
     };
-    let route_profile_id = entries
+    let can_build_routes = |e: &Value| e["config"].get("error").is_none() && eligible(e);
+    let pick = |e: &Value| eligible(e) && (can_build_routes(e) || not_ported(e));
+    let chosen = entries
         .iter()
-        .find(|e| e["id"] == settings.remember_id && can_build_routes(e))
-        .or_else(|| entries.iter().find(|e| can_build_routes(e)))
+        .find(|e| e["id"] == settings.remember_id && pick(e))
+        .or_else(|| entries.iter().find(|e| pick(e)));
+    let route_choice_unknown = chosen.is_some_and(not_ported);
+    let route_profile_id = chosen
+        .filter(|e| can_build_routes(e))
         .and_then(|e| e["id"].as_i64())
         .unwrap_or(-1);
     let mut routes = Vec::new();
@@ -114,15 +124,11 @@ pub fn run(out_dir: &Path, appdata: &Path) -> Result<()> {
         let mut entry = json!({"id": route_id, "name": route.name});
         match profiles.iter().find(|p| p.id == route_profile_id) {
             // Throne would have used a profile throne-rs cannot build yet.
-            None if entries.iter().any(|e| {
-                e["config"]["error"]
-                    .as_str()
-                    .is_some_and(|m| m.starts_with(NOT_PORTED))
-            }) =>
-            {
-                entry["error"] =
-                    format!("{NOT_PORTED} route dumps built with a profile type throne-rs lacks")
-                        .into();
+            None if route_choice_unknown => {
+                entry["error"] = format!(
+                    "{NOT_PORTED} route dumps built with a profile throne-rs cannot build yet"
+                )
+                .into();
             }
             None => entry["error"] = "no profile to build the route with".into(),
             Some(profile) => {

@@ -22,10 +22,222 @@ pub fn rule_set_url(name: &str) -> Option<&'static str> {
         .copied()
 }
 
-/// `get_rule_set_name` names a `.srs` URL with Qt's `qHash`, which depends on the CPU; not reproduced.
-pub fn is_url_rule_set(item: &str) -> bool {
-    let path = item.split(['?', '#']).next().unwrap_or_default();
-    path.rsplit('/').next().unwrap_or_default().contains(".srs")
+/// `qHash(QByteArray)` with Qt 6's default seed 0, as the 1.4.5 release's Qt (6.12) computes it on 64-bit
+/// hosts: `qHashBits` takes MurmurHash64A up to 8 bytes and SipHash-1-2 keyed `(0, len)` beyond; the
+/// AES path only runs for a non-zero seed.
+fn qt_qhash(data: &[u8]) -> u64 {
+    let len = data.len() as u64;
+    if data.len() <= 8 {
+        const M: u64 = 0xc6a4_a793_5bd1_e995;
+        let mut h = len.wrapping_mul(M);
+        if data.len() == 8 {
+            let mut k = u64::from_le_bytes(data.try_into().expect("8 bytes")).wrapping_mul(M);
+            k ^= k >> 47;
+            h ^= k.wrapping_mul(M);
+            h = h.wrapping_mul(M);
+        } else if !data.is_empty() {
+            // The tail bytes in order, the first one highest.
+            let k = data.iter().fold(0u64, |k, &b| (k << 8) | u64::from(b));
+            h ^= k;
+            h = h.wrapping_mul(M);
+        }
+        h ^= h >> 47;
+        h = h.wrapping_mul(M);
+        h ^= h >> 47;
+        return h;
+    }
+    let (k0, k1) = (0u64, len);
+    let mut v = [
+        k0 ^ 0x736f_6d65_7073_6575,
+        k1 ^ 0x646f_7261_6e64_6f6d,
+        k0 ^ 0x6c79_6765_6e65_7261,
+        k1 ^ 0x7465_6462_7974_6573,
+    ];
+    let round = |v: &mut [u64; 4]| {
+        v[0] = v[0].wrapping_add(v[1]);
+        v[1] = v[1].rotate_left(13) ^ v[0];
+        v[0] = v[0].rotate_left(32);
+        v[2] = v[2].wrapping_add(v[3]);
+        v[3] = v[3].rotate_left(16) ^ v[2];
+        v[0] = v[0].wrapping_add(v[3]);
+        v[3] = v[3].rotate_left(21) ^ v[0];
+        v[2] = v[2].wrapping_add(v[1]);
+        v[1] = v[1].rotate_left(17) ^ v[2];
+        v[2] = v[2].rotate_left(32);
+    };
+    let (chunks, tail) = data.as_chunks::<8>();
+    for chunk in chunks {
+        let m = u64::from_le_bytes(*chunk);
+        v[3] ^= m;
+        round(&mut v);
+        v[0] ^= m;
+    }
+    let mut b = len << 56;
+    for (i, &byte) in tail.iter().enumerate() {
+        b |= u64::from(byte) << (8 * i);
+    }
+    v[3] ^= b;
+    round(&mut v);
+    v[0] ^= b;
+    v[2] ^= 0xff;
+    round(&mut v);
+    round(&mut v);
+    v[0] ^ v[1] ^ v[2] ^ v[3]
+}
+
+/// What `QUrl(item)` makes of a rule-set item.
+#[derive(Debug, PartialEq, Eq)]
+enum RuleSetItem {
+    /// A valid URL whose file name holds ".srs": a remote rule-set named after the URL's encoded form.
+    Url { encoded: String, file_name: String },
+    /// Anything else: a built-in name.
+    Name,
+    /// A URL whose `QUrl` parse and re-encoding throne-rs does not reproduce (percent escapes, non-ASCII,
+    /// user info, IP literals Qt rewrites, ...).
+    Unsupported,
+}
+
+/// Characters `QUrl` keeps as they are in a path, query or fragment (`toEncoded`, tolerant mode).
+fn url_safe(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "-._~!$&'()*+,;=:@/?".contains(c)
+}
+
+/// `QUrl(item)`: `isValid()`, `fileName()` and `toEncoded()`, for the URLs throne-rs reproduces.
+fn classify_rule_set(item: &str) -> RuleSetItem {
+    // `.srs` can only come from the text itself unless a percent escape spells it.
+    if !item.contains(".srs") && !item.contains('%') {
+        return RuleSetItem::Name;
+    }
+    // Leading blanks cannot start a scheme, so a colon before the first slash makes the relative URL
+    // invalid (a stored rule-set item keeps its blanks; only the rule's copy is trimmed).
+    if item.starts_with(char::is_whitespace) {
+        let first = item.split('#').next().and_then(|h| h.split('?').next());
+        if first
+            .and_then(|p| p.split('/').next())
+            .is_some_and(|seg| seg.contains(':'))
+        {
+            return RuleSetItem::Name;
+        }
+        return RuleSetItem::Unsupported;
+    }
+    if item.is_empty() || !item.chars().all(|c| url_safe(c) || c == '#') {
+        return RuleSetItem::Unsupported;
+    }
+    // QUrlPrivate::parse: the fragment starts at the first '#', the query at the first '?' before it, and
+    // the scheme ends at the first ':' before the query.
+    let (rest, fragment) = match item.split_once('#') {
+        Some((r, f)) => (r, Some(f)),
+        None => (item, None),
+    };
+    if fragment.is_some_and(|f| f.contains('#')) {
+        return RuleSetItem::Unsupported;
+    }
+    let (hier, query) = match rest.split_once('?') {
+        Some((h, q)) => (h, Some(q)),
+        None => (rest, None),
+    };
+    let mut scheme = None;
+    let mut hier_part = hier;
+    if let Some(colon) = hier.find(':') {
+        let candidate = &hier[..colon];
+        let mut chars = candidate.chars();
+        if chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        {
+            scheme = Some(candidate.to_ascii_lowercase());
+            hier_part = &hier[colon + 1..];
+        }
+    }
+    let mut encoded = String::new();
+    if let Some(scheme) = &scheme {
+        encoded.push_str(scheme);
+        encoded.push(':');
+    }
+    let path = if let Some(after) = hier_part.strip_prefix("//") {
+        let end = after.find('/').unwrap_or(after.len());
+        let (authority, path) = after.split_at(end);
+        if authority.contains('@') || authority.contains('[') {
+            return RuleSetItem::Unsupported;
+        }
+        let (host, port) = match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        // Plain LDH labels; Qt's IDNA pass rewrites or refuses anything else.
+        let host_ok = !host.is_empty()
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && !label.to_ascii_lowercase().starts_with("xn--")
+                    && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            });
+        // Qt reads an all-numeric host as IPv4 and rewrites short or zero-padded forms; only the
+        // canonical dotted quad is kept as is.
+        let numeric = !host.is_empty() && host.chars().all(|c| c.is_ascii_digit() || c == '.');
+        if !host_ok
+            || (numeric
+                && host.parse::<std::net::Ipv4Addr>().map(|a| a.to_string()) != Ok(host.to_owned()))
+        {
+            return RuleSetItem::Unsupported;
+        }
+        encoded.push_str("//");
+        encoded.push_str(&host.to_ascii_lowercase());
+        match port {
+            None => {}
+            Some(p) if !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit()) => {
+                if p.parse::<u32>().unwrap_or(u32::MAX) > 65535 {
+                    return RuleSetItem::Name;
+                }
+                encoded.push(':');
+                encoded.push_str(p);
+            }
+            // An empty port, or one that is not a number (Qt marks the URL invalid).
+            Some(_) => return RuleSetItem::Unsupported,
+        }
+        path
+    } else {
+        // A relative path with a colon before its first slash is invalid without a scheme.
+        if scheme.is_none() && hier_part.split('/').next().is_some_and(|s| s.contains(':')) {
+            return RuleSetItem::Name;
+        }
+        if hier_part.starts_with("//") {
+            return RuleSetItem::Unsupported;
+        }
+        hier_part
+    };
+    encoded.push_str(path);
+    if let Some(q) = query {
+        encoded.push('?');
+        encoded.push_str(q);
+    }
+    if let Some(f) = fragment {
+        encoded.push('#');
+        encoded.push_str(f);
+    }
+    let file_name = path.rsplit('/').next().unwrap_or_default();
+    if !file_name.contains(".srs") {
+        return RuleSetItem::Name;
+    }
+    if encoded.is_empty() {
+        return RuleSetItem::Name;
+    }
+    RuleSetItem::Url {
+        file_name: file_name.to_owned(),
+        encoded,
+    }
+}
+
+/// `get_rule_set_name`: a `.srs` URL is named after its file and the `qHash` of its encoded form.
+pub fn rule_set_name(item: &str) -> String {
+    match classify_rule_set(item) {
+        RuleSetItem::Url { encoded, file_name } => format!(
+            "{}-{}",
+            file_name.replace(".srs", "-srs"),
+            qt_qhash(encoded.as_bytes())
+        ),
+        _ => item.to_owned(),
+    }
 }
 
 /// `QString::toInt`.
@@ -98,11 +310,18 @@ pub fn rule_json(rule: &RouteRule, outbound_tag: &str) -> Map<String, Value> {
             AttrValue::List(get, _) => {
                 let list = get(rule);
                 if list.iter().any(|s| !s.trim().is_empty()) {
-                    // Rule-set names pass through `get_rule_set_name`, which leaves built-in names as they are.
-                    obj.insert(
-                        attr.name.into(),
-                        as_array(list, attr.json == AttrJson::Numbers),
-                    );
+                    let value = if attr.json == AttrJson::RuleSets {
+                        let names: Vec<String> = list
+                            .iter()
+                            .map(|s| s.trim().to_owned())
+                            .filter(|s| !s.is_empty())
+                            .map(|s| rule_set_name(&s))
+                            .collect();
+                        as_array(&names, false)
+                    } else {
+                        as_array(list, attr.json == AttrJson::Numbers)
+                    };
+                    obj.insert(attr.name.into(), value);
                 }
             }
         }
@@ -233,26 +452,37 @@ impl Selectors {
     }
 }
 
-/// `buildRuleSetArray`'s part for the rule-sets the rules name (URL rule-sets are refused earlier).
+/// `buildRuleSetArray`'s part for the rule-sets the rules name: `.srs` URLs as they are, built-in names
+/// through the rule-set list and the jsDelivr mirror.
 pub fn rule_set_entries(needed: &[String], mirror: i64) -> Vec<Value> {
     needed
         .iter()
-        .filter_map(|name| {
-            let url = rule_set_url(name)?;
-            Some(json!({"type": "remote", "tag": name, "format": "binary", "url": crate::jsdelivr_link(url, mirror)}))
+        .filter_map(|item| {
+            if matches!(classify_rule_set(item), RuleSetItem::Url { .. }) {
+                return Some(json!({"type": "remote", "tag": rule_set_name(item), "format": "binary", "url": item}));
+            }
+            let url = rule_set_url(item)?;
+            Some(json!({"type": "remote", "tag": item, "format": "binary", "url": crate::jsdelivr_link(url, mirror)}))
         })
         .collect()
 }
 
-/// Rules whose rule-sets throne-rs cannot name like Throne does.
+/// Rule-set items whose `QUrl` reading throne-rs does not reproduce.
 pub fn check_rule_sets(rules: &[RouteRule]) -> Result<(), BuildError> {
-    if rules
+    for item in rules
         .iter()
         .filter(|r| !r.disabled)
         .flat_map(|r| &r.rule_set)
-        .any(|s| is_url_rule_set(s))
     {
-        return Err(BuildError::NotPorted("rule-sets given as .srs URLs".into()));
+        // The rule names the trimmed item, the rule-set list the raw one.
+        if classify_rule_set(item) == RuleSetItem::Unsupported
+            || classify_rule_set(item.trim()) == RuleSetItem::Unsupported
+        {
+            return Err(BuildError::NotPorted(
+                "rule-set URLs Qt re-encodes (escapes, user info, IP literals, other characters)"
+                    .into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -260,6 +490,58 @@ pub fn check_rule_sets(rules: &[RouteRule]) -> Result<(), BuildError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qhash_is_qt_6_12() {
+        // Values from the 1.4.5 release's libQt6Core: qHashBits(data, size, 0).
+        for (data, want) in [
+            ("", 0),
+            ("abc", 9637834872446588922),
+            ("a.srs", 16476347856579601699),
+            ("12345678", 8471103573108904450),
+            ("x.srs?q=1", 4098249029478467525),
+            ("0123456789abcdef", 861572045863862504),
+            ("https://example.com/sets/my.srs", 7735241392144865404),
+        ] {
+            assert_eq!(qt_qhash(data.as_bytes()), want, "{data}");
+        }
+    }
+
+    #[test]
+    fn url_rule_sets() {
+        assert_eq!(
+            rule_set_name("https://example.com/sets/my.srs"),
+            "my-srs-7735241392144865404"
+        );
+        assert_eq!(rule_set_name("geosite-cn"), "geosite-cn");
+        // The authority is not the file name.
+        assert_eq!(classify_rule_set("https://rules.srs"), RuleSetItem::Name);
+        assert_eq!(
+            classify_rule_set("HTTPS://Example.COM:8443/A.srs?x=1#y"),
+            RuleSetItem::Url {
+                encoded: "https://example.com:8443/A.srs?x=1#y".into(),
+                file_name: "A.srs".into()
+            }
+        );
+        assert_eq!(
+            classify_rule_set("https://e.com:99999/a.srs"),
+            RuleSetItem::Name
+        );
+        assert_eq!(
+            classify_rule_set("  https://e.com/a.srs"),
+            RuleSetItem::Name
+        );
+        for odd in [
+            "https://e.com/a b.srs",
+            "https://e.com/a.srs ",
+            "  a.srs",
+            "https://u@e.com/a.srs",
+            "https://e.com/%61.srs",
+            "https://010.1.1.1/a.srs",
+        ] {
+            assert_eq!(classify_rule_set(odd), RuleSetItem::Unsupported, "{odd}");
+        }
+    }
 
     #[test]
     fn srslist_is_the_release_one() {
