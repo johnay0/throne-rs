@@ -16,7 +16,7 @@ import { BackupDialog, BackupParts } from "backup_dialog.slint";
 import { WebDavOverlay, WebDavForm } from "webdav_dialog.slint";
 import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
 import { VpnAuthDialog, VpnAuthView, VpnAuthField } from "vpn_auth_dialog.slint";
-import { TrafficStats } from "traffic_stats.slint";
+import { TrafficStats, TrafficBar } from "traffic_stats.slint";
 import { AutoSelectorDialog } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
 import { TextViewer } from "text_viewer.slint";
@@ -30,7 +30,7 @@ import { ProfileForm, ProfileFormSection, ProfileFormRow } from "profile_form.sl
 import { ChainEditor, ChainView, ChainHopRow } from "chain_editor.slint";
 import { IpListsDialog, IpListRow, EditIpListDialog, IpEditView, ScannerPrompt } from "ip_lists.slint";
 import { ScanInstanceDialog, ScanResultRow, ScanView } from "scan_instance.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow }
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -267,6 +267,10 @@ export component MainWindow inherits Window {
     in property <[[StandardListViewItem]]> stats-profiles;
     in property <[[StandardListViewItem]]> stats-apps;
     in property <string> stats-note;
+    in property <[TrafficBar]> stats-bars;
+    in property <[string]> stats-grid;
+    in property <string> stats-summary;
+    in-out property <int> stats-tab: 0;
     // The OTP manager.
     in-out property <bool> otp-open: false;
     in property <[OtpRow]> otp-rows;
@@ -938,6 +942,10 @@ export component MainWindow inherits Window {
         profiles: root.stats-profiles;
         apps: root.stats-apps;
         note: root.stats-note;
+        bars: root.stats-bars;
+        grid: root.stats-grid;
+        summary: root.stats-summary;
+        tab <=> root.stats-tab;
         refresh => { root.action("traffic_stats_refresh"); }
         closed => { root.stats-open = false; }
     }

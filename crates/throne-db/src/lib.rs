@@ -30,6 +30,7 @@ pub type Result<T> = std::result::Result<T, DbError>;
 pub mod backup;
 mod ip_lists;
 mod ip_scans;
+pub mod maintenance;
 mod order;
 pub mod otp;
 mod routes;
@@ -299,6 +300,11 @@ pub struct HopReference {
 }
 
 impl Database {
+    /// `Database::RunMaintenance`: the WAL checkpoint and, with enough free pages, a VACUUM.
+    pub fn run_maintenance(&self) -> Vec<String> {
+        maintenance::run(&self.conn)
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         Self::init(Connection::open(path)?)
     }
