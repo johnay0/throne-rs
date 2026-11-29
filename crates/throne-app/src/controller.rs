@@ -17,6 +17,28 @@ use tokio::runtime::Handle;
 
 use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, RouteRow, SettingRow, StatRow};
 
+fn to_slint_parts(p: throne_db::backup::Parts) -> crate::BackupParts {
+    crate::BackupParts {
+        profiles: p.profiles,
+        routes: p.routes,
+        settings: p.settings,
+        otp: p.otp,
+        ip_lists: p.ip_lists,
+        icons: p.icons,
+    }
+}
+
+fn from_slint_parts(p: &crate::BackupParts) -> throne_db::backup::Parts {
+    throne_db::backup::Parts {
+        profiles: p.profiles,
+        routes: p.routes,
+        settings: p.settings,
+        otp: p.otp,
+        ip_lists: p.ip_lists,
+        icons: p.icons,
+    }
+}
+
 /// A QR code (`qrcodegen`, medium error correction) with a two-module quiet zone, one pixel per module.
 fn qr_image(text: &str) -> Result<slint::Image, String> {
     use qrcodegen::{QrCode, QrCodeEcc};
@@ -445,13 +467,16 @@ impl App {
             ctx.graph_seconds.set(seconds);
             ui.set_graph_range(GRAPH_RANGES.iter().position(|r| *r == seconds).unwrap_or(1) as i32);
         }
-        // Debug builds: run window actions at startup (`THRONE_GUI_ACTION=a,b`), for screenshots in tests.
+        // Debug builds: run window actions once the event loop runs (`THRONE_GUI_ACTION=a,b`), for tests.
         if cfg!(debug_assertions)
             && let Ok(actions) = std::env::var("THRONE_GUI_ACTION")
         {
-            for action in actions.split(',').filter(|a| !a.is_empty()) {
-                ctx.action(action);
-            }
+            let ctx = ctx.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+                for action in actions.split(',').filter(|a| !a.is_empty()) {
+                    ctx.action(action);
+                }
+            });
         }
         {
             let ctx = ctx.clone();
@@ -2506,6 +2531,120 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            // Basic Settings' Backup tab: the parts last used (`backup_parts`), every part at first.
+            "menu_backup" => {
+                let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else { return };
+                let saved = db
+                    .setting("backup_parts")
+                    .ok()
+                    .flatten()
+                    .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
+                    .and_then(|names| throne_db::backup::Parts::from_names(&names).ok())
+                    .filter(throne_db::backup::Parts::any)
+                    .unwrap_or_else(throne_db::backup::Parts::every);
+                ui.set_backup_create_parts(to_slint_parts(saved));
+                let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+                if ui.get_backup_create_path().is_empty() {
+                    ui.set_backup_create_path(format!("{home}/Throne-backup.thrbackup").into());
+                }
+                ui.set_backup_restore_ready(false);
+                ui.set_backup_open(true);
+            }
+            // `on_backup_create_clicked`.
+            "backup_create" => {
+                let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else { return };
+                let parts = from_slint_parts(&ui.get_backup_create_parts());
+                if !parts.any() {
+                    return self.message("Select at least one part to include in the backup.");
+                }
+                let path = PathBuf::from(ui.get_backup_create_path().trim());
+                let names = serde_json::to_string(&parts.names()).unwrap_or_default();
+                let _ = db.set_setting("backup_parts", &names);
+                match crate::backup::build(&self.data_dir, parts, &path) {
+                    Err(e) => self.message(format!("Backup failed: {e}")),
+                    Ok(_) => {
+                        let labels = [
+                            (parts.profiles, "Profiles"),
+                            (parts.routes, "Routing profiles"),
+                            (parts.settings, "Settings"),
+                            (parts.otp, "OTP entries"),
+                            (parts.ip_lists, "IP lists and scans"),
+                            (parts.icons, "Custom icons"),
+                        ];
+                        let included: Vec<&str> = labels.iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
+                        self.message(format!(
+                            "Backup created successfully:\n{}\n\nIncluded: {}",
+                            path.display(),
+                            included.join(", ")
+                        ));
+                    }
+                }
+            }
+            file if file.starts_with("backup_restore_file:") => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_backup_restore_path(file["backup_restore_file:".len()..].into());
+                }
+                self.action("backup_inspect");
+            }
+            // `restoreBackupFile`: what the file holds, then the parts to restore.
+            "backup_inspect" => {
+                let Some(ui) = self.ui.upgrade() else { return };
+                let path = PathBuf::from(ui.get_backup_restore_path().trim());
+                match crate::backup::inspect(&path) {
+                    Err(e) => {
+                        ui.set_backup_restore_ready(false);
+                        self.message(format!("Restore failed: {e}"));
+                    }
+                    Ok(info) => {
+                        let mut header = String::new();
+                        if !info.device_name.trim().is_empty() {
+                            let name: String = info.device_name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+                            header += &format!("Created by: {name}\n");
+                        }
+                        let date = if info.created_at.is_empty() { "unknown date".to_owned() } else { info.created_at.clone() };
+                        header += &format!("Backup created on {date}.\nSelect which parts to restore:");
+                        ui.set_backup_restore_header(header.into());
+                        ui.set_backup_restore_available(to_slint_parts(info.available));
+                        ui.set_backup_restore_parts(to_slint_parts(info.available));
+                        ui.set_backup_restore_ready(true);
+                    }
+                }
+            }
+            // `BackupArchive::Apply` (trusted), then `RestartProgram`.
+            "backup_restore" => {
+                let Some(ui) = self.ui.upgrade() else { return };
+                let available = from_slint_parts(&ui.get_backup_restore_available());
+                let chosen = from_slint_parts(&ui.get_backup_restore_parts());
+                let parts = throne_db::backup::Parts {
+                    profiles: available.profiles && chosen.profiles,
+                    routes: available.routes && chosen.routes,
+                    settings: available.settings && chosen.settings,
+                    otp: available.otp && chosen.otp,
+                    ip_lists: available.ip_lists && chosen.ip_lists,
+                    icons: available.icons && chosen.icons,
+                };
+                if !parts.any() {
+                    return self.message("Select at least one part to restore.");
+                }
+                let path = PathBuf::from(ui.get_backup_restore_path().trim());
+                self.rt.block_on(self.engine.stop());
+                match crate::backup::apply(&self.data_dir, &path, parts, &[], false) {
+                    Err(crate::backup::ApplyError::Failed(e) | crate::backup::ApplyError::Refused(e)) => {
+                        self.message(format!("Restore failed: {e}"))
+                    }
+                    Err(crate::backup::ApplyError::NotPorted(what)) => self.not_ported(&what),
+                    Ok((_, skipped)) => {
+                        let mut done = "Backup restored successfully. Throne will now restart for the changes to take effect.".to_owned();
+                        if skipped > 0 {
+                            done += &format!("\n\nSkipped {skipped} routing rule(s) that use conditions this version of Throne does not support.");
+                        }
+                        ui.set_backup_open(false);
+                        self.log(done);
+                        self.restart.set(true);
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+            }
             "menu_qr" => self.render_qr(false),
             // `ExportJsonLink` for each selected profile.
             "menu_copy_links_nkr" => {

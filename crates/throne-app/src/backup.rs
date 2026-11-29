@@ -19,7 +19,6 @@ pub struct Info {
     pub created_at: String,
     pub platform: String,
     pub available: Parts,
-    #[allow(dead_code)] // For the window's restore dialog.
     pub device_name: String,
     #[allow(dead_code)]
     pub app_version: String,
@@ -557,6 +556,17 @@ pub fn apply_untrusted(
     parts: Parts,
     preserved: &[&str],
 ) -> Result<(Parts, i64), ApplyError> {
+    apply(config_dir, archive, parts, preserved, true)
+}
+
+/// `BackupArchive::Apply`: the window restores what the user picked without the remote-client checks.
+pub fn apply(
+    config_dir: &Path,
+    archive: &Path,
+    parts: Parts,
+    preserved: &[&str],
+    untrusted: bool,
+) -> Result<(Parts, i64), ApplyError> {
     let (version, meta, mut files) = read_archive(archive).map_err(ApplyError::Failed)?;
     let available = parts_from_meta(version, &meta, &files);
     let lacking = Parts {
@@ -593,7 +603,11 @@ pub fn apply_untrusted(
                     "The backup's database is damaged: {problem}"
                 )));
             }
-            match untrusted_refusal(&temp, parts) {
+            match if untrusted {
+                untrusted_refusal(&temp, parts)
+            } else {
+                Ok(None)
+            } {
                 Ok(Some(refusal)) => return Err(ApplyError::Refused(refusal)),
                 Err(e) if e.starts_with("NOT_PORTED:") => {
                     return Err(ApplyError::NotPorted(e["NOT_PORTED:".len()..].to_owned()));
