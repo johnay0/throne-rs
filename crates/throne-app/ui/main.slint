@@ -11,7 +11,8 @@ import { RoutesManager, RouteRow } from "routes_manager.slint";
 import { RuntimeStats, StatRow } from "runtime_stats.slint";
 import { QrDialog } from "qr_dialog.slint";
 import { BackupDialog, BackupParts } from "backup_dialog.slint";
-export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts }
+import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
+export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, OtpRow, OtpForm }
 import { Button, CheckBox, LineEdit, StandardTableView, TabWidget, HorizontalBox, VerticalBox, ListView, Palette } from "std-widgets.slint";
 
 // A tool button that opens its menu below itself, as the QToolButtons with InstantPopup do.
@@ -107,6 +108,14 @@ export component MainWindow inherits Window {
     in property <string> qr-link;
     in-out property <bool> qr-deep;
     callback qr-deep-toggled(bool);
+    // The OTP manager.
+    in-out property <bool> otp-open: false;
+    in property <[OtpRow]> otp-rows;
+    in-out property <bool> otp-editing;
+    in-out property <OtpForm> otp-form;
+    callback otp-clicked(string, int);
+    callback otp-form-changed();
+    callback otp-form-accepted();
     // The Backup dialog.
     in-out property <bool> backup-open: false;
     in-out property <BackupParts> backup-create-parts;
@@ -549,6 +558,16 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    if root.otp-open: OtpManager {
+        rows: root.otp-rows;
+        editing <=> root.otp-editing;
+        form <=> root.otp-form;
+        clicked(what, id) => { root.otp-clicked(what, id); }
+        form-changed => { root.otp-form-changed(); }
+        form-accepted => { root.otp-form-accepted(); }
+        closed => { root.otp-open = false; }
     }
 
     if root.backup-open: BackupDialog {

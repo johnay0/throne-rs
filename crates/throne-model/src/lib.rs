@@ -164,6 +164,7 @@ pub mod validation {
         }
     }
 }
+pub mod otp;
 pub mod route;
 pub mod route_edit;
 pub mod setting_scopes;

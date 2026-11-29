@@ -29,6 +29,7 @@ pub type Result<T> = std::result::Result<T, DbError>;
 
 pub mod backup;
 mod ip_lists;
+pub mod otp;
 mod routes;
 
 pub use ip_lists::IpListEntry;
@@ -350,6 +351,7 @@ impl Database {
         }
         db.apply_migrations()?;
         db.init_ip_lists()?;
+        db.init_otp()?;
         Ok(db)
     }
 

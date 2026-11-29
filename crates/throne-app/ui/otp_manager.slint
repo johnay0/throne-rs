@@ -1,0 +1,119 @@
+// `DialogOtpManager` (entries with their current codes) and `DialogEditOtp` (one entry's fields).
+import { Button, ComboBox, LineEdit, ScrollView, HorizontalBox, VerticalBox, GridBox, Palette } from "std-widgets.slint";
+
+export struct OtpRow {
+    id: int,
+    name: string,
+    code: string,
+    // "12s" for TOTP, "#3" for HOTP.
+    timer: string,
+}
+
+export struct OtpForm {
+    name: string,
+    secret: string,
+    issuer: string,
+    // 0 TOTP, 1 HOTP.
+    type: int,
+    // 0 SHA1, 1 SHA256, 2 SHA512.
+    algorithm: int,
+    digits: string,
+    period: string,
+    counter: string,
+    preview: string,
+    error: string,
+}
+
+export component OtpManager inherits Rectangle {
+    in property <[OtpRow]> rows;
+    in-out property <bool> editing;
+    in-out property <OtpForm> form;
+    // "copy" / "edit" / "delete" an entry; "add", "import", "export".
+    callback clicked(string, int);
+    callback form-changed();
+    callback form-accepted();
+    callback closed();
+
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: min(560px, parent.width - 40px);
+        height: parent.height - 40px;
+        background: Palette.background;
+        border-radius: 6px;
+        if !root.editing: VerticalBox {
+            Text { text: "OTP Manager"; font-weight: 700; }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalBox {
+                    alignment: start;
+                    for r in root.rows: Rectangle {
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        border-radius: 4px;
+                        height: line.preferred-height;
+                        line := HorizontalBox {
+                            Text { text: r.name; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: r.code; font-size: 18px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: r.timer; vertical-alignment: center; min-width: 40px; color: Palette.foreground.transparentize(0.4); }
+                            Button { text: "Copy"; clicked => { root.clicked("copy", r.id); } }
+                            Button { text: "Edit"; clicked => { root.clicked("edit", r.id); } }
+                            Button { text: "Delete"; clicked => { root.clicked("delete", r.id); } }
+                        }
+                    }
+                }
+            }
+            HorizontalBox {
+                padding: 0;
+                Button { text: "Add manually"; clicked => { root.clicked("add", -1); } }
+                Button { text: "Import"; clicked => { root.clicked("import", -1); } }
+                Button { text: "Export"; clicked => { root.clicked("export", -1); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Close"; primary: true; clicked => { root.closed(); } }
+            }
+        }
+        if root.editing: VerticalBox {
+            Text { text: "OTP Entry"; font-weight: 700; }
+            GridBox {
+                Row {
+                    Text { text: "Name"; vertical-alignment: center; }
+                    LineEdit { text <=> root.form.name; placeholder-text: "How you will refer to this OTP"; edited => { root.form-changed(); } }
+                }
+                Row {
+                    Text { text: "Secret"; vertical-alignment: center; }
+                    LineEdit { text <=> root.form.secret; placeholder-text: "Base32 secret"; input-type: password; edited => { root.form-changed(); } }
+                }
+                Row {
+                    Text { text: "Issuer"; vertical-alignment: center; }
+                    LineEdit { text <=> root.form.issuer; placeholder-text: "Optional, kept for import and export"; edited => { root.form-changed(); } }
+                }
+                Row {
+                    Text { text: "Type"; vertical-alignment: center; }
+                    ComboBox { model: ["TOTP (time based)", "HOTP (counter based)"]; current-index <=> root.form.type; selected => { root.form-changed(); } }
+                }
+                Row {
+                    Text { text: "Algorithm"; vertical-alignment: center; }
+                    ComboBox { model: ["SHA1", "SHA256", "SHA512"]; current-index <=> root.form.algorithm; selected => { root.form-changed(); } }
+                }
+                Row {
+                    Text { text: "Digits"; vertical-alignment: center; }
+                    LineEdit { text <=> root.form.digits; edited => { root.form-changed(); } }
+                }
+                Row {
+                    Text { text: root.form.type == 0 ? "Period (seconds)" : "Counter"; vertical-alignment: center; }
+                    if root.form.type == 0: LineEdit { text <=> root.form.period; edited => { root.form-changed(); } }
+                    if root.form.type == 1: LineEdit { text <=> root.form.counter; edited => { root.form-changed(); } }
+                }
+            }
+            Text { text: root.form.preview; }
+            if root.form.error != "": Text { text: root.form.error; color: #d32f2f; wrap: word-wrap; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalBox {
+                alignment: end;
+                padding: 0;
+                Button { text: "Cancel"; clicked => { root.editing = false; } }
+                Button { text: "OK"; primary: true; clicked => { root.form-accepted(); } }
+            }
+        }
+    }
+}

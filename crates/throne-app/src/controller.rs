@@ -15,7 +15,10 @@ use throne_ipc::CoreLaunch;
 use throne_model::{Group, Profile};
 use tokio::runtime::Handle;
 
-use crate::{GroupDialogData, GroupItem, MainWindow, ManagedGroup, RouteRow, SettingRow, StatRow};
+use crate::{
+    GroupDialogData, GroupItem, MainWindow, ManagedGroup, OtpForm, OtpRow, RouteRow, SettingRow,
+    StatRow,
+};
 
 fn to_slint_parts(p: throne_db::backup::Parts) -> crate::BackupParts {
     crate::BackupParts {
@@ -128,6 +131,8 @@ struct View {
     editor: Option<EditorState>,
     /// The last left click on a profile row, for double clicks.
     last_click: Option<(i32, std::time::Instant)>,
+    /// The OTP entry being edited; `None` for a new one.
+    otp_editing: Option<i64>,
 }
 
 /// What the editor edits.
@@ -438,6 +443,18 @@ impl App {
         }
         {
             let ctx = ctx.clone();
+            ui.on_otp_clicked(move |what, id| ctx.otp_clicked(what.as_str(), i64::from(id)));
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_otp_form_changed(move || ctx.otp_form_changed());
+        }
+        {
+            let ctx = ctx.clone();
+            ui.on_otp_form_accepted(move || ctx.otp_form_accepted());
+        }
+        {
+            let ctx = ctx.clone();
             ui.on_manage_groups_clicked(move |what, id| {
                 ctx.manage_groups_clicked(what.as_str(), i64::from(id))
             });
@@ -514,6 +531,7 @@ impl App {
                     ctx.render_connections();
                     ctx.render_graph();
                     ctx.render_runtime_stats();
+                    ctx.render_otp();
                     // `POST /v1/shutdown` / `/v1/restart` through the window's API.
                     let exit = ctx.api.borrow().as_ref().and_then(|a| a.exit_requested());
                     if let Some(restart) = exit {
@@ -2216,6 +2234,275 @@ impl Ctx {
         ui.set_qr_title(throne_model::subscription::display_type_and_name(&p).into());
     }
 
+    /// `DialogOtpManager::refreshOtpCodes`: each entry's code and time left, while the manager shows.
+    fn render_otp(&self) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        if !ui.get_otp_open() {
+            return;
+        }
+        let t = now();
+        let rows: Vec<OtpRow> = db
+            .otp_profiles()
+            .unwrap_or_default()
+            .iter()
+            .map(|p| {
+                let code = throne_model::otp::generate_code(&p.entry, t);
+                OtpRow {
+                    id: p.id as i32,
+                    name: throne_model::otp::display_name(&p.entry).into(),
+                    code: if code.is_empty() {
+                        "invalid".into()
+                    } else {
+                        code.into()
+                    },
+                    timer: match p.entry.kind {
+                        throne_model::otp::Type::Hotp => format!("#{}", p.entry.counter),
+                        throne_model::otp::Type::Totp => {
+                            format!("{}s", throne_model::otp::seconds_remaining(&p.entry, t))
+                        }
+                    }
+                    .into(),
+                }
+            })
+            .collect();
+        ui.set_otp_rows(ModelRc::new(VecModel::from(rows)));
+    }
+
+    fn otp_clicked(&self, what: &str, id: i64) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let profile = db.otp_profile(id).ok().flatten();
+        match what {
+            "copy" => {
+                let Some(p) = profile else { return };
+                let code = throne_model::otp::generate_code(&p.entry, now());
+                if code.is_empty() {
+                    return self.message("No usable code; check the secret.");
+                }
+                match arboard::Clipboard::new().and_then(|mut c| c.set_text(code)) {
+                    Ok(()) => self.log("Copied".into()),
+                    Err(e) => self.message(format!("Could not set the clipboard: {e}")),
+                }
+            }
+            "delete" => {
+                let Some(p) = profile else { return };
+                self.confirm(
+                    &format!(
+                        "Delete \"{}\"? Its secret cannot be recovered.",
+                        throne_model::otp::display_name(&p.entry)
+                    ),
+                    &format!("delete_otp:{id}"),
+                );
+            }
+            "add" | "edit" => {
+                let e = profile
+                    .as_ref()
+                    .map(|p| p.entry.clone())
+                    .unwrap_or_default();
+                self.view.borrow_mut().otp_editing = profile.map(|p| p.id);
+                ui.set_otp_form(OtpForm {
+                    name: e.name.into(),
+                    secret: e.secret.into(),
+                    issuer: e.issuer.into(),
+                    r#type: e.kind as i32,
+                    algorithm: e.algorithm as i32,
+                    digits: e.digits.to_string().into(),
+                    period: e.period.to_string().into(),
+                    counter: e.counter.to_string().into(),
+                    preview: SharedString::new(),
+                    error: SharedString::new(),
+                });
+                self.otp_form_changed();
+                ui.set_otp_editing(true);
+            }
+            // `importOtpFromClipboard` → `importOtpEntries`.
+            "import" => {
+                let text = arboard::Clipboard::new()
+                    .and_then(|mut c| c.get_text())
+                    .unwrap_or_default();
+                if text.trim().is_empty() {
+                    return self.message("Clipboard is empty.");
+                }
+                self.import_otp(&text);
+            }
+            // `exportOtpAsJson`, to a file in the home folder.
+            "export" => {
+                let entries: Vec<_> = db
+                    .otp_profiles()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| p.entry)
+                    .collect();
+                let home = std::env::var("HOME")
+                    .or_else(|_| std::env::var("USERPROFILE"))
+                    .unwrap_or_default();
+                let path = PathBuf::from(home).join("throne-otp.json");
+                match std::fs::write(&path, throne_model::otp::export_json(&entries)) {
+                    Ok(()) => self.message(format!(
+                        "Exported {} OTP entries to {}",
+                        entries.len(),
+                        path.display()
+                    )),
+                    Err(e) => self.message(format!("Cannot write to: {} ({e})", path.display())),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `importOtpEntries`: usable, new entries are added; the rest are listed.
+    fn import_otp(&self, text: &str) {
+        let Some(db) = self.db() else { return };
+        let mut reasons = Vec::new();
+        let entries = throne_model::otp::parse_any(text, &mut reasons);
+        let notice = |summary: String, reasons: &[String]| {
+            let mut text = summary;
+            if !reasons.is_empty() {
+                text += "\n\nNot imported:\n";
+                text += &reasons
+                    .iter()
+                    .take(10)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if reasons.len() > 10 {
+                    text += &format!("\n…and {} more", reasons.len() - 10);
+                }
+            }
+            text
+        };
+        if entries.is_empty() {
+            let summary = if reasons.is_empty() {
+                "Nothing to import."
+            } else {
+                "Nothing could be imported."
+            };
+            return self.message(notice(summary.into(), &reasons));
+        }
+        let existing = db.otp_profiles().unwrap_or_default();
+        let mut taken: Vec<String> = existing.iter().map(|p| p.entry.name.clone()).collect();
+        let label = |e: &throne_model::otp::Entry| {
+            if !e.name.is_empty() {
+                e.name.clone()
+            } else if !e.issuer.is_empty() {
+                e.issuer.clone()
+            } else {
+                "Unnamed secret".into()
+            }
+        };
+        let mut added = 0;
+        for mut e in entries {
+            if let Some(problem) = throne_model::otp::validate(&e) {
+                reasons.push(format!("{}: {problem}", label(&e)));
+                continue;
+            }
+            // Same secret and name is the same account; a bare secret arrives unnamed, so secret alone decides.
+            if existing.iter().any(|o| {
+                o.entry.secret == e.secret && (e.name.is_empty() || o.entry.name == e.name)
+            }) {
+                reasons.push(format!("{}: already in the list.", label(&e)));
+                continue;
+            }
+            if e.name.is_empty() {
+                e.name = "OTP".into();
+                let mut n = 2;
+                while taken.contains(&e.name) {
+                    e.name = format!("OTP {n}");
+                    n += 1;
+                }
+            }
+            taken.push(e.name.clone());
+            match db.add_otp_profile(e.clone()) {
+                Ok(_) => added += 1,
+                Err(_) => reasons.push(format!("{}: could not be stored.", label(&e))),
+            }
+        }
+        self.render_otp();
+        self.message(notice(format!("OTP entries imported: {added}."), &reasons));
+    }
+
+    /// The entry the edit form describes, or why it cannot be saved (`DialogEditOtp::readEntry`).
+    fn otp_form_entry(form: &OtpForm) -> Result<throne_model::otp::Entry, String> {
+        use throne_model::otp;
+        let e = otp::Entry {
+            name: form.name.trim().to_owned(),
+            issuer: form.issuer.trim().to_owned(),
+            secret: otp::normalize_secret(&form.secret),
+            algorithm: otp::Algorithm::from_index(i64::from(form.algorithm)),
+            kind: otp::Type::from_index(i64::from(form.r#type)),
+            digits: form.digits.trim().parse().unwrap_or(0),
+            period: form.period.trim().parse().unwrap_or(0),
+            counter: form.counter.trim().parse().unwrap_or(-1),
+        };
+        if e.name.is_empty() {
+            return Err("Name cannot be empty".into());
+        }
+        if form.secret.trim().is_empty() {
+            return Err("Secret is empty".into());
+        }
+        if e.secret.is_empty() {
+            return Err("Secret is not valid base32".into());
+        }
+        if e.kind == otp::Type::Hotp && e.counter < 0 {
+            return Err("Counter must be 0 or more".into());
+        }
+        otp::validate(&e).map_or(Ok(e), Err)
+    }
+
+    /// The preview line: "Current code: 123456 (12s)".
+    fn otp_form_changed(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let mut form = ui.get_otp_form();
+        let probe = OtpForm {
+            name: "x".into(),
+            ..form.clone()
+        };
+        let preview = match Self::otp_form_entry(&probe) {
+            Err(_) => "No code yet".to_owned(),
+            Ok(e) => {
+                let t = now();
+                let code = throne_model::otp::generate_code(&e, t);
+                match e.kind {
+                    throne_model::otp::Type::Hotp => format!("Current code: {code}"),
+                    throne_model::otp::Type::Totp => format!(
+                        "Current code: {code} ({}s)",
+                        throne_model::otp::seconds_remaining(&e, t)
+                    ),
+                }
+            }
+        };
+        form.preview = preview.into();
+        form.error = SharedString::new();
+        ui.set_otp_form(form);
+    }
+
+    fn otp_form_accepted(&self) {
+        let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else {
+            return;
+        };
+        let mut form = ui.get_otp_form();
+        let entry = match Self::otp_form_entry(&form) {
+            Ok(e) => e,
+            Err(e) => {
+                form.error = e.into();
+                return ui.set_otp_form(form);
+            }
+        };
+        let editing = self.view.borrow().otp_editing;
+        let saved = match editing {
+            Some(id) => db.save_otp_profile(&throne_db::otp::OtpProfile { id, entry }),
+            None => db.add_otp_profile(entry).map(|_| ()),
+        };
+        if saved.is_err() {
+            return self.message("Failed to store the OTP entry.");
+        }
+        ui.set_otp_editing(false);
+        self.render_otp();
+    }
+
     /// `QMessageBox::question`: Yes runs `action`.
     fn confirm(&self, text: &str, action: &str) {
         if let Some(ui) = self.ui.upgrade() {
@@ -2587,6 +2874,19 @@ impl Ctx {
                 env!("CARGO_PKG_VERSION")
             )),
             "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            "menu_otp_manager" => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_otp_editing(false);
+                    ui.set_otp_open(true);
+                }
+                self.render_otp();
+            }
+            id if id.starts_with("delete_otp:") => {
+                if let (Ok(id), Some(db)) = (id["delete_otp:".len()..].parse(), self.db()) {
+                    let _ = db.delete_otp_profile(id);
+                }
+                self.render_otp();
+            }
             // Basic Settings' Backup tab: the parts last used (`backup_parts`), every part at first.
             "menu_backup" => {
                 let (Some(ui), Some(db)) = (self.ui.upgrade(), self.db()) else { return };
@@ -2905,7 +3205,6 @@ impl Ctx {
                 "menu_remove_invalid" | "menu_remove_insecure" => "This clean-up",
                 "actionAuto_Selector" => "Auto Selector stats",
                 "menu_open_dashboard" => "The web dashboard",
-                "menu_otp_manager" => "The OTP manager",
                 "actionTraffic_Stats" => "Traffic statistics",
                 _ => "This action",
             }),
