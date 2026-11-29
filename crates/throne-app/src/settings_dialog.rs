@@ -14,6 +14,40 @@ pub enum Kind {
     Text(Rule),
     /// A combo box: the shown options, and what is stored for each (the index when `None`).
     Choice(&'static [&'static str], Option<&'static [&'static str]>),
+    /// A list, one item per line (`bindLines`), each checked by the rule.
+    Lines(Rule),
+}
+
+/// Which dialog a field list belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dialog {
+    /// `DialogBasicSettings`.
+    Basic,
+    /// `DialogVPNSettings`.
+    Tun,
+}
+
+impl Dialog {
+    pub fn title(self) -> &'static str {
+        match self {
+            Dialog::Basic => "Basic Settings",
+            Dialog::Tun => "Tun Settings",
+        }
+    }
+
+    pub fn tabs(self) -> &'static [&'static str] {
+        match self {
+            Dialog::Basic => TABS,
+            Dialog::Tun => &["Tun"],
+        }
+    }
+
+    pub fn fields(self) -> Vec<Field> {
+        match self {
+            Dialog::Basic => fields(),
+            Dialog::Tun => tun_fields(),
+        }
+    }
 }
 
 /// A field's validation (`bindValidation`).
@@ -38,6 +72,10 @@ pub enum Rule {
     Host,
     /// 0 means 123.
     NtpPort,
+    /// `Rules::Cidr(family)`: 4, 6, or 0 for either.
+    Cidr(u8),
+    /// A private range to bypass: a CIDR that is not a default route.
+    PrivateRange,
 }
 
 pub struct Field {
@@ -751,6 +789,113 @@ pub fn fields() -> Vec<Field> {
     ]
 }
 
+/// `DialogVPNSettings`: MTU, the Tun switches, its addresses and the private ranges it bypasses.
+pub fn tun_fields() -> Vec<Field> {
+    use Kind::*;
+    use Rule::*;
+    let f = |section, label, key, kind, default, tip| Field {
+        tab: "Tun",
+        section,
+        label,
+        key,
+        kind,
+        default,
+        restart: true,
+        tip,
+    };
+    let mut list = vec![
+        f("Tun", "MTU", "vpn_mtu", Text(Int(1000, 10000)), "1500", ""),
+        f("Tun", "Enable IPv6", "vpn_ipv6", Check, "false", ""),
+        f(
+            "Tun",
+            "Strict route",
+            "vpn_strict_route",
+            Check,
+            if cfg!(windows) { "true" } else { "false" },
+            "",
+        ),
+        f(
+            "Tun",
+            "Enable Tun routing",
+            "enable_tun_routing",
+            Check,
+            "false",
+            "Also exclude direct IPs and rule-sets in OS routing; big rule-sets cost CPU.",
+        ),
+    ];
+    // `UnavailableWidgets`: auto redirect is Linux-only.
+    if cfg!(target_os = "linux") {
+        list.push(f(
+            "Tun",
+            "Auto redirect",
+            "vpn_auto_redirect",
+            Check,
+            "true",
+            "Faster Tun routing with nftables; this machine can't act as a gateway.",
+        ));
+    }
+    list.extend([
+        f(
+            "Tun",
+            "L3 bridge bypass",
+            "vpn_l3_bridge",
+            Check,
+            "false",
+            "Forward bypassed UDP and ICMP straight out, keeping NAT intact for games.",
+        ),
+        f(
+            "Tun Address",
+            "IPv4 CIDR",
+            "vpn_tun_ipv4_cidr",
+            Text(Cidr(4)),
+            "172.19.0.1/24",
+            "",
+        ),
+        f(
+            "Tun Address",
+            "IPv6 CIDR",
+            "vpn_tun_ipv6_cidr",
+            Text(Cidr(6)),
+            "fdfe:dcba:9876::1/96",
+            "",
+        ),
+        f(
+            "Private Range Bypass",
+            "Private Range Bypass",
+            "private_range_bypass",
+            Check,
+            "true",
+            "",
+        ),
+        f(
+            "Private Range Bypass",
+            "",
+            "vpn_private_ranges",
+            Lines(PrivateRange),
+            DEFAULT_PRIVATE_RANGES,
+            "",
+        ),
+    ]);
+    list
+}
+
+/// `defaultTunPrivateRanges`, as stored.
+const DEFAULT_PRIVATE_RANGES: &str = r#"["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16","224.0.0.0/4","fc00::/7","fe80::/10","ff00::/8"]"#;
+
+/// `WithPrefixLength`: older builds saved bare addresses.
+fn with_prefix_length(saved: &str) -> String {
+    let range = saved.trim();
+    if range.contains('/') {
+        range.to_owned()
+    } else if validation::is_ipv4(range) {
+        format!("{range}/32")
+    } else if validation::is_ipv6(range) && !range.contains('%') {
+        format!("{range}/128")
+    } else {
+        range.to_owned()
+    }
+}
+
 /// The values as the widgets show them: text fields their text, checks "true"/"false", choices the
 /// stored value. `log_exclude_regex` shows its patterns joined by `|`; `sub_auto_update` its magnitude.
 pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
@@ -772,6 +917,15 @@ pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
             "log_exclude_regex" => serde_json::from_str::<Vec<String>>(&stored(f.key, "[]"))
                 .unwrap_or_default()
                 .join("|"),
+            "private_range_bypass" => {
+                (stored("disable_private_range_bypass", "false") != "true").to_string()
+            }
+            "vpn_private_ranges" => serde_json::from_str::<Vec<String>>(&stored(f.key, f.default))
+                .unwrap_or_default()
+                .iter()
+                .map(|r| with_prefix_length(r))
+                .collect::<Vec<_>>()
+                .join("\n"),
             key => {
                 let v = stored(key, f.default);
                 match f.kind {
@@ -792,13 +946,16 @@ pub fn load(db: &Database, fields: &[Field]) -> Vec<String> {
         .collect()
 }
 
-/// The stored text of each field (`accept`): trimmed text, the auto-update sign, the regex list.
+/// The stored text of each field (`accept`): trimmed text, the auto-update sign, the regex list. The
+/// private ranges are left out while their bypass is off (the list is disabled, so neither checked nor saved).
 pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)> {
     let enabled = value(fields, values, "sub_auto_update_enable") == "true";
+    let bypass_off = value(fields, values, "private_range_bypass") == "false";
     fields
         .iter()
         .zip(values)
         .filter(|(f, _)| f.key != "sub_auto_update_enable")
+        .filter(|(f, _)| !(bypass_off && f.key == "vpn_private_ranges"))
         .map(|(f, v)| {
             let v = v.trim();
             let text = match f.key {
@@ -808,9 +965,109 @@ pub fn stored(fields: &[Field], values: &[String]) -> Vec<(&'static str, String)
                 }
                 "log_exclude_regex" if v.is_empty() => "[]".to_owned(),
                 "log_exclude_regex" => serde_json::to_string(&[v]).unwrap_or_default(),
+                "vpn_private_ranges" => serde_json::to_string(
+                    &v.lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap_or_default(),
                 _ => v.to_owned(),
             };
-            (f.key, text)
+            let key = match f.key {
+                "private_range_bypass" => {
+                    return ("disable_private_range_bypass", (v != "true").to_string());
+                }
+                key => key,
+            };
+            (key, text)
+        })
+        .collect()
+}
+
+/// `Validation::Cidr(text, family)` on a non-empty value.
+fn cidr_problem(t: &str, family: u8) -> Option<String> {
+    let need_prefix =
+        || "Use an address with a prefix length, for example 10.0.0.0/8 or fd00::/8.".to_owned();
+    let Some((ip, bits)) = t.rsplit_once('/') else {
+        return Some(need_prefix());
+    };
+    let (v4, v6) = (validation::is_ipv4(ip), validation::is_ipv6(ip));
+    let ip_message = match family {
+        4 => "Not a valid IPv4 address (four numbers from 0 to 255 separated by dots).",
+        6 => "Not a valid IPv6 address.",
+        _ => "Not a valid IP address.",
+    };
+    if !(v4 || v6) || (family == 4 && !v4) || (family == 6 && !v6) {
+        return Some(ip_message.into());
+    }
+    if ip.contains('%') {
+        return Some("An IPv6 zone (the part starting with %) is not allowed here.".into());
+    }
+    if bits.contains('.') {
+        return Some("Use a prefix length instead of a netmask, for example 10.0.0.0/8.".into());
+    }
+    if bits.is_empty() || !bits.chars().all(|c| c.is_ascii_digit()) {
+        return Some(need_prefix());
+    }
+    if bits.len() > 1 && bits.starts_with('0') {
+        return Some("Write the prefix length without leading zeros.".into());
+    }
+    let max = if v4 { 32 } else { 128 };
+    if bits.len() > 3 || bits.parse::<u32>().unwrap_or(u32::MAX) > max {
+        return Some(format!("The prefix length must be from 0 to {max}."));
+    }
+    None
+}
+
+/// `formElide`.
+fn elide(text: &str, max: usize) -> String {
+    if text.chars().count() > max {
+        format!("{}…", text.chars().take(max - 1).collect::<String>())
+    } else {
+        text.to_owned()
+    }
+}
+
+/// `linesMessage`: the first bad line, and how many more there are.
+fn lines_problem(rule: Rule, text: &str) -> Option<String> {
+    let mut first = None;
+    let mut count = 0;
+    for (n, line) in text.split('\n').enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(message) = rule_problem(rule, line) {
+            count += 1;
+            if first.is_none() {
+                first = Some(format!(
+                    "Line {} (\"{}\"): {message}",
+                    n + 1,
+                    elide(line, 40)
+                ));
+            }
+        }
+    }
+    first.map(|f| {
+        if count > 1 {
+            format!("{f} {} more line(s) have problems.", count - 1)
+        } else {
+            f
+        }
+    })
+}
+
+/// Problems that do not stop OK (`Severity::Warning`).
+pub fn warnings(fields: &[Field], values: &[String]) -> Vec<Option<String>> {
+    let v = |key| value(fields, values, key);
+    fields
+        .iter()
+        .map(|f| match f.key {
+            "vpn_mtu" if v("vpn_ipv6") == "true" => to_int(v("vpn_mtu"))
+                .filter(|m| (1000..1280).contains(m))
+                .map(|_| "IPv6 needs an MTU of at least 1280; below that the system may drop IPv6 from the Tun.".into()),
+            _ => None,
         })
         .collect()
 }
@@ -935,6 +1192,14 @@ fn rule_problem(rule: Rule, text: &str) -> Option<String> {
         Rule::Host => host_problem(t),
         Rule::NtpPort if to_int(t) == Some(0) => None,
         Rule::NtpPort => port_problem(t, false),
+        Rule::Cidr(_) if t.is_empty() => Some(validation::REQUIRED.into()),
+        Rule::Cidr(family) => cidr_problem(t, family),
+        Rule::PrivateRange => cidr_problem(t, 0).or_else(|| {
+            // Excluding a default route leaves the Tun with no routes at all.
+            t.rsplit_once('/')
+                .filter(|(_, bits)| *bits == "0")
+                .map(|_| "This covers every address, which would stop Tun from routing anything.".into())
+        }),
     }
 }
 
@@ -951,7 +1216,9 @@ pub fn problems(
         .map(|(f, text)| match (f.key, f.kind) {
             ("simple_dl_url", _) if v("speed_test_mode") != "3" => None,
             ("sub_auto_update", _) if v("sub_auto_update_enable") != "true" => None,
+            ("vpn_private_ranges", _) if v("private_range_bypass") == "false" => None,
             (_, Kind::Text(rule)) => rule_problem(rule, text),
+            (_, Kind::Lines(rule)) => lines_problem(rule, text),
             _ => None,
         })
         .collect();
@@ -1028,6 +1295,48 @@ mod tests {
         );
         assert_eq!(rule_problem(Rule::HwidParams, "hwid=1,osVersion=14"), None);
         assert_eq!(rule_problem(Rule::NtpPort, "0"), None);
+    }
+
+    #[test]
+    fn tun_rules() {
+        assert_eq!(
+            cidr_problem("10.0.0.1", 4).as_deref(),
+            Some("Use an address with a prefix length, for example 10.0.0.0/8 or fd00::/8.")
+        );
+        assert_eq!(
+            cidr_problem("fd00::/8", 4).as_deref(),
+            Some("Not a valid IPv4 address (four numbers from 0 to 255 separated by dots).")
+        );
+        assert_eq!(
+            cidr_problem("10.0.0.0/255.0.0.0", 0).as_deref(),
+            Some("Use a prefix length instead of a netmask, for example 10.0.0.0/8.")
+        );
+        assert_eq!(
+            cidr_problem("10.0.0.0/08", 0).as_deref(),
+            Some("Write the prefix length without leading zeros.")
+        );
+        assert_eq!(
+            cidr_problem("10.0.0.0/33", 0).as_deref(),
+            Some("The prefix length must be from 0 to 32.")
+        );
+        assert_eq!(
+            lines_problem(Rule::PrivateRange, "10.0.0.0/8\n\n0.0.0.0/0\nbad"),
+            Some("Line 3 (\"0.0.0.0/0\"): This covers every address, which would stop Tun from routing anything. 1 more line(s) have problems.".into())
+        );
+        let fields = tun_fields();
+        let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();
+        let at = |k: &str| fields.iter().position(|f| f.key == k).unwrap();
+        values[at("vpn_ipv6")] = "true".into();
+        values[at("vpn_mtu")] = "1200".into();
+        assert!(warnings(&fields, &values)[at("vpn_mtu")].is_some());
+        values[at("private_range_bypass")] = "false".into();
+        values[at("vpn_private_ranges")] = "10.0.0.0/8\nfd00::/8".into();
+        let s = stored(&fields, &values);
+        assert!(s.iter().all(|(k, _)| *k != "vpn_private_ranges"));
+        assert!(s.contains(&("disable_private_range_bypass", "true".into())));
+        values[at("private_range_bypass")] = "true".into();
+        let s = stored(&fields, &values);
+        assert!(s.contains(&("vpn_private_ranges", "[\"10.0.0.0/8\",\"fd00::/8\"]".into())));
     }
 
     #[test]

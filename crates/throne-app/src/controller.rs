@@ -49,6 +49,7 @@ struct View {
 }
 
 struct SettingsState {
+    dialog: crate::settings_dialog::Dialog,
     fields: Vec<crate::settings_dialog::Field>,
     loaded: Vec<String>,
     values: Vec<String>,
@@ -1221,11 +1222,12 @@ impl Ctx {
     }
 
     /// `DialogBasicSettings`: every field loaded from the settings table.
-    fn open_settings(&self) {
+    fn open_settings(&self, dialog: crate::settings_dialog::Dialog) {
         let Some(db) = self.db() else { return };
-        let fields = crate::settings_dialog::fields();
+        let fields = dialog.fields();
         let loaded = crate::settings_dialog::load(&db, &fields);
         self.view.borrow_mut().settings = Some(SettingsState {
+            dialog,
             values: loaded.clone(),
             loaded,
             fields,
@@ -1235,12 +1237,13 @@ impl Ctx {
         });
         if let Some(ui) = self.ui.upgrade() {
             ui.set_settings_tabs(ModelRc::new(VecModel::from(
-                crate::settings_dialog::TABS
+                dialog
+                    .tabs()
                     .iter()
                     .map(|t| SharedString::from(*t))
                     .collect::<Vec<_>>(),
             )));
-            ui.set_settings_title("Basic Settings".into());
+            ui.set_settings_title(dialog.title().into());
         }
         self.settings_tab(0);
     }
@@ -1273,11 +1276,13 @@ impl Ctx {
         f: &crate::settings_dialog::Field,
         value: &str,
         error: Option<String>,
+        warning: Option<String>,
     ) -> SettingRow {
         use crate::settings_dialog::Kind;
         let (kind, options, index) = match f.kind {
             Kind::Check => (1, Vec::new(), 0),
             Kind::Text(_) => (2, Vec::new(), 0),
+            Kind::Lines(_) => (4, Vec::new(), 0),
             Kind::Choice(shown, stored) => {
                 let index = match stored {
                     Some(stored) => stored.iter().position(|s| *s == value).unwrap_or(0),
@@ -1298,6 +1303,7 @@ impl Ctx {
             options: ModelRc::new(VecModel::from(options)),
             index,
             error: error.unwrap_or_default().into(),
+            warning: warning.unwrap_or_default().into(),
             tip: f.tip.into(),
         }
     }
@@ -1309,11 +1315,12 @@ impl Ctx {
         let Some(st) = view.settings.as_mut() else {
             return;
         };
-        let Some(name) = crate::settings_dialog::TABS.get(tab) else {
+        let Some(name) = st.dialog.tabs().get(tab) else {
             return;
         };
         st.tab = tab;
         let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
+        let warnings = crate::settings_dialog::warnings(&st.fields, &st.values);
         let (mut rows, mut row_fields, mut section) = (Vec::new(), Vec::new(), "");
         for (i, f) in st.fields.iter().enumerate().filter(|(_, f)| f.tab == *name) {
             if f.section != section {
@@ -1325,7 +1332,12 @@ impl Ctx {
                 });
                 row_fields.push(None);
             }
-            rows.push(Self::settings_row(f, &st.values[i], problems[i].clone()));
+            rows.push(Self::settings_row(
+                f,
+                &st.values[i],
+                problems[i].clone(),
+                warnings[i].clone(),
+            ));
             row_fields.push(Some(i));
         }
         st.rows = Rc::new(VecModel::from(rows));
@@ -1350,14 +1362,17 @@ impl Ctx {
         };
         st.values[field] = value;
         let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
+        let warnings = crate::settings_dialog::warnings(&st.fields, &st.values);
         for (r, f) in st.row_fields.iter().enumerate() {
             let Some(f) = *f else { continue };
             let Some(mut data) = st.rows.row_data(r) else {
                 continue;
             };
             let error: SharedString = problems[f].clone().unwrap_or_default().into();
-            if r == row || data.error != error {
+            let warning: SharedString = warnings[f].clone().unwrap_or_default().into();
+            if r == row || data.error != error || data.warning != warning {
                 data.error = error;
+                data.warning = warning;
                 if r == row {
                     data.text = st.values[f].as_str().into();
                     data.checked = st.values[f] == "true";
@@ -1395,28 +1410,28 @@ impl Ctx {
                 return;
             };
             let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
-            let first_bad = problems
-                .iter()
-                .position(Option::is_some)
-                .map(|i| st.fields[i].tab);
-            let before = crate::settings_dialog::stored(&st.fields, &st.loaded);
-            let after = crate::settings_dialog::stored(&st.fields, &st.values);
-            let changed: Vec<(&'static str, String)> = after
-                .into_iter()
-                .zip(before)
-                .filter(|(a, b)| a.1 != b.1)
-                .map(|(a, _)| a)
-                .collect();
+            let tabs = st.dialog.tabs();
+            let first_bad = problems.iter().position(Option::is_some).map(|i| {
+                tabs.iter()
+                    .position(|t| *t == st.fields[i].tab)
+                    .unwrap_or(0)
+            });
+            // By key: a list whose switch is off is left out of `stored` and stays as it was.
+            let before: std::collections::HashMap<_, _> =
+                crate::settings_dialog::stored(&st.fields, &st.loaded)
+                    .into_iter()
+                    .collect();
+            let changed: Vec<(&'static str, String)> =
+                crate::settings_dialog::stored(&st.fields, &st.values)
+                    .into_iter()
+                    .filter(|(k, v)| before.get(k) != Some(v))
+                    .collect();
             let restart = changed
                 .iter()
                 .any(|(k, _)| st.fields.iter().any(|f| f.key == *k && f.restart));
             (first_bad, changed, restart)
         };
-        if let Some(tab) = first_bad {
-            let index = crate::settings_dialog::TABS
-                .iter()
-                .position(|t| *t == tab)
-                .unwrap_or(0);
+        if let Some(index) = first_bad {
             self.settings_tab(index);
             return;
         }
@@ -1664,7 +1679,8 @@ impl Ctx {
                 "Throne (throne-rs) {}\nA Rust rewrite of Throne 1.4.5.\nhttps://github.com/johnay0/throne-rs",
                 env!("CARGO_PKG_VERSION")
             )),
-            "menu_basic_settings" => self.open_settings(),
+            "menu_basic_settings" => self.open_settings(crate::settings_dialog::Dialog::Basic),
+            "menu_vpn_settings" => self.open_settings(crate::settings_dialog::Dialog::Tun),
             "settings_accept" => self.settings_accepted(),
             tab if tab.starts_with("settings_tab_") => {
                 if let Ok(i) = tab["settings_tab_".len()..].parse() {
@@ -1741,7 +1757,7 @@ impl Ctx {
                 "menu_scan_qr" | "menu_qr" => "QR codes",
                 "actionStart_with_system" => "Start with system",
                 "actionCheck_For_Update" => "The updater",
-                "menu_routing_settings" | "menu_vpn_settings" | "menu_preset_settings"
+                "menu_routing_settings" | "menu_preset_settings"
                 | "menu_integration_settings" => "The settings dialogs",
                 "menu_edit" => "The profile editor",
                 "menu_find_warp_endpoint" => "The WARP endpoint finder",
