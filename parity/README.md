@@ -52,7 +52,8 @@ python3 -I parity/extract_srslist.py Throne-1.4.5/Throne > crates/throne-config/
 `throne-parity import` imports every file of `import/` twice: with headless Throne 1.4.5
 (`Throne --headless`, then `thronectl --json import FILE`) and with `Throne --import FILE`. It compares
 the import reports (imported/failed/group) and every stored profile row (`type`, `name`, `gid`,
-`outbound_json`), paired by name in order, and each profile's share link: 1.4.5's from `GET /v1/profiles/{id}/config`, throne-rs's from `Throne --export-links`. Entries throne-rs cannot import yet are listed by it as
+`outbound_json`), paired by name in order, the diagnostics (`warned` and the grouped `issues`; a gap where
+throne-rs lists the profile types as `diagnostics_unported`), and each profile's share link: 1.4.5's from `GET /v1/profiles/{id}/config`, throne-rs's from `Throne --export-links`. Entries throne-rs cannot import yet are listed by it as
 `unported` and count as gaps. `import-baseline.json` is its ratchet.
 
 ```sh
@@ -82,7 +83,9 @@ target/debug/throne-parity sub --reference /path/to/Throne-1.4.5-dir --candidate
 format in `tools/throne-parity/src/api.rs`; `api-baseline.json` is its ratchet). A scenario can also seed
 both databases with `"sql"` before the start (state the API cannot create, such as an OpenVPN profile or a
 remote routing profile), compare the stored routing profiles, rules and group routing row for row with
-`"db": true`, and dump and compare every config both apps would then build with `"dump": true`.
+`"db": true`, and dump and compare every config both apps would then build with `"dump": true`. A 501 `not_ported` answer is a gap, and so is an
+import answer that differs only where throne-rs names the profile types whose diagnostics it does not port
+(`diagnostics_unported`, a throne-rs-only key the comparison drops).
 
 ```sh
 target/debug/throne-parity api --reference /path/to/Throne-1.4.5-dir --candidate target/debug/Throne

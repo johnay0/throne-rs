@@ -2,7 +2,7 @@
 //! with the parts of `RouteProfile` and `RouteRule` it relies on (simple rules, endpoint rules, attribute
 //! reading and writing, validation). The database and the profiles it looks at come in through [`RouteEnv`].
 
-mod checks;
+pub(crate) mod checks;
 mod regex;
 
 use serde_json::{Map, Value, json};

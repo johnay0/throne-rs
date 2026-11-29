@@ -1,0 +1,76 @@
+{
+ "description": "Profile config editing while a profile runs (restart_needed) and while a test runs (busy).",
+ "sql": [
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (50, 'chain', 'ch', 1, '{\"list\": [1, 2], \"name\": \"ch\", \"type\": \"chain\"}')"
+ ],
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "socks5://127.0.0.1:1#a\nsocks5://127.0.0.1:2#b\nsocks5://127.0.0.1:3#c\nsocks5://10.255.255.1:1080#slow"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "link": "socks5://127.0.0.1:33#c2"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/connection",
+   {
+    "profile": 50
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "link": "socks5://127.0.0.1:34#c3"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "link": "socks5://127.0.0.1:22#b2"
+   }
+  ],
+  [
+   "GET",
+   "/v1/status",
+   null
+  ],
+  [
+   "DELETE",
+   "/v1/connection",
+   null
+  ],
+  [
+   "POST",
+   "/v1/tests",
+   {
+    "kind": "latency",
+    "profiles": [
+     4
+    ]
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "link": "socks5://10.255.255.1:1081#slow2"
+   }
+  ],
+  [
+   "DELETE",
+   "/v1/tests/1",
+   null
+  ]
+ ]
+}

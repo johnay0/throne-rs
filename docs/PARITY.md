@@ -14,7 +14,8 @@ Legend: ✅ done · 🟡 partial · ⬜ not started · ➖ kept as is (Go core, 
 2. **Same config.** For every profile/route/settings combination in the corpus, throne-rs generates the
    same sing-box and xray JSON as `Throne -dump-configs` (compared as JSON values, not text).
 3. **Same import.** A link/subscription corpus (one file per scheme and format) imports to the same
-   `outbound_json` as Throne's `ParseFromLink`/`SubscriptionParser`, including diagnostics.
+   `outbound_json` as Throne's `ParseFromLink`/`SubscriptionParser`, including diagnostics (`warned` and the grouped
+   `issues` of the import report).
 4. **Same wire.** The core IPC and the Throne API are byte-compatible: the unmodified 1.4.5 `ThroneCore`,
    `thronectl` and ThroneForAndroid work against throne-rs.
 5. **Same UI surface.** Every window, menu action and setting listed in §5 exists and behaves the same,
@@ -102,7 +103,7 @@ Each type needs: JSON load/save, share-link import **and export**, Clash import,
 | Multiplex (tri-state with the global preset, custom settings, brutal), dial fields, QUIC fields with the HTTP/2 & QUIC preset | `common/*.cpp` | ✅ |
 | DnsTunnel, ResolverSource (dnst:// codec, resolver lines, ranges, URL resolvers with the uTLS preset, build) | `common/*.cpp` | ✅ (resolver IP lists ⬜: no IP-list database yet) |
 | xray stream settings: link, Xray JSON and Clash parse (case-folded keys, sing-box-fork spellings, Python-repr `extra`, download legs, finalmask upgrades, legacy mKCP masks), export, `Validate`, `StripForeignState`, build (download-leg binding, dialerProxy, system CA); xray mux tri-state with the preset | `xrayStreamSetting.cpp`, `xrayMultiplex.cpp` | ✅ (XDNS resolver lists ⬜) |
-| Parse diagnostics (errors/warnings per field, translated) | `ParseDiagnostics.cpp` | 🟡 (hard errors only) |
+| Parse diagnostics (errors/warnings per field, translated) | `ParseDiagnostics.cpp`, `ImportReport.cpp`, per-type `Validate` | 🟡 (`Validation::Issue` lists, the `ParseDiag` scope and the grouped import report, compared by `throne-parity import`/`api`, for socks, http, shadowsocks, trojan, vmess, vless, anytls, tuic, shadowtls and chains, from links and sing-box JSON; the other types keep first-error refusals and are reported as `diagnostics_unported`; Clash `ParseFromClash` reports ⬜; translations ⬜) |
 | Subscription: `ParseDocument` decoding (base64, wrapped base64, base64 per line), line items, comments, unknown-scheme refusals, case-sensitive schemes | `SubscriptionParser.cpp`, `SubscriptionScan.hpp` | ✅ |
 | Import sanitizers and validation: values sing-box refuses dropped on import (durations, TLS versions/suites/curves/fingerprints, mux protocol, flows, packet encodings, …); server, port, required keys, UUIDs, Shadowsocks methods and 2022 keys, WireGuard keys/addresses refuse | `ParseFromJson`, per-type `Validate` | 🟡 (ported types) |
 | `profiles.type` as the registry id (`hysteria` for both versions), bean type kept apart | `ProfilesRepo.cpp` | ✅ |
@@ -168,7 +169,7 @@ challenges + OTP auto-answer, WARP register/toggle/find endpoint, resolver scann
 resolve domains, diagnostics capture, rule-set/geo asset updates, dashboard install, autorun, URL scheme
 and file associations, global hotkeys, single instance with URL hand-over, data-dir lock, updater,
 ✅ backup/restore (`.thrbackup`, both ways with 1.4.5; OpenVPN and OpenConnect archives checked as 1.4.5 checks them; restoring custom or Xray VLESS profiles through the API ⬜), WebDAV backup, headless mode (`--headless`, systemd/SCM, sd_notify,
-preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP), Throne API server (✅ wire protocol and keys; ✅ status, groups, profiles, connection, modes, routes list/activate, routing-profile schema, read, create, update and delete, tests (latency, exit IP, speed, services) with cancel, results, import, groups add/update/delete, profiles delete, profile config, settings get/put, logs, events, live and traffic stats, connections list/close, backups and restores (`.thrbackup` read and written by both 1.4.5 and throne-rs), WARP status/switch/register (registration untested live), rule-set and geo asset updates, restart, shutdown, proven response-for-response by `throne-parity api`; ⬜ profile config editing).
+preflight; ✅ `--headless`, resume and `--no-resume`, restart modes and SIGHUP), Throne API server (✅ wire protocol and keys; ✅ status, groups, profiles, connection, modes, routes list/activate, routing-profile schema, read, create, update and delete, tests (latency, exit IP, speed, services) with cancel, results, import, groups add/update/delete, profiles delete, profile config read (with `editable`/`reason`) and editing (`PUT /v1/profiles/{id}/config` for the types whose diagnostics are ported; the others, Xray VLESS and custom profiles whose foreign state cannot be named yet, answer 501), settings get/put, logs, events, live and traffic stats, connections list/close, backups and restores (`.thrbackup` read and written by both 1.4.5 and throne-rs), WARP status/switch/register (registration untested live), rule-set and geo asset updates, restart, shutdown, proven response-for-response by `throne-parity api`).
 
 ## 6. UI (`src/ui`, `include/ui`)
 

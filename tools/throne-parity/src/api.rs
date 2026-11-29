@@ -292,9 +292,27 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
                 call[0].as_str().unwrap_or_default(),
                 call[1].as_str().unwrap_or_default()
             );
+            // throne-rs names the profile types whose import diagnostics it does not port; their issues may differ.
+            let diagnostics_unported = c
+                .as_object_mut()
+                .and_then(|o| o.remove("diagnostics_unported"))
+                .filter(|v| v.as_array().is_some_and(|a| !a.is_empty()));
             let mut d = Vec::new();
             diff("", &r, &c, &mut d);
-            let gap = c["error"]["code"].as_str() == Some("not_ported");
+            if let Some(kinds) = &diagnostics_unported
+                && !d.is_empty()
+            {
+                items.push(Item {
+                    key: label,
+                    outcome: Outcome::Gap(format!("import diagnostics of {kinds}")),
+                });
+                continue;
+            }
+            // thronectl prints an error answer as "error: CODE: MESSAGE".
+            let text_gap = c
+                .as_str()
+                .and_then(|s| s.strip_prefix("error: not_ported: "));
+            let gap = c["error"]["code"].as_str() == Some("not_ported") || text_gap.is_some();
             items.push(Item {
                 key: label,
                 outcome: match (d.is_empty(), gap) {
@@ -302,6 +320,7 @@ pub fn main(mut it: impl Iterator<Item = String>) -> Result<()> {
                     (false, true) => Outcome::Gap(
                         c["error"]["message"]
                             .as_str()
+                            .or(text_gap)
                             .unwrap_or("not ported")
                             .to_owned(),
                     ),

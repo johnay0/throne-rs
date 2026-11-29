@@ -1,0 +1,381 @@
+//! `Engine::ProfileService::ReadConfig` / `CheckConfigEdit` / `ApplyConfig` (`src/engine/services/ProfileService.cpp`)
+//! without the database: the caller looks profiles up and saves the result.
+
+use serde_json::{Map, Value};
+
+use super::{Issue, Scope, has_error};
+use crate::links::LinkError;
+use crate::{Outbound, Profile};
+
+/// Why a profile config read or edit was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// A 1.4.5 answer: status, code, message.
+    Status(u16, &'static str, String),
+    /// Something 1.4.5 does that throne-rs cannot yet.
+    NotPorted(String),
+}
+
+/// `profileServiceForeignReason`: why only Throne's window may edit the profile, empty when the API may.
+pub fn foreign_reason(profile: &Profile) -> Result<String, Refusal> {
+    let bean = profile.outbound.json();
+    let field: Option<&str> = match profile.kind() {
+        "extracore" => {
+            return Ok(
+                "Extra Core profiles run programs, so only Throne's window can edit them".into(),
+            );
+        }
+        "openvpn" => {
+            crate::vpn::OpenVpn::from_json(bean, false).and_then(|p| p.foreign_state_field())
+        }
+        "openconnect" => {
+            crate::vpn::OpenConnect::from_json(bean, false).and_then(|p| p.foreign_state_field())
+        }
+        "xrayvless" => {
+            if crate::xray::strips_foreign_state(bean) {
+                return Err(Refusal::NotPorted(
+                    "naming what an Xray VLESS profile sets that only Throne's window can set"
+                        .into(),
+                ));
+            }
+            None
+        }
+        "custom" => custom_foreign(bean)?,
+        _ => None,
+    };
+    Ok(match field {
+        None => String::new(),
+        Some(f) => format!("It sets {f}, which only Throne's window can set"),
+    })
+}
+
+/// `Custom::StripForeignState`'s first field, for the cases throne-rs can tell.
+fn custom_foreign(bean: &Map<String, Value>) -> Result<Option<&'static str>, Refusal> {
+    let subtype = bean
+        .get("subtype")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let mut root: Map<String, Value> = bean
+        .get("config")
+        .and_then(Value::as_str)
+        .and_then(|c| serde_json::from_str(c).ok())
+        .unwrap_or_default();
+    let changed = match subtype {
+        "xrayoutbound" => crate::xray::document::strip_outbound(&mut root),
+        "xrayfullconfig" => crate::xray::document::strip_exposure(&mut root),
+        "fullconfig" => {
+            return Err(Refusal::NotPorted(
+                "checking what a custom sing-box config sets that only Throne's window can set"
+                    .into(),
+            ));
+        }
+        // `stripLaunchers` on the outbound: only Tor, OpenConnect and Tailscale outbounds carry launchers.
+        _ => {
+            let kind = root.get("type").and_then(Value::as_str).unwrap_or_default();
+            matches!(kind, "tor" | "openconnect" | "tailscale")
+        }
+    };
+    if changed {
+        return Err(Refusal::NotPorted(
+            "naming what a custom profile sets that only Throne's window can set".into(),
+        ));
+    }
+    Ok(None)
+}
+
+/// `CheckConfigEdit` for an existing profile: the foreign reason as 403.
+pub fn check_edit(profile: &Profile) -> Result<(), Refusal> {
+    let reason = foreign_reason(profile)?;
+    if reason.is_empty() {
+        Ok(())
+    } else {
+        Err(Refusal::Status(403, "not_editable", reason))
+    }
+}
+
+/// What `ApplyConfig` takes: exactly one is set.
+pub enum ConfigInput {
+    Outbound(Map<String, Value>),
+    Link(String),
+}
+
+/// A hop of a chain as `profileServiceCheckHops` sees it: its profile type, if the profile exists.
+pub type HopLookup<'a> = &'a dyn Fn(i64) -> Option<String>;
+
+fn invalid(summary: String, lines: &[String]) -> Refusal {
+    let mut message = summary;
+    if !lines.is_empty() {
+        message += "\n";
+        message += &lines.join("\n");
+    }
+    Refusal::Status(422, "invalid_profile", message)
+}
+
+/// `chain::ParseFromJson` + `ExportToJson`.
+fn parse_chain(o: &Map<String, Value>) -> Option<Map<String, Value>> {
+    if o.is_empty() {
+        return None;
+    }
+    let name = o.get("name").and_then(Value::as_str).unwrap_or_default();
+    let list: Vec<Value> = o
+        .get("list")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|v| {
+                    let n = v
+                        .as_f64()
+                        .filter(|f| f.fract() == 0.0)
+                        .map_or(0, |f| f as i64);
+                    Value::from(n)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut out = Map::new();
+    out.insert("name".into(), name.into());
+    out.insert("type".into(), "chain".into());
+    out.insert("list".into(), list.into());
+    Some(out)
+}
+
+/// `profileServiceCheckHops`.
+fn check_hops(profile_id: i64, bean: &Map<String, Value>, hop: HopLookup) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let mut selector_seen = false;
+    let list: Vec<i64> = bean
+        .get("list")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    for (i, id) in list.iter().enumerate() {
+        let problem = match hop(*id) {
+            None => "does not exist",
+            Some(kind) if *id == profile_id || kind == "chain" => {
+                "is a chain, which cannot be a hop"
+            }
+            Some(kind) if kind == "autoselector" => {
+                let second = selector_seen;
+                selector_seen = true;
+                if second {
+                    "is a second auto selector; a chain can hold only one"
+                } else {
+                    continue;
+                }
+            }
+            Some(_) => continue,
+        };
+        issues.push(Issue::error(
+            "list",
+            format!("Hop {} (profile {id}) {problem}", i + 1),
+        ));
+    }
+    issues
+}
+
+/// `ApplyConfig` after `CheckConfigEdit`: the parsed outbound to store and the warning lines.
+pub fn apply(
+    profile: &Profile,
+    input: &ConfigInput,
+    hop: HopLookup,
+) -> Result<(Outbound, Vec<String>), Refusal> {
+    let kind = profile.kind().to_owned();
+    let link_input = matches!(input, ConfigInput::Link(_));
+    if link_input
+        && crate::export_link(&profile.outbound)
+            .unwrap_or_default()
+            .is_empty()
+    {
+        return Err(invalid(
+            format!("{kind} profiles have no share link; send the outbound instead"),
+            &[],
+        ));
+    }
+    if !super::validate::ported(&kind) {
+        return Err(Refusal::NotPorted(format!(
+            "Editing {kind} profiles through the API"
+        )));
+    }
+    let scope = Scope::new();
+    let parsed: Option<Map<String, Value>> = match input {
+        ConfigInput::Link(link) => match crate::links::parse_link_as(&kind, link.trim()) {
+            Ok(o) => Some(o.into_json()),
+            Err(LinkError::Unported { .. }) => {
+                return Err(Refusal::NotPorted(format!("Parsing this {kind} link")));
+            }
+            Err(_) => None,
+        },
+        ConfigInput::Outbound(o) if kind == "chain" => parse_chain(o),
+        ConfigInput::Outbound(o) => {
+            if o.is_empty() || o.get("type").and_then(Value::as_str) != Some(kind.as_str()) {
+                None
+            } else {
+                match crate::singbox::entry(&Value::Object(o.clone())) {
+                    crate::singbox::Entry::Profile(out) => Some(out.into_json()),
+                    crate::singbox::Entry::Unported(_, what) => {
+                        return Err(Refusal::NotPorted(what));
+                    }
+                    _ => None,
+                }
+            }
+        }
+    };
+    let issues = scope.issues();
+    let validated = scope.validated();
+    let split = scope.validate_start().unwrap_or(issues.len());
+    drop(scope);
+    let (parse_issues, model_issues) = issues.split_at(split);
+    let error_lines = |list: &[Issue]| -> Vec<String> {
+        list.iter()
+            .filter(|i| i.is_error())
+            .map(Issue::line)
+            .collect()
+    };
+    // 1.4.5's parsers fail only on a few of the errors they report (a shadowsocks userinfo, a ShadowTLS version);
+    // after the others they still return a profile, which counts as unparsable.
+    let fails_parse = !has_error(parse_issues)
+        || parse_issues
+            .iter()
+            .any(|i| i.is_error() && matches!(i.field.as_str(), "userinfo" | "version"));
+    if parsed.is_none() && !validated && fails_parse {
+        let summary = if link_input {
+            format!("The link is not a {kind} link")
+        } else {
+            format!("The outbound is not a valid {kind} outbound")
+        };
+        return Err(invalid(summary, &error_lines(parse_issues)));
+    }
+    if has_error(parse_issues) {
+        return Err(invalid(
+            "The profile could not be parsed".into(),
+            &error_lines(parse_issues),
+        ));
+    }
+    let mut model: Vec<Issue> = model_issues.to_vec();
+    if kind == "chain"
+        && let Some(bean) = &parsed
+    {
+        model = super::validate::issues("chain", bean);
+        model.extend(check_hops(profile.id, bean, hop));
+    }
+    let all: Vec<&Issue> = parse_issues.iter().chain(model.iter()).collect();
+    let errors: Vec<String> = all
+        .iter()
+        .filter(|i| i.is_error())
+        .map(|i| i.line())
+        .collect();
+    if !errors.is_empty() || parsed.is_none() {
+        return Err(invalid("The profile is not valid".into(), &errors));
+    }
+    let warnings: Vec<String> = all
+        .iter()
+        .filter(|i| !i.is_error())
+        .map(|i| i.line())
+        .collect();
+    let mut bean = parsed.unwrap_or_default();
+    let mut outbound = Outbound::from_json(std::mem::take(&mut bean));
+    // A link seldom carries the name the profile has here.
+    if link_input && outbound.name().is_empty() {
+        let name = profile.name().to_owned();
+        if kind == "chain" {
+            outbound.json_mut().insert("name".into(), name.into());
+        } else {
+            outbound.set_name(&name);
+        }
+    }
+    Ok((outbound, warnings))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn profile(kind: &str, bean: Value) -> Profile {
+        let mut p = Profile::new(1, Outbound::from_json(bean.as_object().cloned().unwrap()));
+        p.id = 7;
+        p.profile_type = kind.into();
+        p
+    }
+
+    fn message(r: Refusal) -> String {
+        match r {
+            Refusal::Status(_, _, m) => m,
+            Refusal::NotPorted(w) => w,
+        }
+    }
+
+    #[test]
+    fn link_edits_warn_and_keep_the_name() {
+        let p = profile(
+            "trojan",
+            json!({"type": "trojan", "tag": "old", "server": "t.example.com", "server_port": 443, "password": "p"}),
+        );
+        let none = |_: i64| None;
+        let (out, warnings) = apply(
+            &p,
+            &ConfigInput::Link("trojan://pw@x.example.com:8443".into()),
+            &none,
+        )
+        .unwrap();
+        assert_eq!(out.name(), "old");
+        assert_eq!(
+            warnings,
+            [
+                "security: The link sets neither security nor sni, so the profile connects without TLS, which most Trojan servers refuse."
+            ]
+        );
+        let refused = apply(
+            &p,
+            &ConfigInput::Link("trojan://@x.example.com:443?sni=x".into()),
+            &none,
+        );
+        assert_eq!(
+            message(refused.unwrap_err()),
+            "The profile is not valid\npassword: This field is required."
+        );
+    }
+
+    #[test]
+    fn chain_hops_are_checked() {
+        let p = profile("chain", json!({"type": "chain", "name": "c", "list": [1]}));
+        let hop = |id: i64| match id {
+            1 => Some("socks".to_owned()),
+            2 | 7 => Some("chain".to_owned()),
+            _ => None,
+        };
+        let refused = apply(
+            &p,
+            &ConfigInput::Outbound(json!({"list": [1, 2, 9, 7]}).as_object().cloned().unwrap()),
+            &hop,
+        );
+        assert_eq!(
+            message(refused.unwrap_err()),
+            "The profile is not valid\nlist: Hop 2 (profile 2) is a chain, which cannot be a hop\nlist: Hop 3 (profile 9) does not exist\nlist: Hop 4 (profile 7) is a chain, which cannot be a hop"
+        );
+        let link = apply(&p, &ConfigInput::Link("socks5://1.1.1.1:1".into()), &hop);
+        assert_eq!(
+            message(link.unwrap_err()),
+            "chain profiles have no share link; send the outbound instead"
+        );
+    }
+
+    #[test]
+    fn foreign_state_reasons() {
+        let p = profile(
+            "openvpn",
+            json!({"type": "openvpn", "server": "v", "otp_profile_id": 2}),
+        );
+        assert_eq!(
+            foreign_reason(&p).unwrap(),
+            "It sets otp_profile_id, which only Throne's window can set"
+        );
+        let e = profile("extracore", json!({"type": "extracore"}));
+        assert!(check_edit(&e).is_err());
+        let s = profile(
+            "socks",
+            json!({"type": "socks", "server": "s", "server_port": 1}),
+        );
+        assert_eq!(foreign_reason(&s).unwrap(), "");
+    }
+}

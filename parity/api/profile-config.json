@@ -1,0 +1,804 @@
+{
+ "description": "Profile config editing (PUT /v1/profiles/{id}/config) and GET editable/reason for many types; import diagnostics (issues, warned, failed) of POST /v1/import.",
+ "sql": [
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (101, 'openvpn', 'ov-otp', 1, '{\"only_advertised_routes\": true, \"otp_profile_id\": 3, \"server\": \"vpn.example.com\", \"server_port\": 1194, \"tag\": \"ov-otp\", \"tunnel_dns\": \"prefer\", \"type\": \"openvpn\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (102, 'openconnect', 'oc-csd', 1, '{\"csd\": {\"wrapper_path\": \"/usr/bin/csd-post\"}, \"only_advertised_routes\": true, \"server\": \"oc.example.com\", \"tag\": \"oc-csd\", \"tunnel_dns\": \"prefer\", \"type\": \"openconnect\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (103, 'extracore', 'ec', 1, '{\"extra_core_args\": \"\", \"extra_core_conf\": \"\", \"extra_core_path\": \"\", \"name\": \"ec\", \"no_logs\": false, \"socks_address\": \"127.0.0.1\", \"socks_port\": 1080, \"type\": \"extracore\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (104, 'chain', 'ch', 1, '{\"type\": \"chain\", \"name\": \"ch\", \"list\": [1, 2]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (105, 'openvpn', 'ov', 1, '{\"only_advertised_routes\": true, \"server\": \"vpn2.example.com\", \"server_port\": 1194, \"tag\": \"ov\", \"tunnel_dns\": \"prefer\", \"type\": \"openvpn\"}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (106, 'chain', 'ch2', 1, '{\"type\": \"chain\", \"name\": \"ch2\", \"list\": [1]}')",
+  "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (107, 'custom', 'cu', 1, '{\"type\": \"custom\", \"name\": \"cu\", \"subtype\": \"outbound\", \"config\": \"{\\\"type\\\": \\\"direct\\\"}\"}')"
+ ],
+ "calls": [
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "socks5://127.0.0.1:1080#s\nhttp://u:p@h.example.com:8080#h\nss://YWVzLTI1Ni1nY206cHc@1.2.3.4:8388#ss\ntrojan://pw@t.example.com:443?sni=t.example.com#tr\nvless://11111111-2222-3333-4444-555555555555@v.example.com:443?security=tls&sni=v.example.com&type=ws&path=%2Fws#vl\ntuic://11111111-2222-3333-4444-555555555555:pw@tu.example.com:443?sni=tu.example.com#tu\nanytls://pw@a.example.com:443?sni=a.example.com#at\nvmess://11111111-2222-3333-4444-555555555555@vm.example.com:443?security=tls&sni=vm.example.com#vm\nshadowtls://pw@st.example.com:443?version=3&sni=st.example.com#st"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "trojan://pw@t2.example.com:443#no-tls\ntrojan://@t3.example.com:443?sni=t3.example.com#no-password\nsocks5://u:p@s2.example.com:1080?version=9#bad-version\nvless://11111111-2222-3333-4444-555555555555@v2.example.com:443?security=tls&sni=v2.example.com&type=ws&flow=xtls-rprx-vision&packetEncoding=weird#bad-flow\nss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNQ@1.2.3.5:8388#no-colon\nss://2022-blake3-aes-128-gcm:short@1.2.3.6:8388#short-key\nanytls://pw@a2.example.com:443?sni=a2.example.com&idle_session_timeout=soon&min_idle_session=-1#at-bad\ntuic://11111111-2222-3333-4444-555555555555:pw@tu2.example.com:443?sni=tu2.example.com&congestion_control=vegas&heartbeat=5#tu-bad\nshadowtls://pw@st2.example.com:443?version=7#st-bad\ntrojan://pw@t4.example.com:443?sni=t4.example.com&tls_min_version=1.9&fp=bogus&mux_protocol=x#tr-warn\nFTP://x.example.com/a\nTrojan://pw@t5.example.com:443#case\nsocks5://999.1.1.1:1080#bad-ip"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "[{\"type\": \"socks\", \"tag\": \"j1\", \"server\": \"j.example.com\", \"server_port\": 1080, \"version\": \"7\", \"detour\": \"x\", \"connect_timeout\": \"5\"}, {\"type\": \"trojan\", \"tag\": \"j2\", \"server\": \"j2.example.com\", \"server_port\": 443, \"password\": \"p\", \"tls\": {\"enabled\": true, \"server_name\": \"j2.example.com:443\", \"alpn\": [\"h2\", 3], \"cipher_suites\": [\"TLS_RSA_WITH_RC4_128_SHA\", \"nope\"]}}, {\"type\": \"vmess\", \"tag\": \"j3\", \"server\": \"j3.example.com\", \"server_port\": 443, \"uuid\": \"11111111-2222-3333-4444-555555555555\", \"security\": \"rot13\", \"packet_encoding\": \"odd\"}, {\"type\": \"tuic\", \"tag\": \"j4\", \"server\": \"j4.example.com\", \"server_port\": 443, \"uuid\": \"x\"}, {\"type\": \"shadowsocks\", \"tag\": \"j5\", \"server\": \"j5.example.com\", \"server_port\": 1, \"method\": \"AES-256-GCM\", \"password\": \"p\", \"plugin\": \"obfs\", \"plugin_opts\": \"obfs=ftp\"}, {}, {\"tag\": \"nt\"}, {\"type\": \"weird\", \"tag\": \"w\"}, {\"type\": \"direct\", \"tag\": \"d\"}]"
+   }
+  ],
+  [
+   "POST",
+   "/v1/import",
+   {
+    "as": "profiles",
+    "text": "trojan://@t6.example.com:443#a\nsocks5://u:p@[::1:1080#b\nfoo://bar"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/101/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/102/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/103/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/104/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/105/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "GET",
+   "/v1/profiles/107/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/107/config",
+   {
+    "outbound": {
+     "type": "custom",
+     "subtype": "outbound",
+     "config": "{}"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/101/config",
+   {
+    "link": "x"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/102/config",
+   {
+    "outbound": {
+     "type": "openconnect"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/103/config",
+   {
+    "outbound": {}
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/104/config",
+   {
+    "link": "socks5://1.1.1.1:1"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/105/config",
+   {
+    "link": "socks5://1.1.1.1:1"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/999/config",
+   {
+    "link": "socks5://1.1.1.1:1"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   "text"
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {}
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": null,
+    "outbound": null
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "socks5://1.1.1.1:1",
+    "outbound": {}
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": [
+     1
+    ]
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": [
+     "x"
+    ]
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "garbage"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {}
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "http",
+     "server": "1.1.1.1",
+     "server_port": 5
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "socks"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "socks",
+     "server": "a b",
+     "server_port": 70000
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "socks5://:p@2.2.2.2:1080?version=4#pw"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "link": "socks4://3.3.3.3:1080"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/1/config",
+   {
+    "outbound": {
+     "type": "socks",
+     "tag": "js",
+     "server": "4.4.4.4",
+     "server_port": 1081,
+     "username": "u",
+     "password": "p",
+     "version": "5",
+     "inet4_bind_address": "::1"
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/1/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "link": "https://:secret@h2.example.com?headers=A,b,C#hs"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/2/config",
+   {
+    "outbound": {
+     "type": "http",
+     "server": "h3.example.com",
+     "server_port": 8443,
+     "password": "x",
+     "tls": {
+      "enabled": true,
+      "server_name": "h3.example.com",
+      "certificate": [
+       "junk"
+      ]
+     }
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/2/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "link": "ss://bm90LWJhc2U2NA@1.2.3.4:8388"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "link": "ss://!!!"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "outbound": {
+     "type": "shadowsocks",
+     "server": "1.2.3.4",
+     "server_port": 8388,
+     "method": "bogus",
+     "password": "x",
+     "plugin": "foo"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "outbound": {
+     "type": "shadowsocks",
+     "server": "1.2.3.4",
+     "server_port": 8388,
+     "method": "2022-blake3-chacha20-poly1305",
+     "password": "a:b"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "outbound": {
+     "type": "shadowsocks",
+     "server": "1.2.3.4",
+     "server_port": 8388,
+     "method": "chacha20-ietf-poly1305",
+     "password": "pw",
+     "plugin": "v2ray-plugin",
+     "plugin_opts": "mode=websocket;mux=x"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/3/config",
+   {
+    "link": "ss://2022-blake3-aes-128-gcm:AAAAAAAAAAAAAAAAAAAAAA%3D%3D@5.6.7.8:8388?plugin=obfs-local%3Bobfs%3Dtls#ss22"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/3/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "outbound": {
+     "type": "trojan",
+     "server": "x.example.com",
+     "server_port": 443,
+     "tls": {
+      "enabled": true
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "outbound": {
+     "type": "trojan",
+     "server": "x.example.com",
+     "server_port": 443,
+     "password": "p",
+     "tls": {
+      "enabled": true,
+      "server_name": "x.example.com:443",
+      "min_version": "1.5",
+      "alpn": [
+       "h2",
+       ""
+      ]
+     },
+     "multiplex": {
+      "enabled": true,
+      "protocol": "bad"
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "link": "trojan://pw@x2.example.com:443?security=reality&sni=x2.example.com#r"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "link": "trojan://pw@x3.example.com:443?security=tls&sni=x3.example.com&type=quic#q"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "link": "trojan://pw@x4.example.com:8443?type=ws&host=a%20b&path=%2Fp#nosec"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "outbound": {
+     "type": "trojan",
+     "tag": "tj",
+     "server": "x5.example.com",
+     "server_port": 443,
+     "password": "p",
+     "tls": {
+      "enabled": true,
+      "server_name": "x5.example.com",
+      "reality": {
+       "enabled": true,
+       "public_key": "short",
+       "short_id": "xyz"
+      },
+      "spoof": "other.example.com"
+     },
+     "multiplex": {
+      "enabled": true,
+      "brutal": {
+       "enabled": true,
+       "up_mbps": 10
+      }
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "outbound": {
+     "type": "trojan",
+     "tag": "tj2",
+     "server": "x6.example.com",
+     "server_port": 443,
+     "password": "p",
+     "tls": {
+      "enabled": true,
+      "server_name": "x6.example.com",
+      "certificate_sha256": [
+       "abababababababababababababababababababababababababababababababab"
+      ],
+      "client_key": [
+       "-----BEGIN PRIVATE KEY-----",
+       "AAAA",
+       "-----END PRIVATE KEY-----"
+      ]
+     },
+     "transport": {
+      "type": "grpc",
+      "idle_timeout": "3",
+      "service_name": "s"
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/4/config",
+   {
+    "outbound": {
+     "type": "trojan",
+     "tag": "tj3",
+     "server": "x7.example.com",
+     "server_port": 443,
+     "password": "p",
+     "tls": {
+      "enabled": true,
+      "server_name": "x7.example.com",
+      "utls": {
+       "enabled": true,
+       "fingerprint": "Chrome"
+      },
+      "ech": {
+       "enabled": true,
+       "config": [
+        "garbage"
+       ],
+       "query_server_name": "a b"
+      }
+     },
+     "transport": {
+      "type": "http",
+      "host": [
+       "a.example.com",
+       "b b"
+      ],
+      "method": "G T"
+     }
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/4/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/5/config",
+   {
+    "outbound": {
+     "type": "vless",
+     "server": "v.example.com",
+     "server_port": 443,
+     "uuid": "",
+     "flow": "xtls-rprx-vision",
+     "packet_encoding": "weird",
+     "transport": {
+      "type": "ws",
+      "host": "a b"
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/5/config",
+   {
+    "outbound": {
+     "type": "vless",
+     "tag": "vj",
+     "server": "v.example.com",
+     "server_port": 443,
+     "uuid": "11111111-2222-3333-4444-555555555555",
+     "flow": "xtls-rprx-vision",
+     "tls": {
+      "enabled": true,
+      "server_name": "v.example.com"
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/5/config",
+   {
+    "link": "vless://11111111-2222-3333-4444-555555555555@v3.example.com:443?security=tls&sni=v3.example.com&flow=xtls-rprx-vision-udp443#udp443"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/5/config",
+   {
+    "link": "vless://11111111-2222-3333-4444-555555555555@v4.example.com:443?security=tls&sni=v4.example.com&type=grpc&serviceName=g&packetEncoding=none#g"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/5/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/6/config",
+   {
+    "outbound": {
+     "type": "tuic",
+     "server": "tu.example.com",
+     "server_port": 443,
+     "uuid": "nope",
+     "heartbeat": "5",
+     "congestion_control": "zz"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/6/config",
+   {
+    "outbound": {
+     "type": "tuic",
+     "tag": "tj",
+     "server": "tu.example.com",
+     "server_port": 443,
+     "uuid": "11111111-2222-3333-4444-555555555555",
+     "congestion_control": "BBR",
+     "udp_relay_mode": "odd",
+     "idle_timeout": "x",
+     "initial_packet_size": 9000,
+     "tls": {
+      "enabled": true,
+      "server_name": "tu.example.com"
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/6/config",
+   {
+    "link": "tuic://:pw@tu3.example.com:443#nouuid"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/6/config",
+   {
+    "link": "tuic://11111111-2222-3333-4444-555555555555:pw@tu4.example.com:443?sni=tu4.example.com&quic_initial_packet_size=5&fp=chrome#tq"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/6/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/7/config",
+   {
+    "outbound": {
+     "type": "anytls",
+     "server": "a.example.com",
+     "server_port": 443
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/7/config",
+   {
+    "link": "anytls://pw@a3.example.com:443?sni=a3.example.com&idle_session_check_interval=1&tls_spoof=b.example.com&tls_spoof_method=odd#as"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/7/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/8/config",
+   {
+    "outbound": {
+     "type": "vmess",
+     "server": "vm.example.com",
+     "server_port": 443,
+     "uuid": "x",
+     "security": "none",
+     "transport": {
+      "type": "xhttp"
+     }
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/8/config",
+   {
+    "link": "vmess://eyJ2IjoiMiIsInBzIjoidm0yIiwiYWRkIjoidm0yLmV4YW1wbGUuY29tIiwicG9ydCI6IjQ0MyIsImlkIjoiMTExMTExMTEtMjIyMi0zMzMzLTQ0NDQtNTU1NTU1NTU1NTU1IiwiYWlkIjoiMCIsInNjeSI6IndlaXJkIiwibmV0Ijoid3MiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiIiLCJwYXRoIjoiLyIsInRscyI6InhsdHMifQ=="
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/8/config",
+   {
+    "link": "vmess://11111111-2222-3333-4444-555555555555@vm3.example.com:443?encryption=rot&security=tls&sni=vm3.example.com&type=grpc&serviceName=g#vm3"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/8/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/9/config",
+   {
+    "outbound": {
+     "type": "shadowtls",
+     "server": "st.example.com",
+     "server_port": 443,
+     "version": 2
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/9/config",
+   {
+    "outbound": {
+     "type": "shadowtls",
+     "server": "st.example.com",
+     "server_port": 443,
+     "version": 5,
+     "password": "p"
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/9/config",
+   {
+    "link": "shadowtls://pw@st3.example.com:443?version=x#bad"
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/9/config",
+   {
+    "link": "shadowtls://pw@st4.example.com:443?version=1&sni=st4.example.com#v1"
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/9/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/104/config",
+   {
+    "outbound": {
+     "type": "chain",
+     "name": "ch",
+     "list": []
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/104/config",
+   {
+    "outbound": {
+     "list": [
+      1,
+      999,
+      104,
+      106,
+      2
+     ]
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/104/config",
+   {
+    "outbound": {
+     "name": "renamed",
+     "list": [
+      3,
+      4
+     ]
+    }
+   }
+  ],
+  [
+   "GET",
+   "/v1/profiles/104/config",
+   null
+  ],
+  [
+   "PUT",
+   "/v1/profiles/106/config",
+   {
+    "outbound": {
+     "name": "ch2",
+     "list": [
+      104
+     ]
+    }
+   }
+  ],
+  [
+   "PUT",
+   "/v1/profiles/106/config",
+   {
+    "outbound": {}
+   }
+  ]
+ ]
+}

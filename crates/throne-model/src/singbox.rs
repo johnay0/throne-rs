@@ -44,9 +44,10 @@ pub(crate) fn entry(value: &Value) -> Entry {
         return Entry::Skip;
     };
     if o.is_empty() {
-        return Entry::Refused("Empty object.".into());
+        return crate::clash::refused_warning("Empty object.".into());
     }
     let kind = s(o, "type");
+    crate::diag::parse::json(kind, o);
     let parsed = match kind {
         "socks" => socks(o),
         "http" => http(o),
@@ -68,10 +69,14 @@ pub(crate) fn entry(value: &Value) -> Entry {
         "masque" => masque(o),
         "dnstt" | "masterdns" => dns_tunnel(o),
         _ if is_infra(kind) => return Entry::Skip,
-        "" => return Entry::Refused("Missing \"type\".".into()),
+        "" => return crate::clash::refused_warning("Missing \"type\".".into()),
         _ => match unported_registry_id(kind) {
             Some(id) => return Entry::Unported(id.into(), format!("sing-box {kind} outbounds")),
-            None => return Entry::Refused(format!("Unsupported sing-box type \"{kind}\".")),
+            None => {
+                return crate::clash::refused_warning(format!(
+                    "Unsupported sing-box type \"{kind}\"."
+                ));
+            }
         },
     };
     match parsed {
@@ -2258,6 +2263,16 @@ pub(crate) fn vless_flow_problem(
 /// The import-time `Validate()` of a bean in its stored shape: an Error refuses the profile.
 pub(crate) fn validate(out: &Obj) -> Result<(), Problem> {
     let kind = s(out, "type");
+    let profile_type = crate::registry_id(kind);
+    crate::diag::note_type(profile_type);
+    if crate::diag::validate::ported(profile_type) {
+        // The full issue list goes to the diagnostics scope; the first error refuses the profile.
+        let found = crate::diag::validate::report(profile_type, out);
+        return match found.iter().find(|i| i.is_error()) {
+            Some(e) => Err(Problem::Refused(e.message.clone())),
+            None => Ok(()),
+        };
+    }
     let required = |key: &str| -> Result<(), Problem> {
         if s(out, key).is_empty() {
             Err(refuse("Required."))
