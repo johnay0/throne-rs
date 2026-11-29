@@ -3,8 +3,9 @@
 //!
 //! Status: share-link lists (plain, base64, wrapped base64, base64 per line), sing-box JSON (full
 //! configs, outbound arrays, single outbounds), Clash YAML, Xray JSON, WireGuard `.conf` files and the
-//! OpenVPN / OpenConnect / AnyConnect files are ported. SIP008 JSON and json:// / throne:// / vpn:// links
-//! are recognised and reported as unported, never misread as links.
+//! OpenVPN / OpenConnect / AnyConnect files are ported, and so are json:// and throne://add/ links of custom
+//! and Xray VLESS profiles. SIP008 JSON, vpn:// links and json links of other types are recognised and
+//! reported as unported, never misread as links.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -554,22 +555,24 @@ fn link(out: &mut ImportOutcome, line: &str) {
         return;
     }
     let lower = line.to_ascii_lowercase();
-    for (prefix, what) in [
-        ("json://", "json:// links"),
-        ("throne://add/", "throne://add/ links"),
-        ("vpn://", "Amnezia vpn:// links"),
-    ] {
-        if lower.starts_with(prefix) {
-            out.unported
-                .push((String::new(), String::new(), what.into()));
-            out.note(&ItemDiag {
-                issues: Vec::new(),
-                validated: false,
-                unported: vec![prefix.trim_end_matches('/').to_owned()],
-                bean: None,
-            });
-            return;
-        }
+    if line.starts_with("json://") {
+        json_link(out, line, false);
+        return;
+    }
+    if lower.starts_with("throne://add/") {
+        json_link(out, line, true);
+        return;
+    }
+    if lower.starts_with("vpn://") {
+        out.unported
+            .push((String::new(), String::new(), "Amnezia vpn:// links".into()));
+        out.note(&ItemDiag {
+            issues: Vec::new(),
+            validated: false,
+            unported: vec!["vpn:".into()],
+            bean: None,
+        });
+        return;
     }
     let (parsed, diag) = scoped(|| parse_link(line));
     match parsed {
@@ -631,6 +634,239 @@ fn link(out: &mut ImportOutcome, line: &str) {
             );
         }
     }
+}
+
+/// `Protocols::Find`: the profile types 1.4.5 knows, aliases included.
+fn known_protocol(kind: &str) -> bool {
+    matches!(
+        kind,
+        "autoselector"
+            | "socks"
+            | "http"
+            | "shadowsocks"
+            | "trojan"
+            | "vmess"
+            | "vless"
+            | "xrayvless"
+            | "hysteria"
+            | "hysteria2"
+            | "tuic"
+            | "naive"
+            | "trusttunnel"
+            | "anytls"
+            | "mieru"
+            | "snell"
+            | "shadowtls"
+            | "wireguard"
+            | "masque"
+            | "openvpn"
+            | "openconnect"
+            | "tailscale"
+            | "ssh"
+            | "dnstt"
+            | "masterdns"
+            | "direct"
+            | "custom"
+            | "extracore"
+            | "chain"
+    )
+}
+
+/// Whether `QUrl` (tolerant mode) calls the link valid: a scheme, and an authority whose host and port parse.
+fn qurl_valid(link: &str) -> bool {
+    let Some((scheme, rest)) = link.split_once(':') else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    if !chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        || !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        return false;
+    }
+    let Some(rest) = rest.strip_prefix("//") else {
+        return true;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let (host, port) = if let Some(inner) = hostport.strip_prefix('[') {
+        match inner.split_once(']') {
+            Some((h, after)) if h.parse::<std::net::Ipv6Addr>().is_ok() => {
+                match after.strip_prefix(':') {
+                    Some(p) => ("", Some(p)),
+                    None if after.is_empty() => ("", None),
+                    None => return false,
+                }
+            }
+            _ => return false,
+        }
+    } else {
+        match hostport.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (hostport, None),
+        }
+    };
+    let host_ok = !host
+        .chars()
+        .any(|c| c.is_ascii_control() || " \"<>[\\]^`{|}".contains(c));
+    let port_ok = port.is_none_or(|p| p.is_empty() || p.parse::<u16>().is_ok());
+    host_ok && port_ok
+}
+
+/// The path and fragment of a link, fully decoded, as `QUrl::path()` and `QUrl::fragment()` give them.
+fn link_path_and_fragment(link: &str) -> (String, String) {
+    let decode = |s: &str| {
+        percent_encoding::percent_decode_str(s)
+            .decode_utf8_lossy()
+            .into_owned()
+    };
+    let (rest, fragment) = link.split_once('#').unwrap_or((link, ""));
+    let rest = rest.split_once('?').map_or(rest, |(r, _)| r);
+    let after_scheme = rest.split_once("://").map_or("", |(_, r)| r);
+    let path = after_scheme.find('/').map_or("", |i| &after_scheme[i..]);
+    (decode(path), decode(fragment))
+}
+
+/// `DecodeB64IfValid`: strict base64, empty on any error.
+fn decode_b64_if_valid(text: &str, url: bool) -> Vec<u8> {
+    crate::dnstunnel::qt_base64_abort(text.as_bytes(), url).unwrap_or_default()
+}
+
+/// `Parser::jsonLink`: a profile's `ExportToJson` in a `throne://add/` link (base64 path) or a `json://`
+/// one (base64url fragment), parsed with `ParseFromJson` and taken by `accept`. throne-rs reads custom and
+/// Xray VLESS profiles this way; other types are listed as unported.
+fn json_link(out: &mut ImportOutcome, line: &str, throne_add: bool) {
+    let mut kind = String::new();
+    let mut name = String::new();
+    let source = |kind: &str, name: &str| {
+        let mut label = String::from(if throne_add {
+            "throne://add/"
+        } else {
+            "json://"
+        });
+        label += kind;
+        let shown = elide(name);
+        if !shown.is_empty() {
+            label += " #";
+            label += &shown;
+        }
+        label
+    };
+    let damaged = |out: &mut ImportOutcome, label: String, message: &str| {
+        out.report(label.clone(), false, vec![Issue::error("", message)]);
+        out.failed.push((label, message.to_owned()));
+    };
+    if !qurl_valid(line) {
+        damaged(
+            out,
+            source(&kind, &name),
+            "The link is damaged: it is not a valid URL.",
+        );
+        return;
+    }
+    let (path, fragment) = link_path_and_fragment(line);
+    let mut data = if throne_add {
+        decode_b64_if_valid(path.get(1..).unwrap_or_default(), false)
+    } else {
+        decode_b64_if_valid(&fragment, true)
+    };
+    // ExportJsonLink emits the url-safe alphabet, which the standard decoder rejects whenever '-' or '_' occurs.
+    if data.is_empty() && throne_add {
+        data = decode_b64_if_valid(path.get(1..).unwrap_or_default(), true);
+    }
+    if data.is_empty() {
+        damaged(
+            out,
+            source(&kind, &name),
+            "The link is damaged: its payload is not valid base64.",
+        );
+        return;
+    }
+    let data = match crate::qtjson::parse(&String::from_utf8_lossy(&data)) {
+        Ok(Value::Object(o)) if !o.is_empty() => o,
+        _ => {
+            damaged(
+                out,
+                source(&kind, &name),
+                "The link is damaged: its payload is not a JSON object.",
+            );
+            return;
+        }
+    };
+    let text_of = |key: &str| {
+        data.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    name = text_of("tag");
+    let registry = if data.contains_key("protocol") {
+        kind = format!("xray{}", text_of("protocol"));
+        kind.clone()
+    } else {
+        kind = text_of("type");
+        if let Some(refusal) = crate::route_share::refused_foreign_type(&kind) {
+            damaged(out, source(&kind, &name), refusal);
+            return;
+        }
+        crate::registry_id(&kind).to_owned()
+    };
+    if !known_protocol(&registry) {
+        let message = if kind.is_empty() {
+            "Missing \"type\".".to_owned()
+        } else {
+            format!("Unsupported profile type \"{kind}\".")
+        };
+        damaged(out, source(&kind, &name), &message);
+        return;
+    }
+    let label = source(&kind, &name);
+    let (entry, diag) = match registry.as_str() {
+        "xrayvless" => {
+            let (parsed, diag) = scoped(|| crate::xray::XrayVless::parse_import(&data));
+            match parsed {
+                Some(v) => {
+                    let mut issues = diag.issues;
+                    let profile = v.accept(&mut issues);
+                    let diag = ItemDiag {
+                        issues,
+                        validated: true,
+                        unported: diag.unported,
+                        bean: None,
+                    };
+                    (singbox::Entry::Profile(profile), diag)
+                }
+                None => (singbox::Entry::Refused("Could not be parsed.".into()), diag),
+            }
+        }
+        "custom" => {
+            // Only an empty object fails `Custom::ParseFromJson`, and that was refused above.
+            let mut issues = Vec::new();
+            let profile = crate::custom::Custom::from_json(&data)
+                .unwrap_or(crate::custom::Custom {
+                    name: String::new(),
+                    subtype: String::new(),
+                    config: String::new(),
+                })
+                .accept(&mut issues);
+            let diag = ItemDiag {
+                issues,
+                validated: true,
+                unported: Vec::new(),
+                bean: None,
+            };
+            (singbox::Entry::Profile(profile), diag)
+        }
+        _ => {
+            let what = if throne_add {
+                format!("throne://add/ links of {registry} profiles")
+            } else {
+                format!("json:// links of {registry} profiles")
+            };
+            out.unported.push((registry.clone(), name.clone(), what));
+            return;
+        }
+    };
+    accept(out, entry, label, name, diag);
 }
 
 /// `namedFileSource`.
@@ -770,6 +1006,110 @@ mod tests {
             "ftp:// and a damaged dnst:// are refused, plain text is ignored"
         );
         assert!(out.unported.is_empty());
+    }
+
+    fn throne_add(bean: &serde_json::Value) -> String {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        format!(
+            "throne://add/{}",
+            URL_SAFE_NO_PAD.encode(serde_json::to_string(bean).unwrap())
+        )
+    }
+
+    #[test]
+    fn json_links_strip_foreign_state() {
+        let custom = serde_json::json!({"type": "custom", "name": "c", "subtype": "fullconfig",
+            "config": r#"{"log": {"output": "/tmp/box.log"}, "outbounds": [{"type": "tor", "extra_args": ["-f", "x"]}]}"#});
+        let vless = serde_json::json!({"tag": "v", "protocol": "vless",
+            "settings": {"address": "v.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+            "streamSettings": {"network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "v.example.com"},
+                "xhttpSettings": {"path": "/x", "extra": {"downloadSettings": {"address": "d.example.com", "port": 443, "network": "xhttp",
+                    "security": "tls", "tlsSettings": {"serverName": "d.example.com", "masterKeyLog": "/tmp/keys"},
+                    "sockopt": {"dialerProxy": "other", "domainStrategy": "UseIPv4", "mark": 1}}}}}});
+        let out = parse_document(&format!(
+            "{}\n{}\n",
+            throne_add(&custom),
+            throne_add(&vless)
+        ));
+        assert_eq!(out.outbounds.len(), 2, "{:?}", out.reports);
+        assert!(out.unported.is_empty());
+        let sources: Vec<&str> = out.reports.iter().map(|r| r.source.as_str()).collect();
+        assert_eq!(
+            sources,
+            ["throne://add/custom", "throne://add/xrayvless #v"]
+        );
+        let fields = |i: usize| -> Vec<String> {
+            out.reports[i]
+                .issues
+                .iter()
+                .map(|i| i.field.clone())
+                .collect()
+        };
+        assert_eq!(fields(0), ["log.output", "outbounds[0].extra_args"]);
+        assert!(
+            fields(1).contains(
+                &"streamSettings.xhttpSettings.extra.downloadSettings.tlsSettings.masterKeyLog"
+                    .to_owned()
+            )
+        );
+        let config = out.outbounds[0].json()["config"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(!config.contains("box.log") && !config.contains("extra_args"));
+        let stored = serde_json::to_string(out.outbounds[1].json()).unwrap();
+        assert!(
+            !stored.contains("masterKeyLog")
+                && !stored.contains("dialerProxy")
+                && !stored.contains("UseIPv4")
+                && stored.contains("mark"),
+            "{stored}"
+        );
+    }
+
+    #[test]
+    fn damaged_and_refused_json_links() {
+        let out = parse_document(
+            "throne://add/!!!\njson://x#e30\nJSON://x#e30\nthrone://add/eyJ0eXBlIjogImNoYWluIn0\n",
+        );
+        let lines: Vec<(String, String)> = out
+            .reports
+            .iter()
+            .map(|r| (r.source.clone(), r.issues[0].message.clone()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (
+                    "throne://add/".into(),
+                    "The link is damaged: its payload is not valid base64.".into()
+                ),
+                (
+                    "json://".into(),
+                    "The link is damaged: its payload is not a JSON object.".into()
+                ),
+                (
+                    "json:// #e30".into(),
+                    "Write the link type in lower case: \"json://\", not \"JSON://\".".into()
+                ),
+                (
+                    "throne://add/chain".into(),
+                    "Refused to import a Proxy Chain profile: its hops are profiles of another installation.".into()
+                ),
+            ]
+        );
+        let out = parse_document(&format!(
+            "{}\n{}\n",
+            throne_add(&serde_json::json!({"protocol": "trojan"})),
+            throne_add(
+                &serde_json::json!({"type": "socks", "tag": "s", "server": "s", "server_port": 1})
+            )
+        ));
+        assert_eq!(
+            out.reports[0].issues[0].message,
+            "Unsupported profile type \"xraytrojan\"."
+        );
+        assert_eq!(out.unported.len(), 1);
     }
 
     #[test]

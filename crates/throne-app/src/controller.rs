@@ -6225,7 +6225,6 @@ impl Ctx {
                     Err(crate::backup::ApplyError::Failed(e) | crate::backup::ApplyError::Refused(e)) => {
                         self.message(format!("Restore failed: {e}"))
                     }
-                    Err(crate::backup::ApplyError::NotPorted(what)) => self.not_ported(&what),
                     Ok((_, skipped)) => {
                         let mut done = "Backup restored successfully. Throne will now restart for the changes to take effect.".to_owned();
                         if skipped > 0 {

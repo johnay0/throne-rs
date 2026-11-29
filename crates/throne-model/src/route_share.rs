@@ -817,7 +817,7 @@ impl Adoption {
 }
 
 /// `RefusedForeignType`.
-fn refused_foreign_type(kind: &str) -> Option<&'static str> {
+pub(crate) fn refused_foreign_type(kind: &str) -> Option<&'static str> {
     match kind {
         "autoselector" => Some(
             "Refused to import an Auto Selector profile: the group it tracks belongs to another installation.",
@@ -874,6 +874,23 @@ fn parse_endpoint_config(kind: &str, config: &Obj) -> (Option<Obj>, Vec<crate::d
             }
             None => (None, Vec::new()),
         },
+        // These keep their own shape, so `Validate` runs on the parsed profile.
+        "xrayvless" => match crate::xray::XrayVless::parse_import(config) {
+            Some(mut v) => {
+                let mut strip = v.strip_reported();
+                strip.extend(v.validate());
+                return finish_own(scope, Some(v.export()), strip);
+            }
+            None => return finish_own(scope, None, Vec::new()),
+        },
+        "custom" => match crate::custom::Custom::from_json(config) {
+            Some(mut c) => {
+                let mut issues = Vec::new();
+                let bean = c.strip_and_validate(&mut issues);
+                return finish_own(scope, Some(bean), issues);
+            }
+            None => return finish_own(scope, None, Vec::new()),
+        },
         _ => (Some(config.clone()), Vec::new()),
     };
     let mut issues = scope.take();
@@ -898,10 +915,26 @@ fn parse_endpoint_config(kind: &str, config: &Obj) -> (Option<Obj>, Vec<crate::d
     (Some(bean), issues)
 }
 
+/// `parse_endpoint_config` for a type `Validate` checks on the parsed profile: the parse diagnostics, then
+/// `StripForeignState` and `Validate` (`checked`); "Could not be parsed." when the parse failed silently.
+fn finish_own(
+    scope: crate::diag::Scope,
+    bean: Option<Obj>,
+    mut checked: Vec<crate::diag::Issue>,
+) -> (Option<Obj>, Vec<crate::diag::Issue>) {
+    let mut issues = scope.take();
+    drop(scope);
+    if bean.is_none() && !crate::diag::has_error(&issues) {
+        issues.push(crate::diag::Issue::error("", "Could not be parsed."));
+    }
+    issues.append(&mut checked);
+    (bean, issues)
+}
+
 /// The profile types a shared endpoint config can be read as (`Protocols::Find`).
 fn known_type(kind: &str) -> bool {
-    let ported = crate::diag::validate::ported(kind) && !matches!(kind, "xrayvless" | "custom");
-    ported || matches!(kind, "direct" | "tailscale" | "autoselector" | "extracore")
+    crate::diag::validate::ported(kind)
+        || matches!(kind, "direct" | "tailscale" | "autoselector" | "extracore")
 }
 
 /// `routeProfileAdoptConfig`: `hop_map` rewrites a chain's machine-local hop ids onto the ones created here.
@@ -1853,6 +1886,47 @@ pub(crate) mod tests {
         let same = from_share_input(&env, &text, true, false);
         assert_eq!(same.new_endpoints, 0);
         assert_eq!(env.profiles.borrow().len(), 1);
+    }
+
+    #[test]
+    fn shared_custom_and_xray_endpoints_are_stripped() {
+        let custom = json!({"type": "custom", "name": "box", "subtype": "outbound",
+            "config": r#"{"type": "tailscale", "ssh_server": true, "taildrop_directory": "/home/x/drop", "auth_key": "k"}"#});
+        let xray = json!({"type": "xrayvless", "tag": "xv", "protocol": "vless",
+            "settings": {"address": "v.example.com", "port": 443, "id": "11111111-2222-3333-4444-555555555555", "encryption": "none"},
+            "streamSettings": {"network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "v.example.com"},
+                "xhttpSettings": {"path": "/x", "extra": {"downloadSettings": {"address": "d.example.com", "port": 443,
+                    "network": "xhttp", "security": "tls", "tlsSettings": {"serverName": "d.example.com"},
+                    "sockopt": {"dialerProxy": "other"}}}}}});
+        let text = json!({"kind": "throne-route-profile", "name": "E",
+            "endpoints": [{"id": 5, "config": custom}, {"id": 6, "config": xray}, {"id": 7, "config": {"type": "xrayvless"}}]})
+        .to_string();
+        let env = Env::default();
+        let out = from_share_input(&env, &text, true, false);
+        assert_eq!(env.profiles.borrow().len(), 2, "{}", out.warnings);
+        assert!(out.warnings.contains("The shared endpoint [Custom Tailscale Outbound] box was imported with a warning: ssh_server: Removed the Tailscale SSH server"), "{}", out.warnings);
+        assert!(
+            out.warnings
+                .contains("taildrop_directory: Removed the Taildrop folder")
+        );
+        assert!(
+            out.warnings.contains(": Could not be parsed."),
+            "{}",
+            out.warnings
+        );
+        let profiles = env.profiles.borrow();
+        let config = profiles[0].outbound.json()["config"].as_str().unwrap();
+        assert!(
+            !config.contains("ssh_server")
+                && !config.contains("taildrop")
+                && config.contains("auth_key")
+        );
+        assert_eq!(profiles[1].kind(), "xrayvless");
+        assert!(
+            !serde_json::to_string(profiles[1].outbound.json())
+                .unwrap()
+                .contains("dialerProxy")
+        );
     }
 
     #[test]

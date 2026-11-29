@@ -88,4 +88,36 @@ cand_msg=$(refuse $CAND $W/vpn-cand 47306)
 echo "== 1.4.5:     $ref_msg"
 echo "== throne-rs: $cand_msg"
 [[ $ref_msg == *"it sets otp_profile_id"*"it sets hip.wrapper_path"* && $ref_msg == "$cand_msg" ]]
+# 5. Custom and Xray VLESS profiles carrying what StripForeignState removes: both refuse the archive alike.
+start $REL/Throne $W/strip 47307
+ctl $W/strip 47307 import "$DIR/import/json-link-custom.txt" > /dev/null
+ctl $W/strip 47307 import "$DIR/import/json-link-xrayvless.txt" > /dev/null
+ctl $W/strip 47307 shutdown --yes > /dev/null; sleep 2
+python3 - "$W/strip/config/throne.db" <<'PY'
+import json, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("DELETE FROM profiles WHERE type NOT IN ('custom', 'xrayvless')")
+for i, t, j in list(c.execute("SELECT id, type, outbound_json FROM profiles")):
+    o = json.loads(j)
+    if t == "custom" and o.get("subtype") == "xrayfullconfig":
+        o["config"] = json.dumps({"env": {"A": "1"}, "outbounds": []})
+    elif t == "custom" and o.get("name") == "clean":
+        o["config"] = json.dumps({"type": "tor", "tag": "tor", "executable_path": "/usr/bin/tor"})
+    elif t == "xrayvless" and o.get("tag") == "clean":
+        s = o["streamSettings"]
+        s["network"] = "xhttp"
+        s["xhttpSettings"] = {"path": "/x", "extra": {"downloadSettings": {"address": "d", "sockopt": {"dialerProxy": "x"}, "tlsSettings": {"masterKeyLog": "/k"}}}}
+    else:
+        continue
+    c.execute("UPDATE profiles SET outbound_json = ? WHERE id = ?", (json.dumps(o), i))
+c.commit()
+PY
+start $REL/Throne $W/strip 47307
+ctl $W/strip 47307 backup create -o $W/vpn.thrbackup > /dev/null
+ctl $W/strip 47307 shutdown --yes > /dev/null; sleep 2
+ref_msg=$(refuse $REL/Throne $W/strip-ref 47308)
+cand_msg=$(refuse $CAND $W/strip-cand 47309)
+echo "== 1.4.5:     $ref_msg"
+echo "== throne-rs: $cand_msg"
+[[ $ref_msg == *"it sets"* && $ref_msg == "$cand_msg" ]]
 echo "backup interop: ok"

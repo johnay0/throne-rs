@@ -228,7 +228,7 @@ fn utf16_len(text: &str) -> usize {
 }
 
 /// `QByteArray::fromBase64Encoding(…, AbortOnBase64DecodingErrors)`.
-fn qt_base64_abort(input: &[u8], url: bool) -> Option<Vec<u8>> {
+pub(crate) fn qt_base64_abort(input: &[u8], url: bool) -> Option<Vec<u8>> {
     let n = input.len();
     let mut buf: u32 = 0;
     let mut nbits = 0u32;

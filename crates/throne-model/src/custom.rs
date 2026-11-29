@@ -878,22 +878,27 @@ impl Custom {
 
     /// The importer's `accept`: `StripForeignState`, then `Validate`, appended to `issues`.
     pub(crate) fn accept(mut self, issues: &mut Vec<Issue>) -> Outbound {
+        Outbound::from_json(self.strip_and_validate(issues))
+    }
+
+    /// `StripForeignState`, then `Validate`, appended to `issues`; the bean as stored.
+    pub(crate) fn strip_and_validate(&mut self, issues: &mut Vec<Issue>) -> Obj {
         let (stripped, rewritten) = strip(&self.subtype, &self.config);
         issues.extend(stripped);
         if let Some(config) = rewritten {
             self.config = config;
         }
         issues.extend(validate(&self.subtype, &self.config));
-        Outbound::from_json(self.to_json())
+        self.to_json()
     }
 }
 
 /// What `Custom::StripForeignState` reports for a stored bean (the profile service's clone).
-pub(crate) fn foreign_state(bean: &Obj) -> Result<Vec<Issue>, String> {
+pub(crate) fn foreign_state(bean: &Obj) -> Vec<Issue> {
     let Some(c) = Custom::from_json(bean) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
-    Ok(strip(&c.subtype, &c.config).0)
+    strip(&c.subtype, &c.config).0
 }
 
 #[cfg(test)]
@@ -923,5 +928,138 @@ mod tests {
             "Add the outbound type, for example \"type\": \"socks\"."
         );
         assert_eq!(validate("bogus", "{}")[0].field, "subtype");
+    }
+
+    fn fields(issues: &[Issue]) -> Vec<&str> {
+        issues.iter().map(|i| i.field.as_str()).collect()
+    }
+
+    #[test]
+    fn sing_box_full_config_exposure_and_launchers() {
+        let config = r#"{
+            "log": {"output": "/var/log/box.log", "level": "info"},
+            "inbounds": [
+                {"type": "tun"},
+                {"type": "mixed", "listen": "::1"},
+                {"type": "socks", "listen": "0.0.0.0", "listen_port": 1080},
+                {"type": "http", "tls": {"enabled": true}},
+                {"type": "shadowsocks"}
+            ],
+            "services": [{"type": "resolved"}],
+            "certificate_providers": [],
+            "experimental": {
+                "clash_api": {"external_controller": "0.0.0.0:9090"},
+                "v2ray_api": {"stats": {"enabled": true}},
+                "V2Ray_API": {"listen": "127.0.0.1:8080"},
+                "debug": {"listen": "0.0.0.0:6060"},
+                "cache_file": {"enabled": true, "path": "/tmp/cache.db"}
+            },
+            "network_namespaces": [{"pid_file": "/run/ns.pid"}, {"name": "x"}],
+            "outbounds": [
+                {"type": "tor", "executable_path": "/usr/bin/tor", "data_directory": "/var/tor", "torrc": {"ServerTransportPlugin": "x exec /y"}},
+                {"type": "openconnect", "tncc": {"wrapper_path": "/bin/tncc"}}
+            ],
+            "endpoints": [{"type": "tailscale", "ssh_server": true, "taildrop_directory": "/home/x"}]
+        }"#;
+        let (issues, rewritten) = strip(FULL_CONFIG, config);
+        assert_eq!(
+            fields(&issues),
+            [
+                "inbounds[2]",
+                "inbounds[3]",
+                "inbounds[4]",
+                "services",
+                "log.output",
+                "experimental.clash_api",
+                "experimental.V2Ray_API",
+                "experimental.debug.listen",
+                "experimental.cache_file.path",
+                "network_namespaces[0].pid_file",
+                "outbounds[0].executable_path",
+                "outbounds[0].data_directory",
+                "outbounds[0].torrc.ServerTransportPlugin",
+                "outbounds[1].tncc.wrapper_path",
+                "endpoints[0].ssh_server",
+                "endpoints[0].taildrop_directory",
+            ]
+        );
+        assert_eq!(issues[0].value, "socks");
+        assert_eq!(issues[4].value, "/var/log/box.log");
+        assert!(issues.iter().all(|i| !i.is_error()));
+        let root = parse_object(&rewritten.unwrap());
+        assert_eq!(root["inbounds"].as_array().unwrap().len(), 2);
+        assert_eq!(root["log"], serde_json::json!({"level": "info"}));
+        assert_eq!(
+            root["experimental"]["v2ray_api"],
+            serde_json::json!({"stats": {"enabled": true}}),
+            "a V2Ray API that does not listen stays"
+        );
+        assert_eq!(root["certificate_providers"], serde_json::json!([]));
+        // Nothing to remove: the config is kept as written.
+        let (issues, rewritten) = strip(FULL_CONFIG, r#"{"inbounds": [{"type": "tun"}]}"#);
+        assert!(issues.is_empty() && rewritten.is_none());
+    }
+
+    #[test]
+    fn xray_full_config_exposure() {
+        let config = r#"{
+            "api": {"tag": "api"},
+            "metrics": {},
+            "reverse": {"bridges": [{"tag": "b"}]},
+            "env": {"XRAY_LOCATION_ASSET": "/tmp"},
+            "geodata": {"url": "https://x"},
+            "inbounds": [{"protocol": "socks", "port": 1080}],
+            "log": {"access": "/tmp/a.log", "error": "none", "loglevel": "debug"},
+            "routing": {"rules": [{"outboundTag": "p", "webhook": {"url": "https://h"}}, {"outboundTag": "d"}]},
+            "outbounds": [{
+                "protocol": "vless",
+                "settings": {"reverse": {"tag": "r"}},
+                "streamSettings": {
+                    "security": "tls",
+                    "tlsSettings": {"masterKeyLog": "/tmp/keys"},
+                    "xhttpSettings": {"extra": {"downloadSettings": {"realitySettings": {"masterKeyLog": "/tmp/dl"}}}}
+                }
+            }]
+        }"#;
+        let (issues, rewritten) = strip(XRAY_FULL_CONFIG, config);
+        assert_eq!(
+            fields(&issues),
+            [
+                "inbounds",
+                "api",
+                "reverse",
+                "env",
+                "geodata",
+                "routing.rules[0].webhook",
+                "log.access",
+                "outbounds[0].settings.reverse",
+                "outbounds[0].streamSettings.tlsSettings.masterKeyLog",
+                "outbounds[0].streamSettings.xhttpSettings.extra.downloadSettings.realitySettings.masterKeyLog",
+            ],
+            "an empty metrics object and an \"none\" log are no exposure"
+        );
+        let root = parse_object(&rewritten.unwrap());
+        assert_eq!(
+            root["log"],
+            serde_json::json!({"error": "none", "loglevel": "debug"})
+        );
+        assert_eq!(root["metrics"], serde_json::json!({}));
+        let (issues, _) = strip(
+            XRAY_OUTBOUND,
+            r#"{"protocol": "vless", "settings": {"Reverse": {"tag": "r"}}}"#,
+        );
+        assert_eq!(fields(&issues), ["settings.Reverse"]);
+    }
+
+    #[test]
+    fn stored_beans() {
+        let mut bean = Obj::new();
+        assert!(foreign_state(&bean).is_empty());
+        bean.insert("subtype".into(), " outbound ".into());
+        bean.insert(
+            "config".into(),
+            r#"{"type": "tailscale", "ssh_server": {"enabled": true}}"#.into(),
+        );
+        assert_eq!(fields(&foreign_state(&bean)), ["ssh_server"]);
     }
 }

@@ -1,0 +1,217 @@
+{
+  "description": "StripForeignState for custom and Xray VLESS profiles in the profile config API: the editable flag and reason of stored profiles carrying launchers, exposure, file paths, key logs or dialer state, and PUT refusals of outbounds and links that carry them.",
+  "sql": [
+    "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (1, 'custom', 'box', 1, '{\"type\": \"custom\", \"name\": \"box\", \"subtype\": \"fullconfig\", \"config\": \"{\\n    \\\"inbounds\\\": [\\n        {\\n            \\\"type\\\": \\\"socks\\\",\\n            \\\"listen\\\": \\\"0.0.0.0\\\",\\n            \\\"listen_port\\\": 1080\\n        }\\n    ],\\n    \\\"experimental\\\": {\\n        \\\"clash_api\\\": {\\n            \\\"external_controller\\\": \\\"127.0.0.1:9090\\\"\\n        }\\n    },\\n    \\\"outbounds\\\": [\\n        {\\n            \\\"type\\\": \\\"socks\\\",\\n            \\\"tag\\\": \\\"s\\\",\\n            \\\"server\\\": \\\"s.example.com\\\",\\n            \\\"server_port\\\": 1080\\n        }\\n    ]\\n}\"}')",
+    "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (2, 'custom', 'clean', 1, '{\"type\": \"custom\", \"name\": \"clean\", \"subtype\": \"fullconfig\", \"config\": \"{\\n    \\\"inbounds\\\": [\\n        {\\n            \\\"type\\\": \\\"tun\\\"\\n        }\\n    ],\\n    \\\"outbounds\\\": [\\n        {\\n            \\\"type\\\": \\\"direct\\\",\\n            \\\"tag\\\": \\\"d\\\"\\n        }\\n    ]\\n}\"}')",
+    "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (3, 'xrayvless', 'xl', 1, '{\"tag\": \"xl\", \"protocol\": \"vless\", \"settings\": {\"address\": \"v.example.com\", \"port\": 443, \"id\": \"11111111-2222-3333-4444-555555555555\", \"encryption\": \"none\"}, \"streamSettings\": {\"network\": \"xhttp\", \"security\": \"tls\", \"tlsSettings\": {\"serverName\": \"v.example.com\"}, \"xhttpSettings\": {\"path\": \"/x\", \"extra\": {\"downloadSettings\": {\"address\": \"d.example.com\", \"port\": 443, \"network\": \"xhttp\", \"security\": \"tls\", \"tlsSettings\": {\"serverName\": \"d.example.com\", \"masterKeyLog\": \"/tmp/k\"}, \"sockopt\": {\"dialerProxy\": \"other\"}}}}}}')",
+    "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (4, 'xrayvless', 'xv', 1, '{\"tag\": \"xv\", \"protocol\": \"vless\", \"settings\": {\"address\": \"v.example.com\", \"port\": 443, \"id\": \"11111111-2222-3333-4444-555555555555\", \"encryption\": \"none\"}, \"streamSettings\": {\"network\": \"xhttp\", \"security\": \"tls\", \"tlsSettings\": {\"serverName\": \"v.example.com\"}, \"xhttpSettings\": {\"path\": \"/x\"}}}')",
+    "INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (5, 'custom', 'xf', 1, '{\"type\": \"custom\", \"name\": \"xf\", \"subtype\": \"xrayfullconfig\", \"config\": \"{\\n    \\\"log\\\": {\\n        \\\"error\\\": \\\"/var/log/e.log\\\"\\n    },\\n    \\\"outbounds\\\": [\\n        {\\n            \\\"protocol\\\": \\\"freedom\\\"\\n        }\\n    ]\\n}\"}')",
+    "UPDATE entity_ids SET profile_last_id = 5",
+    "UPDATE groups SET profiles_json = '[1,2,3,4,5]' WHERE id = 1"
+  ],
+  "calls": [
+    [
+      "GET",
+      "/v1/profiles/1/config",
+      null
+    ],
+    [
+      "GET",
+      "/v1/profiles/2/config",
+      null
+    ],
+    [
+      "GET",
+      "/v1/profiles/3/config",
+      null
+    ],
+    [
+      "GET",
+      "/v1/profiles/4/config",
+      null
+    ],
+    [
+      "GET",
+      "/v1/profiles/5/config",
+      null
+    ],
+    [
+      "PUT",
+      "/v1/profiles/1/config",
+      {
+        "outbound": {
+          "type": "custom",
+          "name": "box",
+          "subtype": "fullconfig",
+          "config": "{\n    \"inbounds\": [\n        {\n            \"type\": \"socks\",\n            \"listen\": \"0.0.0.0\",\n            \"listen_port\": 1080\n        }\n    ],\n    \"experimental\": {\n        \"clash_api\": {\n            \"external_controller\": \"127.0.0.1:9090\"\n        }\n    },\n    \"outbounds\": [\n        {\n            \"type\": \"socks\",\n            \"tag\": \"s\",\n            \"server\": \"s.example.com\",\n            \"server_port\": 1080\n        }\n    ]\n}"
+        }
+      }
+    ],
+    [
+      "PUT",
+      "/v1/profiles/2/config",
+      {
+        "outbound": {
+          "type": "custom",
+          "name": "clean",
+          "subtype": "fullconfig",
+          "config": "{\n    \"inbounds\": [\n        {\n            \"type\": \"socks\",\n            \"listen\": \"0.0.0.0\",\n            \"listen_port\": 1080\n        }\n    ],\n    \"experimental\": {\n        \"clash_api\": {\n            \"external_controller\": \"127.0.0.1:9090\"\n        }\n    },\n    \"outbounds\": [\n        {\n            \"type\": \"socks\",\n            \"tag\": \"s\",\n            \"server\": \"s.example.com\",\n            \"server_port\": 1080\n        }\n    ]\n}"
+        }
+      }
+    ],
+    [
+      "PUT",
+      "/v1/profiles/2/config",
+      {
+        "outbound": {
+          "type": "custom",
+          "name": "clean",
+          "subtype": "outbound",
+          "config": "{\n    \"type\": \"tor\",\n    \"executable_path\": \"/usr/bin/tor\",\n    \"torrc\": {\n        \"ClientTransportPlugin\": \"x exec /y\"\n    }\n}"
+        }
+      }
+    ],
+    [
+      "PUT",
+      "/v1/profiles/2/config",
+      {
+        "outbound": {
+          "type": "custom",
+          "name": "clean",
+          "subtype": "outbound",
+          "config": "{\n    \"type\": \"tailscale\",\n    \"ssh_server\": true,\n    \"taildrop_directory\": \"/x\"\n}"
+        }
+      }
+    ],
+    [
+      "PUT",
+      "/v1/profiles/2/config",
+      {
+        "outbound": {
+          "type": "custom",
+          "name": "clean",
+          "subtype": "xrayfullconfig",
+          "config": "{\n    \"api\": {\n        \"tag\": \"a\"\n    },\n    \"env\": {\n        \"A\": \"1\"\n    },\n    \"routing\": {\n        \"rules\": [\n            {\n                \"webhook\": {\n                    \"url\": \"https://h\"\n                }\n            }\n        ]\n    },\n    \"outbounds\": []\n}"
+        }
+      }
+    ],
+    [
+      "PUT",
+      "/v1/profiles/2/config",
+      {
+        "outbound": {
+          "type": "custom",
+          "name": "clean",
+          "subtype": "xrayoutbound",
+          "config": "{\n    \"protocol\": \"trojan\",\n    \"settings\": {\n        \"reverse\": {\n            \"tag\": \"r\"\n        }\n    },\n    \"streamSettings\": {\n        \"tlsSettings\": {\n            \"masterKeyLog\": \"/k\"\n        }\n    }\n}"
+        }
+      }
+    ],
+    [
+      "PUT",
+      "/v1/profiles/2/config",
+      {
+        "outbound": {
+          "type": "custom",
+          "name": "clean2",
+          "subtype": "fullconfig",
+          "config": "{\n    \"log\": {\n        \"level\": \"info\"\n    },\n    \"outbounds\": [\n        {\n            \"type\": \"direct\",\n            \"tag\": \"d\"\n        }\n    ]\n}"
+        }
+      }
+    ],
+    [
+      "GET",
+      "/v1/profiles/2/config",
+      null
+    ],
+    [
+      "PUT",
+      "/v1/profiles/4/config",
+      {
+        "outbound": {
+          "tag": "xl",
+          "protocol": "vless",
+          "settings": {
+            "address": "v.example.com",
+            "port": 443,
+            "id": "11111111-2222-3333-4444-555555555555",
+            "encryption": "none"
+          },
+          "streamSettings": {
+            "network": "xhttp",
+            "security": "tls",
+            "tlsSettings": {
+              "serverName": "v.example.com"
+            },
+            "xhttpSettings": {
+              "path": "/x",
+              "extra": {
+                "downloadSettings": {
+                  "address": "d.example.com",
+                  "port": 443,
+                  "network": "xhttp",
+                  "security": "tls",
+                  "tlsSettings": {
+                    "serverName": "d.example.com",
+                    "masterKeyLog": "/tmp/k"
+                  },
+                  "sockopt": {
+                    "dialerProxy": "other"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ],
+    [
+      "PUT",
+      "/v1/profiles/4/config",
+      {
+        "outbound": {
+          "tag": "xs",
+          "protocol": "vless",
+          "settings": {
+            "address": "v.example.com",
+            "port": 443,
+            "id": "11111111-2222-3333-4444-555555555555",
+            "encryption": "none"
+          },
+          "streamSettings": {
+            "network": "xhttp",
+            "security": "tls",
+            "tlsSettings": {
+              "serverName": "v.example.com"
+            },
+            "xhttpSettings": {
+              "path": "/x",
+              "extra": {
+                "downloadSettings": {
+                  "address": "d.example.com",
+                  "port": 443,
+                  "network": "xhttp",
+                  "sockopt": {
+                    "DomainStrategy": "UseIPv4"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ],
+    [
+      "PUT",
+      "/v1/profiles/4/config",
+      {
+        "link": "vless://11111111-2222-3333-4444-555555555555@v.example.com:443?type=xhttp&security=tls&sni=v.example.com&extra=%7B%22downloadSettings%22%3A%7B%22address%22%3A%22d.example.com%22%2C%22network%22%3A%22xhttp%22%2C%22tlsSettings%22%3A%7B%22masterKeyLog%22%3A%22%2Ftmp%2Fk%22%7D%7D%7D#v2"
+      }
+    ],
+    [
+      "GET",
+      "/v1/profiles/4/config",
+      null
+    ]
+  ]
+}
