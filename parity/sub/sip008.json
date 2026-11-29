@@ -1,0 +1,3 @@
+{
+  "steps": [{"body_file": "../import/sip008.json"}, {"body_file": "bodies/sip008-2.json"}, {"body_file": "../import/sip008-base64.txt"}, {"body_file": "../import/sip008-broken.json"}]
+}

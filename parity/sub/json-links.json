@@ -1,0 +1,3 @@
+{
+  "steps": [{"body_file": "../import/json-link-types.txt"}, {"body_file": "../import/json-link-types-bad.txt"}]
+}
