@@ -61,6 +61,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         )
     };
     let id = Id::unique("settings_dialog");
+    let session = kit::session(ctx, "settings");
     let mut st: DialogState = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     let now = ctx.input(|i| i.time);
     // `SettingsReveal`: each new serial reveals its row.
@@ -149,7 +150,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         let rect = ui
                             .vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
-                                draw_row(ui, w, q, i, row, focus);
+                                draw_row(ui, w, q, session, i, row, focus);
                             })
                             .response
                             .rect;
@@ -210,6 +211,7 @@ fn draw_row(
     ui: &mut Ui,
     w: &MainWindow,
     q: &mut Pending,
+    session: u64,
     i: usize,
     row: &mut SettingRow,
     focus: bool,
@@ -306,7 +308,7 @@ fn draw_row(
         // `QtExtKeySequenceEdit`: click, then press the combination; Clear empties it.
         6 => {
             let label = row.label.clone();
-            kit::labeled(ui, &label, true, LABEL_WIDTH, |ui| {
+            kit::labeled_h(ui, &label, true, LABEL_WIDTH, 28.0, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(tr("Clear")).clicked() {
                         row.text.clear();
@@ -345,7 +347,7 @@ fn draw_row(
         9 => {
             let label = row.label.clone();
             kit::labeled(ui, &label, enabled, LABEL_WIDTH, |ui| {
-                ui.vertical(|ui| dns_server_list(ui, q, i, row));
+                ui.vertical(|ui| dns_server_list(ui, q, session, i, row));
             });
         }
         // A status with its buttons (Links and Files, the Throne API's status, the WARP buttons).
@@ -392,7 +394,7 @@ fn draw_row(
 fn key_recorder(ui: &mut Ui, w: &MainWindow, q: &mut Pending, i: usize, text: &str, focus: bool) {
     let p = palette();
     let id = Id::unique("settings_recorder").with(i);
-    let height = ui.spacing().interact_size.y.max(28.0);
+    let height = 28.0;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let r = ui.interact(rect, id, Sense::click());
     if r.clicked() || focus {
@@ -412,7 +414,13 @@ fn key_recorder(ui: &mut Ui, w: &MainWindow, q: &mut Pending, i: usize, text: &s
                 },
             )
         });
-        for (t, c, a, s, m) in pressed_keys(ui.ctx(), w) {
+        let mut keys = pressed_keys(ui.ctx(), w);
+        // Ctrl+C, Ctrl+X and Ctrl+V arrive as clipboard events, not keys.
+        let shift = ui.input(|i| i.modifiers.shift);
+        for k in kit::clipboard_keys(ui) {
+            keys.push((k.to_string(), true, false, shift, false));
+        }
+        for (t, c, a, s, m) in keys {
             q.push(move |w| w.invoke_settings_key_recorded(i as i32, t, c, a, s, m));
         }
     }
@@ -445,9 +453,9 @@ fn key_recorder(ui: &mut Ui, w: &MainWindow, q: &mut Pending, i: usize, text: &s
 /// `DnsServerListEdit`: the servers one a row (drag to reorder, × to remove, double click to edit), Add server
 /// with the presets, the recent servers and a custom address, and the "Queried together" hint. Each change is a
 /// `settings_extra:dns:<row>:<op>` action.
-fn dns_server_list(ui: &mut Ui, q: &mut Pending, i: usize, row: &SettingRow) {
+fn dns_server_list(ui: &mut Ui, q: &mut Pending, session: u64, i: usize, row: &SettingRow) {
     let p = palette();
-    let id = Id::unique("settings_dns").with(i);
+    let id = Id::unique(("settings_dns", session, i));
     let mut st: DnsState = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(DnsState {
         drop_gap: -1,
         editing: -1,

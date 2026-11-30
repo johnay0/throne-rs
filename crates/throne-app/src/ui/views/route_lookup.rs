@@ -12,6 +12,7 @@ use crate::ui::core::*;
 
 pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let mut p = w.state.props.borrow_mut();
+    let session = kit::session(ctx, "route_lookup");
     let mut close = false;
     let (_, escape) = kit::overlay(ctx, "route_lookup", 860.0, true, 40.0, |ui| {
         let (_, closed) = kit::with_footer(
@@ -52,7 +53,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             // Program names and paths complete (`ProcessCompletionModel`).
                             let pick_w = 56.0;
                             Completer {
-                                id: egui::Id::unique("rt_process"),
+                                id: egui::Id::unique(("rt_process", session)),
                                 source: "process",
                                 placeholder: &tr("chrome.exe or full path"),
                                 debounce: 0.0,

@@ -24,7 +24,7 @@ fn proxy_field(
     error: &str,
     width: f32,
 ) {
-    let id = Id::unique(("group_proxy", which));
+    let id = Id::unique(("group_proxy", kit::session(ui.ctx(), "group_dialog"), which));
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.horizontal(|ui| {

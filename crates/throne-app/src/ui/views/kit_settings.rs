@@ -2,7 +2,7 @@
 //! helpers (Slint's `transparentize` and `mix`, ThemeManager's roles), labelled rows, combo boxes, primary buttons,
 //! group boxes, and the completer field (ui/completer.slint's `CompleterEdit` with the `Completions` global).
 
-use egui::{Align, Color32, Id, Layout, Rect, Response, RichText, Sense, Stroke, Ui, Vec2, vec2};
+use egui::{Align, Color32, Id, Layout, Rect, Response, RichText, Sense, Stroke, Ui, vec2};
 
 use super::Pending;
 use super::widgets::palette;
@@ -92,6 +92,19 @@ pub fn title(ui: &mut Ui, s: &str) {
             .strong()
             .size(ui.style().text_styles[&egui::TextStyle::Body].size * 1.15),
     );
+}
+
+/// Which showing of the overlay `key` this is: it grows each time the overlay appears again after a frame without
+/// it, so the state its widgets keep (typed text, open lists) starts afresh as Slint's recreated elements did.
+pub fn session(ctx: &egui::Context, key: &str) -> u64 {
+    let id = Id::unique(("overlay_session", key));
+    let pass = ctx.cumulative_pass_nr();
+    let (last, mut n): (u64, u64) = ctx.data(|d| d.get_temp(id)).unwrap_or((0, 0));
+    if last + 1 != pass && last != pass {
+        n += 1;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (pass, n)));
+    n
 }
 
 /// A Slint overlay: the dimmed window under a centred panel `width` wide (at most the window less 40 px) and the
@@ -205,6 +218,18 @@ pub fn labeled<R>(
     label_width: f32,
     field: impl FnOnce(&mut Ui) -> R,
 ) -> R {
+    labeled_h(ui, label, enabled, label_width, 0.0, field)
+}
+
+/// `labeled` with a row at least `min_height` tall, the label centred on it.
+pub fn labeled_h<R>(
+    ui: &mut Ui,
+    label: &str,
+    enabled: bool,
+    label_width: f32,
+    min_height: f32,
+    field: impl FnOnce(&mut Ui) -> R,
+) -> R {
     let color = enabled_color(enabled);
     let galley = egui::WidgetText::from(RichText::new(label).color(color)).into_galley(
         ui,
@@ -212,14 +237,22 @@ pub fn labeled<R>(
         label_width,
         egui::TextStyle::Body,
     );
-    let h = galley.size().y.max(ui.spacing().interact_size.y);
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(label_width, h), Sense::hover());
-        let y = rect.center().y - galley.size().y / 2.0;
-        ui.painter()
-            .galley(egui::pos2(rect.left(), y), galley, color);
-        field(ui)
-    })
+    let h = galley
+        .size()
+        .y
+        .max(ui.spacing().interact_size.y)
+        .max(min_height);
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), h),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(label_width, h), Sense::hover());
+            let y = rect.center().y - galley.size().y / 2.0;
+            ui.painter()
+                .galley(egui::pos2(rect.left(), y), galley, color);
+            field(ui)
+        },
+    )
     .inner
 }
 
@@ -281,6 +314,38 @@ pub fn line_edit(ui: &mut Ui, text: &mut String, placeholder: &str, enabled: boo
             .hint_text(placeholder)
             .desired_width(f32::INFINITY),
     )
+}
+
+/// A line edit over a value the controller owns (Slint's `LineEdit { text: prop; edited(t) => … }`): it keeps what
+/// was typed until `prop` itself changes, so a value the controller normalises does not fight the typing. The text
+/// typed this frame, if any. `reset` puts `prop` back into it now.
+pub fn synced_edit(
+    ui: &mut Ui,
+    id: Id,
+    prop: &str,
+    hint: &str,
+    width: f32,
+    enabled: bool,
+    reset: bool,
+) -> (Option<String>, Response) {
+    let (mut last, mut buf): (String, String) = ui
+        .ctx()
+        .data(|d| d.get_temp(id))
+        .unwrap_or_else(|| (prop.to_owned(), prop.to_owned()));
+    if last != prop || reset {
+        last = prop.to_owned();
+        buf = prop.to_owned();
+    }
+    let r = ui.add_enabled(
+        enabled,
+        egui::TextEdit::singleline(&mut buf)
+            .id(id.with("edit"))
+            .hint_text(hint)
+            .desired_width(width),
+    );
+    let typed = r.changed().then(|| buf.clone());
+    ui.ctx().data_mut(|d| d.insert_temp(id, (last, buf)));
+    (typed, r)
 }
 
 /// Whether Enter was pressed in the field this frame (Slint's `accepted`).
@@ -465,6 +530,12 @@ impl Completer<'_> {
             s.show_all = true;
             s.focus = true;
         });
+    }
+
+    /// Whether its list shows.
+    pub fn is_open(ctx: &egui::Context, id: Id) -> bool {
+        ctx.data(|d| d.get_temp::<CompleterState>(id))
+            .is_some_and(|s| s.open)
     }
 
     /// `focus-field()`.
@@ -790,9 +861,4 @@ impl Completer<'_> {
         ctx.data_mut(|d| d.insert_temp(self.id, st));
         out
     }
-}
-
-/// The size a row of `h` takes at the full width.
-pub fn full_row(ui: &Ui, h: f32) -> Vec2 {
-    vec2(ui.available_width(), h)
 }
