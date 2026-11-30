@@ -83,6 +83,16 @@ pub fn enabled(fields: &[Field], values: &[String]) -> Vec<bool> {
             key if SIMPLE_DNS.contains(&key) => !dns_object,
             "dns_object" => dns_object,
             "vpn_private_ranges" => v("private_range_bypass") != "false",
+            // `syncFragParams`: size and sleep are the custom implementation's.
+            "fragment_size" | "fragment_sleep" => v("fragment_implementation") == "custom",
+            // `syncSpoofFields`: nothing to spoof without an SNI.
+            "tls_spoof_method" | "tls_spoof_default_on" => !v("tls_spoof").is_empty(),
+            // `MuxSettingsWidget::updateControls`: with TCP Brutal the core sends every stream over one
+            // connection.
+            "mux_mode" | "mux_concurrency" | "mux_max_connections" | "mux_min_streams" => {
+                !on("mux_brutal")
+            }
+            "mux_brutal_up_mbps" | "mux_brutal_down_mbps" => on("mux_brutal"),
             "warp_api_tls_fragment_fallback_delay" => {
                 v("warp_api_fragment").parse::<u8>().unwrap_or(0) & WARP_FRAGMENT_HANDSHAKE != 0
             }
@@ -91,17 +101,26 @@ pub fn enabled(fields: &[Field], values: &[String]) -> Vec<bool> {
         .collect()
 }
 
-/// Whether each field shows: WARP's endpoint and addresses are the chosen mode's (`showWarpMode`).
+/// Whether each field shows: WARP's endpoint and addresses are the chosen mode's (`showWarpMode`); the mux
+/// limit is the chosen mode's (`MuxSettingsWidget::updateControls`).
 pub fn visible(fields: &[Field], values: &[String]) -> Vec<bool> {
     let masque = value(fields, values, "warp_mode") == "masque";
+    let connections = value(fields, values, "mux_mode") == "max_connections";
     fields
         .iter()
         .map(|f| match f.key {
             "warp_ep" | "warp_ifc_addrs" => !masque,
             "warp_masque_ep" | "warp_masque_ifc_addrs" => masque,
+            "mux_concurrency" => !connections,
+            "mux_max_connections" | "mux_min_streams" => connections,
             _ => true,
         })
         .collect()
+}
+
+/// Whether a change of `key` shows or hides other fields, so the tab is laid out again.
+pub fn relayout(key: &str) -> bool {
+    matches!(key, "warp_mode" | "mux_mode")
 }
 
 /// The fields a change of field `changed` changes too (their indexes): optimistic cache off once either cache
@@ -913,6 +932,27 @@ mod tests {
             fields.iter().any(|f| f.key == "proxy_scheme"),
             cfg!(windows)
         );
+
+        // Preset Settings: `syncFragParams`, `syncSpoofFields`, `MuxSettingsWidget::updateControls`.
+        let fields = Dialog::Preset.fields();
+        let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();
+        let e = enabled(&fields, &values);
+        assert!(!at(&fields, &e, "fragment_size") && !at(&fields, &e, "fragment_sleep"));
+        assert!(!at(&fields, &e, "tls_spoof_method") && !at(&fields, &e, "tls_spoof_default_on"));
+        assert!(*at(&fields, &e, "mux_mode") && !at(&fields, &e, "mux_brutal_up_mbps"));
+        let v = visible(&fields, &values);
+        assert!(*at(&fields, &v, "mux_concurrency") && !at(&fields, &v, "mux_min_streams"));
+        set(&fields, &mut values, "fragment_implementation", "custom");
+        set(&fields, &mut values, "tls_spoof", "example.com");
+        set(&fields, &mut values, "mux_brutal", "true");
+        set(&fields, &mut values, "mux_mode", "max_connections");
+        let e = enabled(&fields, &values);
+        assert!(*at(&fields, &e, "fragment_size") && *at(&fields, &e, "tls_spoof_method"));
+        assert!(!at(&fields, &e, "mux_mode") && !at(&fields, &e, "mux_max_connections"));
+        assert!(*at(&fields, &e, "mux_brutal_down_mbps"));
+        let v = visible(&fields, &values);
+        assert!(!at(&fields, &v, "mux_concurrency") && *at(&fields, &v, "mux_max_connections"));
+        assert!(relayout("mux_mode") && !relayout("mux_brutal"));
 
         let fields = Dialog::Integration.fields();
         let mut values: Vec<String> = fields.iter().map(|f| f.default.to_owned()).collect();

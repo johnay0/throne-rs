@@ -1,6 +1,7 @@
 // Route Lookup (`DialogRuleTester`): a connection's process, domain, address, port, network and sniffed
 // protocol; the rule and outbound it would take, and every rule that matched on the way.
 import { Button, ComboBox, LineEdit, StandardTableView, HorizontalBox, VerticalBox, GridBox, Palette } from "std-widgets.slint";
+import { CompleterEdit } from "completer.slint";
 
 export component RouteLookupDialog inherits Rectangle {
     // Something runs: the scope line shows; else the routing profile choice and the offline hint.
@@ -50,7 +51,8 @@ export component RouteLookupDialog inherits Rectangle {
                     Text { text: @tr("Process"); vertical-alignment: center; }
                     HorizontalLayout {
                         spacing: 6px;
-                        LineEdit { text <=> root.process; placeholder-text: @tr("chrome.exe or full path"); horizontal-stretch: 1; }
+                        // Program names and paths complete (`ProcessCompletionModel` with names and paths).
+                        CompleterEdit { source: "process"; text <=> root.process; placeholder-text: @tr("chrome.exe or full path"); horizontal-stretch: 1; }
                         Button { text: @tr("Pick"); clicked => { root.pick(); } }
                     }
                 }

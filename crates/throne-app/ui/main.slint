@@ -7,6 +7,8 @@ import { TipText } from "tip_text.slint";
 import { GroupDialog, GroupDialogData } from "group_dialog.slint";
 import { SettingsDialog, SettingRow } from "settings_dialog.slint";
 export { DiagnosticsState } from "diagnostics_tab.slint";
+export { Completions, CompletionRow } from "completer.slint";
+export { SettingsReveal } from "settings_dialog.slint";
 import { ManageGroups, ManagedGroup } from "manage_groups.slint";
 import { TrafficGraph, GraphLine, GraphLegendRow } from "traffic_graph.slint";
 import { ProfileEditor } from "profile_editor.slint";
@@ -1132,6 +1134,8 @@ export component MainWindow inherits Window {
         moved(d) => { root.palette-moved(d); }
         activated(i) => { root.palette-activated(i); }
         closed => { root.palette-open = false; }
+        watch: (root.autorun ? "a" : "") + (root.remember-last ? "r" : "") + (root.allow-lan ? "l" : "") + (root.adblock ? "b" : "") + (root.exit-warp ? "w" : "") + (root.updater-available ? "u" : "");
+        refresh => { root.action("palette_refresh"); }
     }
 
     if root.rt-open: RouteLookupDialog {

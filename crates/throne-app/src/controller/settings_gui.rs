@@ -139,7 +139,7 @@ impl Ctx {
             };
             let coerced = states::coerce(&st.fields, &mut st.values, field);
             let key = st.fields[field].key;
-            if key != "warp_mode" {
+            if !states::relayout(key) {
                 let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
                 let warnings = crate::settings_dialog::warnings(&st.fields, &st.values);
                 let enabled = states::enabled(&st.fields, &st.values);
@@ -178,8 +178,10 @@ impl Ctx {
             }
             (key, st.tab)
         };
-        if key == "warp_mode" {
+        if states::relayout(key) {
             self.settings_tab(tab);
+        }
+        if key == "warp_mode" {
             self.settings_amnezia_if_needed();
         }
     }

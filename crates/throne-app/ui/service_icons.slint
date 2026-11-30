@@ -42,6 +42,8 @@ export global ServiceTones {
 export component TipArea inherits TouchArea {
     in property <string> tip;
     property <bool> shown;
+    // The tip appeared (its popup took the keyboard focus).
+    callback tip-shown();
 
     function hide-tip() {
         popup.close();
@@ -61,6 +63,7 @@ export component TipArea inherits TouchArea {
         triggered => {
             root.shown = true;
             popup.show();
+            root.tip-shown();
         }
     }
 

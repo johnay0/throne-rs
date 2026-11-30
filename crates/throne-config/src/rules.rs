@@ -22,6 +22,13 @@ pub fn rule_set_url(name: &str) -> Option<&'static str> {
         .copied()
 }
 
+/// `ruleSetList`'s names, sorted as the list is.
+pub fn rule_set_names() -> impl Iterator<Item = &'static str> {
+    SRSLIST
+        .lines()
+        .filter_map(|l| l.split_once('\t').map(|(name, _)| name))
+}
+
 /// `qHash(QByteArray)` with Qt 6's default seed 0, as the 1.4.5 release's Qt (6.12) computes it on 64-bit
 /// hosts: `qHashBits` takes MurmurHash64A up to 8 bytes and SipHash-1-2 keyed `(0, len)` beyond; the
 /// AES path only runs for a non-zero seed.

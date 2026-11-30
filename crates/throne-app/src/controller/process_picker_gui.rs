@@ -233,6 +233,21 @@ impl Ctx {
         };
         ui.set_pp_loading(true);
         ui.set_pp_status(tr("Looking for programs…").into());
+        let programs = self.programs_future();
+        let weak = self.ui.clone();
+        self.rt.spawn(async move {
+            let (programs, problem) = programs.await;
+            *ANSWER.lock().expect("picker") = Some((generation, programs, problem));
+            let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_action("pp:loaded".into()));
+        });
+        self.pp_render();
+    }
+
+    /// `processPickerCollect`: the connections read now, the running programs and the app statistics read off the
+    /// window's thread; the programs and the problem to show. The completers' catalog loads the same way.
+    pub(super) fn programs_future(
+        &self,
+    ) -> impl std::future::Future<Output = (Vec<Program>, String)> + Send + 'static {
         let (_, conns) = self.engine.connections();
         let mut sources = pp::Sources::default();
         for c in conns {
@@ -244,12 +259,11 @@ impl Ctx {
                     .push((c.process, c.process_path, c.closed_at_ms / 1000));
             }
         }
-        let (engine, stats, weak) = (
+        let (engine, stats) = (
             self.engine.clone(),
             self.db_path.with_file_name("throne_stats.db"),
-            self.ui.clone(),
         );
-        self.rt.spawn(async move {
+        async move {
             let mut problem = String::new();
             match engine
                 .client(throne_engine::supervisor::CONNECT_TIMEOUT)
@@ -289,10 +303,8 @@ impl Ctx {
             })
             .await
             .unwrap_or_default();
-            *ANSWER.lock().expect("picker") = Some((generation, programs, problem));
-            let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_action("pp:loaded".into()));
-        });
-        self.pp_render();
+            (programs, problem)
+        }
     }
 
     /// The rows, the summary and OK.
