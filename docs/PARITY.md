@@ -348,3 +348,16 @@ A pass over 1.4.5's non-UI code (engine, API, database, configs, global, sys, he
 - API: key file mode check ✅ (the default `api.key` readable by group or others is narrowed to 0600 when it is this
   user's and not reached through a link, "…; it is owner-only (0600) now."; a `--api-key-file` only warned about,
   "make it owner-only (chmod 600)."); a stale `api.key.new` left by a crash removed and the creation retried ✅.
+
+## Out of scope for 1.0.0 (decided 2026-11-30)
+
+1.0.0 matches 1.4.5 wherever it can be built and run on Linux. These need Windows or macOS to port and test, and were
+left out of 1.0.0 on purpose; the rows above keep them ⬜:
+
+- Windows: core elevation through Task Scheduler (`THRONE_ELEVATION_TASK`, `CoreElevation.cpp`), the admin-only pipe for
+  services, the elevated update helper, the file mapping, the CRT hooks and WER `LocalDumps` registration, the program
+  icons in the connections pane, the Routing menu's right-click on native menus.
+- macOS: Tun mode (system-DNS inbound, subnet subtraction), the program icons, the Routing menu's right-click on native
+  menus.
+- Both: running the Windows and macOS builds (CI compiles and tests them on every push, but no one has run them yet).
+- Translations (deferred since 2026-11-28/29), and text drops (winit delivers only file drops).

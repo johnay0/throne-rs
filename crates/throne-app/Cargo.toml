@@ -18,15 +18,15 @@ anyhow = "1.0.105"
 fancy-regex = "0.20.2"
 serde_json = "1.0.154"
 slint = { version = "1.16.1", features = ["unstable-winit-030"] }
-throne-api = { version = "0.1.0", path = "../throne-api" }
-throne-config = { version = "0.1.0", path = "../throne-config" }
-throne-engine = { version = "0.1.0", path = "../throne-engine" }
-throne-db = { version = "0.1.0", path = "../throne-db" }
-throne-ipc = { version = "0.1.0", path = "../throne-ipc" }
-throne-model = { version = "0.1.0", path = "../throne-model" }
-throne-sys = { version = "0.1.0", path = "../throne-sys" }
-throne-sub = { version = "0.1.0", path = "../throne-sub" }
-throne-proto = { version = "0.1.0", path = "../throne-proto" }
+throne-api = { version = "1.0.0", path = "../throne-api" }
+throne-config = { version = "1.0.0", path = "../throne-config" }
+throne-engine = { version = "1.0.0", path = "../throne-engine" }
+throne-db = { version = "1.0.0", path = "../throne-db" }
+throne-ipc = { version = "1.0.0", path = "../throne-ipc" }
+throne-model = { version = "1.0.0", path = "../throne-model" }
+throne-sys = { version = "1.0.0", path = "../throne-sys" }
+throne-sub = { version = "1.0.0", path = "../throne-sub" }
+throne-proto = { version = "1.0.0", path = "../throne-proto" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
