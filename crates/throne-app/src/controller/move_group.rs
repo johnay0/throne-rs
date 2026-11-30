@@ -2,35 +2,11 @@
 //! join another local group, leaving their groups' listings, pins and custom orders.
 
 use std::collections::HashSet;
-use std::sync::Mutex;
 
 use slint::{ModelRc, VecModel};
 
 use super::Ctx;
 use crate::MoveTarget;
-
-/// Groups whose subscription refresh is running in this window (`GroupUpdater::IsBusy`).
-static REFRESHING: Mutex<Option<HashSet<i64>>> = Mutex::new(None);
-
-/// Marks `gid`'s refresh as running (`true`) or done.
-pub(super) fn set_refreshing(gid: i64, on: bool) {
-    if let Ok(mut set) = REFRESHING.lock() {
-        let set = set.get_or_insert_with(HashSet::new);
-        if on {
-            set.insert(gid);
-        } else {
-            set.remove(&gid);
-        }
-    }
-}
-
-fn refreshing(gid: i64) -> bool {
-    REFRESHING
-        .lock()
-        .ok()
-        .and_then(|s| s.as_ref().map(|s| s.contains(&gid)))
-        .unwrap_or(false)
-}
 
 /// `ImportService::CheckTarget`'s refusals as `moveRefusalText` words them; `None` when the group takes profiles.
 fn target_refusal(group: Option<&throne_model::Group>) -> Option<&'static str> {
@@ -117,7 +93,10 @@ impl Ctx {
             .filter_map(|id| db.profile(*id).ok().flatten().map(|p| p.gid))
             .filter(|gid| *gid != target)
             .collect();
-        if sources.iter().any(|gid| refreshing(*gid)) {
+        if sources
+            .iter()
+            .any(|gid| crate::sub_queue::updater().is_busy(*gid))
+        {
             return self.message(
                 "Move to group\n\nThis group's subscription is being updated. Try again when it finishes.",
             );

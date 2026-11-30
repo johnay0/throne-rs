@@ -74,6 +74,7 @@ mod startup;
 mod stats_guard;
 mod sub;
 mod sub_card;
+mod sub_queue;
 mod subpost;
 mod testrunner;
 mod theme;
@@ -406,6 +407,15 @@ fn main() -> Result<()> {
     drop(db);
     let ui = MainWindow::new()?;
     db_notices::attach_window(&ui);
+    {
+        // `testsInconclusive`: the window asks about the profiles a URL test could not judge.
+        let weak = ui.as_weak();
+        testrunner::set_inconclusive_hook(move |ids| {
+            let list: Vec<String> = ids.iter().map(i64::to_string).collect();
+            let action = format!("policy:inconclusive:{}", list.join(","));
+            let _ = weak.upgrade_in_event_loop(move |ui| ui.invoke_action(action.into()));
+        });
+    }
     let app = controller::App::new(data_dir, core, rt.handle().clone(), &ui)?;
     startup::gui_ready(&ui, rt.handle());
     // `InstanceServer`: a second launch's link and files arrive here, and the window comes forward.

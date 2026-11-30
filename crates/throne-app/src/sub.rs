@@ -122,6 +122,7 @@ pub fn add(
         now: now(),
         validator: Some(&validator),
         country_tester: true,
+        log: None,
     };
     let name = match &args.sub_name {
         Some(n) => n.clone(),
@@ -175,6 +176,7 @@ pub fn update(
         now: now(),
         validator: Some(&validator),
         country_tester: true,
+        log: None,
     };
     let ids: Vec<i64> = if which == "all" {
         db.groups()?

@@ -395,7 +395,10 @@ pub async fn service_test_cancellable(
         }) {
             Ok(b) => b,
             Err(e) => {
-                tracing::warn!("Failed to build test config for batch: {e}");
+                crate::logbuf::show(&format!(
+                    "{}{e}",
+                    crate::i18n::tr("Failed to build test config for batch: ")
+                ));
                 continue;
             }
         };
@@ -460,7 +463,12 @@ pub async fn service_test_cancellable(
         {
             Ok(r) => r,
             Err(e) => {
-                tracing::warn!("Service check failed: {e}");
+                crate::testrunner::probe_failure(
+                    db_path,
+                    -1,
+                    "Service check failed: %1",
+                    &e.to_string(),
+                );
                 continue;
             }
         };
@@ -473,7 +481,8 @@ pub async fn service_test_cancellable(
                 continue;
             }
             if !error.is_empty() {
-                tracing::info!("service check error: {error}");
+                let p = batch.iter().find(|p| p.id == id);
+                crate::testrunner::profile_error(p, "[%1] service check error: %2", error);
             }
             db.set_service_checks(id, &result_json(r, &defs.categories, now()))?;
             tested += 1;

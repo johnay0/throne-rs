@@ -1631,102 +1631,66 @@ impl Ctx {
         self.reload_profiles();
     }
 
-    /// A subscription refresh on a blocking thread; `surface` is where it shows what it did.
+    /// `RefreshGroup` for each of `gids` on the process's subscription queue; `surface` is where it shows what it
+    /// did.
     fn refresh_groups(&self, gids: Vec<i64>, surface: crate::subpost::Surface) {
-        let (db_path, data_dir, weak) =
-            (self.db_path.clone(), self.data_dir.clone(), self.ui.clone());
-        let running = self.rt.block_on(self.engine.running_profile());
-        let (engine, rt) = (self.engine.clone(), self.rt.clone());
-        self.rt.spawn_blocking(move || {
-            let validator = crate::subpost::validator(engine.clone(), db_path.clone());
-            for gid in gids {
-                let Ok(mut db) = Database::open(&db_path) else {
-                    return;
-                };
-                let settings = crate::assemble::settings(&db);
-                let ctx = throne_sub::Context {
-                    settings: &settings,
-                    config_dir: &data_dir,
-                    request: crate::net::request_state(),
-                    running_profile: running,
-                    allow_stopping_active_profile: db
-                        .setting("allow_stopping_active_profile")
-                        .ok()
-                        .flatten()
-                        .is_some_and(|v| v == "true"),
-                    now: now(),
-                    validator: Some(&validator),
-                    country_tester: true,
-                };
-                let before = crate::autoselector::snapshot_group(&db, gid);
-                move_group::set_refreshing(gid, true);
-                let mut outcome = throne_sub::refresh(&mut db, &ctx, gid);
-                move_group::set_refreshing(gid, false);
-                let editing =
-                    outcome.routing.is_some() && crate::subpost::routes_being_edited(&weak);
-                let routing = crate::routes_remote::import_subscription_route(
-                    &db,
-                    &db_path,
-                    &mut outcome,
-                    running,
-                    editing,
-                );
-                if outcome.ok()
-                    && let Some(id) = crate::autoselector::after_refresh(&db, gid, &before, running)
-                {
-                    let engine = engine.clone();
-                    rt.spawn(async move { engine.start(id).await });
-                }
-                // `allow_stopping_active_profile`: the deleted or replaced running profile stops, and its
-                // successor starts from idle (`subscriptionReplacedRunning`).
-                if outcome.stopped_running {
-                    let (engine, successor) = (engine.clone(), outcome.successor);
-                    rt.spawn(async move {
-                        engine.stop().await;
-                        if let Some(id) = successor
-                            && engine.state() == throne_engine::ConnectionState::Idle
-                        {
-                            let _ = engine.start(id).await;
-                        }
+        let names: std::collections::HashMap<i64, String> = self
+            .db()
+            .and_then(|db| db.groups().ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|g| (g.id, g.name))
+            .collect();
+        for gid in gids {
+            let label = names.get(&gid).cloned().unwrap_or_else(|| gid.to_string());
+            crate::sub_queue::updater().refresh_group(gid, &label, self.refresh_job(gid, surface));
+        }
+    }
+
+    /// `RefreshAll`: every subscription group, refused while the last Update all runs.
+    fn refresh_all(&self, gids: Vec<i64>) {
+        crate::sub_queue::updater().refresh_all(&gids, |gid| {
+            self.refresh_job(gid, crate::subpost::Surface::Log)
+        });
+    }
+
+    /// One refresh on the subscription queue, which then updates the window.
+    fn refresh_job(&self, gid: i64, surface: crate::subpost::Surface) -> crate::sub_queue::Run {
+        let env = crate::sub_queue::Env {
+            db_path: self.db_path.clone(),
+            data_dir: self.data_dir.clone(),
+            engine: self.engine.clone(),
+            handle: self.rt.clone(),
+        };
+        let weak = self.ui.clone();
+        Box::new(move || {
+            let changed = {
+                let weak = weak.clone();
+                move || {
+                    let _ = weak.upgrade_in_event_loop(|ui| {
+                        ui.invoke_action("reload_profiles".into());
                     });
                 }
-                let mut lines = outcome.log.clone();
-                if !outcome.ok() {
-                    lines.push(format!("[ERROR] {}", outcome.error));
+            };
+            let done = crate::sub_queue::refresh(
+                &env,
+                gid,
+                &|| crate::subpost::routes_being_edited(&weak),
+                changed,
+            );
+            let popup = crate::subpost::popup(&done.outcome, surface, done.show_change_popup);
+            let routing = done.routing;
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.invoke_action("reload_groups".into());
+                if routing {
+                    ui.invoke_action("rshare:restart".into());
                 }
-                let popup =
-                    crate::subpost::popup(&outcome, surface, settings.sub_show_change_popup);
-                if outcome.ok() && !outcome.post.is_empty() {
-                    let weak = weak.clone();
-                    rt.spawn(crate::subpost::run(
-                        engine.clone(),
-                        db_path.clone(),
-                        gid,
-                        std::mem::take(&mut outcome.post),
-                        move |lines| {
-                            let _ = weak.upgrade_in_event_loop(move |ui| {
-                                for l in lines {
-                                    push_log(&ui, l);
-                                }
-                                ui.invoke_action("reload_profiles".into());
-                            });
-                        },
-                    ));
+                if let Some((title, text)) = popup {
+                    crate::subpost::show_popup(&ui, &title, &text);
                 }
-                let _ = weak.upgrade_in_event_loop(move |ui| {
-                    for l in lines {
-                        push_log(&ui, l);
-                    }
-                    ui.invoke_action("reload_groups".into());
-                    if routing {
-                        ui.invoke_action("rshare:restart".into());
-                    }
-                    if let Some((title, text)) = popup {
-                        crate::subpost::show_popup(&ui, &title, &text);
-                    }
-                });
-            }
-        });
+            });
+            done.outcome
+        })
     }
 
     fn url_test(&self, ids: Vec<i64>) {
@@ -1736,61 +1700,13 @@ impl Ctx {
         self.rt.spawn(async move {
             let result =
                 crate::testrunner::url_test_cancellable(&engine, &db_path, &ids, &ctl).await;
-            // Groups with "Auto clear unavailable profiles" lose the ones the test found unavailable.
-            let clearable: Vec<i64> = match (&result, Database::open(&db_path)) {
-                (Ok(_), Ok(db)) => {
-                    let groups = db.groups().unwrap_or_default();
-                    let profiles = db.all_profiles().unwrap_or_default();
-                    ids.iter()
-                        .copied()
-                        .filter(|id| {
-                            profiles.iter().find(|p| p.id == *id).is_some_and(|p| {
-                                groups
-                                    .iter()
-                                    .any(|g| g.id == p.gid && g.auto_clear_unavailable)
-                            })
-                        })
-                        .collect()
-                }
-                _ => Vec::new(),
-            };
-            let inconclusive: Vec<String> = match &result {
-                Ok(results) => results
-                    .iter()
-                    .filter(|(_, r)| *r == crate::testrunner::UrlResult::Inconclusive)
-                    .map(|(id, _)| id.to_string())
-                    .collect(),
-                Err(_) => Vec::new(),
-            };
+            if let Ok(results) = &result {
+                crate::testrunner::end_url_session(&engine, &db_path, &ids, results, ctl.stopped())
+                    .await;
+            }
             let _ = weak.upgrade_in_event_loop(move |ui| {
-                match result {
-                    Ok(_) => {
-                        if !inconclusive.is_empty() {
-                            push_log(&ui, policy::inconclusive_text(inconclusive.len()));
-                            ui.invoke_action(
-                                format!("policy:inconclusive:{}", inconclusive.join(",")).into(),
-                            );
-                        }
-                        if !clearable.is_empty() {
-                            push_log(
-                                &ui,
-                                "URL test finished, clearing unavailable profiles...".into(),
-                            );
-                            ui.invoke_action(
-                                format!(
-                                    "remove_unavailable:{}",
-                                    clearable
-                                        .iter()
-                                        .map(i64::to_string)
-                                        .collect::<Vec<_>>()
-                                        .join(",")
-                                )
-                                .into(),
-                            );
-                        }
-                        push_log(&ui, "URL test finished!".into())
-                    }
-                    Err(e) => push_log(&ui, format!("[ERROR] URL test failed: {e}")),
+                if let Err(e) = result {
+                    push_log(&ui, format!("[ERROR] URL test failed: {e}"));
                 }
                 ui.invoke_action("tests_done".into());
                 ui.invoke_action("reload_profiles".into());
@@ -4285,6 +4201,13 @@ impl Ctx {
         if db.groups().map(|g| g.len()).unwrap_or(0) <= 1 {
             return;
         }
+        // `CheckDelete`'s busy refusal (`GroupDeleteRefusalText`).
+        if crate::sub_queue::updater().is_busy(gid) {
+            self.message(crate::i18n::tr(
+                "This group's subscription is being updated. Try again when it finishes.",
+            ));
+            return;
+        }
         let running = self.rt.block_on(self.engine.running_profile());
         if running
             .and_then(|id| db.profile(id).ok().flatten())
@@ -5949,25 +5872,6 @@ impl Ctx {
                     }
                 });
             }
-            // `ProfileService::RemoveUnavailable` after an auto-clearing URL test.
-            ids if ids.starts_with("remove_unavailable:") => {
-                let ids: Vec<i64> = ids["remove_unavailable:".len()..]
-                    .split(',')
-                    .filter_map(|i| i.parse().ok())
-                    .collect();
-                let Some(mut db) = self.db() else { return };
-                let profiles: Vec<Profile> = db
-                    .all_profiles()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|p| ids.contains(&p.id))
-                    .collect();
-                let doomed = self.unavailable(&profiles);
-                if !doomed.is_empty() {
-                    self.delete_profiles(&mut db, &doomed);
-                }
-                self.reload_profiles();
-            }
             "actionDelete_Group" => {
                 if let Some(gid) = self.current_gid() {
                     self.ask_delete_group(gid);
@@ -5988,7 +5892,7 @@ impl Ctx {
                     .filter(|g| !g.url.is_empty() && !g.archive)
                     .map(|g| g.id)
                     .collect();
-                self.refresh_groups(gids, crate::subpost::Surface::Log);
+                self.refresh_all(gids);
             }
             "geo_download" => {
                 let (db_path, assets_dir, weak) = (

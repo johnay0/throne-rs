@@ -227,6 +227,71 @@ impl Database {
         Ok(())
     }
 
+    /// `RoutesRepo::DeleteRouteProfiles` with `forgetDeleted`: groups using one fall back to the global choice
+    /// (logged), groups whose subscription owned one stop importing it (logged), and the global choice moves to
+    /// the first remaining profile (a new default one when none remains) when it was deleted. The lines join
+    /// [`Database::take_hop_log`]'s.
+    pub fn delete_route_profiles(&mut self, ids: &[i64]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let doomed: HashSet<i64> = ids.iter().copied().collect();
+        let tx = self.conn.unchecked_transaction()?;
+        let mut owners = HashSet::new();
+        for id in ids {
+            let owner: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT source_gid FROM route_profiles WHERE id = ?",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(gid) = owner.filter(|g| *g >= 0) {
+                owners.insert(gid);
+            }
+            self.conn
+                .execute("DELETE FROM route_profiles WHERE id = ?", [id])?;
+            self.conn
+                .execute("DELETE FROM route_rules WHERE route_profile_id = ?", [id])?;
+        }
+        let groups: Vec<(i64, String, i64, bool)> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id, name, route_id, import_sub_route FROM groups ORDER BY id")?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        for (gid, name, route_id, import_sub_route) in groups {
+            if doomed.contains(&route_id) {
+                self.conn
+                    .execute("UPDATE groups SET route_id = -1 WHERE id = ?", [gid])?;
+                self.hop_log.push(format!(
+                    "[Groups] {name}: routing profile reset to Default (its profile was deleted)"
+                ));
+            }
+            if owners.contains(&gid) && import_sub_route {
+                self.conn
+                    .execute("UPDATE groups SET import_sub_route = 0 WHERE id = ?", [gid])?;
+                self.hop_log.push(format!(
+                    "[Groups] {name}: stopped importing the subscription's routing profile (it was deleted)"
+                ));
+            }
+        }
+        let current = self
+            .setting("current_route_id")?
+            .and_then(|v| v.trim().parse::<i64>().ok());
+        if current.is_some_and(|c| doomed.contains(&c)) {
+            let next = match self.route_profile_ids_in_order()?.first() {
+                Some(first) => *first,
+                None => self.add_route_profile(&RouteProfile::default_chain())?,
+            };
+            self.set_setting("current_route_id", &next.to_string())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// `RoutesRepo::DeleteRouteProfile` with `forgetDeleted`: groups using it fall back to the global choice,
     /// a group whose subscription owned it stops importing it, and the global choice moves to the first
     /// remaining profile when it was this one.
@@ -267,6 +332,45 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleting_a_group_deletes_the_routing_profiles_its_subscription_provided() {
+        let mut db = Database::open_in_memory().unwrap();
+        let sub = db
+            .add_subscription_group("Sub", "https://h.example/s", true, -1, false)
+            .unwrap();
+        let other = db.add_group("Other", "").unwrap();
+        let mut owned = RouteDraft {
+            name: "Provided".into(),
+            source_gid: sub,
+            ..RouteDraft::default()
+        };
+        let owned = db.add_route_draft(&mut owned).unwrap();
+        let mut kept = RouteDraft {
+            name: "Mine".into(),
+            ..RouteDraft::default()
+        };
+        let kept = db.add_route_draft(&mut kept).unwrap();
+        db.set_group_routing(other, owned, -1, -1).unwrap();
+        db.set_setting("current_route_id", &owned.to_string())
+            .unwrap();
+        db.delete_group(sub).unwrap();
+        assert!(db.route_draft(owned).unwrap().is_none());
+        assert!(db.route_draft(kept).unwrap().is_some());
+        assert_eq!(db.group(other).unwrap().unwrap().route_id, -1);
+        let first = db.route_profile_ids_in_order().unwrap()[0];
+        assert_eq!(
+            db.setting("current_route_id").unwrap(),
+            Some(first.to_string())
+        );
+        assert_eq!(
+            db.take_hop_log(),
+            [
+                "[Groups] Other: routing profile reset to Default (its profile was deleted)",
+                "[Groups] Sub: deleted the routing profile(s) its subscription provided"
+            ]
+        );
+    }
 
     #[test]
     fn draft_round_trip_and_delete() {

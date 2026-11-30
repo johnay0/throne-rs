@@ -575,7 +575,10 @@ impl Database {
     }
 
     /// Deletes a group with its profiles.
+    /// `GroupsRepo::DeleteGroup` with what `GroupService::Delete` takes along: the routing profiles the group's
+    /// subscription provided (logged, and the global choice moved off them).
     pub fn delete_group(&mut self, id: i64) -> Result<()> {
+        let name = self.group(id)?.map(|g| g.name).unwrap_or_default();
         let tx = self.conn.transaction()?;
         let owned: std::collections::HashSet<i64> = {
             let mut stmt = tx.prepare("SELECT id FROM profiles WHERE gid = ?")?;
@@ -590,6 +593,13 @@ impl Database {
         }
         tx.commit()?;
         self.clear_hop_references(&owned)?;
+        let routes = self.route_ids_owned_by(id)?;
+        if !routes.is_empty() {
+            self.delete_route_profiles(&routes)?;
+            self.hop_log.push(format!(
+                "[Groups] {name}: deleted the routing profile(s) its subscription provided"
+            ));
+        }
         Ok(())
     }
 
@@ -651,7 +661,8 @@ impl Database {
         Ok(())
     }
 
-    /// The `[Groups] …: front proxy removed` lines of the deletes since the last call.
+    /// The `[Groups] …: front proxy removed` lines of the deletes since the last call, and the routing profile
+    /// lines of `delete_route_profiles`.
     pub fn take_hop_log(&mut self) -> Vec<String> {
         std::mem::take(&mut self.hop_log)
     }

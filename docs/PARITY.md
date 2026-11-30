@@ -290,14 +290,27 @@ checked) found these. The "other dialogs ⬜" in the Settings row turned out to 
 A pass over 1.4.5's non-UI code (engine, API, database, configs, global, sys, headless) for runtime behaviour found these.
 
 - Subscriptions: updates serialised on one queue, a group already queued logged and not updated twice, API callers joined
-  to the pending update, Update all refused while a batch runs, `409 busy` ⬜; a URL edited during an update discards the
-  result ⬜; the `>>>>>>>> Requesting subscription` / error-with-body / finished / interval / processing log lines ⬜;
-  1.4.5's idle timeouts (10 s for subscriptions, 30 s with "Download stalled" for assets) instead of total ones ⬜.
+  to the pending update, Update all refused while a batch runs, `409 busy` ✅ (`sub_queue`: one worker thread for the
+  window, auto-update (window and headless) and both Throne APIs; `409 busy` on the API's group delete, the window's
+  delete and Move to group refused the same way. Differences: 1.4.5 also runs its imports (URL, text, files, clones)
+  and the after-URL-test step of a refresh on that queue, throne-rs runs them beside it); a URL edited during an update
+  discards the result ✅ (the group is read again after the download, so other edits made meanwhile apply too); the
+  `>>>>>>>> Requesting subscription` / error-with-body (URLs replaced by their hosts) / finished / interval / processing
+  log lines ✅ (also for URL imports, named after the host; the first line shows when the download starts, the rest
+  when the refresh ends, in 1.4.5's order); 1.4.5's idle timeouts (10 s for subscriptions and other GETs, 30 s with
+  "Download stalled" for assets) instead of total ones ✅ (a subscription's timed-out transfer reads "Operation
+  canceled", as Qt words it).
 - Groups: deleting a group deletes the routing profiles its subscription provided (and moves `current_route_id` off them)
-  ⬜.
+  ✅ (`forgetDeleted`: to the first remaining routing profile, else a new default one; groups using one fall back to
+  the global choice, both logged).
 - Tests: `vpn_endpoint_tags` and connect-only latency for OpenVPN/OpenConnect in batch URL tests, the DNS-tunnel startup
-  allowance in batch RPC timeouts ⬜; API-started URL tests run the end-of-session steps (auto clear unavailable,
-  inconclusive report) ⬜; the per-profile test error lines and "… for batch done." in the user log ⬜.
+  allowance in batch RPC timeouts ✅ (exit-IP batches also time out on one request per tag, as 1.4.5's do); API-started
+  URL tests run the end-of-session steps (auto clear unavailable, inconclusive report) ✅ (`end_url_session`, shared by
+  the window's, the API's and a refresh's URL tests; the window asks about inconclusive profiles whoever started the
+  test; only profiles the test judged are cleared, and none after a stop, as in 1.4.5); the per-profile test error lines
+  and "… for batch done." in the user log ✅ (with "URL/Exit IP/Speed test failed", "Service check failed", "Profile
+  test aborted", the build failures and "… finished!" of API tests; they reach the Logs tab, `GET /v1/logs` and, without
+  a window, the process log).
 - Start/stop: an extra core exiting stops the profile ⬜; the core log flood cap (`max_log_line` per second) ⬜; the
   Starting/Stopping/Failed banner lines, BuildConfig/LoadConfig errors, stopping the profile's tests before Stop ⬜;
   a start refused while another start or stop is in flight ("Another profile is starting...") ⬜; the privilege probe's

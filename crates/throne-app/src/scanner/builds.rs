@@ -103,6 +103,21 @@ fn hops_allowance_ms(
     allowance
 }
 
+/// `DnsTunnelStartupAllowanceMs`: the DNS tunnels' startup time `profile`'s test waits for, its group's front and
+/// landing hops included.
+pub fn dns_tunnel_allowance_ms(db: &Database, profile: &Profile) -> i64 {
+    let mut visited = HashSet::new();
+    let mut allowance = hops_allowance_ms(db, Some(profile.clone()), &mut visited, 0);
+    if let Ok(Some(group)) = db.group(profile.gid) {
+        for id in [group.front_proxy_id, group.landing_proxy_id] {
+            if id >= 0 {
+                allowance += hops_allowance_ms(db, db.profile(id).ok().flatten(), &mut visited, 1);
+            }
+        }
+    }
+    allowance
+}
+
 impl ScanBuilds for DbBuilds {
     fn resolver_probe(&self, base: &Profile) -> Result<ResolverProbe, String> {
         let unusable = super::t(
@@ -233,17 +248,7 @@ impl ScanBuilds for DbBuilds {
         let Ok(db) = self.open() else {
             return 0;
         };
-        let mut visited = HashSet::new();
-        let mut allowance = hops_allowance_ms(&db, Some(profile.clone()), &mut visited, 0);
-        if let Ok(Some(group)) = db.group(profile.gid) {
-            for id in [group.front_proxy_id, group.landing_proxy_id] {
-                if id >= 0 {
-                    allowance +=
-                        hops_allowance_ms(&db, db.profile(id).ok().flatten(), &mut visited, 1);
-                }
-            }
-        }
-        allowance
+        dns_tunnel_allowance_ms(&db, profile)
     }
 
     fn test_url(&self) -> String {

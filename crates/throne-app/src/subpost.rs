@@ -68,9 +68,12 @@ pub async fn invalid_profiles(
     Some(invalid)
 }
 
-/// [`invalid_profiles`] for a refresh running on one of the runtime's blocking threads.
-pub fn validator(engine: Engine, db_path: PathBuf) -> impl Fn(&[Profile]) -> Option<HashSet<i64>> {
-    let handle = tokio::runtime::Handle::current();
+/// [`invalid_profiles`] for a refresh running outside the runtime `handle` belongs to (the updater's worker).
+pub fn validator(
+    handle: tokio::runtime::Handle,
+    engine: Engine,
+    db_path: PathBuf,
+) -> impl Fn(&[Profile]) -> Option<HashSet<i64>> {
     move |profiles| handle.block_on(invalid_profiles(&engine, &db_path, profiles))
 }
 
@@ -139,10 +142,15 @@ pub async fn run(
     let since = now();
     let ctl = crate::testrunner::Control::default();
     let tested = crate::testrunner::url_test_cancellable(&engine, &db_path, &ids, &ctl).await;
-    let mut lines = vec![match tested {
-        Ok(_) => "URL test finished!".to_owned(),
-        Err(e) => format!("URL test failed: {e}"),
-    }];
+    let mut lines = match tested {
+        // `runUrlTests`' own tail (auto clear unavailable, the inconclusive report) comes first.
+        Ok(results) => {
+            crate::testrunner::end_url_session(&engine, &db_path, &ids, &results, ctl.stopped())
+                .await;
+            Vec::new()
+        }
+        Err(e) => vec![format!("URL test failed: {e}")],
+    };
     let done = step(&engine, &db_path, gid, |db, running| {
         throne_sub::after_url_test(db, running, gid, since)
     })
