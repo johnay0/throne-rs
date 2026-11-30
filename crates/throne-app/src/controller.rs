@@ -4014,30 +4014,36 @@ impl Ctx {
         view.running = true;
         view.has_pin = !status.pinned().is_empty();
         let columns = av::columns(&status);
-        view.columns = ModelRc::new(VecModel::from(
-            columns
-                .iter()
-                .map(|c| {
-                    let (width, stretch) = match c {
-                        av::Column::Rank => (36.0, 0.0),
-                        av::Column::Tier => (48.0, 0.0),
-                        av::Column::Name => (160.0, 1.0),
-                        av::Column::State => (96.0, 0.0),
-                        av::Column::Latency => (76.0, 0.0),
-                        av::Column::Checks | av::Column::Dials => (92.0, 0.0),
-                        av::Column::Traffic => (120.0, 0.0),
-                        av::Column::LastOk => (80.0, 0.0),
-                        av::Column::Note => (200.0, 1.5),
-                    };
-                    crate::AsColumn {
-                        title: c.title().into(),
-                        column: c.index() as i32,
-                        width,
-                        stretch,
-                    }
-                })
-                .collect::<Vec<_>>(),
-        ));
+        let new_columns: Vec<crate::AsColumn> = columns
+            .iter()
+            .map(|c| {
+                let (width, stretch) = match c {
+                    av::Column::Rank => (36.0, 0.0),
+                    av::Column::Tier => (48.0, 0.0),
+                    av::Column::Name => (160.0, 1.0),
+                    av::Column::State => (96.0, 0.0),
+                    av::Column::Latency => (76.0, 0.0),
+                    av::Column::Checks | av::Column::Dials => (92.0, 0.0),
+                    av::Column::Traffic => (120.0, 0.0),
+                    av::Column::LastOk => (80.0, 0.0),
+                    av::Column::Note => (200.0, 1.5),
+                };
+                crate::AsColumn {
+                    title: c.title().into(),
+                    column: c.index() as i32,
+                    width,
+                    stretch,
+                }
+            })
+            .collect();
+        // The shown models are updated in place where they fit, so the rows (and a tool tip shown over one) are
+        // not rebuilt every second.
+        let old = ui.get_as_view();
+        view.columns = if old.columns.iter().eq(new_columns.iter().cloned()) {
+            old.columns.clone()
+        } else {
+            ModelRc::new(VecModel::from(new_columns))
+        };
         let failback = av::failback(&status);
         let pinned = |m: &throne_proto::AutoSelectorMember| {
             !status.pinned().is_empty() && status.pinned() == m.tag()
@@ -4049,12 +4055,12 @@ impl Ctx {
         }
         av::sort_rows(&mut members, (sort_column, ascending), &name_of, &note_of);
         let mut tags = Vec::new();
-        let rows: Vec<crate::AsRow> = members
+        let rows: Vec<(Vec<crate::AsCell>, bool, bool)> = members
             .iter()
             .map(|m| {
                 tags.push(m.tag().to_owned());
                 let (name, note) = (name_of(m.tag()), note_of(m));
-                let cells: Vec<crate::AsCell> = columns
+                let cells = columns
                     .iter()
                     .map(|c| {
                         let (text, tip) = av::cell(m, *c, &name, &tier_labels, &note, t);
@@ -4064,14 +4070,43 @@ impl Ctx {
                         }
                     })
                     .collect();
-                crate::AsRow {
-                    cells: ModelRc::new(VecModel::from(cells)),
-                    selected: m.selected(),
-                    pinned: pinned(m),
-                }
+                (cells, m.selected(), pinned(m))
             })
             .collect();
-        view.rows = ModelRc::new(VecModel::from(rows));
+        view.rows = if old.rows.row_count() == rows.len() {
+            for (i, (cells, selected, pinned)) in rows.into_iter().enumerate() {
+                let Some(mut row) = old.rows.row_data(i) else {
+                    continue;
+                };
+                let mut changed = row.selected != selected || row.pinned != pinned;
+                if row.cells.row_count() == cells.len() {
+                    for (j, cell) in cells.into_iter().enumerate() {
+                        if row.cells.row_data(j).as_ref() != Some(&cell) {
+                            row.cells.set_row_data(j, cell);
+                        }
+                    }
+                } else {
+                    row.cells = ModelRc::new(VecModel::from(cells));
+                    changed = true;
+                }
+                if changed {
+                    row.selected = selected;
+                    row.pinned = pinned;
+                    old.rows.set_row_data(i, row);
+                }
+            }
+            old.rows.clone()
+        } else {
+            ModelRc::new(VecModel::from(
+                rows.into_iter()
+                    .map(|(cells, selected, pinned)| crate::AsRow {
+                        cells: ModelRc::new(VecModel::from(cells)),
+                        selected,
+                        pinned,
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        };
         ui.set_as_view(view);
         self.view.borrow_mut().as_tags = tags;
     }
