@@ -324,6 +324,11 @@ impl Completer<'_> {
                     .max_height(list_h)
                     .auto_shrink([false, true])
                     .show_rows(ui, row_h, rows.len(), |ui, range| {
+                        super::kit::a11y::list(
+                            ui,
+                            egui::accesskit::Role::ListBox,
+                            &super::widgets::tr("Suggestions"),
+                        );
                         for i in range {
                             let row = &rows[i];
                             let (rect, resp) = ui.allocate_exact_size(
@@ -331,6 +336,9 @@ impl Completer<'_> {
                                 Sense::click(),
                             );
                             let selected = i as i32 == current;
+                            super::kit::a11y::Item::option(row.shown.as_str())
+                                .selected(selected)
+                                .apply(&resp);
                             let bg = if selected {
                                 p.accent_background
                             } else if resp.hovered() {

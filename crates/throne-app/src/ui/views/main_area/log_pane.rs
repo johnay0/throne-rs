@@ -290,10 +290,15 @@ pub fn draw(
     });
     let mut open_menu = None;
     let out = area.show_rows(&mut lui, line_h, n, |ui, range| {
+        kit::a11y::list(ui, egui::accesskit::Role::List, &tr("Logs"));
         for i in range {
             let row = &rows[i];
             let (rr, resp) =
                 ui.allocate_exact_size(vec2(ui.available_width(), line_h), Sense::click());
+            let text: String = row.spans.rows().iter().map(|s| s.text.as_str()).collect();
+            kit::a11y::Item::list_item(text)
+                .selected(row.selected)
+                .apply(&resp);
             let painter = ui.painter().with_clip_rect(rr.intersect(ui.clip_rect()));
             if row.selected {
                 painter.rect_filled(rr, 0.0, alpha(pal.selection_background, 0.45));

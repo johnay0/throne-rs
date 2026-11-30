@@ -73,7 +73,15 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 Col::new(tr("Loss"), 70.0),
             ];
             let rect = ui.available_rect_before_wrap();
-            let ev = std_table(ui, "wf-table", &cols, &rows, Some(p.wf_row), None);
+            let ev = std_table(
+                ui,
+                "wf-table",
+                &tr("Results"),
+                &cols,
+                &rows,
+                Some(p.wf_row),
+                None,
+            );
             if let Some(i) = ev.double_clicked {
                 p.wf_row = i as i32;
                 used = true;

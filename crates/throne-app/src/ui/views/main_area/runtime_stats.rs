@@ -163,6 +163,7 @@ fn services_value(ui: &mut Ui, s: &crate::StatServices, q: &mut Pending) {
 /// `endpointsTable`: name, state and Details; a double click opens the details too.
 fn endpoints(ui: &mut Ui, rows: &[crate::EndpointRow], selected: &mut String, q: &mut Pending) {
     let pal = palette();
+    kit::a11y::list(ui, egui::accesskit::Role::Table, &tr("Endpoints"));
     let width = ui.available_width();
     let bold = |t: String| {
         RichText::new(t)
@@ -185,6 +186,10 @@ fn endpoints(ui: &mut Ui, rows: &[crate::EndpointRow], selected: &mut String, q:
     );
     for r in rows {
         let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+        kit::a11y::Item::row([&r.name, &r.state])
+            .selected(r.tag == *selected)
+            .description(r.hint.as_str())
+            .apply(&resp);
         if r.tag == *selected {
             ui.painter()
                 .rect_filled(rect, 0.0, transparentize(pal.selection_background, 0.6));
@@ -231,7 +236,11 @@ fn endpoints(ui: &mut Ui, rows: &[crate::EndpointRow], selected: &mut String, q:
             pos2(inner.right() - 80.0, inner.top()),
             vec2(80.0, inner.height()),
         );
-        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(button));
+        let mut bui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(button)
+                .accessibility_parent(resp.id),
+        );
         if bui
             .add_sized(button.size(), egui::Button::new(tr("Details")))
             .clicked()

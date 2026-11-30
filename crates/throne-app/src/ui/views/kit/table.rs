@@ -1,5 +1,6 @@
 //! Slint's `StandardTableView` over rows of texts, and its header cells.
 
+use egui::accesskit::Role;
 use egui::{Align, Layout, RichText, Sense, Ui, vec2};
 
 use super::text::paint_rich_elided;
@@ -19,6 +20,7 @@ pub fn header_cell(
         ui.scope_id().with(("hdr", text, rect.min.x as i32)),
         Sense::click(),
     );
+    super::a11y::column_header(&r, text, sorted);
     ui.painter().rect_filled(rect, 0.0, p.alternate_background);
     let label = match sorted {
         Some(true) => format!("{text} ▲"),
@@ -66,10 +68,12 @@ impl Col {
 }
 
 /// Slint's `StandardTableView` over rows of texts: the header (a click sorts when `sort` holds the columns'
-/// orders, Slint's: ascending unless already ascending), the striped rows, the current one selected.
+/// orders, Slint's: ascending unless already ascending), the striped rows, the current one selected. `name` names
+/// the table for screen readers; a row is named by its cells (its node is its first cell's, egui_extras's).
 pub fn std_table(
     ui: &mut Ui,
     id: &str,
+    name: &str,
     cols: &[Col],
     rows: &[Vec<String>],
     current: Option<i32>,
@@ -111,7 +115,8 @@ pub fn std_table(
                 });
             }
         })
-        .body(|body| {
+        .body(|mut body| {
+            super::a11y::list(body.ui_mut(), Role::Table, name);
             body.rows(row_h, rows.len(), |mut row| {
                 let i = row.index();
                 let selected = current == Some(i as i32);
@@ -131,6 +136,11 @@ pub fn std_table(
                     });
                 }
                 let r = row.response();
+                let mut item = super::a11y::Item::row(&rows[i]);
+                if current.is_some() {
+                    item = item.selected(selected);
+                }
+                item.apply(&r);
                 if r.double_clicked() {
                     ev.double_clicked = Some(i);
                 } else if r.clicked() {

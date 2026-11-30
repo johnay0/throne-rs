@@ -82,6 +82,12 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         let list_h = ui.available_height() - pager_h;
         let (list, _) = ui.allocate_exact_size(vec2(ui.available_width(), list_h), Sense::hover());
         let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+        let name = if view.title.is_empty() {
+            tr("Select profile")
+        } else {
+            view.title.clone()
+        };
+        kit::a11y::list(&lui, egui::accesskit::Role::ListBox, &name);
         lui.spacing_mut().item_spacing.y = 0.0;
         for (i, item) in items.iter().enumerate() {
             let i = i as i32;
@@ -91,6 +97,10 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 Sense::hover()
             };
             let (rect, resp) = lui.allocate_exact_size(vec2(list.width(), 28.0), sense);
+            kit::a11y::Item::option(item.text.as_str())
+                .selected(i == current && item.enabled)
+                .enabled(item.enabled)
+                .apply(&resp);
             let bg = if i == current && item.enabled {
                 pal.selection_background
             } else if resp.hovered() && item.enabled {

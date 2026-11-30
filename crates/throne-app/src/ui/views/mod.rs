@@ -11,8 +11,10 @@
 //!   needs stays with that view.
 //! - Every control has a name screen readers announce (AccessKit): `labelled_by` the label beside it, or
 //!   `accessible_name(tr(…))` when nothing visible names it (an icon button, a dialog's only text area); the kit
-//!   helpers take one as `widgets::Name`. Painted controls give themselves a role and name with `widget_info`.
-//!   tests.rs fails on any unnamed control.
+//!   helpers take one as `widgets::Name`. Painted controls give themselves a role and name with `widget_info`;
+//!   painted lists and tables with `kit::a11y`: `a11y::list` makes the `Ui` holding the rows the list (or table,
+//!   tree, tab strip), `a11y::Item` gives each row its role, its visible text as its name and its selected, checked
+//!   or expanded state. tests.rs fails on any unnamed control or row.
 
 pub mod about;
 pub mod auto_selector;

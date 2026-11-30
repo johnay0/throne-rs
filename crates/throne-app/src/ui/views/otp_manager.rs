@@ -85,6 +85,11 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                 .id_salt("otp_rows")
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
+                                    kit::a11y::list(
+                                        ui,
+                                        egui::accesskit::Role::List,
+                                        &tr("OTP Manager"),
+                                    );
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     for (idx, r) in rows.iter().enumerate() {
                                         otp_row(ui, q, &mut st, idx, r, rows.len(), drop_row);
@@ -292,6 +297,7 @@ fn otp_row(
         vec2(ui.available_width(), ROW_HEIGHT),
         Sense::click_and_drag(),
     );
+    kit::a11y::Item::list_item(kit::a11y::join([&r.name, &r.code, &r.timer])).apply(&resp);
     let bg = if idx % 2 == 1 {
         pal.alternate_background
     } else {
@@ -339,7 +345,8 @@ fn otp_row(
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect.shrink2(vec2(6.0, 0.0)))
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            .layout(egui::Layout::right_to_left(egui::Align::Center))
+            .accessibility_parent(resp.id),
     );
     child.spacing_mut().item_spacing.x = 4.0;
     if child.button(tr("Delete")).clicked() {

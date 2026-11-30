@@ -52,12 +52,20 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                 .min_scrolled_height(140.0)
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
+                                    kit::a11y::list(
+                                        ui,
+                                        egui::accesskit::Role::ListBox,
+                                        &tr("Profiles"),
+                                    );
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     for (i, s) in servers.iter().enumerate() {
                                         let (rect, r) = ui.allocate_exact_size(
                                             vec2(ui.available_width(), 24.0),
                                             Sense::click(),
                                         );
+                                        kit::a11y::Item::option(s.as_str())
+                                            .selected(i as i32 == state.server_index)
+                                            .apply(&r);
                                         if i as i32 == state.server_index {
                                             ui.painter().rect_filled(
                                                 rect,

@@ -189,11 +189,16 @@ pub fn pane(
             .min_scrolled_height(h)
             .auto_shrink([false, true])
             .show_rows(ui, 22.0, problems.len(), |ui, range| {
+                kit::a11y::list(ui, egui::accesskit::Role::List, &tr("Problems"));
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for i in range {
                     let p = &problems[i];
                     let (rect, r) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+                    let tone = if p.error { tr("Error") } else { tr("Warning") };
+                    kit::a11y::Item::list_item(p.text.as_str())
+                        .description(tone)
+                        .apply(&r);
                     let bg = if r.hovered() {
                         faded(0.92)
                     } else if i % 2 == 1 {
@@ -256,7 +261,7 @@ pub fn pane(
     ctx.data_mut(|d| d.insert_temp(sid, st));
 }
 
-/// `SmallButton`: flat, lit while hovered or `active`.
+/// `SmallButton`: flat, lit while hovered or `active` (a toggle's pressed state to screen readers).
 fn small_button(ui: &mut Ui, text: &str, active: bool) -> egui::Response {
     let pal = palette();
     let galley = egui::WidgetText::from(text).into_galley(
@@ -267,6 +272,13 @@ fn small_button(ui: &mut Ui, text: &str, active: bool) -> egui::Response {
     );
     let size = vec2(galley.size().x + 16.0, 24.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    r.widget_info(|| {
+        if active {
+            egui::WidgetInfo::selected(egui::accesskit::Role::Button, true, true, text)
+        } else {
+            egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, text)
+        }
+    });
     if r.hovered() || active {
         ui.painter().rect_filled(rect, 4, faded(0.9));
     }
@@ -440,10 +452,17 @@ fn outline(ui: &mut Ui, q: &mut Pending, view: &JsonPaneView, height: f32) {
         .id_salt("json_outline")
         .auto_shrink([false, false])
         .show_rows(&mut ui, 22.0, rows.len(), |ui, range| {
+            kit::a11y::list(ui, egui::accesskit::Role::Tree, &tr("Outline"));
             for i in range {
                 let row = &rows[i];
                 let (rect, r) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+                kit::a11y::Item::new(
+                    egui::accesskit::Role::TreeItem,
+                    kit::a11y::join([&row.label, &row.detail]),
+                )
+                .level(row.depth.max(0) as usize + 1)
+                .apply(&r);
                 if r.hovered() {
                     ui.painter().rect_filled(rect, 0, faded(0.92));
                 }
@@ -546,12 +565,17 @@ fn completion_list(
                         .max_height(h - 6.0)
                         .auto_shrink([false, true])
                         .show_rows(ui, 24.0, items.len(), |ui, range| {
+                            kit::a11y::list(ui, egui::accesskit::Role::ListBox, &tr("Completions"));
                             ui.spacing_mut().item_spacing.y = 0.0;
                             for i in range {
                                 let item = &items[i];
                                 let (rect, r) =
                                     ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
                                 let sel = i as i32 == st.selected;
+                                kit::a11y::Item::option(item.label.as_str())
+                                    .selected(sel)
+                                    .description(item.detail.as_str())
+                                    .apply(&r);
                                 let bg = if sel {
                                     pal.accent_background
                                 } else if r.hovered() {

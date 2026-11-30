@@ -115,6 +115,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     }
                 }
                 let out = area.show(ui, |ui| {
+                    super::kit::a11y::list(ui, egui::accesskit::Role::List, &tr("IP Lists"));
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (idx, r) in rows.iter().enumerate() {
                         ui.push_id(("ipl-row", r.id), |ui| {
@@ -166,6 +167,21 @@ fn row(
     let (rect, resp) =
         ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
     let selected = *current == idx as i32;
+    let refreshing = if r.refreshing {
+        tr("Refreshing…")
+    } else {
+        String::new()
+    };
+    super::kit::a11y::Item::list_item(super::kit::a11y::join([
+        r.name.as_str(),
+        &r.subtitle,
+        &r.error,
+        &refreshing,
+    ]))
+    .selected(selected)
+    .description(r.tooltip.as_str())
+    .apply(&resp);
+    let row_id = resp.id;
     let bg = if selected {
         Some(pal.selection_background)
     } else if drop_row == idx as i32 {
@@ -211,7 +227,8 @@ fn row(
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect.shrink2(vec2(6.0, 4.0)))
-            .layout(egui::Layout::right_to_left(Align::Center)),
+            .layout(egui::Layout::right_to_left(Align::Center))
+            .accessibility_parent(row_id),
     );
     let ui = &mut child;
     ui.spacing_mut().item_spacing.x = 4.0;

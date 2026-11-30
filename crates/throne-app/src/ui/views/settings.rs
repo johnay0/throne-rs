@@ -494,6 +494,7 @@ fn dns_server_list(ui: &mut Ui, q: &mut Pending, session: u64, i: usize, row: &S
     let row_h = 28.0;
     let mut ops: Vec<String> = Vec::new();
     kit::bordered(ui, p.border, 4, 1, |ui| {
+        kit::a11y::list(ui, egui::accesskit::Role::List, &row.label);
         ui.spacing_mut().item_spacing.y = 0.0;
         let list_top = ui.cursor().top();
         let left = ui.max_rect().left();
@@ -507,6 +508,10 @@ fn dns_server_list(ui: &mut Ui, q: &mut Pending, session: u64, i: usize, row: &S
                     Sense::hover()
                 },
             );
+            let note = if k == 0 { row.note.as_str() } else { "" };
+            kit::a11y::Item::list_item(kit::a11y::join([item.as_str(), note]))
+                .enabled(enabled)
+                .apply(&resp);
             if enabled && items.len() > 1 {
                 if resp.drag_started() {
                     st.drag_from = Some(k);
@@ -537,7 +542,8 @@ fn dns_server_list(ui: &mut Ui, q: &mut Pending, session: u64, i: usize, row: &S
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(rect.shrink2(vec2(0.0, 2.0)))
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    .layout(egui::Layout::left_to_right(egui::Align::Center))
+                    .accessibility_parent(resp.id),
             );
             child.add_space(6.0);
             child.spacing_mut().item_spacing.x = 6.0;
