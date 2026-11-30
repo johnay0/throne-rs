@@ -33,73 +33,76 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     ui.set_width(ui.available_width() - 4.0);
                     let pal = palette();
                     for g in groups.rows().iter() {
-                        let r = egui::Frame::NONE
-                            .stroke(egui::Stroke::new(1.0, pal.border))
-                            .corner_radius(4.0)
-                            .inner_margin(8)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    // The buttons first, from the right, so the texts take what is left.
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui.button(tr("Remove")).clicked() {
-                                                chosen = Some(("remove", g.id));
-                                            }
-                                            if ui.button(tr("Edit")).clicked() {
-                                                chosen = Some(("edit", g.id));
-                                            }
-                                            if g.subscription
-                                                && ui.button(tr("Update subscription")).clicked()
-                                            {
-                                                chosen = Some(("update", g.id));
-                                            }
-                                            ui.with_layout(
-                                                egui::Layout::top_down(egui::Align::Min),
-                                                |ui| {
-                                                    ui.spacing_mut().item_spacing.y = 2.0;
-                                                    ui.horizontal(|ui| {
-                                                        ui.spacing_mut().item_spacing.x = 8.0;
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(g.name.as_str())
-                                                                    .strong(),
-                                                            )
-                                                            .truncate(),
-                                                        );
-                                                        ui.label(
-                                                            RichText::new(g.r#type.as_str())
-                                                                .color(faded(0.4)),
-                                                        );
-                                                    });
-                                                    if !g.url.is_empty() {
-                                                        ui.add(
-                                                            egui::Label::new(g.url.as_str())
+                        // Sensed before its contents, so the buttons on it still take their clicks.
+                        let builder = egui::UiBuilder::new()
+                            .id_salt(("managed-group", g.id))
+                            .sense(egui::Sense::click());
+                        let r = ui.scope_builder(builder, |ui| {
+                            egui::Frame::NONE
+                                .stroke(egui::Stroke::new(1.0, pal.border))
+                                .corner_radius(4.0)
+                                .inner_margin(8)
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        // The buttons first, from the right, so the texts take what is left.
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui.button(tr("Remove")).clicked() {
+                                                    chosen = Some(("remove", g.id));
+                                                }
+                                                if ui.button(tr("Edit")).clicked() {
+                                                    chosen = Some(("edit", g.id));
+                                                }
+                                                if g.subscription
+                                                    && ui
+                                                        .button(tr("Update subscription"))
+                                                        .clicked()
+                                                {
+                                                    chosen = Some(("update", g.id));
+                                                }
+                                                ui.with_layout(
+                                                    egui::Layout::top_down(egui::Align::Min),
+                                                    |ui| {
+                                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                                        ui.horizontal(|ui| {
+                                                            ui.spacing_mut().item_spacing.x = 8.0;
+                                                            ui.add(
+                                                                egui::Label::new(
+                                                                    RichText::new(g.name.as_str())
+                                                                        .strong(),
+                                                                )
                                                                 .truncate(),
-                                                        );
-                                                    }
-                                                    if !g.info.is_empty() {
-                                                        ui.add(
-                                                            egui::Label::new(small(
-                                                                ui,
-                                                                g.info.as_str(),
-                                                            ))
-                                                            .wrap(),
-                                                        );
-                                                    }
-                                                },
-                                            );
-                                        },
-                                    );
+                                                            );
+                                                            ui.label(
+                                                                RichText::new(g.r#type.as_str())
+                                                                    .color(faded(0.4)),
+                                                            );
+                                                        });
+                                                        if !g.url.is_empty() {
+                                                            ui.add(
+                                                                egui::Label::new(g.url.as_str())
+                                                                    .truncate(),
+                                                            );
+                                                        }
+                                                        if !g.info.is_empty() {
+                                                            ui.add(
+                                                                egui::Label::new(small(
+                                                                    ui,
+                                                                    g.info.as_str(),
+                                                                ))
+                                                                .wrap(),
+                                                            );
+                                                        }
+                                                    },
+                                                );
+                                            },
+                                        );
+                                    });
                                 });
-                            });
-                        let whole = ui.interact(
-                            r.response.rect,
-                            ui.scope_id().with(("managed-group", g.id)),
-                            egui::Sense::click(),
-                        );
-                        if whole.double_clicked() {
+                        });
+                        if r.response.double_clicked() {
                             chosen = Some(("edit", g.id));
                         }
                         ui.add_space(6.0);

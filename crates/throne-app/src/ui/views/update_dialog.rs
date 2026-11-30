@@ -17,7 +17,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let notice = p.update_notice.clone();
     let can_update = p.update_can_update;
     let mut link = None;
-    let (clicked, _close) = overlay(ctx, "update", 720.0, Height::Max(520.0), |ui| {
+    let (clicked, close) = overlay(ctx, "update", 720.0, Height::Max(520.0), |ui| {
         let clicked = footer(ui, "update", |ui| {
             if !notice.is_empty() {
                 wrapped(ui, &notice);
@@ -65,7 +65,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     if let Some(url) = link {
         q.action(format!("update_link:{url}"));
     }
-    if let Some(what) = clicked {
+    if let Some(what) = clicked.or(close.then_some("close")) {
         p.update_title.clear();
         q.action(format!("update_{what}"));
     }

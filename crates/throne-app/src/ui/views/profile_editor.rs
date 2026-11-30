@@ -18,10 +18,11 @@ use super::widgets::{palette, tr};
 use crate::ui::core::*;
 
 pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
-    if opened_now(ctx, "profile-editor") {
-        set_state(ctx, "profile-editor", -1i32);
-    }
     let mut p = w.state.props.borrow_mut();
+    // `changed jump-serial`: only a change after the editor opened selects.
+    if opened_now(ctx, "profile-editor") {
+        set_state(ctx, "profile-editor", p.je_view.jump_serial);
+    }
     let heading = p.editor_title.clone();
     let modes: Vec<String> = p.editor_modes.rows().clone();
     let otp: Vec<String> = p.editor_otp_entries.rows().clone();

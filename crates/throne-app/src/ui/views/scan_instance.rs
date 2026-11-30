@@ -26,7 +26,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let rows = p.si_rows.clone();
     let mut actions: Vec<String> = Vec::new();
     let p = &mut *p;
-    let (_, _close) = overlay(ctx, "scan-instance", 680.0, Height::Full, |ui| {
+    let (_, close) = overlay(ctx, "scan-instance", 680.0, Height::Full, |ui| {
         footer(ui, "scan-instance", |ui| {
             progress(ui, v.progress);
             let color = if v.status_error {
@@ -186,6 +186,9 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 });
         });
     });
+    if close {
+        actions.push("scan_close".into());
+    }
     for a in actions {
         q.action(a);
     }

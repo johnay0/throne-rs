@@ -45,7 +45,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             actions.push("ipl_from_text".into());
         }
     }
-    let (clicked, _close) = overlay(ctx, "ip-lists", 620.0, Height::Max(440.0), |ui| {
+    let (clicked, close) = overlay(ctx, "ip-lists", 620.0, Height::Max(440.0), |ui| {
         let clicked = footer(ui, "ip-lists", |ui| {
             let mut clicked = None;
             ui.horizontal(|ui| {
@@ -142,6 +142,8 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     set_state(ctx, "ip-lists", st);
     if let Some(a) = clicked {
         actions.push(a.into());
+    } else if close {
+        actions.push("ipl_close".into());
     }
     drop(p);
     for a in actions {
@@ -199,12 +201,9 @@ fn row(
         actions.push(format!("ipl_edit:{}", r.id));
     }
     let hovered = ui.rect_contains_pointer(rect) && st.dragging.is_none();
-    let resp = if !r.tooltip.is_empty() && !resp.is_pointer_button_down_on() {
-        resp.on_hover_text(r.tooltip.as_str())
-    } else {
-        resp
-    };
-    let _ = resp;
+    if !r.tooltip.is_empty() && !resp.is_pointer_button_down_on() {
+        resp.on_hover_text(r.tooltip.as_str());
+    }
     let fg = if selected {
         pal.selection_foreground
     } else {
