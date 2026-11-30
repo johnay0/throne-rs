@@ -59,6 +59,8 @@ struct Local {
     graph: graph::GraphLocal,
     stats: runtime_stats::StatsLocal,
     split_drag: Option<f32>,
+    /// The window icon last sent (`GetTaskbarIcon`).
+    icon: Option<Image>,
 }
 
 thread_local! {
@@ -112,10 +114,22 @@ fn any_overlay(p: &crate::MainWindowProps) -> bool {
 /// The keys for the window, unless an overlay has the keyboard; while a text field is focused only the keys it
 /// leaves alone (with Ctrl or Alt, function keys, Escape).
 fn frame_keys(ctx: &egui::Context, w: &MainWindow) -> Keys {
-    if any_overlay(&w.state.props.borrow()) {
+    if any_overlay(&w.state.props.borrow()) || egui::Popup::is_any_open(ctx) {
         return Keys::default();
     }
     let mut keys = widgets::pressed_keys(ctx, w);
+    // egui-winit turns the clipboard shortcuts into these events instead of keys.
+    ctx.input(|i| {
+        for e in &i.events {
+            let text = match e {
+                egui::Event::Copy => "c",
+                egui::Event::Cut => "x",
+                egui::Event::Paste(_) => "v",
+                _ => continue,
+            };
+            keys.push((text.to_owned(), true, false, i.modifiers.shift, false));
+        }
+    });
     if ctx.text_edit_focused() {
         keys.retain(|(text, ctrl, alt, ..)| {
             let c = text.chars().next().unwrap_or('\0');
@@ -146,6 +160,21 @@ fn body(ui: &mut Ui, w: &MainWindow, q: &mut Pending, l: &mut Local) {
     if !l.init {
         l.init = true;
         w.on_scroll_profiles_to(|row| SCROLL_TO.with(|s| s.set(Some(row))));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(tr("Throne")));
+    }
+    // `icon: root.window-icon`: the status icon, or Throne's own.
+    let icon = w.state.props.borrow().window_icon.clone();
+    if l.icon.as_ref() != Some(&icon) {
+        if let Some((width, height, rgba)) = icon.rgba() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(
+                egui::IconData {
+                    rgba,
+                    width,
+                    height,
+                },
+            ))));
+        }
+        l.icon = Some(icon);
     }
     if let Some(row) = SCROLL_TO.with(|s| s.take()) {
         table::scroll_to_top(&mut l.table, row);
@@ -625,12 +654,22 @@ fn sub_card(ui: &mut Ui, card: &crate::SubCard, q: &mut Pending) {
         if card.has_portal && ui.button(tr("Portal")).clicked() {
             q.action("sub_portal");
         }
-        let info = if card.announce_unseen {
-            "ⓘ •"
-        } else {
-            "ⓘ"
-        };
-        if ui.button(info).clicked() {
+        // "ⓘ" (with "•" while the announcement is unread), drawn: few fonts have the glyph.
+        let w = if card.announce_unseen { 40.0 } else { 28.0 };
+        let r = ui.add(egui::Button::new("").min_size(vec2(w, 22.0)));
+        let c = pos2(r.rect.left() + 14.0, r.rect.center().y);
+        let ink = pal.foreground;
+        ui.painter().circle_stroke(c, 6.5, Stroke::new(1.2, ink));
+        ui.painter().circle_filled(c + vec2(0.0, -3.2), 1.0, ink);
+        ui.painter().line_segment(
+            [c + vec2(0.0, -1.0), c + vec2(0.0, 3.8)],
+            Stroke::new(1.4, ink),
+        );
+        if card.announce_unseen {
+            ui.painter()
+                .circle_filled(pos2(r.rect.right() - 10.0, c.y), 2.0, ink);
+        }
+        if r.clicked() {
             q.action("sub_details");
         }
     });
@@ -709,6 +748,15 @@ fn bottom_tabs(
         egui::StrokeKind::Inside,
     );
     let inner = content.shrink(1.0);
+    // The plots' sizes, which the window traces the lines in, kept current whichever tab shows.
+    {
+        let mut p = w.state.props.borrow_mut();
+        let (gw, gh) = graph::plot_size(inner);
+        p.graph_plot_width = gw;
+        p.graph_plot_height = gh;
+        p.stat_spark_width = runtime_stats::spark_width(inner.width());
+        p.stat_spark_height = 72.0;
+    }
     let mut cui = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(inner)

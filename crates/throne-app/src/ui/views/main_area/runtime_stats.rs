@@ -27,6 +27,11 @@ pub fn tone(t: &str) -> Color32 {
     }
 }
 
+/// `stat-spark-width`: a sparkline's plot width for the tab's width (both are as wide).
+pub fn spark_width(visible_w: f32) -> f32 {
+    (visible_w - 16.0 - 12.0) / 2.0 - 10.0
+}
+
 /// A left-aligned label in a fixed width (`min-width`).
 fn fixed_label(ui: &mut Ui, width: f32, text: RichText) {
     ui.allocate_ui_with_layout(
@@ -244,13 +249,7 @@ pub fn draw(ui: &mut Ui, w: &MainWindow, q: &mut Pending, l: &mut StatsLocal) {
             p.stat_scroll,
         )
     };
-    let visible_w = ui.available_width();
-    let spark_w = (visible_w - 16.0 - 12.0) / 2.0 - 10.0;
-    {
-        let mut p = w.state.props.borrow_mut();
-        p.stat_spark_width = spark_w;
-        p.stat_spark_height = 72.0;
-    }
+    let spark_w = spark_width(ui.available_width());
     let mut area = egui::ScrollArea::vertical()
         .id_salt("runtime-stats")
         .auto_shrink([false, false]);

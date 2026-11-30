@@ -52,6 +52,21 @@ impl View {
     }
 }
 
+/// The plot's rectangle in the tab's `content` (the legend takes up to 300 px on the right).
+fn chart_rect(content: Rect) -> Rect {
+    let legend_w = 300.0_f32.min(content.width() * 0.5);
+    Rect::from_min_max(
+        content.min,
+        pos2(content.right() - legend_w - 6.0, content.bottom()),
+    )
+}
+
+/// `graph-plot-width` / `graph-plot-height` for the tab's content rectangle, whether it shows or not.
+pub fn plot_size(content: Rect) -> (f32, f32) {
+    let r = chart_rect(content.shrink(6.0));
+    (r.width().max(0.0), r.height().max(0.0))
+}
+
 /// Bold text as Slint's `font-weight: 700`: drawn twice, half a pixel apart.
 fn bold(ui: &Ui, pos: egui::Pos2, galley: std::sync::Arc<egui::Galley>, color: egui::Color32) {
     ui.painter().galley(pos, galley.clone(), color);
@@ -63,15 +78,8 @@ pub fn draw(ui: &mut Ui, w: &MainWindow, q: &mut Pending, _l: &mut GraphLocal) {
     let rect = ui.available_rect_before_wrap().shrink(6.0);
     let id = Id::unique("traffic-graph");
     let p = View::read(&w.state.props.borrow());
-    let legend_w = 300.0_f32.min(rect.width() * 0.5);
-    let chart_rect =
-        Rect::from_min_max(rect.min, pos2(rect.right() - legend_w - 6.0, rect.bottom()));
+    let chart_rect = chart_rect(rect);
     let side = Rect::from_min_max(pos2(chart_rect.right() + 6.0, rect.top()), rect.max);
-    {
-        let mut props = w.state.props.borrow_mut();
-        props.graph_plot_width = chart_rect.width().max(0.0);
-        props.graph_plot_height = chart_rect.height().max(0.0);
-    }
 
     // The chart: the grid with its labels, the plot or the empty state.
     let painter = ui
