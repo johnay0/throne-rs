@@ -361,7 +361,7 @@ impl Ctx {
             version: env!("CARGO_PKG_VERSION").into(),
             sing_box: dots.clone(),
             xray: dots.clone(),
-            toolkit: SLINT_VERSION.into(),
+            toolkit: EGUI_VERSION.into(),
             go: dots,
         });
         ui.set_about_open(true);
@@ -375,8 +375,8 @@ impl Ctx {
     }
 }
 
-/// The Slint the window is built with (in place of 1.4.5's Qt line).
-const SLINT_VERSION: &str = "1.16.1";
+/// The egui the window is built with (in place of 1.4.5's Qt line).
+const EGUI_VERSION: &str = "0.37.0";
 /// throne-rs's repository, where 1.4.5 links its own.
 const ABOUT_GITHUB: &str = "https://github.com/johnay0/throne-rs";
 /// throne-rs has no channel or donations of its own: these stay Throne's.

@@ -21,6 +21,8 @@ eframe = { version = "0.37", default-features = false, features = ["glow", "x11"
 egui = "0.37"
 egui_extras = "0.37"
 fontdb = "0.24"
+# The Service Check logos (`views/main_area/service_icons.rs`) from their SVG path data.
+resvg = { version = "0.47", default-features = false }
 throne-api = { version = "1.0.0", path = "../throne-api" }
 throne-config = { version = "1.0.0", path = "../throne-config" }
 throne-engine = { version = "1.0.0", path = "../throne-engine" }
