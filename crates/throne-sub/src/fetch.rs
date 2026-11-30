@@ -240,6 +240,28 @@ pub fn http_get_via(
     insecure: bool,
     route: Result<Option<MixedProxy>, String>,
 ) -> Result<HttpResponse, String> {
+    http_get_progress(
+        url,
+        headers,
+        max_bytes,
+        user_agent,
+        insecure,
+        route,
+        &mut |_, _| {},
+    )
+}
+
+/// `http_get_via`, telling `progress` the bytes received so far and the total the server announced
+/// (`QNetworkReply::downloadProgress`), after each read.
+pub fn http_get_progress(
+    url: &str,
+    headers: &[(&str, String)],
+    max_bytes: u64,
+    user_agent: &str,
+    insecure: bool,
+    route: Result<Option<MixedProxy>, String>,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<HttpResponse, String> {
     install_crypto();
     let host = url_host(url);
     let proxy = route?;
@@ -268,11 +290,22 @@ pub fn http_get_via(
             )
         })
         .collect();
+    let total = response.content_length();
     let mut body = Vec::new();
-    response
-        .take(max_bytes + 1)
-        .read_to_end(&mut body)
-        .map_err(|e| redact(&e))?;
+    let mut reader = response.take(max_bytes + 1);
+    let mut chunk = vec![0u8; 64 * 1024];
+    progress(0, total);
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                body.extend_from_slice(&chunk[..n]);
+                progress(body.len() as u64, total);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(redact(&e)),
+        }
+    }
     if body.len() as u64 > max_bytes {
         return Err(format!("Response larger than {max_bytes} bytes"));
     }

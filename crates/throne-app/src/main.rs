@@ -39,6 +39,7 @@ mod log_view;
 mod logbuf;
 mod logfile;
 mod logging;
+mod markdown;
 mod net;
 mod otp_view;
 mod palette;

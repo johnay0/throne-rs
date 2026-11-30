@@ -108,6 +108,14 @@ struct View {
     otp_editing: Option<i64>,
     /// The member tag behind each Auto Selector Stats row.
     as_tags: Vec<String>,
+    /// Auto Selector Stats' sort (`m_sortColumn`, ascending); `None` = rank, best first.
+    as_sort: Option<(crate::auto_selector_view::Column, bool)>,
+    /// What the last button press answered, and when (the footer shows it until the next poll).
+    as_message: Option<(String, std::time::Instant)>,
+    /// Debug builds' `as_demo`: a selector to show without a running core.
+    as_demo: Option<throne_engine::SelectorView>,
+    /// Traffic Statistics' header sorts (By Profile, By App) since the last refresh; `None` = Total, largest first.
+    stats_sort: [Option<crate::traffic_view::Sort>; 2],
     /// The command palette's entries (read on its first open) and the rows it shows.
     palette_entries: Vec<crate::palette::Entry>,
     palette_rows: Vec<crate::palette::Row>,
@@ -3266,12 +3274,23 @@ impl Ctx {
             .borrow()
             .next(&db.groups().unwrap_or_default(), &settings);
         let t = now();
+        // `runtimeProcessName`: the core's report comes in after each start; a restarted core can hold other rights.
+        let throne =
+            crate::runtime_stats::process_name("Throne", &crate::runtime_stats::throne_privilege());
+        let core_name = crate::runtime_stats::process_name(
+            &crate::i18n::tr("Core"),
+            &if self.engine.core_pid().is_some() {
+                crate::runtime_stats::core_privilege(self.engine.capabilities().as_ref())
+            } else {
+                String::new()
+            },
+        );
         let mut rows = vec![
             section("Process"),
-            row("Throne RAM", ram(&own)),
-            row("Throne CPU", format_cpu(&own)),
-            row("Core RAM", ram(&core)),
-            row("Core CPU", format_cpu(&core)),
+            row(&format!("{throne} RAM"), ram(&own)),
+            row(&format!("{throne} CPU"), format_cpu(&own)),
+            row(&format!("{core_name} RAM"), ram(&core)),
+            row(&format!("{core_name} CPU"), format_cpu(&core)),
             StatRow {
                 charts: true,
                 ..Default::default()
@@ -3848,8 +3867,18 @@ impl Ctx {
                 up,
             })
             .collect();
-        ui.set_stats_profiles(table(tv::breakdown(profiles, 2)));
-        ui.set_stats_apps(table(tv::breakdown(apps, 1)));
+        let sorts = self.view.borrow().stats_sort;
+        let sorted = |rows: Vec<tv::Row>, name_cells: usize, sort: Option<tv::Sort>| {
+            let mut rows = tv::breakdown(rows, name_cells);
+            tv::sort(
+                &mut rows,
+                name_cells,
+                sort.unwrap_or(tv::Sort::initial(name_cells)),
+            );
+            rows
+        };
+        ui.set_stats_profiles(table(sorted(profiles, 2, sorts[0])));
+        ui.set_stats_apps(table(sorted(apps, 1, sorts[1])));
         ui.set_stats_note(SharedString::new());
 
         let series = stats
@@ -3885,33 +3914,60 @@ impl Ctx {
         ui.set_stats_summary(tv::summary(&series).into());
     }
 
-    /// `DialogAutoSelector::refresh`, while it shows: the members by rank.
+    /// `DialogAutoSelector::refresh`, while it shows: the footer, and the members in the chosen order.
     fn render_auto_selector(&self) {
         use crate::auto_selector_view as av;
         let Some(ui) = self.ui.upgrade() else { return };
         if !ui.get_as_open() {
             return;
         }
-        let empty = || ModelRc::new(VecModel::<ModelRc<StandardListViewItem>>::default());
-        let Some(view) = self.engine.selector_view() else {
-            ui.set_as_headline(crate::i18n::tr("No auto selector is running.").into());
-            ui.set_as_detail(SharedString::new());
-            ui.set_as_rows(empty());
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        // An answer to the buttons shows until the next poll would have replaced it.
+        let message = {
+            let mut v = self.view.borrow_mut();
+            if v.as_message
+                .as_ref()
+                .is_some_and(|(_, at)| at.elapsed() > std::time::Duration::from_secs(2))
+            {
+                v.as_message = None;
+            }
+            v.as_message.as_ref().map(|(m, _)| m.clone())
+        };
+        let (sort_column, ascending) = self
+            .view
+            .borrow()
+            .as_sort
+            .unwrap_or((av::Column::Rank, true));
+        let mut view = crate::AsView {
+            sort_column: sort_column.index() as i32,
+            sort_ascending: ascending,
+            ..Default::default()
+        };
+        let selector = if cfg!(debug_assertions) && self.view.borrow().as_demo.is_some() {
+            self.view.borrow().as_demo.clone()
+        } else {
+            self.engine.selector_view()
+        };
+        let Some(selector) = selector else {
+            view.headline = crate::i18n::tr("No auto selector is running.").into();
+            ui.set_as_view(view);
             self.view.borrow_mut().as_tags.clear();
             return;
         };
-        let Some(status) = view.status.clone() else {
-            ui.set_as_headline(
-                crate::i18n::tr("Auto selector starting — checking profiles").into(),
-            );
-            ui.set_as_detail(SharedString::new());
-            ui.set_as_rows(empty());
+        let Some(status) = selector.status.clone() else {
+            view.headline = crate::i18n::tr("Auto selector starting — checking profiles").into();
+            view.running = true;
+            view.footer = message.unwrap_or_default().into();
+            ui.set_as_view(view);
             self.view.borrow_mut().as_tags.clear();
             return;
         };
         let db = self.db();
         let name_of = |tag: &str| -> String {
-            view.info
+            selector
+                .info
                 .members
                 .iter()
                 .find(|(t, _)| t == tag)
@@ -3919,57 +3975,104 @@ impl Ctx {
                 .map(|p| p.name().to_owned())
                 .unwrap_or_else(|| tag.to_owned())
         };
-        let t = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as i64);
-        ui.set_as_headline(
-            av::summary(&status, view.info.upstream, &name_of(status.selected()), t).into(),
-        );
-        ui.set_as_detail(av::detail(&status).into());
+        // `SetBuild`'s tier labels, from the selector's own settings.
+        let tier_labels = db
+            .as_ref()
+            .and_then(|db| {
+                let profile = db.profile(selector.info.selector_id).ok().flatten()?;
+                let settings = throne_model::autoselector::settings_of(&profile)?;
+                let groups = db.groups().unwrap_or_default();
+                Some(av::tier_labels(&settings, |gid| {
+                    groups.iter().find(|g| g.id == gid).map(|g| g.name.clone())
+                }))
+            })
+            .unwrap_or_default();
+        view.headline = av::summary(
+            &status,
+            selector.info.upstream,
+            &name_of(status.selected()),
+            t,
+        )
+        .into();
+        view.detail = av::detail(&status).into();
+        let pinned_name = if status.pinned().is_empty() {
+            String::new()
+        } else {
+            name_of(status.pinned())
+        };
+        view.footer = message
+            .unwrap_or_else(|| {
+                av::footer(&av::FooterInput {
+                    status: &status,
+                    tier_labels: &tier_labels,
+                    pinned_name: &pinned_name,
+                    exhausted_since_ms: selector.exhausted_since_ms,
+                    now_ms: t,
+                })
+            })
+            .into();
+        view.running = true;
+        view.has_pin = !status.pinned().is_empty();
+        let columns = av::columns(&status);
+        view.columns = ModelRc::new(VecModel::from(
+            columns
+                .iter()
+                .map(|c| {
+                    let (width, stretch) = match c {
+                        av::Column::Rank => (36.0, 0.0),
+                        av::Column::Tier => (48.0, 0.0),
+                        av::Column::Name => (160.0, 1.0),
+                        av::Column::State => (96.0, 0.0),
+                        av::Column::Latency => (76.0, 0.0),
+                        av::Column::Checks | av::Column::Dials => (92.0, 0.0),
+                        av::Column::Traffic => (120.0, 0.0),
+                        av::Column::LastOk => (80.0, 0.0),
+                        av::Column::Note => (200.0, 1.5),
+                    };
+                    crate::AsColumn {
+                        title: c.title().into(),
+                        column: c.index() as i32,
+                        width,
+                        stretch,
+                    }
+                })
+                .collect::<Vec<_>>(),
+        ));
+        let failback = av::failback(&status);
+        let pinned = |m: &throne_proto::AutoSelectorMember| {
+            !status.pinned().is_empty() && status.pinned() == m.tag()
+        };
+        let note_of = |m: &throne_proto::AutoSelectorMember| av::note(m, pinned(m), &failback, t);
         let mut members = status.members.clone();
-        members.sort_by_key(|m| m.rank());
         if ui.get_as_only_problems() {
             members.retain(av::problem);
         }
+        av::sort_rows(&mut members, (sort_column, ascending), &name_of, &note_of);
         let mut tags = Vec::new();
-        let rows: Vec<ModelRc<StandardListViewItem>> = members
+        let rows: Vec<crate::AsRow> = members
             .iter()
             .map(|m| {
                 tags.push(m.tag().to_owned());
-                let ok = |n: i32, total: i32| {
-                    if total > 0 {
-                        format!("{} / {total} ok", total - n)
-                    } else {
-                        "-".into()
-                    }
-                };
-                let cells = [
-                    m.rank().to_string(),
-                    name_of(m.tag()),
-                    av::state_text(m.state()),
-                    if m.average_ms() > 0 {
-                        format!("{} ms", m.average_ms())
-                    } else {
-                        "-".into()
-                    },
-                    ok(m.failures(), m.samples()),
-                    ok(m.dial_fail(), m.dial_total()),
-                    av::ago(m.last_ok_ms(), t),
-                    av::note(
-                        m,
-                        status.pinned() == m.tag() && !status.pinned().is_empty(),
-                        t,
-                    ),
-                ];
-                ModelRc::new(VecModel::from(
-                    cells
-                        .into_iter()
-                        .map(|c| StandardListViewItem::from(SharedString::from(c)))
-                        .collect::<Vec<_>>(),
-                ))
+                let (name, note) = (name_of(m.tag()), note_of(m));
+                let cells: Vec<crate::AsCell> = columns
+                    .iter()
+                    .map(|c| {
+                        let (text, tip) = av::cell(m, *c, &name, &tier_labels, &note, t);
+                        crate::AsCell {
+                            text: text.into(),
+                            tip: tip.into(),
+                        }
+                    })
+                    .collect();
+                crate::AsRow {
+                    cells: ModelRc::new(VecModel::from(cells)),
+                    selected: m.selected(),
+                    pinned: pinned(m),
+                }
             })
             .collect();
-        ui.set_as_rows(ModelRc::new(VecModel::from(rows)));
+        view.rows = ModelRc::new(VecModel::from(rows));
+        ui.set_as_view(view);
         self.view.borrow_mut().as_tags = tags;
     }
 
@@ -3990,17 +4093,19 @@ impl Ctx {
                 action: Some(action.clone()),
                 member: Some(member.clone()),
             };
+            let tr = crate::i18n::tr;
             let footer = match client.auto_selector_action(&req).await {
                 Ok(r) if r.error().is_empty() => match (action.as_str(), member.is_empty()) {
-                    ("recheck", _) => "Re-checking every profile...".to_owned(),
-                    (_, true) => "Back to automatic — the selector will choose again.".to_owned(),
-                    _ => "Now using your chosen profile.".to_owned(),
+                    ("recheck", _) => tr("Re-checking every profile..."),
+                    (_, true) => tr("Back to automatic — the selector will choose again."),
+                    _ => tr("Now using your chosen profile."),
                 },
-                Ok(r) => format!("Could not change the profile: {}", r.error()),
-                Err(e) => format!("Could not change the profile: {e}"),
+                Ok(r) => tr("Could not change the profile: %1").replacen("%1", r.error(), 1),
+                Err(e) => tr("Could not change the profile: %1").replacen("%1", &e.to_string(), 1),
             };
-            let _ = weak
-                .upgrade_in_event_loop(move |ui| ui.set_as_footer(crate::i18n::tr(&footer).into()));
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.invoke_action(format!("as_message:{footer}").into())
+            });
         });
     }
 
@@ -4328,11 +4433,10 @@ impl Ctx {
             let archive = dir.join("throne-dashboard.zip");
             let fetched = tokio::task::spawn_blocking(move || {
                 // `DownloadAsset(…, useProxy = true)`.
-                throne_sub::http_get_via(
+                crate::data_view::download_reporting(
+                    "throne-dashboard.zip",
                     crate::dashboard::DOWNLOAD_URL,
-                    &[],
                     256 * 1024 * 1024,
-                    throne_sub::DEFAULT_USER_AGENT,
                     settings.net_insecure,
                     crate::net::route(&settings, true),
                 )
@@ -4771,9 +4875,7 @@ impl Ctx {
                             .replacen("%2", env!("CARGO_PKG_VERSION"), 1)
                             .into(),
                     );
-                    ui.set_update_notes(
-                        if notes.is_empty() { tr("Release notes are unavailable.") } else { notes }.into(),
-                    );
+                    ui.set_update_notes(update_note_lines(&notes));
                     ui.set_update_notice(SharedString::new());
                     ui.set_update_can_update(portable);
                     ui.set_update_title(
@@ -4803,11 +4905,10 @@ impl Ctx {
             .unwrap_or_default();
         self.rt.spawn(async move {
             let error = tokio::task::spawn_blocking(move || {
-                match throne_sub::http_get_via(
+                match crate::data_view::download_reporting(
+                    "Throne.zip",
                     &release.download_url,
-                    &[],
                     512 * 1024 * 1024,
-                    throne_sub::DEFAULT_USER_AGENT,
                     false,
                     crate::net::route(&settings, false),
                 ) {
@@ -5460,7 +5561,10 @@ impl Ctx {
     fn render_data_view(&self) {
         use crate::data_view as dv;
         let Some(ui) = self.ui.upgrade() else { return };
-        let mut state = dv::State::default();
+        let mut state = dv::State {
+            download: dv::current_download(),
+            ..Default::default()
+        };
         let selector = self.engine.selector_view();
         ui.set_as_available(selector.is_some());
         {
@@ -5999,6 +6103,32 @@ impl Ctx {
                 }
             }
             "update_close" => {}
+            // Debug builds: the offer with the notes in a file, as if a release came with them.
+            demo if cfg!(debug_assertions) && demo.starts_with("update_demo:") => {
+                if let Some(ui) = self.ui.upgrade() {
+                    let notes =
+                        std::fs::read_to_string(&demo["update_demo:".len()..]).unwrap_or_default();
+                    ui.set_update_heading("Throne 9.9.9 is available, you are using 1.0.0.".into());
+                    ui.set_update_notes(update_note_lines(&notes));
+                    ui.set_update_can_update(true);
+                    ui.set_update_title("Update".into());
+                }
+            }
+            // `anchorClicked`: only http(s) links open.
+            link if link.starts_with("update_link:") => {
+                let url = &link["update_link:".len()..];
+                let lower = url.to_ascii_lowercase();
+                if lower.starts_with("https://") || lower.starts_with("http://") {
+                    let opener = if cfg!(windows) {
+                        "explorer"
+                    } else if cfg!(target_os = "macos") {
+                        "open"
+                    } else {
+                        "xdg-open"
+                    };
+                    let _ = std::process::Command::new(opener).arg(url).spawn();
+                }
+            }
             "update_update" => self.download_update(),
             "update_install" => {
                 // The updater waits for this process, unpacks the release and starts Throne again.
@@ -6190,13 +6320,43 @@ impl Ctx {
                 self.rt_offline();
             }
             "actionAuto_Selector" => {
+                self.view.borrow_mut().as_message = None;
                 if let Some(ui) = self.ui.upgrade() {
-                    ui.set_as_footer(SharedString::new());
                     ui.set_as_open(true);
                 }
                 self.render_auto_selector();
             }
             "as_filter" => self.render_auto_selector(),
+            sort if sort.starts_with("as_sort:") => {
+                if let Some(column) = sort["as_sort:".len()..]
+                    .parse()
+                    .ok()
+                    .and_then(crate::auto_selector_view::Column::from_index)
+                {
+                    let current = self
+                        .view
+                        .borrow()
+                        .as_sort
+                        .unwrap_or((crate::auto_selector_view::Column::Rank, true));
+                    self.view.borrow_mut().as_sort =
+                        Some(crate::auto_selector_view::header_clicked(current, column));
+                    self.render_auto_selector();
+                }
+            }
+            message if message.starts_with("as_message:") => {
+                self.view.borrow_mut().as_message = Some((
+                    message["as_message:".len()..].to_owned(),
+                    std::time::Instant::now(),
+                ));
+                self.render_auto_selector();
+            }
+            "as_demo" if cfg!(debug_assertions) => {
+                self.view.borrow_mut().as_demo = Some(crate::auto_selector_view::demo(now_ms()));
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_as_open(true);
+                }
+                self.render_auto_selector();
+            }
             // Debug: a key sequence row records `SEQ` as if pressed (`settings_key:ROW:SEQ`).
             set if cfg!(debug_assertions) && set.starts_with("settings_key:") => {
                 if let Some((row, seq)) = set["settings_key:".len()..].split_once(':')
@@ -6250,9 +6410,26 @@ impl Ctx {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_stats_open(true);
                 }
+                self.view.borrow_mut().stats_sort = [None; 2];
                 self.render_traffic_stats();
             }
-            "traffic_stats_refresh" => self.render_traffic_stats(),
+            "traffic_stats_refresh" => {
+                self.view.borrow_mut().stats_sort = [None; 2];
+                self.render_traffic_stats();
+            }
+            sort if sort.starts_with("traffic_stats_sort:") => {
+                let parts: Vec<&str> = sort["traffic_stats_sort:".len()..].split(':').collect();
+                if let [table, column, ascending] = parts[..]
+                    && let (Ok(table), Ok(column)) = (table.parse::<usize>(), column.parse())
+                    && table < 2
+                {
+                    self.view.borrow_mut().stats_sort[table] = Some(crate::traffic_view::Sort {
+                        column,
+                        ascending: ascending == "1",
+                    });
+                    self.render_traffic_stats();
+                }
+            }
             "refresh_sort_state" => {
                 self.refresh_sort_state();
                 // `warpFinderTarget`.
@@ -7026,6 +7203,42 @@ impl Ctx {
             other => self.not_ported(unported(other).unwrap_or("This action")),
         }
     }
+}
+
+/// `DialogUpdate`'s notes view: the Markdown as lines, or "Release notes are unavailable." as plain text.
+fn update_note_lines(notes: &str) -> ModelRc<crate::NoteLine> {
+    use crate::markdown::Kind;
+    let lines: Vec<crate::NoteLine> = if notes.is_empty() {
+        vec![crate::NoteLine {
+            kind: "paragraph".into(),
+            text: crate::i18n::tr("Release notes are unavailable.").into(),
+            ..Default::default()
+        }]
+    } else {
+        crate::markdown::render(notes)
+            .into_iter()
+            .map(|l| {
+                let (kind, level) = match l.kind {
+                    Kind::Heading(n) => ("heading", i32::from(n)),
+                    Kind::Paragraph => ("paragraph", 0),
+                    Kind::Item(depth) => ("item", i32::from(depth)),
+                    Kind::Code => ("code", 0),
+                    Kind::Quote => ("quote", 0),
+                    Kind::Rule => ("rule", 0),
+                    Kind::Link(indent) => ("link", i32::from(indent)),
+                };
+                crate::NoteLine {
+                    kind: kind.into(),
+                    text: l.text.into(),
+                    level,
+                    marker: l.marker.into(),
+                    bold: l.bold,
+                    url: l.url.into(),
+                }
+            })
+            .collect()
+    };
+    ModelRc::new(VecModel::from(lines))
 }
 
 /// The updater shipped beside Throne.

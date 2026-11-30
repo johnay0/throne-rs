@@ -82,6 +82,48 @@ pub struct Download {
     pub total: i64,
 }
 
+/// The download in progress (`SetDownloadProgressSink`'s report), shown by the next data view refresh.
+static DOWNLOAD: std::sync::Mutex<Option<Download>> = std::sync::Mutex::new(None);
+
+/// `reportDownloadProgress`: `None` hides the panel again.
+pub fn report_download(report: Option<Download>) {
+    *DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner()) = report;
+}
+
+/// The last download report, `None` while nothing downloads.
+pub fn current_download() -> Option<Download> {
+    DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// `DownloadAsset`'s GET (blocking): `throne_sub::http_get_via` reporting its progress into the download panel
+/// as `file` while it runs.
+pub fn download_reporting(
+    file: &str,
+    url: &str,
+    max_bytes: u64,
+    insecure: bool,
+    route: Result<Option<throne_sub::MixedProxy>, String>,
+) -> Result<throne_sub::HttpResponse, String> {
+    let result = throne_sub::http_get_progress(
+        url,
+        &[],
+        max_bytes,
+        throne_sub::DEFAULT_USER_AGENT,
+        insecure,
+        route,
+        &mut |done, total| {
+            report_download(Some(Download {
+                file: file.to_owned(),
+                done: done as i64,
+                // Qt reports an unknown total as -1.
+                total: total.map_or(-1, |t| t as i64),
+            }));
+        },
+    );
+    report_download(None);
+    result
+}
+
 /// Every panel's state; `None` or empty hides a panel.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct State {

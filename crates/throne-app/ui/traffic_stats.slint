@@ -124,7 +124,23 @@ export component TrafficStats inherits Rectangle {
     // 0 By Profile, 1 By App: the chart follows the shown tab.
     in-out property <int> tab: 0;
     callback refresh();
+    // A header click: the table (0 By Profile, 1 By App), its column and the order.
+    callback sort(int, int, bool);
     callback closed();
+
+    // Every refresh sorts both tables by Total again, largest first (`sortItems(…, Qt::DescendingOrder)`).
+    function refresh-sorted() {
+        profile-table.columns[0].sort-order = SortOrder.unsorted;
+        profile-table.columns[1].sort-order = SortOrder.unsorted;
+        profile-table.columns[2].sort-order = SortOrder.unsorted;
+        profile-table.columns[3].sort-order = SortOrder.unsorted;
+        profile-table.columns[4].sort-order = SortOrder.descending;
+        app-table.columns[0].sort-order = SortOrder.unsorted;
+        app-table.columns[1].sort-order = SortOrder.unsorted;
+        app-table.columns[2].sort-order = SortOrder.unsorted;
+        app-table.columns[3].sort-order = SortOrder.descending;
+        root.refresh();
+    }
 
     background: #00000080;
     TouchArea { }
@@ -141,9 +157,9 @@ export component TrafficStats inherits Rectangle {
                 ComboBox {
                     model: [@tr("Last 24 hours"), @tr("Last 7 days"), @tr("Last 30 days"), @tr("Last 90 days")];
                     current-index <=> root.period;
-                    selected => { root.refresh(); }
+                    selected => { root.refresh-sorted(); }
                 }
-                Button { text: @tr("Refresh"); clicked => { root.refresh(); } }
+                Button { text: @tr("Refresh"); clicked => { root.refresh-sorted(); } }
                 Rectangle { horizontal-stretch: 1; }
             }
             if root.note != "": Text { text: root.note; wrap: word-wrap; }
@@ -156,10 +172,10 @@ export component TrafficStats inherits Rectangle {
             TabWidget {
                 vertical-stretch: 3;
                 current-index <=> root.tab;
-                changed current-index => { root.refresh(); }
+                changed current-index => { root.refresh-sorted(); }
                 Tab {
                     title: @tr("By Profile");
-                    StandardTableView {
+                    profile-table := StandardTableView {
                         width: 100%;
                         height: 100%;
                         columns: [
@@ -167,23 +183,27 @@ export component TrafficStats inherits Rectangle {
                             { title: @tr("Group"), min-width: 120px },
                             { title: @tr("Download"), min-width: 90px },
                             { title: @tr("Upload"), min-width: 90px },
-                            { title: @tr("Total"), min-width: 90px },
+                            { title: @tr("Total"), min-width: 90px, sort-order: SortOrder.descending },
                         ];
                         rows: root.profiles;
+                        sort-ascending(column) => { root.sort(0, column, true); }
+                        sort-descending(column) => { root.sort(0, column, false); }
                     }
                 }
                 Tab {
                     title: @tr("By App");
-                    StandardTableView {
+                    app-table := StandardTableView {
                         width: 100%;
                         height: 100%;
                         columns: [
                             { title: @tr("App"), min-width: 320px },
                             { title: @tr("Download"), min-width: 90px },
                             { title: @tr("Upload"), min-width: 90px },
-                            { title: @tr("Total"), min-width: 90px },
+                            { title: @tr("Total"), min-width: 90px, sort-order: SortOrder.descending },
                         ];
                         rows: root.apps;
+                        sort-ascending(column) => { root.sort(1, column, true); }
+                        sort-descending(column) => { root.sort(1, column, false); }
                     }
                 }
             }

@@ -60,6 +60,50 @@ pub fn breakdown(mut rows: Vec<Row>, name_cells: usize) -> Vec<Row> {
     rows
 }
 
+/// A table's sort: its column and whether ascending. `sortItems(total, Qt::DescendingOrder)` after each fill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sort {
+    pub column: usize,
+    pub ascending: bool,
+}
+
+impl Sort {
+    /// Total, largest first.
+    pub fn initial(name_cells: usize) -> Self {
+        Self {
+            column: name_cells + 2,
+            ascending: false,
+        }
+    }
+}
+
+/// A header click's sort: names by text, ignoring case; sizes by their bytes (`TrafficStatsSizeItem`), not
+/// the formatted text, which would rank "900 MiB" above "1.00 GiB". Ties keep their order.
+pub fn sort(rows: &mut [Row], name_cells: usize, sort: Sort) {
+    let key = |r: &Row| -> Option<i64> {
+        match sort.column.checked_sub(name_cells) {
+            Some(0) => Some(r.down),
+            Some(1) => Some(r.up),
+            Some(_) => Some(r.down + r.up),
+            None => None,
+        }
+    };
+    rows.sort_by(|a, b| {
+        let order = match (key(a), key(b)) {
+            (Some(x), Some(y)) => x.cmp(&y),
+            _ => {
+                let text = |r: &Row| r.cells.get(sort.column).map(|c| c.to_lowercase());
+                text(a).cmp(&text(b))
+            }
+        };
+        if sort.ascending {
+            order
+        } else {
+            order.reverse()
+        }
+    });
+}
+
 /// A chart bar: its bucket's start (epoch seconds) and bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bar {
@@ -173,6 +217,38 @@ mod tests {
         assert_eq!(shown[0].cells[0], "p11");
         assert_eq!(shown[9].cells, ["Other", ""]);
         assert_eq!(shown[9].down, 2 + 1);
+        let mut by = vec![
+            Row {
+                cells: vec!["b".into()],
+                down: 900 * 1024 * 1024,
+                up: 0,
+            },
+            Row {
+                cells: vec!["A".into()],
+                down: 1024 * 1024 * 1024,
+                up: 1,
+            },
+        ];
+        sort(&mut by, 1, Sort::initial(1));
+        assert_eq!(by[0].cells[0], "A");
+        sort(
+            &mut by,
+            1,
+            Sort {
+                column: 0,
+                ascending: false,
+            },
+        );
+        assert_eq!(by[0].cells[0], "b");
+        sort(
+            &mut by,
+            1,
+            Sort {
+                column: 1,
+                ascending: true,
+            },
+        );
+        assert_eq!(by[0].cells[0], "b");
         // UTC+1, hourly: the last day from 10:30 UTC is 24 bars, the first starting at 10:00 UTC.
         let from = 10 * 3600 + 1800;
         let now = from + 86400;
