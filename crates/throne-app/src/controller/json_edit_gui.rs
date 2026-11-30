@@ -9,7 +9,7 @@
 
 use std::cell::RefCell;
 
-use slint::{Model, ModelRc, SharedString, VecModel};
+use crate::ui::{Model, ModelRc, SharedString, VecModel};
 
 use super::{Ctx, EditTarget};
 use crate::i18n::tr;
@@ -49,7 +49,7 @@ struct Session {
     auto: bool,
     completion_serial: i32,
     jump: (i32, i32, i32),
-    debounce: slint::Timer,
+    debounce: crate::ui::Timer,
 }
 
 thread_local! {
@@ -122,7 +122,7 @@ impl Ctx {
                 auto: false,
                 completion_serial: 0,
                 jump: (0, 0, 0),
-                debounce: slint::Timer::default(),
+                debounce: crate::ui::Timer::default(),
             });
         });
         self.je_refresh();
@@ -163,7 +163,7 @@ impl Ctx {
         let ctx = self.clone();
         with(|s| {
             s.debounce.start(
-                slint::TimerMode::SingleShot,
+                crate::ui::TimerMode::SingleShot,
                 std::time::Duration::from_millis(200),
                 move || ctx.je_refresh(),
             );

@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::sync::Mutex;
 
-use slint::{ModelRc, SharedString, VecModel};
+use crate::ui::{ModelRc, SharedString, VecModel};
 
 use super::Ctx;
 use crate::PickerRow;

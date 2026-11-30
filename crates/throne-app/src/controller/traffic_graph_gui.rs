@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 
-use slint::{ModelRc, SharedString, VecModel};
+use crate::ui::{ModelRc, SharedString, VecModel};
 use throne_db::Database;
 
 use super::Ctx;
@@ -26,8 +26,8 @@ fn list(db: &Database, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn color(rgb: u32) -> slint::Color {
-    slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+fn color(rgb: u32) -> crate::ui::Color {
+    crate::ui::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
 /// `setupTrafficGraph`: the saved state, route and aux keys of deleted profiles dropped.

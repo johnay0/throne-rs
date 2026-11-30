@@ -8,17 +8,17 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 thread_local! {
-    static CACHE: RefCell<HashMap<String, Option<slint::Image>>> = RefCell::default();
+    static CACHE: RefCell<HashMap<String, Option<crate::ui::Image>>> = RefCell::default();
 }
 
 /// The icon for a program's path; `None` for the pane's generic glyph.
-pub fn for_path(path: &str) -> Option<slint::Image> {
+pub fn for_path(path: &str) -> Option<crate::ui::Image> {
     if let Some(hit) = CACHE.with_borrow(|c| c.get(path).cloned()) {
         return hit;
     }
     let icon = lookup(path)
         .or_else(generic)
-        .and_then(|file| slint::Image::load_from_path(&file).ok());
+        .and_then(|file| crate::ui::Image::load_from_path(&file).ok());
     CACHE.with_borrow_mut(|c| c.insert(path.to_owned(), icon.clone()));
     icon
 }

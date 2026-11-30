@@ -174,7 +174,7 @@ fn qt_key(seq: &str) -> Result<i32, String> {
 
 impl Hotkeys {
     /// The backend, with its presses sent to the window as `hotkey:<action>`.
-    pub fn new(ui: slint::Weak<crate::MainWindow>) -> Self {
+    pub fn new(ui: crate::ui::Weak<crate::MainWindow>) -> Self {
         // `GlobalHotkeyBackend_WaylandSession() ? CreateKde() : CreateX11()`.
         #[cfg(target_os = "linux")]
         let kde = if wayland_session() {

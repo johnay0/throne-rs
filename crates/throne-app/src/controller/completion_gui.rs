@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, ModelRc, VecModel};
+use crate::ui::{ComponentHandle, ModelRc, VecModel};
 
 use super::Ctx;
 use crate::completer::{self, Source};
@@ -142,7 +142,7 @@ impl Ctx {
 
     /// Debug builds' `completion_key:<down|up|return|escape>`: the key pressed and released in the window, as typed.
     pub(super) fn completion_key(&self, name: &str) {
-        use slint::platform::{Key, WindowEvent};
+        use crate::ui::platform::Key;
         let Some(ui) = self.ui.upgrade() else { return };
         let key = match name {
             "down" => Key::DownArrow,
@@ -151,11 +151,8 @@ impl Ctx {
             "escape" => Key::Escape,
             _ => return,
         };
-        let text = slint::SharedString::from(key);
-        ui.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        ui.window()
-            .dispatch_event(WindowEvent::KeyReleased { text });
+        let text = crate::ui::SharedString::from(key);
+        ui.window().inject_key(text);
     }
 
     /// The group editor's Front and Landing Proxy offer these names.

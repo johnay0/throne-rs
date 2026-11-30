@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use std::rc::Rc;
 
-use slint::{SharedString, VecModel};
+use crate::ui::{SharedString, VecModel};
 
 use super::Ctx;
 use crate::i18n::tr;

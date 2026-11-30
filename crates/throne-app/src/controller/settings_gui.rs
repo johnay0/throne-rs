@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use slint::{Model, ModelRc, SharedString, VecModel};
+use crate::ui::{Model, ModelRc, SharedString, VecModel};
 use throne_sys::url_scheme::Association;
 
 use super::{Ctx, SettingsState, profile_forms};
@@ -671,7 +671,7 @@ impl Ctx {
         self.view.borrow_mut().warp_busy = tr("Success!");
         self.settings_rerender();
         let ctx = self.clone();
-        slint::Timer::single_shot(Duration::from_secs(2), move || {
+        crate::ui::Timer::single_shot(Duration::from_secs(2), move || {
             ctx.settings_more("warp_success_clear");
         });
     }
@@ -963,13 +963,13 @@ impl Ctx {
             return;
         };
         let rgba = img.to_rgba8();
-        let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        let buffer = crate::ui::SharedPixelBuffer::<crate::ui::Rgba8Pixel>::clone_from_slice(
             rgba.as_raw(),
             rgba.width(),
             rgba.height(),
         );
         if let Some(ui) = self.ui.upgrade() {
-            ui.set_window_icon(slint::Image::from_rgba8(buffer));
+            ui.set_window_icon(crate::ui::Image::from_rgba8(buffer));
         }
     }
 }

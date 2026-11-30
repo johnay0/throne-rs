@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use slint::{ModelRc, SharedString, VecModel};
+use crate::ui::{ModelRc, SharedString, VecModel};
 
 use super::Ctx;
 use crate::endpoint_details::{self as ed, View};
@@ -86,8 +86,8 @@ impl Sparks {
     }
 }
 
-fn color(rgb: u32) -> slint::Color {
-    slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+fn color(rgb: u32) -> crate::ui::Color {
+    crate::ui::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
 fn strings(v: &[String]) -> ModelRc<SharedString> {

@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use crate::ui::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use throne_db::Database;
 use throne_model::route_edit::toggle::{self, RuleTarget};
 use throne_model::route_edit::{RouteDraft, RouteEnv, SimpleAction};
@@ -68,7 +68,7 @@ struct Pane {
     source_shown: bool,
     renders: u64,
     tip: String,
-    tip_timer: Option<slint::Timer>,
+    tip_timer: Option<crate::ui::Timer>,
     focus_serial: i32,
     rules: Option<RulesDialog>,
 }
@@ -411,11 +411,11 @@ impl Ctx {
     }
 
     fn conn_tip(&self, ui: &MainWindow, text: String) {
-        let timer = slint::Timer::default();
+        let timer = crate::ui::Timer::default();
         let weak = ui.as_weak();
         let ctx = self.clone();
         timer.start(
-            slint::TimerMode::SingleShot,
+            crate::ui::TimerMode::SingleShot,
             std::time::Duration::from_secs(2),
             move || {
                 PANE.with_borrow_mut(|p| p.tip.clear());
@@ -1032,7 +1032,7 @@ impl Ctx {
                 };
                 // After the menu has closed.
                 let ctx = self.clone();
-                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                crate::ui::Timer::single_shot(std::time::Duration::ZERO, move || {
                     ctx.conn_open_rules(action)
                 });
             }

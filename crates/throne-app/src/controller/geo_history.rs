@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use slint::{ModelRc, SharedString, VecModel};
+use crate::ui::{ModelRc, SharedString, VecModel};
 
 use super::Ctx;
 use crate::SettingRow;

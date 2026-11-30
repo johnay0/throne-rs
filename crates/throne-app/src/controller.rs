@@ -7,8 +7,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::ui::{
+    ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem, VecModel, Weak,
+};
 use anyhow::Result;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem, VecModel, Weak};
 use throne_db::Database;
 use throne_engine::{Engine, Notice, StartOutcome, TunError};
 use throne_ipc::CoreLaunch;
@@ -43,20 +45,21 @@ fn from_slint_parts(p: &crate::BackupParts) -> throne_db::backup::Parts {
 }
 
 /// A QR code (`qrcodegen`, medium error correction) with a two-module quiet zone, one pixel per module.
-fn qr_image(text: &str) -> Result<slint::Image, String> {
+fn qr_image(text: &str) -> Result<crate::ui::Image, String> {
     use qrcodegen::{QrCode, QrCodeEcc};
     const PADDING: i32 = 2;
     let qr = QrCode::encode_text(text, QrCodeEcc::Medium).map_err(|e| format!("error: {e:?}"))?;
     let side = qr.size() + PADDING * 2;
-    let mut buffer = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(side as u32, side as u32);
+    let mut buffer =
+        crate::ui::SharedPixelBuffer::<crate::ui::Rgb8Pixel>::new(side as u32, side as u32);
     let width = side as usize;
     for (i, px) in buffer.make_mut_slice().iter_mut().enumerate() {
         let (x, y) = ((i % width) as i32 - PADDING, (i / width) as i32 - PADDING);
         let dark = x >= 0 && y >= 0 && x < qr.size() && y < qr.size() && qr.get_module(x, y);
         let v = if dark { 0 } else { 255 };
-        *px = slint::Rgb8Pixel { r: v, g: v, b: v };
+        *px = crate::ui::Rgb8Pixel { r: v, g: v, b: v };
     }
-    Ok(slint::Image::from_rgb8(buffer))
+    Ok(crate::ui::Image::from_rgb8(buffer))
 }
 
 /// The Traffic Graph's time ranges, in seconds.
@@ -213,9 +216,9 @@ pub struct App {
     engine: Engine,
     db_path: PathBuf,
     /// Refreshes the Connections tab while it shows.
-    _connections_timer: slint::Timer,
+    _connections_timer: crate::ui::Timer,
     /// `PeriodicRunner`: automatic subscription updates every minute.
-    _periodic_timer: slint::Timer,
+    _periodic_timer: crate::ui::Timer,
     restart: Rc<std::cell::Cell<bool>>,
     start_hidden: bool,
     has_tray: bool,
@@ -379,9 +382,9 @@ impl App {
             let tray = ctx.tray.clone();
             ui.window().on_close_requested(move || {
                 if tray.borrow().is_none() {
-                    let _ = slint::quit_event_loop();
+                    let _ = crate::ui::quit_event_loop();
                 }
-                slint::CloseRequestResponse::HideWindow
+                crate::ui::CloseRequestResponse::HideWindow
             });
         }
         ui.set_updater_available(updater_path().is_file());
@@ -751,7 +754,7 @@ impl App {
         {
             // `wait_MS` delays the actions after it.
             fn run(ctx: Ctx, mut rest: std::collections::VecDeque<String>, delay: u64) {
-                slint::Timer::single_shot(std::time::Duration::from_millis(delay), move || {
+                crate::ui::Timer::single_shot(std::time::Duration::from_millis(delay), move || {
                     while let Some(action) = rest.pop_front() {
                         if let Some(ms) = action.strip_prefix("wait_").and_then(|n| n.parse().ok())
                         {
@@ -782,11 +785,11 @@ impl App {
                 }
             });
         }
-        let connections_timer = slint::Timer::default();
+        let connections_timer = crate::ui::Timer::default();
         {
             let ctx = ctx.clone();
             connections_timer.start(
-                slint::TimerMode::Repeated,
+                crate::ui::TimerMode::Repeated,
                 std::time::Duration::from_secs(1),
                 move || {
                     ctx.render_connections();
@@ -802,24 +805,24 @@ impl App {
                     let exit = ctx.api.borrow().as_ref().and_then(|a| a.exit_requested());
                     if let Some(restart) = exit {
                         ctx.restart.set(restart);
-                        let _ = slint::quit_event_loop();
+                        let _ = crate::ui::quit_event_loop();
                     }
                 },
             );
         }
         // `PeriodicRunner`: a poll every minute, the first shortly after launch.
-        let periodic_timer = slint::Timer::default();
+        let periodic_timer = crate::ui::Timer::default();
         {
             let ctx = ctx.clone();
             periodic_timer.start(
-                slint::TimerMode::Repeated,
+                crate::ui::TimerMode::Repeated,
                 std::time::Duration::from_secs(60),
                 move || ctx.check_auto_update(),
             );
         }
         {
             let ctx = ctx.clone();
-            slint::Timer::single_shot(std::time::Duration::from_secs(10), move || {
+            crate::ui::Timer::single_shot(std::time::Duration::from_secs(10), move || {
                 ctx.check_auto_update()
             });
         }
@@ -5404,7 +5407,7 @@ impl Ctx {
             return;
         };
         let weak = self.ui.clone();
-        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+        crate::ui::Timer::single_shot(std::time::Duration::from_millis(50), move || {
             if let Some(ui) = weak.upgrade() {
                 let g = ui.global::<crate::SettingsReveal>();
                 g.set_row(row as i32);
@@ -6150,7 +6153,7 @@ impl Ctx {
                     let _ = ui.hide();
                 }
                 let (rt, weak) = (self.rt.clone(), self.ui.clone());
-                slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
+                crate::ui::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
                     rt.spawn(async move {
                         let shots = crate::qr_scan::capture_screens().await;
                         let mut texts: Vec<String> = Vec::new();
@@ -6751,7 +6754,7 @@ impl Ctx {
                         ui.set_backup_open(false);
                         self.log(done);
                         self.restart.set(true);
-                        let _ = slint::quit_event_loop();
+                        let _ = crate::ui::quit_event_loop();
                     }
                 }
             }
@@ -7016,7 +7019,7 @@ impl Ctx {
                 if let Some(m) = &self.scanner {
                     m.stop_all(true);
                 }
-                let _ = slint::quit_event_loop();
+                let _ = crate::ui::quit_event_loop();
             }
             "wf_debug_open" if cfg!(debug_assertions) => {
                 self.view.borrow_mut().wf_profile = -1;
@@ -7286,7 +7289,7 @@ impl Ctx {
             },
             "actionRestart_Program" => {
                 self.restart.set(true);
-                let _ = slint::quit_event_loop();
+                let _ = crate::ui::quit_event_loop();
             }
             tray if tray.starts_with("tray_profile:") => {
                 self.profile_start(tray["tray_profile:".len()..].parse().ok());

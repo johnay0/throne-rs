@@ -71,7 +71,7 @@ impl Ctx {
         };
         if row >= 0 {
             let weak = self.ui.clone();
-            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            crate::ui::Timer::single_shot(std::time::Duration::ZERO, move || {
                 if let Some(ui) = weak.upgrade() {
                     ui.invoke_scroll_profiles_to(row as i32);
                 }

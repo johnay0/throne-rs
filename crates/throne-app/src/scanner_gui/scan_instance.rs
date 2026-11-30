@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use slint::{Model, ModelRc, SharedString, VecModel};
+use crate::ui::{Model, ModelRc, SharedString, VecModel};
 use throne_model::scanner::scan::ScanConfig;
 use throne_model::scanner::{IpListEntry, IpScan, ListRole, ScanKind, format_entry, profiles};
 
@@ -204,9 +204,7 @@ fn open(st: &State, env: &Env, id: i64) {
         copied: String::new(),
         seen: (false, 0, -1, 0, 0),
     };
-    env.ui.set_si_rows(ModelRc::from(
-        state.rows.clone() as Rc<dyn Model<Data = ScanResultRow>>
-    ));
+    env.ui.set_si_rows(ModelRc::from(state.rows.clone()));
     st.0.borrow_mut().scan = Some(state);
     load_form(st, env);
     // `ScannerUi::Watch`: the data view leaves a scan a window shows to it.
@@ -422,9 +420,9 @@ fn schedule_results_reload(st: &State, env: &Env) {
     if inner.results_timer.running() {
         return;
     }
-    let weak = slint::ComponentHandle::as_weak(env.ui);
+    let weak = crate::ui::ComponentHandle::as_weak(env.ui);
     inner.results_timer.start(
-        slint::TimerMode::SingleShot,
+        crate::ui::TimerMode::SingleShot,
         std::time::Duration::from_secs(1),
         move || {
             if let Some(ui) = weak.upgrade() {
@@ -628,9 +626,9 @@ fn copy(st: &State, env: &Env) {
     if let Some(s) = st.0.borrow_mut().scan.as_mut() {
         s.copied = note;
     }
-    let weak = slint::ComponentHandle::as_weak(env.ui);
+    let weak = crate::ui::ComponentHandle::as_weak(env.ui);
     st.0.borrow().copied_timer.start(
-        slint::TimerMode::SingleShot,
+        crate::ui::TimerMode::SingleShot,
         std::time::Duration::from_secs(3),
         move || {
             if let Some(ui) = weak.upgrade() {

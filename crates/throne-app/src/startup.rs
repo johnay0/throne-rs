@@ -121,7 +121,7 @@ pub fn gui_ready(ui: &crate::MainWindow, rt: &tokio::runtime::Handle) {
     crate::diagnostics::install(ui);
     #[cfg(unix)]
     {
-        use slint::ComponentHandle;
+        use crate::ui::ComponentHandle;
         let weak = ui.as_weak();
         rt.spawn(async move {
             use tokio::signal::unix::{SignalKind, signal};

@@ -162,7 +162,7 @@ pub fn table(setting_json: &str) -> HashMap<String, String> {
 
 /// The sequence of a key event: Slint's text for the key, and the modifiers.
 pub fn from_event(text: &str, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Option<String> {
-    use slint::platform::Key;
+    use crate::ui::platform::Key;
     let c = text.chars().next()?;
     let named = [
         (Key::Return, "Return"),
@@ -240,7 +240,7 @@ mod tests {
             from_event("c", true, false, true, false).as_deref(),
             Some("Ctrl+Shift+C")
         );
-        let ret: char = slint::platform::Key::Return.into();
+        let ret: char = crate::ui::platform::Key::Return.into();
         assert_eq!(
             from_event(&ret.to_string(), false, false, false, false).as_deref(),
             Some("Return")

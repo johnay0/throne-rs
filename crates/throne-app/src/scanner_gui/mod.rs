@@ -15,7 +15,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use slint::ComponentHandle;
+use crate::ui::ComponentHandle;
 use throne_db::Database;
 use throne_model::Profile;
 
@@ -86,12 +86,12 @@ struct Inner {
     scan: Option<scan_instance::ScanState>,
     done: Arc<Mutex<Vec<Done>>>,
     /// `DialogEditIpList::summaryTimer`.
-    summary_timer: slint::Timer,
+    summary_timer: crate::ui::Timer,
     /// The IP Lists dialog's reload while scans write their results (once a second at most).
-    lists_timer: slint::Timer,
+    lists_timer: crate::ui::Timer,
     /// The Scan Instance dialog's results reload (`resultsReload`).
-    results_timer: slint::Timer,
-    copied_timer: slint::Timer,
+    results_timer: crate::ui::Timer,
+    copied_timer: crate::ui::Timer,
 }
 
 impl State {

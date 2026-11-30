@@ -210,7 +210,7 @@ fn choice(text: &str, action: &str, primary: bool) -> crate::ChoiceButton {
 }
 
 fn show_box(ui: &crate::MainWindow, title: &str, text: &str, buttons: Vec<crate::ChoiceButton>) {
-    use slint::{ModelRc, VecModel};
+    use crate::ui::{ModelRc, VecModel};
     ui.set_choice_title(crate::i18n::tr(title).into());
     ui.set_choice_buttons(ModelRc::new(VecModel::from(buttons)));
     ui.set_choice_text(text.into());
@@ -288,7 +288,7 @@ pub fn gui_action(
             let (engine, core, weak) = (
                 engine.clone(),
                 ks.program().to_owned(),
-                slint::ComponentHandle::as_weak(ui),
+                crate::ui::ComponentHandle::as_weak(ui),
             );
             rt.spawn(async move {
                 let granted =

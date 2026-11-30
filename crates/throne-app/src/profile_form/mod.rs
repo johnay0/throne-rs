@@ -4445,27 +4445,4 @@ mod tests {
             assert_eq!(store(&f, &v, &empty), empty, "{t}");
         }
     }
-
-    /// `slint_build` compiles only main.slint; this compiles the form's component on its own.
-    mod slint_ui {
-        slint::slint! {
-            import { ProfileForm, ProfileFormSection, ProfileFormRow } from "ui/profile_form.slint";
-            export { ProfileFormSection, ProfileFormRow }
-            export component ProfileFormCheck inherits Window {
-                in property <[ProfileFormSection]> sections;
-                ProfileForm { sections: root.sections; }
-            }
-        }
-    }
-
-    #[test]
-    fn slint_component_compiles() {
-        let row = slint_ui::ProfileFormRow {
-            index: 0,
-            kind: 2,
-            ..Default::default()
-        };
-        assert_eq!(row.kind, 2);
-        assert!(std::any::type_name::<slint_ui::ProfileFormCheck>().ends_with("ProfileFormCheck"));
-    }
 }

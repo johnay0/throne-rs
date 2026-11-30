@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use slint::{ModelRc, SharedString, VecModel};
+use crate::ui::{ModelRc, SharedString, VecModel};
 use throne_model::scanner::{
     IpList, IpListEntry, ListRole, SourceKind, format_entry, parse_ip_list_text,
 };
@@ -197,9 +197,9 @@ pub fn action(st: &State, env: &Env, name: &str) {
         }
         "ipl_e_url" | "ipl_e_entries" => {
             update_controls(st, env);
-            let weak = slint::ComponentHandle::as_weak(env.ui);
+            let weak = crate::ui::ComponentHandle::as_weak(env.ui);
             st.0.borrow().summary_timer.start(
-                slint::TimerMode::SingleShot,
+                crate::ui::TimerMode::SingleShot,
                 std::time::Duration::from_millis(400),
                 move || {
                     if let Some(ui) = weak.upgrade() {
@@ -287,8 +287,8 @@ pub fn render(st: &State, env: &Env) {
     if pending.is_some() && index >= 0 {
         // `selectList` scrolls the row into view, once the list has laid out its new rows.
         env.ui.set_ipl_current(-1);
-        let weak = slint::ComponentHandle::as_weak(env.ui);
-        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+        let weak = crate::ui::ComponentHandle::as_weak(env.ui);
+        crate::ui::Timer::single_shot(std::time::Duration::from_millis(50), move || {
             if let Some(ui) = weak.upgrade() {
                 ui.set_ipl_current(index);
             }
@@ -309,9 +309,9 @@ pub fn scan_changed(st: &State, env: &Env) {
     if inner.lists_timer.running() {
         return;
     }
-    let weak = slint::ComponentHandle::as_weak(env.ui);
+    let weak = crate::ui::ComponentHandle::as_weak(env.ui);
     inner.lists_timer.start(
-        slint::TimerMode::SingleShot,
+        crate::ui::TimerMode::SingleShot,
         std::time::Duration::from_secs(1),
         move || {
             if let Some(ui) = weak.upgrade() {

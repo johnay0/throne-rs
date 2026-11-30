@@ -6,7 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use slint::{Model, ModelRc, SharedString, VecModel};
+use crate::ui::{Model, ModelRc, SharedString, VecModel};
 use throne_db::Database;
 use throne_model::Profile;
 use throne_model::group_order::{COL_EXIT_IP, COL_LATENCY, COL_SPEED, COL_TRAFFIC, COL_TYPE};
@@ -48,7 +48,7 @@ fn icon(id: &str, name: &str, state: State, tip: String) -> ServiceIconData {
     ServiceIconData {
         id: id.into(),
         initials: service_view::initials(label).into(),
-        tile: slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
+        tile: crate::ui::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
         state: state as i32,
         tip: tip.into(),
     }
@@ -161,22 +161,24 @@ impl Table {
                 ))
             })
             .fold(0.0, f32::max);
-        let columns: Vec<slint::TableColumn> = self
+        let columns: Vec<crate::ui::TableColumn> = self
             .shown
             .iter()
             .map(|c| {
-                let mut column = slint::TableColumn::default();
-                column.title = crate::i18n::tr(profile_columns::TITLES[*c]).into();
-                column.min_width = match *c {
+                let min_width = match *c {
                     COL_EXIT_IP => exit_width.max(profile_columns::MIN_WIDTHS[*c]),
                     COL_TYPE | COL_LATENCY | COL_SPEED | COL_TRAFFIC => {
                         self.content_width(rows, *c)
                     }
                     _ => profile_columns::MIN_WIDTHS[*c],
                 };
-                column.width = profile_columns::kept_width(&self.widths, *c);
-                column.horizontal_stretch = profile_columns::stretch(*c);
-                column
+                crate::ui::TableColumn {
+                    title: crate::i18n::tr(profile_columns::TITLES[*c]).into(),
+                    min_width,
+                    width: profile_columns::kept_width(&self.widths, *c),
+                    horizontal_stretch: profile_columns::stretch(*c),
+                    ..Default::default()
+                }
             })
             .collect();
         let current = ui.get_profile_columns();

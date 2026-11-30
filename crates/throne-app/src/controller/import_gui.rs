@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use slint::ComponentHandle;
+use crate::ui::ComponentHandle;
 
 use super::Ctx;
 use crate::i18n::tr;
@@ -68,7 +68,7 @@ impl Ctx {
             primary,
         };
         ui.set_choice_title(tr("URL detected").into());
-        ui.set_choice_buttons(slint::ModelRc::new(slint::VecModel::from(vec![
+        ui.set_choice_buttons(crate::ui::ModelRc::new(crate::ui::VecModel::from(vec![
             b("Add profiles to this group", "url_import_group", true),
             b(
                 "Create new subscription group",

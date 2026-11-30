@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 
-use slint::{ComponentHandle, ModelRc, VecModel};
+use crate::ui::{ComponentHandle, ModelRc, VecModel};
 
 use super::Ctx;
 use crate::tray_picker::{Mode, Pick, Picker, Row, Source};
@@ -78,7 +78,7 @@ impl Ctx {
             }
             s.picker = Some(Picker::new(mode));
         });
-        ui.set_tp_query(slint::SharedString::new());
+        ui.set_tp_query(crate::ui::SharedString::new());
         ui.set_tp_open(true);
         self.render_tray_picker();
     }

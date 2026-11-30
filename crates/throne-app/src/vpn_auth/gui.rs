@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
+use crate::ui::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use throne_model::vpn_auth::{Answer, Challenge, Field};
 use tokio::runtime::Handle;
 
@@ -65,7 +65,7 @@ pub struct Gui {
     queue: Arc<Mutex<VecDeque<Event>>>,
     prompt: RefCell<Option<Prompt>>,
     fields: Rc<VecModel<VpnAuthField>>,
-    deadline_timer: slint::Timer,
+    deadline_timer: crate::ui::Timer,
     serial: Cell<u64>,
     /// `setVpnEndpointStatus`: summary, detail, problem.
     trouble: RefCell<Option<(String, String, bool)>>,
@@ -105,7 +105,7 @@ impl Gui {
             queue,
             prompt: RefCell::new(None),
             fields,
-            deadline_timer: slint::Timer::default(),
+            deadline_timer: crate::ui::Timer::default(),
             serial: Cell::new(0),
             trouble: RefCell::new(None),
             editor_otp: RefCell::default(),
@@ -337,7 +337,7 @@ impl Gui {
             self.tick();
             let weak = ui.as_weak();
             self.deadline_timer.start(
-                slint::TimerMode::Repeated,
+                crate::ui::TimerMode::Repeated,
                 Duration::from_secs(1),
                 move || {
                     if let Some(ui) = weak.upgrade() {

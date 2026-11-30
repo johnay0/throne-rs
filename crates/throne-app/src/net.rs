@@ -330,7 +330,7 @@ pub fn spawn_exit_lookup(
     db_path: &std::path::Path,
     profile_id: i64,
     serial: u64,
-    ui: slint::Weak<crate::MainWindow>,
+    ui: crate::ui::Weak<crate::MainWindow>,
 ) {
     let db_path = db_path.to_path_buf();
     std::thread::spawn(move || {

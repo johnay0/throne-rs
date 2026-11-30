@@ -67,7 +67,7 @@ pub fn window_is_being_edited(target: Target, id: i64) -> bool {
 pub fn window_probe() -> Probe {
     Probe(Some(Arc::new(|| {
         let (tx, rx) = std::sync::mpsc::channel();
-        let asked = slint::invoke_from_event_loop(move || {
+        let asked = crate::ui::invoke_from_event_loop(move || {
             let snapshot = WINDOW.with(|w| w.borrow().as_ref().map(|f| f()).unwrap_or_default());
             let _ = tx.send(snapshot);
         });

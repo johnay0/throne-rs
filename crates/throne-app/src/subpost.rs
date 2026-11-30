@@ -246,7 +246,7 @@ pub fn popup(
 
 /// `IsBeingEdited(EditTarget::Routes)`: whether the window has the routing profiles (or one routing profile's
 /// editor) open for editing, asked from a worker thread.
-pub fn routes_being_edited(ui: &slint::Weak<crate::MainWindow>) -> bool {
+pub fn routes_being_edited(ui: &crate::ui::Weak<crate::MainWindow>) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     let asked = ui.upgrade_in_event_loop(move |ui| {
         let _ = tx.send(ui.get_routes_open() || ui.get_route_editor_open());
@@ -259,7 +259,7 @@ pub fn routes_being_edited(ui: &slint::Weak<crate::MainWindow>) -> bool {
 
 /// `MessageBoxScrollable` / `ShowImportReport`: a popup in the window's text viewer.
 pub fn show_popup(ui: &crate::MainWindow, title: &str, text: &str) {
-    use slint::{ModelRc, SharedString, VecModel};
+    use crate::ui::{ModelRc, SharedString, VecModel};
     ui.set_viewer_tabs(ModelRc::new(VecModel::from(vec![SharedString::new()])));
     ui.set_viewer_texts(ModelRc::new(VecModel::from(vec![SharedString::from(text)])));
     ui.set_viewer_current(0);

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use slint::{ComponentHandle, ModelRc, StandardListViewItem, VecModel};
+use crate::ui::{ComponentHandle, ModelRc, StandardListViewItem, VecModel};
 use throne_db::Database;
 use throne_db::backup::Parts;
 
@@ -527,7 +527,7 @@ impl State {
                 ];
                 let items: Vec<StandardListViewItem> = cells
                     .into_iter()
-                    .map(|c| StandardListViewItem::from(slint::SharedString::from(c)))
+                    .map(|c| StandardListViewItem::from(crate::ui::SharedString::from(c)))
                     .collect();
                 ModelRc::new(VecModel::from(items))
             })

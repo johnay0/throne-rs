@@ -7,8 +7,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use slint::ComponentHandle;
-use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+use crate::ui::ComponentHandle;
 use throne_engine::ConnectionState;
 
 use super::Ctx;
@@ -41,9 +40,9 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
     STATE.with(|s| f(&mut s.borrow_mut()))
 }
 
-/// Records what the window manager reports (and the drops) before Slint sees it.
-fn on_window_event(ctx: &Ctx, window: &slint::Window, event: &winit::event::WindowEvent) {
-    use winit::event::{ElementState, MouseButton, WindowEvent};
+/// Records what the window manager reports (and the drops) before the views see it.
+fn on_window_event(ctx: &Ctx, window: &crate::ui::Window, event: &crate::ui::WindowEvent) {
+    use crate::ui::WindowEvent;
     match event {
         WindowEvent::DroppedFile(path) => {
             let first = with(|s| {
@@ -53,29 +52,25 @@ fn on_window_event(ctx: &Ctx, window: &slint::Window, event: &winit::event::Wind
             // winit sends one event per file: they are imported together once the batch is in.
             if first {
                 let ctx = ctx.clone();
-                slint::Timer::single_shot(Duration::from_millis(50), move || {
+                crate::ui::Timer::single_shot(Duration::from_millis(50), move || {
                     ctx.action("drop_files")
                 });
             }
         }
-        WindowEvent::MouseInput { state, button, .. } => {
-            let right = *button == MouseButton::Right && *state == ElementState::Released;
-            if *state == ElementState::Released {
-                with(|s| s.right_release = right.then(Instant::now));
-            }
+        WindowEvent::MouseReleased { right } => {
+            let right = *right;
+            with(|s| s.right_release = right.then(Instant::now));
         }
-        WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+        WindowEvent::Moved => {
             with(|s| s.shown = true);
             if !window.is_maximized() && !window.is_fullscreen() {
-                let scale = window.scale_factor();
-                let pos = window.position().to_logical(scale);
-                let size = window.size().to_logical(scale);
+                let pos = window.position();
+                let size = window.size();
                 if size.width > 0.0 && size.height > 0.0 {
                     with(|s| s.normal = Some((pos.x, pos.y, size.width, size.height)));
                 }
             }
         }
-        _ => {}
     }
 }
 
@@ -89,19 +84,19 @@ impl Ctx {
                 // Qt restores the client area where the frame was.
                 let size = if g.maximized { g.normal } else { g.client };
                 if size.width > 0 && size.height > 0 {
-                    window.set_size(slint::LogicalSize::new(
+                    window.set_size(crate::ui::LogicalSize::new(
                         size.width as f32,
                         size.height as f32,
                     ));
                 }
                 let at = if g.maximized { g.normal } else { g.frame };
-                window.set_position(slint::LogicalPosition::new(at.x as f32, at.y as f32));
+                window.set_position(crate::ui::LogicalPosition::new(at.x as f32, at.y as f32));
                 if g.maximized {
                     window.set_maximized(true);
                 }
             }
             if let Some((w, h)) = ws::parse_size(&setting("mw_size")) {
-                window.set_size(slint::LogicalSize::new(w as f32, h as f32));
+                window.set_size(crate::ui::LogicalSize::new(w as f32, h as f32));
             }
             if let Some(f) =
                 Splitter::from_setting(&setting("splitter_state")).and_then(|s| s.bottom_fraction())
@@ -112,10 +107,8 @@ impl Ctx {
             ui.set_bottom_tab(tab.clamp(0, 3));
         }
         let ctx = self.clone();
-        ui.window().on_winit_window_event(move |window, event| {
-            on_window_event(&ctx, window, event);
-            EventResult::Propagate
-        });
+        ui.window()
+            .on_window_event(move |window, event| on_window_event(&ctx, window, event));
     }
 
     /// `saveWindowState`: the geometry as Qt saves it, the normal size and the splitter's sizes.
@@ -128,13 +121,13 @@ impl Ctx {
         if !shown {
             return;
         }
-        let scale = window.scale_factor();
-        let pos = window.position().to_logical(scale);
-        let size = window.size().to_logical(scale);
+        let pos = window.position();
+        let size = window.size();
         let maximized = window.is_maximized();
-        let outer = window
-            .with_winit_window(|w| w.outer_size().to_logical::<f32>(f64::from(scale)))
-            .map_or((size.width, size.height), |o| (o.width, o.height));
+        let outer = match window.outer_size() {
+            o if o.width > 0.0 => (o.width, o.height),
+            _ => (size.width, size.height),
+        };
         let rect = |x: f32, y: f32, w: f32, h: f32| Rect {
             x: x.round() as i32,
             y: y.round() as i32,
@@ -316,7 +309,7 @@ impl Ctx {
             // Debug builds: closes the message box, for screenshots.
             "message_dismiss" if cfg!(debug_assertions) => {
                 if let Some(ui) = self.ui.upgrade() {
-                    ui.set_message(slint::SharedString::new());
+                    ui.set_message(crate::ui::SharedString::new());
                 }
             }
             "actionAbout" => self.open_about(),
@@ -363,7 +356,7 @@ impl Ctx {
     /// `DialogAbout`: the versions show "…" until `ThroneCore --version` answers (3 s at most).
     fn open_about(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let dots = slint::SharedString::from("…");
+        let dots = crate::ui::SharedString::from("…");
         ui.set_about_view(crate::AboutView {
             version: env!("CARGO_PKG_VERSION").into(),
             sing_box: dots.clone(),

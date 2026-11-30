@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use slint::ComponentHandle;
+use crate::ui::ComponentHandle;
 use throne_engine::Engine;
 use throne_proto as pb;
 use tokio::runtime::Handle;
@@ -335,7 +335,7 @@ pub fn install(ui: &MainWindow) {
 
 /// Whether the tab shows (`viewShowing`): Basic Settings is open on it.
 fn view_showing(ui: &MainWindow) -> bool {
-    use slint::Model;
+    use crate::ui::Model;
     !ui.get_settings_title().is_empty()
         && ui
             .get_settings_tabs()
@@ -415,7 +415,7 @@ fn succeed(ui: &MainWindow, engine: &Engine, path: PathBuf, size: i64) {
 
 /// `notify`: a box of its own, as the tab is gone.
 fn show_box(ui: &MainWindow, text: &str, mut buttons: Vec<crate::ChoiceButton>) {
-    use slint::{ModelRc, VecModel};
+    use crate::ui::{ModelRc, VecModel};
     buttons.push(crate::ChoiceButton {
         text: tr(if buttons.is_empty() { "OK" } else { "Close" }).into(),
         action: "".into(),

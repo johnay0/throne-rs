@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
-use slint::{ModelRc, SharedString, VecModel};
+use crate::ui::{ModelRc, SharedString, VecModel};
 use throne_model::Profile;
 
 use super::Ctx;
@@ -590,7 +590,7 @@ impl Ctx {
         let Some(ui) = self.ui.upgrade() else { return };
         let json =
             serde_json::to_string_pretty(&serde_json::Value::Object(draft)).unwrap_or_default();
-        let modes = slint::Model::row_count(&ui.get_editor_modes());
+        let modes = crate::ui::Model::row_count(&ui.get_editor_modes());
         ui.set_editor_mode(modes as i32 - 1);
         ui.set_editor_text(json.clone().into());
         if let Some(e) = self.view.borrow_mut().editor.as_mut() {

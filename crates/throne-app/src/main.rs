@@ -1,5 +1,8 @@
 // No console window for the GUI on Windows; command-line runs attach to their shell's console.
 #![cfg_attr(windows, windows_subsystem = "windows")]
+// `SharedString` was Slint's own string type and is `String` now, so the controller's `.into()` calls to it are
+// conversions to the same type.
+#![allow(clippy::useless_conversion)]
 //! Throne (Rust). Ships as `Throne`/`Throne.exe` next to `ThroneCore`: release cores only
 //! accept a parent with that name in their own directory.
 
@@ -91,7 +94,9 @@ mod window_state;
 
 use anyhow::{Context, Result};
 
-slint::include_modules!();
+mod ui;
+pub use ui::core::*;
+pub use ui::generated::*;
 
 fn main() -> Result<()> {
     throne_sys::console::attach_parent_console();
@@ -474,7 +479,7 @@ fn main() -> Result<()> {
         ui.show()?;
     }
     // The window may hide to the tray; the loop ends on Exit (or on close when there is no tray).
-    slint::run_event_loop_until_quit()?;
+    ui::run::run_until_quit(&ui)?;
     app.save_window_state();
     let _ = ui.hide();
     rt.block_on(app.shutdown());

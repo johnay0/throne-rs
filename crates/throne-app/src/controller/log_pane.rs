@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::sync::Mutex;
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use crate::ui::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::log_view::{self, ALL_LEVELS, Level, LogModel, Rgb, Search, Update, level_bit};
 use crate::{LogPaneState, LogRow, LogSpan, MainWindow};
@@ -27,7 +27,7 @@ struct Pane {
     search_error: String,
     colors: Vec<Rgb>,
     anchor: Option<usize>,
-    debounce: Option<slint::Timer>,
+    debounce: Option<crate::ui::Timer>,
     scroll_serial: i32,
     focus_serial: i32,
 }
@@ -83,7 +83,7 @@ pub(super) fn setup(ui: &MainWindow) {
 }
 
 /// `log_process_loop`: blank and excluded lines dropped, each line made one row, the batch posted once.
-fn queue(lines: &[String], weak: &slint::Weak<MainWindow>) {
+fn queue(lines: &[String], weak: &crate::ui::Weak<MainWindow>) {
     let hide = HIDE.lock().ok().and_then(|h| h.clone());
     let kept: Vec<String> = lines
         .iter()
@@ -203,12 +203,12 @@ fn render_state(ui: &MainWindow) {
             .iter()
             .map(|l| m.level_choice & level_bit(*l) != 0)
             .collect();
-        let colors: Vec<slint::Color> = p
+        let colors: Vec<crate::ui::Color> = p
             .colors
             .iter()
             .map(|c| {
                 let (r, g, b) = c.to_u8();
-                slint::Color::from_rgb_u8(r, g, b)
+                crate::ui::Color::from_rgb_u8(r, g, b)
             })
             .collect();
         LogPaneState {
@@ -230,7 +230,7 @@ fn render_state(ui: &MainWindow) {
 
 /// `setLogHighlighter`: the colours worked out from the window's palette.
 fn refresh_colors(ui: &MainWindow) {
-    let rgb = |b: slint::Brush| {
+    let rgb = |b: crate::ui::Brush| {
         let c = b.color();
         Rgb::from_u8(c.red(), c.green(), c.blue())
     };
@@ -301,10 +301,10 @@ fn action(ui: &MainWindow, cmd: &str) {
                 apply_search(ui);
             } else {
                 // `m_logSearchDebounce`.
-                let timer = slint::Timer::default();
+                let timer = crate::ui::Timer::default();
                 let weak = ui.as_weak();
                 timer.start(
-                    slint::TimerMode::SingleShot,
+                    crate::ui::TimerMode::SingleShot,
                     std::time::Duration::from_millis(SEARCH_DEBOUNCE_MS),
                     move || {
                         if let Some(ui) = weak.upgrade() {
@@ -344,7 +344,7 @@ fn action(ui: &MainWindow, cmd: &str) {
             if follow && held {
                 // Deferred, as 1.4.5 merges after the scroll settles.
                 let weak = ui.as_weak();
-                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                crate::ui::Timer::single_shot(std::time::Duration::ZERO, move || {
                     if let Some(ui) = weak.upgrade()
                         && PANE.with_borrow(|p| p.model.follow)
                     {

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use slint::{ModelRc, VecModel};
+use crate::ui::{ModelRc, VecModel};
 
 use super::Ctx;
 use crate::MoveTarget;

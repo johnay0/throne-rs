@@ -117,9 +117,9 @@ fn rgb(hex: &str) -> (u8, u8, u8) {
     ((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
-fn color(hex: &str) -> slint::Color {
+fn color(hex: &str) -> crate::ui::Color {
     let (r, g, b) = rgb(hex);
-    slint::Color::from_rgb_u8(r, g, b)
+    crate::ui::Color::from_rgb_u8(r, g, b)
 }
 
 /// The theme for the window: `custom` false keeps (or restores) the system palette.
@@ -147,7 +147,7 @@ pub fn slint_theme(theme: &str) -> crate::ThemeColors {
         border: {
             // `Mid`: the button colour 30% darker.
             let (r, g, b) = rgb(c.button);
-            slint::Color::from_rgb_u8(
+            crate::ui::Color::from_rgb_u8(
                 (f32::from(r) / 1.3) as u8,
                 (f32::from(g) / 1.3) as u8,
                 (f32::from(b) / 1.3) as u8,

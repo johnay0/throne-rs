@@ -1,6 +1,6 @@
 //! The tray's OTP codes (`TrayOtpCodes`): the entries matching the search, a click copying the current code.
 
-use slint::{ComponentHandle, ModelRc, VecModel};
+use crate::ui::{ComponentHandle, ModelRc, VecModel};
 
 use super::Ctx;
 use crate::OtpRow;
@@ -68,7 +68,7 @@ impl Ctx {
         };
         // Enter copies the first match when no row was picked.
         let id = id.or_else(|| {
-            use slint::Model;
+            use crate::ui::Model;
             ui.get_otp_codes_rows().row_data(0).map(|r| i64::from(r.id))
         });
         let Some(profile) = id.and_then(|id| {

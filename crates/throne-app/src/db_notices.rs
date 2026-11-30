@@ -3,12 +3,12 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use slint::ComponentHandle;
+use crate::ui::ComponentHandle;
 
 use crate::MainWindow;
 
-fn window() -> &'static Mutex<Option<slint::Weak<MainWindow>>> {
-    static WINDOW: OnceLock<Mutex<Option<slint::Weak<MainWindow>>>> = OnceLock::new();
+fn window() -> &'static Mutex<Option<crate::ui::Weak<MainWindow>>> {
+    static WINDOW: OnceLock<Mutex<Option<crate::ui::Weak<MainWindow>>>> = OnceLock::new();
     WINDOW.get_or_init(Default::default)
 }
 

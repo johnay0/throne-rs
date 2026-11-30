@@ -3,7 +3,7 @@
 //! (`exportOtpAsLink`, `exportOtpAsMigration`, `exportOtpAsJson`) with `ShowQrDialog`, and the drag that
 //! reorders the entries (`moveOtpProfile`). Pure parts are in `crate::otp_view`.
 
-use slint::{ComponentHandle, Model, SharedString};
+use crate::ui::{ComponentHandle, Model, SharedString};
 
 use super::{Ctx, qr_image};
 use crate::i18n::tr;
@@ -83,7 +83,7 @@ impl Ctx {
                     let _ = ui.hide();
                 }
                 let (rt, weak) = (self.rt.clone(), self.ui.clone());
-                slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
+                crate::ui::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
                     rt.spawn(async move {
                         let shots = crate::qr_scan::capture_screens().await;
                         let mut texts: Vec<String> = Vec::new();

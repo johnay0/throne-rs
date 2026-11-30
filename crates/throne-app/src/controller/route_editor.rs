@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-use slint::{Model, ModelRc, SharedString, VecModel};
+use crate::ui::{Model, ModelRc, SharedString, VecModel};
 use throne_db::Database;
 use throne_model::route::{BLOCK_ID, DIRECT_ID, PROXY_ID, WARP_BYPASS_ID};
 use throne_model::route_edit::editor::{
@@ -577,7 +577,7 @@ impl Ctx {
         // A field losing focus as the view replaces it reports while the view is being set: later, then.
         if cmd.starts_with("blur:") {
             let (ctx, cmd) = (self.clone(), format!("later_{cmd}"));
-            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            crate::ui::Timer::single_shot(std::time::Duration::ZERO, move || {
                 ctx.route_editor_action(&cmd);
             });
             return;

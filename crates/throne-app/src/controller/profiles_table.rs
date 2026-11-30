@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-use slint::{Model, ModelRc, SharedString, VecModel};
+use crate::ui::{Model, ModelRc, SharedString, VecModel};
 use throne_model::group_order::{self as order, COL_EXIT_IP, COL_LATENCY, COL_SPEED};
 use throne_model::{Group, Profile};
 

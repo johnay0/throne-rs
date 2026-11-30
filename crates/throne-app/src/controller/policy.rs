@@ -14,7 +14,7 @@ struct State {
     /// The profiles the open "Network unavailable" box is about.
     inconclusive: Vec<i64>,
     /// `RestartPrompt`: the question after the delay, and whether it is up.
-    slow: Option<slint::Timer>,
+    slow: Option<crate::ui::Timer>,
     slow_open: bool,
 }
 
@@ -40,7 +40,7 @@ impl Ctx {
     fn policy_box(&self, title: &str, text: &str, buttons: Vec<crate::ChoiceButton>) {
         let Some(ui) = self.ui.upgrade() else { return };
         ui.set_choice_title(tr(title).into());
-        ui.set_choice_buttons(slint::ModelRc::new(slint::VecModel::from(buttons)));
+        ui.set_choice_buttons(crate::ui::ModelRc::new(crate::ui::VecModel::from(buttons)));
         ui.set_choice_text(text.into());
     }
 
@@ -78,12 +78,12 @@ impl Ctx {
 
     /// `slowOperation`: after `delay` the restart question shows, until the operation ends.
     pub(super) fn slow_operation(&self, delay: Duration) {
-        let timer = slint::Timer::default();
+        let timer = crate::ui::Timer::default();
         let weak = self.ui.clone();
-        timer.start(slint::TimerMode::SingleShot, delay, move || {
+        timer.start(crate::ui::TimerMode::SingleShot, delay, move || {
             let Some(ui) = weak.upgrade() else { return };
             STATE.with(|s| s.borrow_mut().slow_open = true);
-            ui.set_confirm_check(slint::SharedString::new());
+            ui.set_confirm_check(crate::ui::SharedString::new());
             ui.set_confirm_action("actionRestart_Program".into());
             ui.set_confirm_text(
                 format!(
@@ -107,7 +107,7 @@ impl Ctx {
             && let Some(ui) = self.ui.upgrade()
             && ui.get_confirm_action() == "actionRestart_Program"
         {
-            ui.set_confirm_text(slint::SharedString::new());
+            ui.set_confirm_text(crate::ui::SharedString::new());
         }
     }
 
