@@ -10,8 +10,8 @@ rust-version.workspace = true
 anyhow = "1.0.105"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde_json = "1.0.154"
-throne-db = { version = "1.0.0", path = "../../crates/throne-db" }
-throne-model = { version = "1.0.0", path = "../../crates/throne-model" }
+throne-db = { version = "1.0.1", path = "../../crates/throne-db" }
+throne-model = { version = "1.0.1", path = "../../crates/throne-model" }
 
 [lints]
 workspace = true

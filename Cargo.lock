@@ -4072,7 +4072,7 @@ dependencies = [
 
 [[package]]
 name = "sni-probe"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "tokio",
@@ -4242,7 +4242,7 @@ dependencies = [
 
 [[package]]
 name = "throne-api"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -4256,7 +4256,7 @@ dependencies = [
 
 [[package]]
 name = "throne-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4310,7 +4310,7 @@ dependencies = [
 
 [[package]]
 name = "throne-config"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.23.1",
  "serde_json",
@@ -4322,7 +4322,7 @@ dependencies = [
 
 [[package]]
 name = "throne-db"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.23.1",
  "rusqlite",
@@ -4335,7 +4335,7 @@ dependencies = [
 
 [[package]]
 name = "throne-engine"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "rustix 1.1.6",
  "serde_json",
@@ -4350,7 +4350,7 @@ dependencies = [
 
 [[package]]
 name = "throne-ipc"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "prost",
  "thiserror 2.0.21",
@@ -4363,7 +4363,7 @@ dependencies = [
 
 [[package]]
 name = "throne-model"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex",
@@ -4382,7 +4382,7 @@ dependencies = [
 
 [[package]]
 name = "throne-parity"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -4393,7 +4393,7 @@ dependencies = [
 
 [[package]]
 name = "throne-proto"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "heck",
  "prost",
@@ -4402,7 +4402,7 @@ dependencies = [
 
 [[package]]
 name = "throne-sub"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "reqwest",
  "rustls",
@@ -4414,7 +4414,7 @@ dependencies = [
 
 [[package]]
 name = "throne-sys"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "libc",
  "md-5",
@@ -4808,7 +4808,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "updater"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "zip",
 ]
