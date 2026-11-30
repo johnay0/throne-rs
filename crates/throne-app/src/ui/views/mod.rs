@@ -39,6 +39,8 @@ pub mod scan_instance;
 pub mod scanner_prompt;
 pub mod settings;
 pub mod sub_details;
+#[cfg(test)]
+mod tests;
 pub mod text_viewer;
 pub mod traffic_stats;
 pub mod tray_picker;

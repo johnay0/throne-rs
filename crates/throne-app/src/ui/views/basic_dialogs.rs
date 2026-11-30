@@ -16,13 +16,15 @@ pub fn prompt(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             if label.is_empty() {
                 continue;
             }
-            ui.label(label);
+            let label = ui.label(label);
             let field = if text == 1 {
                 &mut p.prompt_text1
             } else {
                 &mut p.prompt_text2
             };
-            let r = ui.add(egui::TextEdit::singleline(field).desired_width(f32::INFINITY));
+            let r = ui
+                .add(egui::TextEdit::singleline(field).desired_width(f32::INFINITY))
+                .labelled_by(label.id);
             if text == 1 && !r.has_focus() && ui.memory(|m| m.focused().is_none()) {
                 r.request_focus();
             }
