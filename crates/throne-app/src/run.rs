@@ -300,6 +300,15 @@ impl Builder for DbBuilder {
         crate::vpn_auth::set_endpoint_profiles(info.vpn_endpoints.clone());
     }
 
+    fn max_log_line(&self) -> usize {
+        throne_db::Database::open(&self.db_path)
+            .ok()
+            .and_then(|db| db.setting("max_log_line").ok().flatten())
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(500)
+    }
+
     fn stopping(&self, profile_id: i64, switching: bool) {
         if let Some(vpn) = crate::vpn_auth::get() {
             vpn.note_stopping(profile_id, switching);

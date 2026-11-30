@@ -220,6 +220,93 @@ pub fn early(args: &crate::paths::Args) -> Option<i32> {
     }))
 }
 
+/// `RunHeadless`'s `OpenDataDir` failure: a database restarting cannot fix (corrupt, not a database, read-only, or
+/// a file this user may not open) exits 78 with advice; anything else exits 1. Logs the line and answers the code.
+pub fn database_unusable(config_dir: &std::path::Path, error: &throne_db::DbError) -> i32 {
+    let what = match error {
+        throne_db::DbError::Sqlite(e) => e.to_string(),
+        other => other.to_string(),
+    };
+    // SQLite's own text, as 1.4.5's exception has it; rusqlite adds the file to a failed open.
+    let shown = config_dir.join("throne.db").display().to_string();
+    let what = what
+        .strip_suffix(&format!(": {shown}"))
+        .map_or_else(|| what.clone(), str::to_owned);
+    // `headlessMainDbPrimary`.
+    let primary = match error {
+        throne_db::DbError::Sqlite(rusqlite::Error::SqliteFailure(e, _)) => e.extended_code & 0xff,
+        _ => -1,
+    };
+    let mut db_file = config_dir.join("throne.db");
+    let mut denied = false;
+    if primary == rusqlite::ffi::SQLITE_CANTOPEN || primary == rusqlite::ffi::SQLITE_READONLY {
+        // The stats DB recreates itself unless it cannot even be moved aside.
+        for name in ["throne.db", "throne_stats.db"] {
+            let file = config_dir.join(name);
+            if db_files_denied(&file) {
+                db_file = file;
+                denied = true;
+                break;
+            }
+        }
+    }
+    // `IsFatalDbError`, or a CANTOPEN this user is denied: restarting cannot fix the file itself.
+    let fatal = matches!(
+        primary,
+        rusqlite::ffi::SQLITE_READONLY
+            | rusqlite::ffi::SQLITE_CORRUPT
+            | rusqlite::ffi::SQLITE_NOTADB
+    ) || (primary == rusqlite::ffi::SQLITE_CANTOPEN && denied);
+    if fatal {
+        let path = db_file.display();
+        // `headlessMainDbAdvice`.
+        let advice = if primary == rusqlite::ffi::SQLITE_READONLY
+            || primary == rusqlite::ffi::SQLITE_CANTOPEN
+        {
+            format!("make {path} and its -wal and -shm files writable by the user Throne runs as")
+        } else {
+            format!(
+                "move {path} and its -wal and -shm files aside to start with an empty database, or restore them from a file backup; if the API listener came from the settings, pass --api-listen until the restore"
+            )
+        };
+        tracing::error!("EXIT 78: the database {path} is unusable ({what}); {advice}");
+        return EXIT_CONFIG;
+    }
+    tracing::error!(
+        "EXIT 1: could not open the database in {}: {what}",
+        config_dir.display()
+    );
+    1
+}
+
+/// `DbFilesDenied`: SQLite reports a file this user may neither read nor write as CANTOPEN.
+fn db_files_denied(db_file: &std::path::Path) -> bool {
+    if !db_file.exists() {
+        return false;
+    }
+    let mut paths = vec![db_file.to_path_buf()];
+    for suffix in ["-wal", "-shm"] {
+        let mut name = db_file.as_os_str().to_owned();
+        name.push(suffix);
+        paths.push(name.into());
+    }
+    paths.iter().filter(|p| p.exists()).any(|p| {
+        #[cfg(unix)]
+        {
+            use rustix::fs::Access;
+            matches!(
+                rustix::fs::access(p, Access::READ_OK | Access::WRITE_OK),
+                Err(rustix::io::Errno::ACCESS | rustix::io::Errno::PERM)
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::metadata(p).is_ok_and(|m| m.permissions().readonly())
+                || std::fs::File::open(p).is_err()
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -33,6 +33,7 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
     let path = data_dir.join("api.key");
     if let Ok(text) = std::fs::read_to_string(&path) {
         if let Some(key) = throne_api::protocol::key_from_text(&text) {
+            check_key_file_mode(&path, true);
             return Ok(key);
         }
         if !text
@@ -49,11 +50,23 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let tmp = path.with_extension("key.new");
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let create = || {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)
+        };
+        // A crash can leave the temp behind; the data dir lock rules out a live owner.
+        let mut f = match create() {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && std::fs::remove_file(&tmp).is_ok() =>
+            {
+                create()?
+            }
+            other => other?,
+        };
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
         std::fs::rename(&tmp, &path)?;
@@ -62,6 +75,58 @@ pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32]> {
     std::fs::write(&path, text)?;
     tracing::info!("[API] Created the key file {} (owner only)", path.display());
     Ok(key)
+}
+
+/// `configCheckKeyFileMode`: a key file other users can read. Only our own default file, reached without a link
+/// and owned by this user, is narrowed to 0600; an operator's file is never changed, only warned about.
+pub fn check_key_file_mode(path: &Path, may_narrow: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+        let open = |follow: bool| {
+            let mut flags = libc::O_NONBLOCK;
+            if !follow {
+                flags |= libc::O_NOFOLLOW;
+            }
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(flags)
+                .open(path)
+        };
+        let (file, linked) = match open(false) {
+            Ok(f) => (f, false),
+            Err(e) if e.raw_os_error() == Some(libc::ELOOP) => match open(true) {
+                Ok(f) => (f, true),
+                Err(_) => return,
+            },
+            Err(_) => return,
+        };
+        let Ok(st) = file.metadata() else {
+            return;
+        };
+        if !st.is_file() || st.mode() & 0o077 == 0 {
+            return;
+        }
+        let mode = format!("{:04o}", st.mode() & 0o777);
+        let shown = path.display();
+        if !may_narrow || linked || st.uid() != crate::preflight::euid() {
+            tracing::warn!(
+                "[API] The key file {shown} is open to other users (mode {mode}); make it owner-only (chmod 600)."
+            );
+        } else {
+            match file.set_permissions(std::fs::Permissions::from_mode(0o600)) {
+                Ok(()) => tracing::warn!(
+                    "[API] The key file {shown} was open to other users (mode {mode}); it is owner-only (0600) now."
+                ),
+                Err(e) => tracing::warn!(
+                    "[API] The key file {shown} is open to other users (mode {mode}) and could not be made owner-only: {}",
+                    crate::preflight::strerror(&e)
+                ),
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (path, may_narrow);
 }
 
 const WARP_TERMS_URL: &str = "https://www.cloudflare.com/application/terms/";
@@ -869,9 +934,11 @@ impl Router {
                     StartOutcome::GroupUnavailable => {
                         (409, "The profile's group is archived".to_owned())
                     }
-                    StartOutcome::Busy => {
-                        (409, "Another profile is starting or stopping".to_owned())
-                    }
+                    StartOutcome::Busy(e) => (409, e.clone()),
+                    StartOutcome::Superseded => (
+                        409,
+                        "A newer start replaced this one before it ran".to_owned(),
+                    ),
                     StartOutcome::Exiting => (503, "Throne is shutting down".to_owned()),
                     StartOutcome::CoreUnavailable(e) => (
                         503,
@@ -1441,6 +1508,18 @@ impl Router {
             .any(|k| crate::settings_api::kill_switch_effect(k))
         {
             self.engine.kill_switch().apply();
+        }
+        // `applySettingsEffects` of an unattended change: a `RestartTun` key (the kill switch's) while Tun is on.
+        if self.engine.tun()
+            && changed
+                .iter()
+                .any(|k| crate::settings_api::kill_switch_effect(k))
+        {
+            self.show_log(&format!(
+                "{}: {}",
+                crate::i18n::tr("Tun Settings changed"),
+                crate::i18n::tr("Restart Tun to take effect.")
+            ));
         }
         let restart = self.engine.running_profile().await.is_some()
             && changed.iter().any(|k| !NO_RESTART.contains(&k.as_str()));

@@ -746,7 +746,11 @@ pub async fn speed_test_current(engine: &Engine, db_path: &Path, ctl: &Control) 
     };
     ctl.progressed();
     let stats_path = db_path.with_file_name("throne_stats.db");
-    let tested = run_speed_probe(&client, &mut db, &stats_path, &req, id, ctl).await?;
+    // `testingCurrent_`: a stop meanwhile ends the test first.
+    engine.set_testing_current(true);
+    let tested = run_speed_probe(&client, &mut db, &stats_path, &req, id, ctl).await;
+    engine.set_testing_current(false);
+    let tested = tested?;
     if let Ok(Some(p)) = db.profile(id) {
         let mut ids = Vec::new();
         note_tested(&mut ids, &p);

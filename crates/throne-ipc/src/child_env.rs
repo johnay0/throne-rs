@@ -68,6 +68,7 @@ mod tests {
             "THRONE_HEADLESS",
             "THRONE_API_KEY_FILE",
             "THRONE_RESTART_INHERITED",
+            "THRONE_RESTART_EXECED",
             "THRONE_DATA_DIR",
         ] {
             assert!(!kept(OsStr::new(gone)), "{gone}");

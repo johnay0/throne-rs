@@ -1481,7 +1481,7 @@ impl Ctx {
         let (db_path, assets_dir) = (self.db_path.clone(), self.assets_dir.clone());
         self.rt.spawn(async move {
             crate::geo_assets::INTERACTIVE.store(id, std::sync::atomic::Ordering::SeqCst);
-            let outcome = engine.start(id).await;
+            let outcome = engine.start_interactive(id).await;
             crate::geo_assets::INTERACTIVE.store(-1, std::sync::atomic::Ordering::SeqCst);
             let ks = engine.kill_switch().state();
             // `HandleXrayGeoError` with a prompt.
@@ -1527,19 +1527,27 @@ impl Ctx {
                     }
                 } else if let StartOutcome::TunFailed(e) = &outcome {
                     // `offerCoreReset`.
-                    push_log(&ui, format!("[ERROR] Start failed: {e}"));
                     ui.invoke_action(format!("policy:core_reset:{e}").into());
-                } else if outcome != StartOutcome::Started {
-                    let why = match &outcome {
-                        StartOutcome::BuildFailed(e)
-                        | StartOutcome::StartFailed(e)
-                        | StartOutcome::TunFailed(e)
-                        | StartOutcome::StrictRouteUnavailable(e)
-                        | StartOutcome::CoreUnavailable(e) => e.clone(),
-                        other => format!("{other:?}"),
-                    };
-                    push_log(&ui, format!("[ERROR] Start failed: {why}"));
-                    ui.set_message(format!("Could not start the profile: {why}").into());
+                } else if let StartOutcome::StrictRouteUnavailable(e) = &outcome {
+                    // `strictRouteUnavailable`.
+                    ui.set_message(
+                        format!(
+                            "{}\n\n{}",
+                            crate::i18n::tr("Strict routing unavailable"),
+                            crate::i18n::tr("Windows could not enable strict routing. Open Tun Settings, disable Strict route, and start the profile again.\n\nDisabling Strict route may cause DNS leaks.\n\nError: %1").replace("%1", e)
+                        )
+                        .into(),
+                    );
+                } else if let StartOutcome::BuildFailed(why)
+                | StartOutcome::StartFailed(why)
+                | StartOutcome::Busy(why)
+                | StartOutcome::CoreUnavailable(why) = &outcome
+                    && !why.is_empty()
+                {
+                    // `startFailed`: the core's or the builder's error under 1.4.5's title; an IPC failure is in the log.
+                    ui.set_message(
+                        format!("{}\n\n{why}", crate::i18n::tr(outcome.title())).into(),
+                    );
                 }
                 let started = u8::from(outcome == StartOutcome::Started);
                 ui.invoke_action(format!("start_done:{started}").into());
