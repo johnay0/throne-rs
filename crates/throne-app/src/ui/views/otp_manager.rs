@@ -379,13 +379,16 @@ fn otp_row(
     child.spacing_mut().item_spacing.x = 6.0;
     child.add_sized(
         [40.0, 20.0],
-        egui::Label::new(RichText::new(&r.timer).color(faded(0.4))),
+        egui::Label::new(RichText::new(&r.timer).color(faded(0.4))).selectable(false),
     );
-    child.label(
-        RichText::new(&r.code)
-            .size(18.0)
-            .strong()
-            .family(crate::ui::views::widgets::bold()),
+    child.add(
+        egui::Label::new(
+            RichText::new(&r.code)
+                .size(18.0)
+                .strong()
+                .family(crate::ui::views::widgets::bold()),
+        )
+        .selectable(false),
     );
     child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.add_space(2.0);

@@ -245,7 +245,9 @@ fn row(
         }
     }
     if r.refreshing {
-        ui.label(RichText::new(tr("Refreshing…")).color(faded(0.4)));
+        ui.add(
+            egui::Label::new(RichText::new(tr("Refreshing…")).color(faded(0.4))).selectable(false),
+        );
     }
     ui.with_layout(egui::Layout::top_down(Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
@@ -259,14 +261,20 @@ fn row(
                     .family(crate::ui::views::widgets::bold())
                     .color(fg),
             )
-            .truncate(),
+            .truncate()
+            .selectable(false),
         );
         ui.add(
             egui::Label::new(RichText::new(r.subtitle.as_str()).color(fg.gamma_multiply(0.6)))
-                .truncate(),
+                .truncate()
+                .selectable(false),
         );
         if !r.error.is_empty() {
-            ui.add(egui::Label::new(RichText::new(r.error.as_str()).color(DANGER)).truncate());
+            ui.add(
+                egui::Label::new(RichText::new(r.error.as_str()).color(DANGER))
+                    .truncate()
+                    .selectable(false),
+            );
         }
     });
 }

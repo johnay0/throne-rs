@@ -494,10 +494,13 @@ fn ip_list_rows_edit_and_move() {
     let first = h.get_by_role_and_label(Role::ListItem, "Cloudflare, 6 entries");
     assert_eq!(first.accesskit_node().is_selected(), Some(true));
     let second = rect(&h, Role::ListItem, "Resolvers, 4 entries");
-    // Past the texts, which are selectable labels and take clicks of their own.
     double_click_at(&mut h, second.center());
     assert_eq!(taken(&log, "ipl_"), ["ipl_edit:8"]);
     assert_eq!(w.get_ipl_current(), 1);
+    // On the name itself too: the texts are not selectable, so they leave the clicks to the row.
+    let name = h.get_by_role_and_label(Role::Label, "Resolvers").rect();
+    double_click_at(&mut h, name.center());
+    assert_eq!(taken(&log, "ipl_"), ["ipl_edit:8"]);
     let from = rect(&h, Role::ListItem, "Cloudflare, 6 entries").center();
     drag(&mut h, from, pos2(from.x, from.y + 48.0));
     let got = taken(&log, "ipl_");
@@ -527,6 +530,18 @@ fn otp_rows_copy_on_click_and_move_on_drag() {
     h.get_by_role_and_label(Role::List, "OTP Manager");
     let bank = rect(&h, Role::ListItem, "Bank, 123 456, 20");
     click_at(&mut h, left(bank, 20.0));
+    assert_eq!(*clicked.borrow(), [("copy".to_owned(), 2)]);
+    clicked.borrow_mut().clear();
+    // On the code itself: it is not selectable, so the click copies.
+    let codes: Vec<Rect> = h
+        .query_all_by_role_and_label(Role::Label, "123 456")
+        .map(|n| n.rect())
+        .collect();
+    let code = *codes
+        .iter()
+        .find(|r| bank.contains(r.center()))
+        .expect("the bank row's code");
+    click_at(&mut h, code.center());
     assert_eq!(*clicked.borrow(), [("copy".to_owned(), 2)]);
     clicked.borrow_mut().clear();
     let mail = rect(&h, Role::ListItem, "Mail, 123 456, 20");
