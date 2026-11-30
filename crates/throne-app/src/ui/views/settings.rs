@@ -5,7 +5,7 @@
 //! buttons left of Cancel and OK. `SettingsReveal` scrolls a row a third down the view, focuses its field and
 //! outlines it for 2.2 s. Basic Settings' Diagnostics tab is ui/diagnostics_tab.slint (`DiagnosticsState`).
 
-use egui::{Color32, Id, RichText, Sense, Stroke, Ui, vec2};
+use egui::{Id, RichText, Sense, Stroke, Ui, vec2};
 
 use super::Pending;
 use super::kit_settings::{self as kit, ERROR, SUCCESS, WARNING, fade};
@@ -643,23 +643,11 @@ fn dns_server_list(ui: &mut Ui, q: &mut Pending, session: u64, i: usize, row: &S
     ui.ctx().data_mut(|d| d.insert_temp(id, st));
 }
 
-/// A service's tile: its colour with its initials (1.4.5's letter tile; the Slint list drew a few brand logos).
+/// A service's icon: its logo, or its colour with its initials (the main window's `ServiceIcon`).
 pub fn service_tile(ui: &mut Ui, icon: &ServiceIconData, size: f32) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-    let muted = icon.state == 3 || icon.state == 4;
-    let tile = if muted {
-        kit::mix(icon.tile.to_egui(), palette().background, 0.4)
-    } else {
-        icon.tile.to_egui()
-    };
-    ui.painter().rect_filled(rect, (size / 4.0) as u8, tile);
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        &icon.initials,
-        egui::FontId::proportional(size * 0.55),
-        Color32::WHITE,
-    );
+    let pal = palette();
+    super::main_area::service_icons::paint(ui, rect, icon, pal.foreground, pal.background);
     kit::tip(r, &icon.tip)
 }
 

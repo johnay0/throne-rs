@@ -104,21 +104,26 @@ pub fn choice(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         ui.label(text);
         ui.add_space(8.0);
         let mut chosen = None;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for b in buttons.iter().rev() {
-                let mut button = egui::Button::new(b.text.as_str());
-                if b.primary {
-                    let pal = super::widgets::palette();
-                    button = egui::Button::new(
-                        RichText::new(b.text.as_str()).color(pal.accent_foreground),
-                    )
-                    .fill(pal.accent_background);
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(
+            row,
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                for b in buttons.iter().rev() {
+                    let mut button = egui::Button::new(b.text.as_str());
+                    if b.primary {
+                        let pal = super::widgets::palette();
+                        button = egui::Button::new(
+                            RichText::new(b.text.as_str()).color(pal.accent_foreground),
+                        )
+                        .fill(pal.accent_background);
+                    }
+                    if ui.add(button).clicked() {
+                        chosen = Some(b.action.clone());
+                    }
                 }
-                if ui.add(button).clicked() {
-                    chosen = Some(b.action.clone());
-                }
-            }
-        });
+            },
+        );
         chosen
     });
     if let Some(action) = chosen {

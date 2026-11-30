@@ -276,13 +276,20 @@ pub fn dialog<T>(
 pub fn button_row(ui: &mut egui::Ui, labels: &[&str]) -> Option<usize> {
     let mut clicked = None;
     ui.add_space(8.0);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        for (i, label) in labels.iter().enumerate().rev() {
-            if ui.button(*label).clicked() {
-                clicked = Some(i);
+    // One row high: a right-to-left layout would otherwise take all the height the dialog offers.
+    let height = ui.spacing().interact_size.y;
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            for (i, label) in labels.iter().enumerate().rev() {
+                if ui.button(*label).clicked() {
+                    clicked = Some(i);
+                }
             }
-        }
-    });
+        },
+    );
     clicked
 }
 
