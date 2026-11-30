@@ -28,12 +28,16 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 kit::title(ui, &state.title);
                 ui.add(egui::Label::new(state.hint.as_str()).wrap());
                 if state.server_mode {
-                    ui.label(tr("Profile (type part of its name to search):"));
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut p.conn_rules_search)
-                            .hint_text(tr("Search profiles"))
-                            .desired_width(f32::INFINITY),
-                    );
+                    let label = ui
+                        .label(tr("Profile (type part of its name to search):"))
+                        .id;
+                    let r = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut p.conn_rules_search)
+                                .hint_text(tr("Search profiles"))
+                                .desired_width(f32::INFINITY),
+                        )
+                        .labelled_by(label);
                     if r.changed() {
                         act(q, "rules_search");
                     }

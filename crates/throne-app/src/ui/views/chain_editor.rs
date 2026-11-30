@@ -54,9 +54,10 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             title(ui, &v.title);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                label_cell(ui, 80.0, tr("Name"));
+                let label = label_cell(ui, 80.0, tr("Name"));
                 if ui
                     .add(TextEdit::singleline(&mut v.name).desired_width(f32::INFINITY))
+                    .labelled_by(label)
                     .changed()
                 {
                     actions.push(format!("name:{}", v.name));
@@ -116,10 +117,16 @@ fn hop_row(
                 if ui.button(tr("Change")).clicked() {
                     actions.push(format!("change:{i}"));
                 }
-                if button(ui, "↓", false, i + 1 < n).clicked() {
+                if button(ui, "↓", false, i + 1 < n)
+                    .accessible_name(tr("Move down"))
+                    .clicked()
+                {
                     actions.push(format!("down:{i}"));
                 }
-                if button(ui, "↑", false, i > 0).clicked() {
+                if button(ui, "↑", false, i > 0)
+                    .accessible_name(tr("Move up"))
+                    .clicked()
+                {
                     actions.push(format!("up:{i}"));
                 }
                 ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {

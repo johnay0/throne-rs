@@ -50,14 +50,15 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             ("egui:".to_owned(), &view.toolkit),
                             ("Go:".to_owned(), &view.go),
                         ] {
-                            ui.label(label);
+                            let label = ui.label(label).id;
                             // Read-only but selectable, as a read-only TextInput.
                             let mut text = value.as_str();
                             ui.add(
                                 egui::TextEdit::singleline(&mut text)
                                     .frame(egui::Frame::NONE)
                                     .desired_width(f32::INFINITY),
-                            );
+                            )
+                            .labelled_by(label);
                             ui.end_row();
                         }
                     });

@@ -42,7 +42,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             });
         }
         if !announcement.is_empty() {
-            ui.label(tr("Announcement"));
+            let label = ui.label(tr("Announcement")).id;
             let h = ui.available_height() - 36.0;
             egui::ScrollArea::vertical()
                 .id_salt("sub-announcement")
@@ -55,7 +55,8 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         egui::TextEdit::multiline(&mut text)
                             .desired_width(f32::INFINITY)
                             .desired_rows(4),
-                    );
+                    )
+                    .labelled_by(label);
                 });
         }
         let mut clicked = None;

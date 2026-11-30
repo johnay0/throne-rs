@@ -7,6 +7,10 @@
 //! - Fire callbacks with `q.push(|w| w.invoke_x(…))` or `q.action("name")`; they run after the frame.
 //! - Overlays are modal dialogs (`widgets::dialog`), drawn in Slint's order: later ones sit on top.
 //! - Colours come from `widgets::palette()`; texts go through `widgets::tr`.
+//! - Every control has a name screen readers announce (AccessKit): `labelled_by` the label beside it, or
+//!   `accessible_name(tr(…))` when nothing visible names it (an icon button, a dialog's only text area); the kit
+//!   helpers take one as `widgets::Name`. Painted controls give themselves a role and name with `widget_info`.
+//!   tests.rs fails on any unnamed control.
 
 pub mod about;
 pub mod auto_selector;

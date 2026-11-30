@@ -48,6 +48,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         if kit::combo_str(
                             ui,
                             "pp_scope",
+                            &tr("Filter"),
                             &[&programs, &everything],
                             &mut p.pp_scope,
                             260.0,

@@ -52,6 +52,7 @@ fn fold_icon(ui: &Ui, rect: Rect, expand: bool, color: Color32) {
 
 fn corner_button(ui: &mut Ui, tip: &str) -> (Rect, egui::Response) {
     let (rect, r) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     if r.hovered() {
         ui.painter()
             .rect_filled(rect, 4.0, palette().alternate_background);

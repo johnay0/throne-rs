@@ -125,11 +125,13 @@ fn draw_with(ctx: &egui::Context, w: &MainWindow, q: &mut Pending, l: &mut Local
     let height = 460.0_f32.min(screen_h - 100.0);
     let (_, closing) = kit::overlay(ctx, "palette", 640.0, Some(height), Some(60.0), |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        let r = ui.add(
-            egui::TextEdit::singleline(&mut p.palette_query)
-                .hint_text(tr("Search settings"))
-                .desired_width(f32::INFINITY),
-        );
+        let r = ui
+            .add(
+                egui::TextEdit::singleline(&mut p.palette_query)
+                    .hint_text(tr("Search settings"))
+                    .desired_width(f32::INFINITY),
+            )
+            .accessible_name(tr("Search settings"));
         if first || !r.has_focus() && ui.memory(|m| m.focused().is_none()) {
             r.request_focus();
         }

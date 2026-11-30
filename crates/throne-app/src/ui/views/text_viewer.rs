@@ -39,6 +39,11 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 .get(p.viewer_current.max(0) as usize)
                 .cloned()
                 .unwrap_or_default();
+            // Named after its tab, or the dialog when it has one text.
+            let name = match tabs.get(p.viewer_current.max(0) as usize) {
+                Some(t) if tabs.len() > 1 => t.clone(),
+                _ => heading.clone(),
+            };
             egui::ScrollArea::both()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -49,7 +54,8 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             .desired_width(f32::INFINITY)
                             .desired_rows(40)
                             .code_editor(),
-                    );
+                    )
+                    .accessible_name(name);
                 });
         });
         clicked

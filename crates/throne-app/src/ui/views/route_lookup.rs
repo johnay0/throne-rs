@@ -24,12 +24,18 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     kit::text(ui, &p.rt_scope, super::widgets::palette().foreground, 0.0);
                 } else {
                     ui.horizontal(|ui| {
-                        ui.label(tr("Routing profile"));
+                        let label = ui.label(tr("Routing profile")).id;
                         let routes: Vec<String> = p.rt_routes.rows().clone();
                         let width = ui.available_width();
-                        if let Some(k) =
-                            kit::combo(ui, "rt_routes", &routes, p.rt_route_index, width, true)
-                        {
+                        if let Some(k) = kit::combo(
+                            ui,
+                            "rt_routes",
+                            label,
+                            &routes,
+                            p.rt_route_index,
+                            width,
+                            true,
+                        ) {
                             p.rt_route_index = k as i32;
                         }
                     });
@@ -48,12 +54,13 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     .spacing([12.0, 6.0])
                     .min_col_width(110.0)
                     .show(ui, |ui| {
-                        ui.label(tr("Process"));
+                        let label = ui.label(tr("Process")).id;
                         ui.horizontal(|ui| {
                             // Program names and paths complete (`ProcessCompletionModel`).
                             let pick_w = 56.0;
                             Completer {
                                 id: egui::Id::unique(("rt_process", session)),
+                                name: label.into(),
                                 source: "process",
                                 placeholder: &tr("chrome.exe or full path"),
                                 debounce: 0.0,
@@ -65,43 +72,48 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             }
                         });
                         ui.end_row();
-                        ui.label(tr("Domain"));
+                        let label = ui.label(tr("Domain")).id;
                         ui.add(
                             egui::TextEdit::singleline(&mut p.rt_domain)
                                 .hint_text(tr("example.com"))
                                 .desired_width(field_w),
-                        );
+                        )
+                        .labelled_by(label);
                         ui.end_row();
-                        ui.label(tr("IP address"));
+                        let label = ui.label(tr("IP address")).id;
                         ui.add(
                             egui::TextEdit::singleline(&mut p.rt_ip)
                                 .hint_text(tr("1.1.1.1 or 2606:4700::1111"))
                                 .desired_width(field_w),
-                        );
+                        )
+                        .labelled_by(label);
                         ui.end_row();
-                        ui.label(tr("Port"));
+                        let label = ui.label(tr("Port")).id;
                         let before = p.rt_port.clone();
-                        ui.add(egui::TextEdit::singleline(&mut p.rt_port).desired_width(field_w));
+                        ui.add(egui::TextEdit::singleline(&mut p.rt_port).desired_width(field_w))
+                            .labelled_by(label);
                         // `input-type: number`.
                         if p.rt_port != before && !p.rt_port.chars().all(|c| c.is_ascii_digit()) {
                             p.rt_port = before;
                         }
                         ui.end_row();
-                        ui.label(tr("Network"));
+                        let label = ui.label(tr("Network")).id;
                         kit::combo_str(
                             ui,
                             "rt_network",
+                            label,
                             &["TCP", "UDP"],
                             &mut p.rt_network,
                             field_w,
                             true,
                         );
                         ui.end_row();
-                        ui.label(tr("Sniffed protocol"));
+                        let label = ui.label(tr("Sniffed protocol")).id;
                         let (auto, none) = (tr("Auto (by port)"), tr("None"));
                         kit::combo_str(
                             ui,
                             "rt_protocol",
+                            label,
                             &[
                                 &auto,
                                 &none,

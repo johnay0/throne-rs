@@ -14,11 +14,14 @@ fn button(q: &mut Pending, b: String) {
     q.push(move |w| w.invoke_group_dialog_button(b));
 }
 
-/// `ProxyField`: the completer and its ▾, the problem under them; typed or picked text goes to `which`.
+/// `ProxyField`: the completer (named by `label`) and its ▾, the problem under them; typed or picked text goes
+/// to `which`.
+#[allow(clippy::too_many_arguments)]
 fn proxy_field(
     ui: &mut egui::Ui,
     w: &MainWindow,
     q: &mut Pending,
+    label: Id,
     which: &str,
     text: &mut String,
     error: &str,
@@ -31,6 +34,7 @@ fn proxy_field(
             ui.spacing_mut().item_spacing.x = 4.0;
             let out = Completer {
                 id,
+                name: label.into(),
                 source: "group_proxies",
                 placeholder: "",
                 debounce: 0.3,
@@ -40,7 +44,7 @@ fn proxy_field(
             if out.edited || out.picked.is_some() {
                 button(q, format!("proxy:{which}:{text}"));
             }
-            if ui.button("▾").clicked() {
+            if ui.button("▾").accessible_name(tr("Suggestions")).clicked() {
                 Completer::show_all(ui.ctx(), id);
             }
         });
@@ -67,32 +71,34 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         .spacing([10.0, 6.0])
                         .min_col_width(100.0)
                         .show(ui, |ui| {
-                            ui.label(tr("Name"));
-                            ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(field_w));
+                            let label = ui.label(tr("Name")).id;
+                            ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(field_w))
+                                .labelled_by(label);
                             ui.end_row();
-                            ui.label(tr("Type"));
+                            let label = ui.label(tr("Type")).id;
                             let (basic, sub) = (tr("Basic"), tr("Subscription"));
                             kit::combo_str(
                                 ui,
                                 "gd_type",
+                                label,
                                 &[&basic, &sub],
                                 &mut d.r#type,
                                 field_w,
                                 !d.editing,
                             );
                             ui.end_row();
-                            ui.label(tr("Front Proxy"));
+                            let label = ui.label(tr("Front Proxy")).id;
                             let err = d.front_error.clone();
-                            proxy_field(ui, w, q, "front", &mut d.front, &err, field_w);
+                            proxy_field(ui, w, q, label, "front", &mut d.front, &err, field_w);
                             ui.end_row();
-                            ui.label(tr("Landing Proxy"));
+                            let label = ui.label(tr("Landing Proxy")).id;
                             let err = d.landing_error.clone();
-                            proxy_field(ui, w, q, "landing", &mut d.landing, &err, field_w);
+                            proxy_field(ui, w, q, label, "landing", &mut d.landing, &err, field_w);
                             ui.end_row();
-                            ui.label(tr("Routing Profile"));
+                            let label = ui.label(tr("Routing Profile")).id;
                             let routes: Vec<String> = d.routes.rows().clone();
                             if let Some(k) =
-                                kit::combo(ui, "gd_route", &routes, d.route, field_w, true)
+                                kit::combo(ui, "gd_route", label, &routes, d.route, field_w, true)
                             {
                                 d.route = k as i32;
                             }
@@ -107,8 +113,8 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     ui.add_space(4.0);
                     kit::group_box(ui, &tr("Subscription"), |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(tr("URL"));
-                            let r = kit::line_edit(ui, &mut d.url, "", true);
+                            let label = ui.label(tr("URL")).id;
+                            let r = kit::line_edit(ui, &mut d.url, "", true).labelled_by(label);
                             if r.changed() {
                                 let t = d.url.clone();
                                 q.push(move |w| w.invoke_group_dialog_url_edited(t));

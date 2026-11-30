@@ -150,24 +150,28 @@ fn draw_row(ui: &mut egui::Ui, row: &mut ProfileFormRow, events: &mut Vec<Event>
         2 | 5 | 6 => {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                label_cell(
+                let label = label_cell(
                     ui,
                     LABEL,
                     RichText::new(row.label.as_str()).color(label_color(row)),
                 );
                 let options: Vec<String> = row.options.rows().clone();
                 let reserve = if options.is_empty() { 0.0 } else { 32.0 };
-                let r = ui.add_enabled(
-                    row.enabled,
-                    TextEdit::singleline(&mut row.text)
-                        .desired_width((ui.available_width() - reserve).max(40.0)),
-                );
+                let r = ui
+                    .add_enabled(
+                        row.enabled,
+                        TextEdit::singleline(&mut row.text)
+                            .desired_width((ui.available_width() - reserve).max(40.0)),
+                    )
+                    .labelled_by(label);
                 if r.changed() {
                     events.push(Event::Edited(row.index, row.text.clone()));
                 }
                 // An editable combo box (`populateBindCombo`): typed, or picked from its list.
                 if !options.is_empty() {
-                    let b = ui.add_enabled(row.enabled, egui::Button::new("▾"));
+                    let b = ui
+                        .add_enabled(row.enabled, egui::Button::new("▾"))
+                        .accessible_name(tr("Suggestions"));
                     egui::Popup::menu(&b).show(|ui| {
                         egui::ScrollArea::vertical()
                             .max_height(320.0)
@@ -187,7 +191,7 @@ fn draw_row(ui: &mut egui::Ui, row: &mut ProfileFormRow, events: &mut Vec<Event>
         3 => {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                label_cell(
+                let label = label_cell(
                     ui,
                     LABEL,
                     RichText::new(row.label.as_str()).color(label_color(row)),
@@ -196,7 +200,14 @@ fn draw_row(ui: &mut egui::Ui, row: &mut ProfileFormRow, events: &mut Vec<Event>
                 let mut current = row.current;
                 let changed = ui
                     .add_enabled_ui(row.enabled, |ui| {
-                        combo(ui, ("form-combo", row.index), &options, &mut current, 0.0)
+                        combo(
+                            ui,
+                            ("form-combo", row.index),
+                            label,
+                            &options,
+                            &mut current,
+                            0.0,
+                        )
                     })
                     .inner;
                 if changed {
@@ -206,18 +217,22 @@ fn draw_row(ui: &mut egui::Ui, row: &mut ProfileFormRow, events: &mut Vec<Event>
             });
         }
         4 => {
-            ui.label(RichText::new(row.label.as_str()).color(label_color(row)));
+            let label = ui
+                .label(RichText::new(row.label.as_str()).color(label_color(row)))
+                .id;
             let font = egui::FontId::monospace(
                 12.0 * ui.style().text_styles[&egui::TextStyle::Body].size / 13.0,
             );
-            let r = ui.add_enabled(
-                row.enabled,
-                TextEdit::multiline(&mut row.text)
-                    .font(font)
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(5)
-                    .min_size(vec2(0.0, 90.0)),
-            );
+            let r = ui
+                .add_enabled(
+                    row.enabled,
+                    TextEdit::multiline(&mut row.text)
+                        .font(font)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(5)
+                        .min_size(vec2(0.0, 90.0)),
+                )
+                .labelled_by(label);
             if r.changed() {
                 events.push(Event::Edited(row.index, row.text.clone()));
             }

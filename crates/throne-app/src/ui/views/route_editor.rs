@@ -130,6 +130,7 @@ fn flat_button(ui: &mut Ui, text: &str, dashed: bool) -> egui::Response {
         egui::TextStyle::Body,
     );
     let (rect, r) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 24.0), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     if r.hovered() {
         ui.painter()
             .rect_filled(rect, 5, fade(pal.foreground, 0.94));
@@ -158,11 +159,12 @@ fn flat_button(ui: &mut Ui, text: &str, dashed: bool) -> egui::Response {
     r
 }
 
-/// `SettingLine`: a 120 px label and its controls.
-fn setting_line(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+/// `SettingLine`: a 120 px label and its controls, given the label's id to name themselves by.
+fn setting_line(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui, Id)) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(120.0, 20.0), Sense::hover());
+        let (rect, r) = ui.allocate_exact_size(vec2(120.0, 20.0), Sense::hover());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
         ui.painter().text(
             egui::pos2(rect.left(), rect.center().y),
             egui::Align2::LEFT_CENTER,
@@ -170,7 +172,7 @@ fn setting_line(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
             egui::TextStyle::Body.resolve(ui.style()),
             palette().foreground,
         );
-        add(ui);
+        add(ui, r.id);
     });
 }
 
@@ -304,6 +306,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     read_only_text(
                         ui,
                         "re_preview_text",
+                        &v.preview_title,
                         &v.preview_text,
                         ui.available_height(),
                     );
@@ -318,8 +321,8 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     ctx.data_mut(|d| d.insert_temp(sid, st));
 }
 
-/// A read-only text box `height` tall (`TextEdit { read-only: true; font-size: 12px }`).
-fn read_only_text(ui: &mut Ui, id: &str, text: &str, height: f32) {
+/// A read-only text box `height` tall (`TextEdit { read-only: true; font-size: 12px }`), called `name`.
+fn read_only_text(ui: &mut Ui, id: &str, name: &str, text: &str, height: f32) {
     let pal = palette();
     egui::Frame::new()
         .fill(pal.control_background)
@@ -339,7 +342,8 @@ fn read_only_text(ui: &mut Ui, id: &str, text: &str, height: f32) {
                             .font(egui::FontId::monospace(12.0))
                             .frame(egui::Frame::NONE)
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .accessible_name(name);
                 });
         });
 }
@@ -347,10 +351,10 @@ fn read_only_text(ui: &mut Ui, id: &str, text: &str, height: f32) {
 /// The name and Final Exit, and a remote profile's source.
 fn header(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, h: &crate::ReHeader) {
     ui.horizontal(|ui| {
-        ui.label(tr("Name"));
+        let label = ui.label(tr("Name")).id;
         let combo_w = 180.0;
         let name_w = ui.available_width() - combo_w - 90.0 - 12.0;
-        let (typed, _) = kit::synced_edit(
+        let (typed, r) = kit::synced_edit(
             ui,
             Id::unique("re_profile_name"),
             &h.name,
@@ -359,18 +363,27 @@ fn header(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, h: &crate::ReHeader
             true,
             false,
         );
+        r.labelled_by(label);
         if let Some(t) = typed {
             redit(q, format!("profile_name:{t}"));
         }
         ui.add_space(12.0);
-        ui.label(tr("Final Exit"));
+        let label = ui.label(tr("Final Exit")).id;
         let opts = [
             tr("Proxy"),
             tr("Direct"),
             tr("Block"),
             tr("Proxy without exit"),
         ];
-        if let Some(k) = kit::combo(ui, "re_default", &opts, v.default_index, combo_w, true) {
+        if let Some(k) = kit::combo(
+            ui,
+            "re_default",
+            label,
+            &opts,
+            v.default_index,
+            combo_w,
+            true,
+        ) {
             redit(q, format!("default:{k}"));
         }
     });
@@ -387,9 +400,9 @@ fn header(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, h: &crate::ReHeader
                 .family(crate::ui::views::widgets::bold()),
         );
         ui.horizontal(|ui| {
-            ui.label(tr("URL"));
+            let label = ui.label(tr("URL")).id;
             let width = ui.available_width();
-            let (typed, _) = kit::synced_edit(
+            let (typed, r) = kit::synced_edit(
                 ui,
                 Id::unique("re_url"),
                 &h.url,
@@ -398,6 +411,7 @@ fn header(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, h: &crate::ReHeader
                 true,
                 false,
             );
+            r.labelled_by(label);
             if let Some(t) = typed {
                 redit(q, format!("url:{t}"));
             }
@@ -856,7 +870,7 @@ fn rule_row(
 fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, session: u64) {
     ui.spacing_mut().item_spacing.y = 10.0;
     let width = ui.available_width();
-    let (typed, _) = kit::synced_edit(
+    let (typed, r) = kit::synced_edit(
         ui,
         Id::unique("re_rule_name"),
         &p.name,
@@ -865,6 +879,7 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
         true,
         false,
     );
+    r.accessible_name(tr("Rule name"));
     if let Some(t) = typed {
         redit(q, format!("name:{t}"));
     }
@@ -933,10 +948,10 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
             drawer(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 if p.show_reject {
-                    setting_line(ui, &tr("Reject with"), |ui| {
+                    setting_line(ui, &tr("Reject with"), |ui, label| {
                         let opts = strings(&p.method_options);
                         if let Some(k) =
-                            kit::combo(ui, "re_method", &opts, p.method_index, 160.0, true)
+                            kit::combo(ui, "re_method", label, &opts, p.method_index, 160.0, true)
                         {
                             redit(q, format!("method:{k}"));
                         }
@@ -965,11 +980,17 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
                     issues(ui, &p.sniff_issues);
                 }
                 if p.show_resolve {
-                    setting_line(ui, &tr("Strategy"), |ui| {
+                    setting_line(ui, &tr("Strategy"), |ui, label| {
                         let opts = strings(&p.strategy_options);
-                        if let Some(k) =
-                            kit::combo(ui, "re_strategy", &opts, p.strategy_index, 160.0, true)
-                        {
+                        if let Some(k) = kit::combo(
+                            ui,
+                            "re_strategy",
+                            label,
+                            &opts,
+                            p.strategy_index,
+                            160.0,
+                            true,
+                        ) {
                             redit(q, format!("strategy:{k}"));
                         }
                     });
@@ -1006,9 +1027,9 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
         drawer(ui, |ui| {
             let text_line =
                 |ui: &mut Ui, q: &mut Pending, label: &str, key: &str, value: &str, hint: &str| {
-                    setting_line(ui, label, |ui| {
+                    setting_line(ui, label, |ui, label| {
                         let width = ui.available_width();
-                        let (typed, _) = kit::synced_edit(
+                        let (typed, r) = kit::synced_edit(
                             ui,
                             Id::unique(("re_text", key)),
                             value,
@@ -1017,6 +1038,7 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
                             true,
                             false,
                         );
+                        r.labelled_by(label);
                         if let Some(t) = typed {
                             redit(q, format!("text:{key}:{t}"));
                         }
@@ -1041,14 +1063,21 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
                 &keep,
             );
             issues(ui, &p.port_issues);
-            setting_line(ui, &tr("Fragment TLS"), |ui| {
+            setting_line(ui, &tr("Fragment TLS"), |ui, label| {
                 let opts = strings(&p.fragment_options);
-                if let Some(k) = kit::combo(ui, "re_fragment", &opts, p.fragment_index, 160.0, true)
-                {
+                if let Some(k) = kit::combo(
+                    ui,
+                    "re_fragment",
+                    label,
+                    &opts,
+                    p.fragment_index,
+                    160.0,
+                    true,
+                ) {
                     redit(q, format!("fragment:{k}"));
                 }
                 if p.show_delay {
-                    let (typed, _) = kit::synced_edit(
+                    let (typed, r) = kit::synced_edit(
                         ui,
                         Id::unique("re_delay"),
                         &p.delay,
@@ -1057,15 +1086,16 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
                         true,
                         false,
                     );
+                    r.accessible_name(tr("Fallback delay"));
                     if let Some(t) = typed {
                         redit(q, format!("text:tls_fragment_fallback_delay:{t}"));
                     }
                 }
             });
             issues(ui, &p.fragment_issues);
-            setting_line(ui, &tr("Spoof SNI"), |ui| {
+            setting_line(ui, &tr("Spoof SNI"), |ui, label| {
                 let width = (ui.available_width() - 150.0).max(80.0);
-                let (typed, _) = kit::synced_edit(
+                let (typed, r) = kit::synced_edit(
                     ui,
                     Id::unique("re_spoof"),
                     &p.spoof,
@@ -1074,6 +1104,7 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
                     true,
                     false,
                 );
+                r.labelled_by(label);
                 if let Some(t) = typed {
                     redit(q, format!("text:tls_spoof:{t}"));
                 }
@@ -1081,6 +1112,7 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
                 if let Some(k) = kit::combo(
                     ui,
                     "re_spoof_method",
+                    &tr("Spoof method"),
                     &opts,
                     p.spoof_method_index,
                     130.0,
@@ -1093,7 +1125,7 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
         });
     }
     if p.json_open {
-        read_only_text(ui, "re_json", &p.json, 220.0);
+        read_only_text(ui, "re_json", &tr("sing-box JSON"), &p.json, 220.0);
     }
 }
 
@@ -1118,6 +1150,7 @@ fn then_button(ui: &mut Ui, q: &mut Pending, p: &ReRulePane) {
         .response;
     let rect = Rect::from_min_size(base, vec2(inner.rect.width() + 8.0, 30.0));
     let r = ui.interact(rect, Id::unique("re_then"), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &p.then_label));
     let fill = if r.hovered() {
         mix(pal.foreground, pal.control_background, 0.06)
     } else {
@@ -1195,7 +1228,12 @@ fn condition(ui: &mut Ui, w: &MainWindow, q: &mut Pending, session: u64, li: usi
                     if leaf.editing && leaf.edit_at < 0 {
                         inline_field(ui, w, q, session, leaf);
                     }
-                    if !leaf.editing && leaf.input == 0 && flat_button(ui, "+", false).clicked() {
+                    if !leaf.editing
+                        && leaf.input == 0
+                        && flat_button(ui, "+", false)
+                            .accessible_name(tr("Add a value"))
+                            .clicked()
+                    {
                         redit(q, format!("add_value:{}", leaf.attr));
                     }
                     // "Pick a running program, or one that has used the network".
@@ -1207,7 +1245,7 @@ fn condition(ui: &mut Ui, w: &MainWindow, q: &mut Pending, session: u64, li: usi
                         act(q, format!("pp:open:{}", leaf.attr));
                     }
                     if leaf.input == 1 && line.chips.is_empty() {
-                        let r = flat_button(ui, "+", false);
+                        let r = flat_button(ui, "+", false).accessible_name(tr("Add a value"));
                         if r.clicked() {
                             egui::Popup::toggle_id(ui.ctx(), menu_id);
                         }
@@ -1275,7 +1313,9 @@ fn chip_widget(ui: &mut Ui, chip: &ReChip) -> (egui::Response, bool) {
     let body_rect = Rect::from_min_max(rect.min, egui::pos2(x_rect.left(), rect.bottom()));
     let id = ui.scope_id().with(("chip", chip.index, chip.text.as_str()));
     let body = ui.interact(body_rect, id, Sense::click());
+    body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &chip.text));
     let x = ui.interact(x_rect, id.with("x"), Sense::click());
+    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Remove")));
     if body.hovered() || x.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -1325,6 +1365,7 @@ fn inline_field(ui: &mut Ui, w: &MainWindow, q: &mut Pending, session: u64, leaf
     let had_focus = ui.memory(|m| m.has_focus(id.with("field")));
     let out = Completer {
         id,
+        name: leaf.label.as_str().into(),
         source,
         placeholder: &leaf.tip,
         debounce: 0.0,
@@ -1427,6 +1468,7 @@ fn quick_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReQuickPane, st:
         let width = ui.available_width() - 50.0;
         let out = Completer {
             id,
+            name: p.title.as_str().into(),
             source: "quick",
             placeholder: &tr("example.com, 10.0.0.0/8, app.exe or ruleset:name"),
             debounce: 0.0,
@@ -1490,6 +1532,7 @@ fn quick_entry(ui: &mut Ui, q: &mut Pending, p: &ReQuickPane, i: usize, e: &crat
         ui.scope_id().with(("re_entry_x", i)),
         Sense::click(),
     );
+    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Remove")));
     ui.painter().text(
         x_rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -1605,6 +1648,7 @@ fn endpoints_tab(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, st: &mut Sta
             kit::combo(
                 ui,
                 "re_endpoint_pick",
+                &tr("Choose a profile"),
                 &candidates,
                 st.endpoint_pick,
                 width,
@@ -1741,8 +1785,8 @@ fn dns_tab(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, d: &ReDns) {
                     "direct_v6",
                 ),
             ] {
-                ui.label(label);
-                let (typed, _) = kit::synced_edit(
+                let label = ui.label(label).id;
+                let (typed, r) = kit::synced_edit(
                     ui,
                     Id::unique(("re_dns", key)),
                     value,
@@ -1751,6 +1795,7 @@ fn dns_tab(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, d: &ReDns) {
                     on,
                     false,
                 );
+                r.labelled_by(label);
                 if let Some(t) = typed {
                     redit(q, format!("dns_text:{key}:{t}"));
                 }
@@ -1764,11 +1809,13 @@ fn dns_tab(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, d: &ReDns) {
                 });
                 ui.end_row();
             }
-            ui.label(tr("Default DNS server"));
+            let label = ui.label(tr("Default DNS server")).id;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let opts = ["remote".to_owned(), "direct".to_owned()];
-                if let Some(k) = kit::combo(ui, "re_dns_final", &opts, d.final_index, 120.0, on) {
+                if let Some(k) =
+                    kit::combo(ui, "re_dns_final", label, &opts, d.final_index, 120.0, on)
+                {
                     redit(q, format!("dns_final:{k}"));
                 }
                 flag(ui, q, tr("Enable DNS routing"), "routing", d.routing, on);
