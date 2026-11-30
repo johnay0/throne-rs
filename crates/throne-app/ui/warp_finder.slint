@@ -21,6 +21,10 @@ export component WarpFinderDialog inherits Rectangle {
     callback use();
     callback closed();
 
+    // `itemDoubleClicked`: two presses on a row within the double-click time.
+    property <int> pressed-row: -1;
+    property <duration> pressed-at;
+
     background: #00000080;
     TouchArea { }
     Rectangle {
@@ -63,6 +67,19 @@ export component WarpFinderDialog inherits Rectangle {
                     ];
                     rows: root.rows;
                     current-row <=> root.current-row;
+                    row-pointer-event(row, e, pos) => {
+                        if (e.kind != PointerEventKind.down || e.button != PointerEventButton.left) {
+                            return;
+                        }
+                        if (row == root.pressed-row && animation-tick() - root.pressed-at < 400ms) {
+                            root.pressed-row = -1;
+                            root.current-row = row;
+                            root.use();
+                        } else {
+                            root.pressed-row = row;
+                            root.pressed-at = animation-tick();
+                        }
+                    }
                 }
                 if root.running && root.rows.length == 0: Text {
                     text: @tr("Working endpoints appear here");
