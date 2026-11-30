@@ -22,6 +22,7 @@ pub mod ip_list_edit;
 pub mod ip_lists;
 pub mod json_editor;
 pub mod kit_tools;
+pub mod kit_settings;
 pub mod main_area;
 pub mod manage_groups;
 pub mod otp_codes;
