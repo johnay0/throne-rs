@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use egui::{Color32, FontId, Key, Modifiers, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use super::Pending;
-use super::main_area::kit::{self, transparentize};
+use super::kit::{self, Height, transparentize};
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
 
@@ -123,46 +123,48 @@ fn draw_with(ctx: &egui::Context, w: &MainWindow, q: &mut Pending, l: &mut Local
 
     let screen_h = ctx.content_rect().height();
     let height = 460.0_f32.min(screen_h - 100.0);
-    let (_, closing) = kit::overlay(ctx, "palette", 640.0, Some(height), Some(60.0), |ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let r = ui
-            .add(
-                egui::TextEdit::singleline(&mut p.palette_query)
-                    .hint_text(tr("Search settings"))
-                    .desired_width(f32::INFINITY),
-            )
-            .accessible_name(tr("Search settings"));
-        if first || !r.has_focus() && ui.memory(|m| m.focused().is_none()) {
-            r.request_focus();
-        }
-        if r.changed() {
-            let t = p.palette_query.clone();
-            q.push(move |w| w.invoke_palette_edited(t));
-        }
-        let footer_h = 18.0;
-        let list_h = ui.available_height() - footer_h - 6.0;
-        egui::ScrollArea::vertical()
-            .id_salt("palette-list")
-            .max_height(list_h)
-            .min_scrolled_height(list_h)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for (i, row) in rows.iter().enumerate() {
-                    row_ui(ui, i as i32, row, current, scroll_to_current, q);
-                }
-            });
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(tr(
-                    "↑↓ move · Enter run · Esc close · > commands only · @ settings only",
-                ))
-                .size(11.0)
-                .color(transparentize(pal.foreground, 0.35)),
-            )
-            .truncate(),
-        );
-    });
+    let (_, closing) = kit::Overlay::new("palette", 640.0, Height::Max(height))
+        .top(60.0)
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let r = ui
+                .add(
+                    egui::TextEdit::singleline(&mut p.palette_query)
+                        .hint_text(tr("Search settings"))
+                        .desired_width(f32::INFINITY),
+                )
+                .accessible_name(tr("Search settings"));
+            if first || !r.has_focus() && ui.memory(|m| m.focused().is_none()) {
+                r.request_focus();
+            }
+            if r.changed() {
+                let t = p.palette_query.clone();
+                q.push(move |w| w.invoke_palette_edited(t));
+            }
+            let footer_h = 18.0;
+            let list_h = ui.available_height() - footer_h - 6.0;
+            egui::ScrollArea::vertical()
+                .id_salt("palette-list")
+                .max_height(list_h)
+                .min_scrolled_height(list_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (i, row) in rows.iter().enumerate() {
+                        row_ui(ui, i as i32, row, current, scroll_to_current, q);
+                    }
+                });
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(tr(
+                        "↑↓ move · Enter run · Esc close · > commands only · @ settings only",
+                    ))
+                    .size(11.0)
+                    .color(transparentize(pal.foreground, 0.35)),
+                )
+                .truncate(),
+            );
+        });
     if closing.escape || closing.outside {
         p.palette_open = false;
     }

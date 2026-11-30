@@ -7,19 +7,19 @@ use std::collections::HashMap;
 
 use egui::{Color32, Rect, Stroke, Ui, pos2, vec2};
 
-use super::kit::rgb;
 use super::logos::{COPILOT, LOGOS};
 use crate::ServiceIconData;
+use crate::ui::views::kit::{DANGER, SUCCESS_TONE, WARNING, rgb};
 
 /// `ServiceTones`.
 pub fn success() -> Color32 {
-    rgb(0x30a46c)
+    SUCCESS_TONE
 }
 pub fn warning() -> Color32 {
-    rgb(0xe08600)
+    WARNING
 }
 pub fn danger() -> Color32 {
-    rgb(0xe5484d)
+    DANGER
 }
 pub fn muted(dark: bool) -> Color32 {
     if dark { rgb(0x707070) } else { rgb(0xa0a0a0) }

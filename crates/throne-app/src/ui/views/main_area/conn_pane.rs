@@ -7,9 +7,9 @@
 
 use egui::{Align, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-use super::kit::{self, alpha, item, item_checked, item_enabled, item_label, menu_at};
 use crate::ui::core::*;
 use crate::ui::views::Pending;
+use crate::ui::views::kit::{self, alpha, item, item_checked, item_enabled, item_label, menu_at};
 use crate::ui::views::widgets::{palette, tr};
 
 #[derive(Default)]

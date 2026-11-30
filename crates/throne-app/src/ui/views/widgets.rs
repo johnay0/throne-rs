@@ -1,9 +1,9 @@
-//! What every view shares: the palette (the `theme` setting's colours or the system's), applying theme and fonts,
-//! the modal dialog frame Slint's overlays had, and small helpers.
+//! The theme every view draws with: the palette (the `theme` setting's colours or the system's), applying theme
+//! and fonts, translated text and what names a control for screen readers. The widgets themselves are `kit`'s.
 
 use std::cell::RefCell;
 
-use egui::{Color32, RichText};
+use egui::Color32;
 
 use crate::ui::core::*;
 
@@ -267,108 +267,6 @@ impl<'a> From<&'a String> for Name<'a> {
     fn from(t: &'a String) -> Self {
         Name::Text(t)
     }
-}
-
-/// A Slint-style overlay dialog: modal, centred, with a title. `content` draws the body; the result is what it
-/// returned, plus whether Escape or a click outside asked to close.
-pub fn dialog<T>(
-    ctx: &egui::Context,
-    id: &str,
-    title: &str,
-    width: f32,
-    content: impl FnOnce(&mut egui::Ui) -> T,
-) -> (T, bool) {
-    let p = palette();
-    let frame = egui::Frame::window(&ctx.global_style())
-        .fill(p.background)
-        .stroke(egui::Stroke::new(1.0, p.border))
-        .inner_margin(egui::Margin::same(16));
-    let r = egui::Modal::new(egui::Id::unique(id))
-        .frame(frame)
-        .show(ctx, |ui| {
-            ui.set_width(width.min(ctx.content_rect().width() - 48.0));
-            if !title.is_empty() {
-                ui.label(
-                    RichText::new(title)
-                        .strong()
-                        .family(crate::ui::views::widgets::bold())
-                        .size(ui.style().text_styles[&egui::TextStyle::Body].size * 1.15),
-                );
-                ui.add_space(8.0);
-            }
-            let max_h = ctx.content_rect().height() - 120.0;
-            // A modal's room is last frame's size: claiming the full height lets a tall body grow it.
-            egui::ScrollArea::vertical()
-                .max_height(max_h)
-                .min_scrolled_height(max_h)
-                .auto_shrink([false, true])
-                .show(ui, content)
-                .inner
-        });
-    let close = r.should_close();
-    (r.inner, close)
-}
-
-/// A row of buttons at the bottom right; the index of the one clicked.
-pub fn button_row(ui: &mut egui::Ui, labels: &[&str]) -> Option<usize> {
-    let mut clicked = None;
-    ui.add_space(8.0);
-    // One row high: a right-to-left layout would otherwise take all the height the dialog offers.
-    let height = ui.spacing().interact_size.y;
-    let width = ui.available_width();
-    ui.allocate_ui_with_layout(
-        egui::vec2(width, height),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            for (i, label) in labels.iter().enumerate().rev() {
-                if ui.button(*label).clicked() {
-                    clicked = Some(i);
-                }
-            }
-        },
-    );
-    clicked
-}
-
-/// The key a frame pressed, as Slint's key text with its modifiers (ctrl, alt, shift, meta), for shortcut and
-/// recorder callbacks; the injected debug keys first.
-pub fn pressed_keys(ctx: &egui::Context, w: &MainWindow) -> Vec<(String, bool, bool, bool, bool)> {
-    let mut out: Vec<(String, bool, bool, bool, bool)> = w
-        .window()
-        .injected_keys
-        .borrow_mut()
-        .drain(..)
-        .map(|t| (t, false, false, false, false))
-        .collect();
-    ctx.input(|i| {
-        for e in &i.events {
-            if let egui::Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } = e
-                && let Some(text) = crate::ui::platform::key_text(*key)
-            {
-                out.push((
-                    text,
-                    modifiers.ctrl || (modifiers.command && !cfg!(target_os = "macos")),
-                    modifiers.alt,
-                    modifiers.shift,
-                    modifiers.mac_cmd,
-                ));
-            }
-            // egui-winit turns the clipboard shortcuts into these events instead of keys.
-            let clip = match e {
-                egui::Event::Copy => "c",
-                egui::Event::Cut => "x",
-                egui::Event::Paste(_) => "v",
-                _ => continue,
-            };
-            out.push((clip.to_owned(), true, false, i.modifiers.shift, false));
-        }
-    });
-    out
 }
 
 /// A colour from the state as egui's.

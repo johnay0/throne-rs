@@ -4,7 +4,7 @@
 
 use egui::{Color32, FontId, Id, Mesh, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-use super::kit::transparentize;
+use crate::ui::views::kit::transparentize;
 use crate::ui::views::widgets::palette;
 
 /// The points of SVG path data (M, L, H, V, C, Q, Z, absolute or relative), curves flattened.

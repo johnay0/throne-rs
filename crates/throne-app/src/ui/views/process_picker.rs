@@ -5,7 +5,7 @@
 use egui::{Color32, RichText, Sense, vec2};
 
 use super::Pending;
-use super::kit_settings::{self as kit, fade};
+use super::kit::{self, Height, faded, transparentize};
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
 
@@ -16,7 +16,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let pal = palette();
     let act = |q: &mut Pending, a: String| q.action(format!("pp:{a}"));
     let (ok_text, ok_enabled) = (p.pp_ok_text.clone(), p.pp_ok_enabled);
-    let (_, escape) = kit::overlay(ctx, "process_picker", 860.0, true, 40.0, |ui| {
+    let (_, closing) = kit::box_overlay(ctx, "process_picker", 860.0, Height::Full, |ui| {
         let (_, footer) = kit::with_footer(
             ui,
             |ui| {
@@ -45,7 +45,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             tr("Programs"),
                             tr("Everything, with services and system programs"),
                         );
-                        if kit::combo_str(
+                        if kit::combo_mut(
                             ui,
                             "pp_scope",
                             &tr("Filter"),
@@ -129,8 +129,12 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                     let mut x = rect.left() + 6.0;
                                     for (t, w, c) in [
                                         (&r.name, 180.0, fg),
-                                        (&r.status, 200.0, fade(fg, 0.3)),
-                                        (&r.path, rect.right() - 6.0 - (x + 388.0), fade(fg, 0.3)),
+                                        (&r.status, 200.0, transparentize(fg, 0.3)),
+                                        (
+                                            &r.path,
+                                            rect.right() - 6.0 - (x + 388.0),
+                                            transparentize(fg, 0.3),
+                                        ),
                                     ] {
                                         let galley = egui::WidgetText::from(
                                             RichText::new(t.as_str()).color(c),
@@ -156,7 +160,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             });
                     });
                 if !p.pp_status.is_empty() {
-                    kit::text(ui, &p.pp_status, fade(pal.foreground, 0.3), 0.0);
+                    kit::text(ui, &p.pp_status, faded(0.3), 0.0);
                 }
                 // `browse`: a program's file, typed.
                 ui.horizontal(|ui| {
@@ -186,7 +190,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             act(q, a.into());
         }
     });
-    if escape {
+    if closing.escape {
         act(q, "cancel".into());
     }
 }

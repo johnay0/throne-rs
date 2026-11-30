@@ -5,7 +5,7 @@
 use egui::{RichText, TextEdit};
 
 use super::Pending;
-use super::kit_tools::{Btn, Height, bar, colored, combo, label_cell, overlay, title, wrapped};
+use super::kit::{self, Btn, Height, bar, combo_mut, label_cell, overlay, title, wrapped};
 use super::widgets::palette;
 use crate::ui::core::*;
 
@@ -21,7 +21,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             wrapped(ui, &v.endpoint);
         }
         if !v.error.is_empty() {
-            colored(ui, &v.error, egui::Color32::from_rgb(0xe0, 0x5a, 0x5a));
+            kit::text(ui, &v.error, egui::Color32::from_rgb(0xe0, 0x5a, 0x5a), 0.0);
         }
         if !v.banner.is_empty() {
             wrapped(ui, &v.banner);
@@ -30,7 +30,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             wrapped(ui, &v.message);
         }
         if !v.url.is_empty() {
-            colored(ui, &v.url, palette().accent_background);
+            kit::text(ui, &v.url, palette().accent_background, 0.0);
         }
         // The GridBox: labels in a column as wide as the widest.
         let label_w = {
@@ -38,13 +38,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             fields
                 .rows()
                 .iter()
-                .map(|f| {
-                    ui.ctx().fonts_mut(|fo| {
-                        fo.layout_no_wrap(f.label.clone(), font.clone(), egui::Color32::WHITE)
-                            .size()
-                            .x
-                    })
-                })
+                .map(|f| kit::text_width(ui, &f.label, &font))
                 .fold(0.0, f32::max)
                 .min(220.0)
                 + 8.0
@@ -56,13 +50,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 ui.add_enabled_ui(!v.busy, |ui| {
                     if f.kind == "select" {
                         let options: Vec<String> = f.options.rows().clone();
-                        combo(
+                        combo_mut(
                             ui,
                             ("vpn-auth-field", i),
                             label,
                             &options,
                             &mut f.option,
                             0.0,
+                            true,
                         );
                     } else {
                         let r = ui

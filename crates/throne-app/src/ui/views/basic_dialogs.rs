@@ -1,17 +1,41 @@
 //! The window's small dialogs (ui/main.slint): the two-field prompt, the Yes/No confirmation with its optional
 //! check box, the message box, and the choice box (ui/choice_box.slint). The reference for how views are written.
 
-use egui::RichText;
-
 use super::Pending;
-use super::widgets::{button_row, dialog, tr};
+use super::kit::{self, Btn, Height};
+use super::widgets::tr;
 use crate::ui::core::*;
+
+/// One of these dialogs: `title` (when not empty) over `content`, closed by Escape (a click outside does nothing,
+/// as the backdrop's `TouchArea { }` swallowed it).
+fn dialog<T>(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    content: impl FnOnce(&mut egui::Ui) -> T,
+) -> (T, bool) {
+    let (r, closing) = kit::overlay(ctx, id, width, Height::Fit, |ui| {
+        if !title.is_empty() {
+            kit::title(ui, title);
+            ui.add_space(8.0);
+        }
+        content(ui)
+    });
+    (r, closing.escape)
+}
+
+/// The buttons at the bottom right; the index of the one clicked.
+fn button_row(ui: &mut egui::Ui, labels: &[&str]) -> Option<usize> {
+    ui.add_space(8.0);
+    ui.horizontal(|ui| kit::right_buttons(ui, labels, -1)).inner
+}
 
 /// `prompt-kind`: a title, one or two labelled fields, Cancel/OK; OK reports `prompt-accepted(kind, text1, text2)`.
 pub fn prompt(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let mut p = w.state.props.borrow_mut();
     let title = p.prompt_title.clone();
-    let (clicked, close) = dialog(ctx, "prompt", &title, 480.0, |ui| {
+    let (clicked, close) = dialog(ctx, "prompt", &title, 520.0, |ui| {
         for (label, text) in [(p.prompt_label1.clone(), 1), (p.prompt_label2.clone(), 2)] {
             if label.is_empty() {
                 continue;
@@ -50,7 +74,7 @@ pub fn prompt(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
 /// `confirm-text`: "Confirmation", the text, the optional check box, No/Yes; Yes runs `confirm-action`.
 pub fn confirm(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let mut p = w.state.props.borrow_mut();
-    let (clicked, close) = dialog(ctx, "confirm", &tr("Confirmation"), 480.0, |ui| {
+    let (clicked, close) = dialog(ctx, "confirm", &tr("Confirmation"), 520.0, |ui| {
         ui.label(p.confirm_text.clone());
         if !p.confirm_check.is_empty() {
             let label = p.confirm_check.clone();
@@ -81,7 +105,7 @@ pub fn confirm(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
 pub fn message(ctx: &egui::Context, w: &MainWindow, _q: &mut Pending) {
     let mut p = w.state.props.borrow_mut();
     let text = p.message.clone();
-    let (clicked, close) = dialog(ctx, "message", "", 480.0, |ui| {
+    let (clicked, close) = dialog(ctx, "message", "", 520.0, |ui| {
         ui.label(text);
         button_row(ui, &[&tr("OK")])
     });
@@ -96,37 +120,17 @@ pub fn choice(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let title = p.choice_title.clone();
     let text = p.choice_text.clone();
     let buttons: Vec<crate::ChoiceButton> = p.choice_buttons.rows().clone();
-    let (chosen, close) = dialog(ctx, "choice", "", 520.0, |ui| {
-        ui.label(
-            RichText::new(title)
-                .strong()
-                .family(crate::ui::views::widgets::bold()),
-        );
+    // Wide enough for four buttons (Slint's `max(520px, buttons-row.min-width + 24px)`).
+    let (chosen, close) = dialog(ctx, "choice", "", 552.0, |ui| {
+        kit::bold_label(ui, &title);
         ui.add_space(4.0);
         ui.label(text);
         ui.add_space(8.0);
-        let mut chosen = None;
-        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-        ui.allocate_ui_with_layout(
-            row,
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                for b in buttons.iter().rev() {
-                    let mut button = egui::Button::new(b.text.as_str());
-                    if b.primary {
-                        let pal = super::widgets::palette();
-                        button = egui::Button::new(
-                            RichText::new(b.text.as_str()).color(pal.accent_foreground),
-                        )
-                        .fill(pal.accent_background);
-                    }
-                    if ui.add(button).clicked() {
-                        chosen = Some(b.action.clone());
-                    }
-                }
-            },
-        );
-        chosen
+        let row: Vec<Btn<'_>> = buttons
+            .iter()
+            .map(|b| Btn::new(b.text.as_str(), b.action.as_str()).primary_if(b.primary))
+            .collect();
+        kit::bar(ui, &[], &row).map(str::to_owned)
     });
     if let Some(action) = chosen {
         p.choice_text.clear();

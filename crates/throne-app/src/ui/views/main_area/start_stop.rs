@@ -4,31 +4,12 @@
 
 use egui::{Color32, Pos2, Sense, Shape, Stroke, Ui, Vec2, pos2};
 
-use super::kit::{alpha, rgb};
+use crate::ui::views::kit::{alpha, brighter, mix, rgb, transparentize};
 use crate::ui::views::widgets::{palette, tr};
 
 pub struct Clicked {
     pub clicked: bool,
     pub context: bool,
-}
-
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let [ar, ag, ab, aa] = a.to_srgba_unmultiplied();
-    let [br, bg, bb, ba] = b.to_srgba_unmultiplied();
-    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Color32::from_rgba_unmultiplied(l(ar, br), l(ag, bg), l(ab, bb), l(aa, ba))
-}
-
-fn fade(c: Color32, k: f32) -> Color32 {
-    let [r, g, b, a] = c.to_srgba_unmultiplied();
-    Color32::from_rgba_unmultiplied(r, g, b, (a as f32 * k).round() as u8)
-}
-
-fn brighter(c: Color32, f: f32) -> Color32 {
-    let [r, g, b, a] = c.to_srgba_unmultiplied();
-    let m = |x: u8| ((x as f32) * (1.0 + f)).min(255.0) as u8;
-    Color32::from_rgba_unmultiplied(m(r), m(g), m(b), a)
 }
 
 /// `state` 0 Disabled, 1 Idle, 2 Connecting, 3 Running, 4 Disconnecting; `mode` 0 Off, 1 Core, 2 System proxy,
@@ -83,7 +64,7 @@ pub fn button(ui: &mut Ui, state: i32, mode: i32, lock: i32, tip: &str) -> Click
                 (from, to, ((now - start) / 0.32) as f32)
             }
             Some((from, to, start)) => {
-                let cur = lerp_color(from, to, ((now - start) / 0.32) as f32);
+                let cur = mix(to, from, ((now - start) / 0.32) as f32);
                 ctx.data_mut(|d| d.insert_temp(ring_id, (cur, ring_target, now)));
                 (cur, ring_target, 0.0)
             }
@@ -96,7 +77,7 @@ pub fn button(ui: &mut Ui, state: i32, mode: i32, lock: i32, tip: &str) -> Click
     if t < 1.0 {
         ctx.request_repaint();
     }
-    let ring_color = lerp_color(from, to, t);
+    let ring_color = mix(to, from, t);
 
     let painter = ui.painter().with_clip_rect(rect.expand(4.0));
     if r.hovered() && interactive {
@@ -118,7 +99,10 @@ pub fn button(ui: &mut Ui, state: i32, mode: i32, lock: i32, tip: &str) -> Click
             painter.circle_stroke(
                 c,
                 rr,
-                Stroke::new(outer * 0.07, fade(alpha(mode_color, a), dim)),
+                Stroke::new(
+                    outer * 0.07,
+                    transparentize(alpha(mode_color, a), 1.0 - dim),
+                ),
             );
         }
     }
@@ -128,7 +112,7 @@ pub fn button(ui: &mut Ui, state: i32, mode: i32, lock: i32, tip: &str) -> Click
     } else {
         ring_color
     };
-    painter.circle_stroke(c, rad, Stroke::new(pen, fade(track, dim)));
+    painter.circle_stroke(c, rad, Stroke::new(pen, transparentize(track, 1.0 - dim)));
     // The spinner: a 110° arc going round every 900 ms.
     if working {
         let time = ctx.input(|i| i.time);
@@ -141,7 +125,10 @@ pub fn button(ui: &mut Ui, state: i32, mode: i32, lock: i32, tip: &str) -> Click
                 pos2(c.x + rad * a.cos(), c.y - rad * a.sin())
             })
             .collect();
-        painter.add(Shape::line(pts, Stroke::new(pen, fade(ring_color, dim))));
+        painter.add(Shape::line(
+            pts,
+            Stroke::new(pen, transparentize(ring_color, 1.0 - dim)),
+        ));
         ctx.request_repaint();
     }
     // The glyph: the triangle's points slide onto the square's.
@@ -160,9 +147,9 @@ pub fn button(ui: &mut Ui, state: i32, mode: i32, lock: i32, tip: &str) -> Click
     } else {
         rgb(0x006400)
     };
-    let glyph = fade(
+    let glyph = transparentize(
         brighter(glyph, 0.03),
-        dim * if state == 4 { 0.5 } else { 1.0 },
+        1.0 - dim * if state == 4 { 0.5 } else { 1.0 },
     );
     painter.add(Shape::convex_polygon(
         pts.clone(),
@@ -184,7 +171,7 @@ pub fn button(ui: &mut Ui, state: i32, mode: i32, lock: i32, tip: &str) -> Click
             3 => 0.75,
             _ => 1.0,
         };
-        let fill = fade(fill, op);
+        let fill = transparentize(fill, 1.0 - op);
         let lw = d * 0.31;
         let lx = rect.right() - lw - d * 0.01;
         let ly = rect.bottom() - lw - d * 0.01;
@@ -223,7 +210,7 @@ pub fn button(ui: &mut Ui, state: i32, mode: i32, lock: i32, tip: &str) -> Click
         let ky = body.top() + body.height() * if lock == 2 { 0.16 } else { 0.3 };
         let key =
             egui::Rect::from_min_size(pos2(body.center().x - kw / 2.0, ky), Vec2::new(kw, kh));
-        painter.rect_filled(key, kw / 2.0, fade(p.background, op));
+        painter.rect_filled(key, kw / 2.0, transparentize(p.background, 1.0 - op));
     }
 
     Clicked {

@@ -5,12 +5,14 @@
 
 use egui::{Align, Color32, Id, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
-use super::kit::{self, alpha, item, item_checked, item_enabled, item_label, menu_at, rgb, rgba};
 use super::menus::{self, MenuState};
 use super::{Focus, Keys};
 use crate::ui::core::*;
 use crate::ui::platform::Key;
 use crate::ui::views::Pending;
+use crate::ui::views::kit::{
+    self, alpha, item, item_checked, item_enabled, item_label, menu_at, rgb, rgba,
+};
 use crate::ui::views::widgets::{palette, tr};
 
 /// `TableTones`.
@@ -136,7 +138,7 @@ pub fn draw(
     let ctx = ui.ctx().clone();
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, Sense::hover());
-    let font = kit::table_font(ui);
+    let font = table_font(ui);
     let id = Id::unique("profiles-table");
 
     let (columns, rows_model, services_column, state, current_row) = {
@@ -729,4 +731,9 @@ pub fn draw(
         menus::profile(ui, menu, q);
     });
     let _ = alpha;
+}
+
+/// Fluent's body text in tables (`14 * 0.0769rem`).
+fn table_font(ui: &Ui) -> egui::FontId {
+    egui::FontId::proportional(kit::body_size(ui) * 14.0 * 0.0769)
 }

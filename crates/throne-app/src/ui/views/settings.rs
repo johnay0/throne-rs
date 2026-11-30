@@ -8,8 +8,8 @@
 use egui::{Id, RichText, Sense, Stroke, Ui, vec2};
 
 use super::Pending;
-use super::kit_settings::{self as kit, ERROR, SUCCESS, WARNING, fade};
-use super::widgets::{palette, pressed_keys, tr};
+use super::kit::{self, ERROR, Height, SUCCESS, WARNING, pressed_keys, transparentize};
+use super::widgets::{palette, tr};
 use crate::ui::core::*;
 use crate::{DiagnosticsState, ServiceCheckLine, ServiceIconData, SettingRow, SettingsReveal};
 
@@ -97,7 +97,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         st.flash_start = None;
     }
     let mut cancelled = false;
-    kit::overlay(ctx, "settings", 720.0, true, 40.0, |ui| {
+    kit::box_overlay(ctx, "settings", 720.0, Height::Full, |ui| {
         let (_, (extra_clicked, ok_cancel)) = kit::with_footer(
             ui,
             |ui| {
@@ -179,7 +179,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                 egui::Shape::rect_filled(
                                     r,
                                     4,
-                                    fade(p.accent_background, 0.85).gamma_multiply(flash),
+                                    transparentize(p.accent_background, 0.85).gamma_multiply(flash),
                                 ),
                             );
                             ui.painter().rect_stroke(
@@ -235,7 +235,7 @@ fn draw_row(
     };
     match row.kind {
         0 => {
-            kit::bold(ui, &row.label);
+            kit::bold_label(ui, &row.label);
         }
         1 => {
             let mut on = row.checked;
@@ -462,7 +462,7 @@ fn key_recorder(
         egui::StrokeKind::Inside,
     );
     let (shown, color) = if has_focus && text.is_empty() {
-        (tr("Press a shortcut…"), fade(p.foreground, 0.5))
+        (tr("Press a shortcut…"), transparentize(p.foreground, 0.5))
     } else {
         (text.to_owned(), p.foreground)
     };
@@ -544,7 +544,7 @@ fn dns_server_list(ui: &mut Ui, q: &mut Pending, session: u64, i: usize, row: &S
             child.add(
                 egui::Label::new(
                     RichText::new(if items.len() > 1 { "⠿" } else { "" })
-                        .color(fade(p.foreground, 0.5)),
+                        .color(transparentize(p.foreground, 0.5)),
                 )
                 .selectable(false),
             );
@@ -561,7 +561,7 @@ fn dns_server_list(ui: &mut Ui, q: &mut Pending, session: u64, i: usize, row: &S
                     ui.label(
                         RichText::new(&row.note)
                             .size(11.0)
-                            .color(fade(p.foreground, 0.4)),
+                            .color(transparentize(p.foreground, 0.4)),
                     );
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -589,7 +589,7 @@ fn dns_server_list(ui: &mut Ui, q: &mut Pending, session: u64, i: usize, row: &S
                     ui.add_space(8.0);
                     ui.label(
                         RichText::new(tr("Add at least one server."))
-                            .color(fade(p.foreground, 0.4)),
+                            .color(transparentize(p.foreground, 0.4)),
                     );
                 },
             );
@@ -806,7 +806,8 @@ fn diagnostics(ui: &mut Ui, w: &MainWindow, q: &mut Pending) {
                         action(q, "diag_stop");
                     }
                     let width = ui.available_width();
-                    kit::progress_bar(ui, d.progress, d.indeterminate, width, 6.0);
+                    let progress = if d.indeterminate { -1.0 } else { d.progress };
+                    kit::progress_bar(ui, progress, width, 6.0);
                 });
             }
         });

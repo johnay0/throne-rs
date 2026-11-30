@@ -5,8 +5,10 @@
 //! - Read and change properties through `w.state.props.borrow_mut()` (Slint's `root.x = …` and `<=>` bindings);
 //!   never call `w.set_x`/`w.invoke_x` while drawing, and drop the borrow before anything else borrows it.
 //! - Fire callbacks with `q.push(|w| w.invoke_x(…))` or `q.action("name")`; they run after the frame.
-//! - Overlays are modal dialogs (`widgets::dialog`), drawn in Slint's order: later ones sit on top.
-//! - Colours come from `widgets::palette()`; texts go through `widgets::tr`.
+//! - Overlays are modal dialogs (`kit::overlay`), drawn in Slint's order: later ones sit on top.
+//! - Colours come from `widgets::palette()` or `kit`'s Slint colours; texts go through `widgets::tr`.
+//! - Shared pieces (labels, buttons, fields, tables, menus, overlay state) live in `kit`; a helper only one view
+//!   needs stays with that view.
 //! - Every control has a name screen readers announce (AccessKit): `labelled_by` the label beside it, or
 //!   `accessible_name(tr(…))` when nothing visible names it (an icon button, a dialog's only text area); the kit
 //!   helpers take one as `widgets::Name`. Painted controls give themselves a role and name with `widget_info`.
@@ -17,6 +19,7 @@ pub mod auto_selector;
 pub mod backup;
 pub mod basic_dialogs;
 pub mod chain_editor;
+pub mod completer;
 pub mod conn_rules;
 pub mod endpoint_details;
 pub mod fonts;
@@ -25,8 +28,7 @@ pub mod group_dialog;
 pub mod ip_list_edit;
 pub mod ip_lists;
 pub mod json_editor;
-pub mod kit_settings;
-pub mod kit_tools;
+pub mod kit;
 pub mod main_area;
 pub mod manage_groups;
 pub mod otp_codes;

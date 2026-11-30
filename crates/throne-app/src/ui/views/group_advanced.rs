@@ -5,9 +5,9 @@
 use egui::{RichText, TextEdit};
 
 use super::Pending;
-use super::kit_tools::{
-    Btn, DANGER, Height, bar, body, combo, combo_width, faded, footer, label_cell, overlay, small,
-    title,
+use super::kit::{
+    Btn, DANGER, Height, bar, body, combo_mut, combo_width, faded, footer, label_cell, overlay,
+    small, title,
 };
 use super::widgets::{Name, tr};
 use crate::ui::core::*;
@@ -97,7 +97,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let modes = list(&v.endpoint_modes);
                         let cw = combo_width(ui, &modes);
-                        edited |= combo(ui, "ga-endpoint-mode", server, &modes, &mut f.endpoint_mode, cw);
+                        edited |= combo_mut(ui, "ga-endpoint-mode", server, &modes, &mut f.endpoint_mode, cw, true);
                         match f.endpoint_mode {
                             1 => {
                                 let host = tr("Host or IP address");
@@ -105,7 +105,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             }
                             2 => {
                                 let lists = list(&v.endpoint_lists);
-                                edited |= combo(ui, "ga-endpoint-list", &tr("IP list"), &lists, &mut f.endpoint_list, 0.0);
+                                edited |= combo_mut(ui, "ga-endpoint-list", &tr("IP list"), &lists, &mut f.endpoint_list, 0.0, true);
                             }
                             _ => {}
                         }
@@ -134,7 +134,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         &tr("TLS versions offered when fetching; TLS 1.2 often gets past blocks."),
                         |ui, label| {
                             let items = list(&v.tls_items);
-                            combo(ui, "ga-tls", label, &items, &mut f.tls_version, 0.0)
+                            combo_mut(ui, "ga-tls", label, &items, &mut f.tls_version, 0.0, true)
                         },
                     );
                     edited |= field(
@@ -144,7 +144,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         &tr("HTTP version used to fetch this subscription; Auto prefers HTTP/2."),
                         |ui, label| {
                             let items = list(&v.http_items);
-                            combo(ui, "ga-http", label, &items, &mut f.http_version, 0.0)
+                            combo_mut(ui, "ga-http", label, &items, &mut f.http_version, 0.0, true)
                         },
                     );
                     edited |= field(
@@ -154,7 +154,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         &tr("Send HWID, OS and device model headers when fetching this subscription."),
                         |ui, label| {
                             let items = list(&v.hwid_items);
-                            combo(ui, "ga-hwid", label, &items, &mut f.send_hwid, 0.0)
+                            combo_mut(ui, "ga-hwid", label, &items, &mut f.send_hwid, 0.0, true)
                         },
                     );
                     edited |= field(ui, &tr("HWID"), &err(1), "", |ui, label| {
@@ -217,7 +217,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         &tr("Use the update interval the subscription server sends, if any."),
                         |ui, label| {
                             let items = list(&v.server_items);
-                            combo(ui, "ga-server-interval", label, &items, &mut f.server_interval, 0.0)
+                            combo_mut(ui, "ga-server-interval", label, &items, &mut f.server_interval, 0.0, true)
                         },
                     );
                     ui.checkbox(&mut f.keep_working, tr("Keep working profiles"));
@@ -243,7 +243,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     match clicked {
         Some("ok") => q.action("ga_ok"),
         Some(_) => p.ga_open = false,
-        None if close => p.ga_open = false,
+        None if close.escape => p.ga_open = false,
         None => {}
     }
     if edited {

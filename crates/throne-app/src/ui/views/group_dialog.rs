@@ -6,7 +6,8 @@
 use egui::Id;
 
 use super::Pending;
-use super::kit_settings::{self as kit, Completer, ERROR};
+use super::completer::Completer;
+use super::kit::{self, ERROR, Height};
 use super::widgets::tr;
 use crate::ui::core::*;
 
@@ -57,7 +58,7 @@ fn proxy_field(
 pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let mut p = w.state.props.borrow_mut();
     let mut result = None;
-    let (_, escape) = kit::overlay(ctx, "group_dialog", 560.0, false, 40.0, |ui| {
+    let (_, closing) = kit::box_overlay(ctx, "group_dialog", 560.0, Height::Bounded, |ui| {
         egui::ScrollArea::vertical()
             .id_salt("group_dialog")
             .max_height(ui.available_height() - 36.0)
@@ -77,7 +78,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             ui.end_row();
                             let label = ui.label(tr("Type")).id;
                             let (basic, sub) = (tr("Basic"), tr("Subscription"));
-                            kit::combo_str(
+                            kit::combo_mut(
                                 ui,
                                 "gd_type",
                                 label,
@@ -153,7 +154,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     match result {
         Some(1) => q.push(|w| w.invoke_group_dialog_accepted()),
         Some(_) => p.group_dialog_open = false,
-        None if escape => p.group_dialog_open = false,
+        None if closing.escape => p.group_dialog_open = false,
         None => {}
     }
 }

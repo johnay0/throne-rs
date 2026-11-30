@@ -3,8 +3,8 @@
 
 use egui::Ui;
 
-use super::kit::{item, item_enabled, item_label};
 use crate::ui::views::Pending;
+use crate::ui::views::kit::{item, item_enabled, item_label};
 use crate::ui::views::widgets::tr;
 
 /// What the menus show of the window's state, read once per frame.

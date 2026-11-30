@@ -6,8 +6,8 @@
 use egui::{Align, RichText, Sense, TextEdit};
 
 use super::Pending;
-use super::kit_tools::{
-    Btn, ERROR, Height, WARNING, bar, body, button, colored, footer, framed, label_cell, overlay,
+use super::kit::{
+    self, Btn, ERROR, Height, WARNING, bar, body, button, footer, framed, label_cell, overlay,
     role_color, title,
 };
 use super::widgets::{palette, tr};
@@ -21,13 +21,13 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let (clicked, close) = overlay(ctx, "chain-editor", 640.0, Height::Full, |ui| {
         let clicked = footer(ui, "chain-editor", |ui| {
             if !v.error.is_empty() {
-                colored(ui, &v.error, ERROR);
+                kit::text(ui, &v.error, ERROR, 0.0);
             }
             if !v.warning.is_empty() {
-                colored(ui, &v.warning, WARNING);
+                kit::text(ui, &v.warning, WARNING, 0.0);
             }
             if !v.status.is_empty() {
-                colored(ui, &v.status, role_color(&v.status_role));
+                kit::text(ui, &v.status, role_color(&v.status_role), 0.0);
             }
             let top = bar(
                 ui,
@@ -38,7 +38,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 &[],
             );
             if !v.save_error.is_empty() {
-                colored(ui, &v.save_error, ERROR);
+                kit::text(ui, &v.save_error, ERROR, 0.0);
             }
             let bottom = bar(
                 ui,
@@ -82,7 +82,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     });
     if let Some(c) = clicked {
         actions.push(c.into());
-    } else if close {
+    } else if close.escape {
         actions.push("cancel".into());
     }
     drop(p);

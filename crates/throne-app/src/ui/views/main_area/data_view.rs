@@ -3,9 +3,9 @@
 
 use egui::{FontId, Rect, Sense, Ui, pos2};
 
-use super::kit::{rgb, transparentize};
 use crate::ui::core::ModelRc;
 use crate::ui::views::Pending;
+use crate::ui::views::kit::{DANGER, SUCCESS_TONE, rgb, transparentize};
 use crate::ui::views::widgets::palette;
 
 pub fn draw(ui: &mut Ui, rect: Rect, lines: &ModelRc<crate::DataLine>, tip: &str, q: &mut Pending) {
@@ -29,8 +29,8 @@ pub fn draw(ui: &mut Ui, rect: Rect, lines: &ModelRc<crate::DataLine>, tip: &str
                 let mut color = match s.tone {
                     1 => rgb(0x3d8bfd),
                     2 => transparentize(pal.foreground, 0.45),
-                    3 => rgb(0xe5484d),
-                    4 => rgb(0x30a46c),
+                    3 => DANGER,
+                    4 => SUCCESS_TONE,
                     5 => pal.accent_background,
                     _ => pal.foreground,
                 };

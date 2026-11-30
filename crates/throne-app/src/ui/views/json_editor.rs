@@ -10,7 +10,7 @@ use std::sync::Arc;
 use egui::{Color32, Id, RichText, Sense, Ui, vec2};
 
 use super::Pending;
-use super::kit_settings::{self as kit, byte_offset, char_index, fade};
+use super::kit::{self, Height, byte_offset, char_index, faded, transparentize};
 use super::widgets::{palette, tr};
 use crate::JsonPaneView;
 use crate::ui::core::*;
@@ -195,7 +195,7 @@ pub fn pane(
                     let (rect, r) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
                     let bg = if r.hovered() {
-                        fade(pal.foreground, 0.92)
+                        faded(0.92)
                     } else if i % 2 == 1 {
                         pal.alternate_background
                     } else {
@@ -231,8 +231,8 @@ pub fn pane(
         let color = match view.status_tone {
             3 => kit::ERROR,
             2 => kit::WARNING,
-            1 => Color32::from_rgb(0x30, 0xa4, 0x6c),
-            _ => fade(pal.foreground, 0.4),
+            1 => kit::SUCCESS_TONE,
+            _ => faded(0.4),
         };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -268,7 +268,7 @@ fn small_button(ui: &mut Ui, text: &str, active: bool) -> egui::Response {
     let size = vec2(galley.size().x + 16.0, 24.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
     if r.hovered() || active {
-        ui.painter().rect_filled(rect, 4, fade(pal.foreground, 0.9));
+        ui.painter().rect_filled(rect, 4, faded(0.9));
     }
     ui.painter()
         .galley(rect.center() - galley.size() / 2.0, galley, pal.foreground);
@@ -393,7 +393,7 @@ fn code_text(
         &view.lines,
         gutter.right() - 4.0,
         egui::Align2::RIGHT_TOP,
-        fade(pal.foreground, 0.55),
+        faded(0.55),
     );
     caret.filter(|c| text_rect.contains(*c - vec2(0.0, 1.0)))
 }
@@ -434,12 +434,7 @@ fn outline(ui: &mut Ui, q: &mut Pending, view: &JsonPaneView, height: f32) {
     );
     let rows = view.outline.rows().clone();
     if rows.is_empty() {
-        kit::text(
-            &mut ui,
-            &view.outline_note,
-            fade(pal.foreground, 0.45),
-            11.0,
-        );
+        kit::text(&mut ui, &view.outline_note, faded(0.45), 11.0);
     }
     egui::ScrollArea::vertical()
         .id_salt("json_outline")
@@ -450,8 +445,7 @@ fn outline(ui: &mut Ui, q: &mut Pending, view: &JsonPaneView, height: f32) {
                 let (rect, r) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
                 if r.hovered() {
-                    ui.painter()
-                        .rect_filled(rect, 0, fade(pal.foreground, 0.92));
+                    ui.painter().rect_filled(rect, 0, faded(0.92));
                 }
                 let color = match row.problem {
                     2 => kit::ERROR,
@@ -475,9 +469,7 @@ fn outline(ui: &mut Ui, q: &mut Pending, view: &JsonPaneView, height: f32) {
                 let dx = x + lw + 6.0;
                 if dx < rect.right() - 8.0 {
                     let detail = egui::WidgetText::from(
-                        RichText::new(&row.detail)
-                            .size(11.0)
-                            .color(fade(pal.foreground, 0.5)),
+                        RichText::new(&row.detail).size(11.0).color(faded(0.5)),
                     )
                     .into_galley(
                         ui,
@@ -545,10 +537,7 @@ fn completion_list(
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
                                 ui.add_space(8.0);
-                                ui.label(
-                                    RichText::new(&view.completion_note)
-                                        .color(fade(pal.foreground, 0.4)),
-                                );
+                                ui.label(RichText::new(&view.completion_note).color(faded(0.4)));
                             },
                         );
                         return;
@@ -566,7 +555,7 @@ fn completion_list(
                                 let bg = if sel {
                                     pal.accent_background
                                 } else if r.hovered() {
-                                    fade(pal.foreground, 0.92)
+                                    faded(0.92)
                                 } else {
                                     Color32::TRANSPARENT
                                 };
@@ -593,9 +582,9 @@ fn completion_list(
                                     fg,
                                 );
                                 let dc = if sel {
-                                    fade(fg, 0.2)
+                                    transparentize(fg, 0.2)
                                 } else {
-                                    fade(pal.foreground, 0.45)
+                                    faded(0.45)
                                 };
                                 let detail = egui::WidgetText::from(
                                     RichText::new(&item.detail).size(11.0).color(dc),
@@ -632,7 +621,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let title = p.je_title.clone();
     let view = p.je_view.clone();
     let height = (ctx.content_rect().height() - 40.0).min(600.0);
-    kit::overlay_sized(ctx, "json_editor", 900.0, Some(height), 40.0, |ui| {
+    kit::box_overlay(ctx, "json_editor", 900.0, Height::Max(height), |ui| {
         let (_, clicked) = kit::with_footer(
             ui,
             |ui| kit::right_buttons(ui, &[&tr("Cancel"), &tr("OK")], 1),

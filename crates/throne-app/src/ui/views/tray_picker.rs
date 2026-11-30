@@ -5,7 +5,7 @@
 use egui::{Key, Modifiers, RichText, Sense, vec2};
 
 use super::Pending;
-use super::main_area::kit::{self, transparentize};
+use super::kit::{self, Height, transparentize};
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
 
@@ -37,7 +37,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     }
     let first = kit::opened(ctx, "tray-picker");
     let height = 520.0_f32.min(ctx.content_rect().height() - 40.0);
-    let (_, closing) = kit::overlay(ctx, "tray-picker", 340.0, Some(height), None, |ui| {
+    let (_, closing) = kit::overlay(ctx, "tray-picker", 340.0, Height::Max(height), |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if view.back

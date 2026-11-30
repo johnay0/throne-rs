@@ -5,9 +5,9 @@
 use egui::{Color32, FontId, Id, Rect, RichText, Sense, Ui, pos2, vec2};
 
 use super::chart;
-use super::kit::{self, transparentize};
 use crate::ui::core::*;
 use crate::ui::views::Pending;
+use crate::ui::views::kit::{self, transparentize};
 use crate::ui::views::widgets::{palette, tr};
 
 #[derive(Default)]

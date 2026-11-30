@@ -4,7 +4,7 @@
 use egui::{FontId, Key, Modifiers, RichText, Sense, vec2};
 
 use super::Pending;
-use super::main_area::kit::{self, transparentize};
+use super::kit::{self, Height, transparentize};
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
 
@@ -15,7 +15,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let (empty, note) = (p.otp_codes_empty.clone(), p.otp_codes_note.clone());
     let enter = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
     let height = 420.0_f32.min(ctx.content_rect().height() - 40.0);
-    let (close, closing) = kit::overlay(ctx, "otp-codes", 380.0, Some(height), None, |ui| {
+    let (close, closing) = kit::overlay(ctx, "otp-codes", 380.0, Height::Max(height), |ui| {
         kit::title(ui, &tr("OTP codes"));
         let r = ui.add(
             egui::TextEdit::singleline(&mut p.otp_codes_query)

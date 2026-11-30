@@ -4,7 +4,7 @@
 use egui::{RichText, Sense, vec2};
 
 use super::Pending;
-use super::main_area::kit::{self, transparentize};
+use super::kit::{self, Height, transparentize};
 use super::main_area::tone;
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
@@ -17,7 +17,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     };
     let height = 560.0_f32.min(ctx.content_rect().height() - 40.0);
     let (clicked, closing) =
-        kit::overlay(ctx, "endpoint-details", 620.0, Some(height), None, |ui| {
+        kit::overlay(ctx, "endpoint-details", 620.0, Height::Max(height), |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             kit::title(ui, &title);
             let list_h = ui.available_height() - 36.0;
@@ -80,7 +80,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             let mut clicked = None;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if kit::primary(ui, &tr("Close")).clicked() {
+                if kit::button(ui, &tr("Close"), true, true).clicked() {
                     clicked = Some("rts:close");
                 }
                 if ui.button(tr("Copy")).clicked() {

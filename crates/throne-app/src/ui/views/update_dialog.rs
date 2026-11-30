@@ -2,10 +2,10 @@
 //! paragraphs, list items, links, code, quotes, rules; links open through `update_link:`), the notice, and
 //! Update / Open in browser / Close.
 
-use egui::{Color32, RichText, vec2};
+use egui::{RichText, vec2};
 
 use super::Pending;
-use super::kit_tools::{Btn, Height, bar, body, faded, footer, overlay, px, title, wrapped};
+use super::kit::{Btn, Height, bar, body, brighter, faded, footer, overlay, px, title, wrapped};
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
 
@@ -65,7 +65,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     if let Some(url) = link {
         q.action(format!("update_link:{url}"));
     }
-    if let Some(what) = clicked.or(close.then_some("close")) {
+    if let Some(what) = clicked.or(close.escape.then_some("close")) {
         p.update_title.clear();
         q.action(format!("update_{what}"));
     }
@@ -185,11 +185,4 @@ fn link_text(ui: &mut egui::Ui, text: &str) -> bool {
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     r.clicked()
-}
-
-/// Slint's `brighter(f)`.
-fn brighter(c: Color32, f: f32) -> Color32 {
-    let k = 1.0 + f;
-    let ch = |v: u8| ((v as f32 * k).min(255.0)) as u8;
-    Color32::from_rgba_unmultiplied(ch(c.r()), ch(c.g()), ch(c.b()), c.a())
 }

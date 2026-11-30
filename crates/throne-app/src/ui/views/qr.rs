@@ -5,7 +5,7 @@
 use egui::{Color32, TextEdit, vec2};
 
 use super::Pending;
-use super::kit_tools::{Btn, Height, bar, overlay, title, wrapped};
+use super::kit::{Btn, Height, bar, overlay, title, wrapped};
 use super::widgets::tr;
 use crate::ui::core::*;
 
@@ -85,7 +85,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     match clicked {
         Some("copy") => q.action("otp_qr_copy"),
         Some(_) => p.qr_title.clear(),
-        None if close => p.qr_title.clear(),
+        None if close.escape => p.qr_title.clear(),
         None => {}
     }
 }

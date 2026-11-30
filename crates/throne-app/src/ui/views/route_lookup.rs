@@ -6,7 +6,8 @@ use egui::RichText;
 use egui_extras::{Column, TableBuilder};
 
 use super::Pending;
-use super::kit_settings::{self as kit, Completer};
+use super::completer::Completer;
+use super::kit::{self, Height};
 use super::widgets::tr;
 use crate::ui::core::*;
 
@@ -14,7 +15,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let mut p = w.state.props.borrow_mut();
     let session = kit::session(ctx, "route_lookup");
     let mut close = false;
-    let (_, escape) = kit::overlay(ctx, "route_lookup", 860.0, true, 40.0, |ui| {
+    let (_, closing) = kit::box_overlay(ctx, "route_lookup", 860.0, Height::Full, |ui| {
         let (_, closed) = kit::with_footer(
             ui,
             |ui| kit::right_buttons(ui, &[&tr("Close")], -1).is_some(),
@@ -44,7 +45,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         &tr(
                             "Nothing is running, so the test builds the configuration this routing profile would start with. Outbounds are not dialed, endpoint rules are skipped and domains resolve with the system resolver.",
                         ),
-                        kit::fade(super::widgets::palette().foreground, 0.3),
+                        kit::transparentize(super::widgets::palette().foreground, 0.3),
                         0.0,
                     );
                 }
@@ -98,7 +99,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         }
                         ui.end_row();
                         let label = ui.label(tr("Network")).id;
-                        kit::combo_str(
+                        kit::combo_mut(
                             ui,
                             "rt_network",
                             label,
@@ -110,7 +111,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         ui.end_row();
                         let label = ui.label(tr("Sniffed protocol")).id;
                         let (auto, none) = (tr("Auto (by port)"), tr("None"));
-                        kit::combo_str(
+                        kit::combo_mut(
                             ui,
                             "rt_protocol",
                             label,
@@ -183,7 +184,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         );
         close = closed;
     });
-    if close || escape {
+    if close || closing.escape {
         p.rt_open = false;
     }
 }
