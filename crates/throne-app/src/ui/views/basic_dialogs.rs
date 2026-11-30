@@ -25,10 +25,12 @@ fn dialog<T>(
     (r, closing.escape)
 }
 
-/// The buttons at the bottom right; the index of the one clicked.
+/// The buttons at the bottom right, the last one primary (OK, Yes); the index of the one clicked.
 fn button_row(ui: &mut egui::Ui, labels: &[&str]) -> Option<usize> {
     ui.add_space(8.0);
-    ui.horizontal(|ui| kit::right_buttons(ui, labels, -1)).inner
+    let primary = labels.len() as i32 - 1;
+    ui.horizontal(|ui| kit::right_buttons(ui, labels, primary))
+        .inner
 }
 
 /// `prompt-kind`: a title, one or two labelled fields, Cancel/OK; OK reports `prompt-accepted(kind, text1, text2)`.
