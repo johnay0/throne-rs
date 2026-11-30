@@ -17,7 +17,7 @@ mod warp_worker;
 mod fakes;
 
 #[allow(unused_imports)]
-pub use builds::{DbBuilds, ResolverProbe, ScanBuilds, ScanTestBuild};
+pub use builds::{DbBuilds, ResolverProbe, ScanBuilds, ScanTestBuild, dns_tunnel_allowance_ms};
 #[allow(unused_imports)]
 pub use core::{BoxFut, CoreResult, EngineCore, ScanCore};
 #[allow(unused_imports)]

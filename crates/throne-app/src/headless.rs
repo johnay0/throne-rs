@@ -1209,25 +1209,42 @@ impl Router {
                 self.feeds.clone(),
             );
             async move {
+                // The end of each session as `TestRunner` logs it, whoever started the test.
                 if test_kind == "ip" {
-                    let _ =
-                        crate::testrunner::ip_test_cancellable(&engine, &db_path, &ids, &cancel)
-                            .await;
-                } else if test_kind == "services" {
-                    if let Err(e) =
-                        crate::services::service_test_cancellable(&engine, &db_path, &ids, &cancel)
-                            .await
+                    if crate::testrunner::ip_test_cancellable(&engine, &db_path, &ids, &cancel)
+                        .await
+                        .is_ok()
                     {
-                        crate::logbuf::push(&e.to_string());
+                        crate::logbuf::show(&crate::i18n::tr("Exit IP test finished!"));
+                    }
+                } else if test_kind == "services" {
+                    match crate::services::service_test_cancellable(
+                        &engine, &db_path, &ids, &cancel,
+                    )
+                    .await
+                    {
+                        Ok(_) => crate::logbuf::show(&crate::i18n::tr("Service check finished!")),
+                        Err(e) => crate::logbuf::push(&e.to_string()),
                     }
                 } else if test_kind == "speed" {
-                    let _ =
-                        crate::testrunner::speed_test_cancellable(&engine, &db_path, &ids, &cancel)
-                            .await;
-                } else {
-                    let _ =
-                        crate::testrunner::url_test_cancellable(&engine, &db_path, &ids, &cancel)
-                            .await;
+                    if crate::testrunner::speed_test_cancellable(&engine, &db_path, &ids, &cancel)
+                        .await
+                        .is_ok()
+                    {
+                        crate::logbuf::show(&crate::i18n::tr("Speed test finished!"));
+                    }
+                } else if let Ok(results) =
+                    crate::testrunner::url_test_cancellable(&engine, &db_path, &ids, &cancel).await
+                {
+                    // `runUrlTests`' tail: auto clear unavailable, the inconclusive report.
+                    crate::testrunner::end_url_session(
+                        &engine,
+                        &db_path,
+                        &ids,
+                        &results,
+                        cancel.stopped(),
+                    )
+                    .await;
                 }
                 let mut jobs = jobs.lock().await;
                 if let Some(j) = jobs.iter_mut().find(|j| j.id == id) {
@@ -2547,13 +2564,17 @@ impl Router {
                     throne_sub::device_details(&self.data_dir),
                     None,
                 );
-                let options = throne_sub::FetchOptions {
-                    insecure: settings.net_insecure,
-                    proxy: None,
-                };
-                let url = u.to_owned();
+                let (url, insecure) = (u.to_owned(), settings.net_insecure);
+                // `ImportUrlTo`: logged as a subscription named after the URL's host.
                 let fetched = tokio::task::spawn_blocking(move || {
-                    throne_sub::fetch(&url, &identity, &options)
+                    throne_sub::fetch_logged(
+                        &url,
+                        &throne_sub::url_host(&url),
+                        &identity,
+                        insecure,
+                        Ok(None),
+                        &|line| crate::logbuf::show(&line),
+                    )
                 })
                 .await
                 .map_err(|e| Response::error(500, "internal", e.to_string()))?
@@ -2578,112 +2599,31 @@ impl Router {
         Ok(Response::ok(report))
     }
 
-    /// `GroupUpdater::refresh` on a blocking thread: the download uses a blocking HTTP client. The tests
-    /// that follow it run on afterwards, as 1.4.5 queues them.
-    async fn refresh(&self, gid: i64) -> throne_sub::UpdateOutcome {
-        let (db_path, data_dir) = (self.db_path.clone(), self.data_dir.clone());
-        let running = self.engine.running_profile().await;
-        let engine = self.engine.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            let mut db = match throne_db::Database::open(&db_path) {
-                Ok(db) => db,
-                Err(e) => {
-                    return (
-                        throne_sub::UpdateOutcome {
-                            gid,
-                            failure: Some(throne_sub::Failure::Database),
-                            error: e.to_string(),
-                            ..Default::default()
-                        },
-                        None,
-                        false,
-                    );
-                }
-            };
-            let settings = crate::assemble::settings(&db);
-            let validator = crate::subpost::validator(engine, db_path.clone());
-            let ctx = throne_sub::Context {
-                settings: &settings,
-                config_dir: &data_dir,
-                request: crate::net::request_state(),
-                running_profile: running,
-                allow_stopping_active_profile: db
-                    .setting("allow_stopping_active_profile")
-                    .ok()
-                    .flatten()
-                    .is_some_and(|v| v == "true"),
-                now: now(),
-                validator: Some(&validator),
-                country_tester: true,
-            };
-            let before = crate::autoselector::snapshot_group(&db, gid);
-            let mut outcome = throne_sub::refresh(&mut db, &ctx, gid);
-            let routing = crate::routes_remote::import_subscription_route(
-                &db,
-                &db_path,
-                &mut outcome,
-                running,
-                false,
-            );
-            let restart = if outcome.ok() {
-                crate::autoselector::after_refresh(&db, gid, &before, running)
-            } else {
-                None
-            };
-            (outcome, restart, routing)
+    /// One refresh for the process's subscription queue (`refreshJob`): the tests that follow it run on
+    /// afterwards, as 1.4.5 queues them.
+    fn refresh_job(&self, gid: i64) -> crate::sub_queue::Run {
+        let env = crate::sub_queue::Env {
+            db_path: self.db_path.clone(),
+            data_dir: self.data_dir.clone(),
+            engine: self.engine.clone(),
+            handle: tokio::runtime::Handle::current(),
+        };
+        let (pending, feeds) = (self.restart_pending.clone(), self.feeds.clone());
+        Box::new(move || {
+            let changed = move || note_changed(&feeds, T_GROUPS | T_PROFILES);
+            let done = crate::sub_queue::refresh(&env, gid, &|| false, changed);
+            if done.routing {
+                pending.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            done.outcome
         })
-        .await
-        .unwrap_or_default();
-        let (mut outcome, restart, routing) = result;
-        if routing {
-            self.restart_pending
-                .store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-        if let Some(id) = restart {
-            let engine = self.engine.clone();
-            tokio::spawn(async move { engine.start(id).await });
-        }
-        for line in &outcome.log {
-            crate::logbuf::push(line);
-        }
-        self.reconnect_after_refresh(&outcome).await;
-        if !outcome.ok() {
-            crate::logbuf::push(&format!("[ERROR] {}", outcome.error));
-        }
-        if outcome.ok() && !outcome.post.is_empty() {
-            let feeds = self.feeds.clone();
-            tokio::spawn(crate::subpost::run(
-                self.engine.clone(),
-                self.db_path.clone(),
-                gid,
-                std::mem::take(&mut outcome.post),
-                move |lines| {
-                    for line in &lines {
-                        crate::logbuf::push(line);
-                    }
-                    note_changed(&feeds, T_GROUPS | T_PROFILES);
-                },
-            ));
-        }
-        outcome
     }
 
-    /// `allow_stopping_active_profile`: the refresh deleted or replaced the running profile, which stops; its
-    /// successor starts from idle (`subscriptionReplacedRunning`).
-    async fn reconnect_after_refresh(&self, outcome: &throne_sub::UpdateOutcome) {
-        if !outcome.stopped_running {
-            return;
-        }
-        self.engine.stop().await;
-        if let Some(id) = outcome.successor {
-            let engine = self.engine.clone();
-            tokio::spawn(async move {
-                // Whatever was started since the refresh stopped the old profile wins.
-                if engine.state() == ConnectionState::Idle {
-                    let _ = engine.start(id).await;
-                }
-            });
-        }
+    /// `RefreshWithOutcome`: the outcome of `gid`'s pending refresh, or of a new one.
+    async fn refresh(&self, gid: i64) -> throne_sub::UpdateOutcome {
+        crate::sub_queue::updater()
+            .outcome(gid, || self.refresh_job(gid))
+            .await
     }
 
     fn update_json(o: &throne_sub::UpdateOutcome) -> Value {
@@ -2739,6 +2679,12 @@ impl Router {
 
     /// `GroupService::Update`'s checks, then the refresh.
     async fn group_update_outcome(&self, gid: i64) -> Result<throne_sub::UpdateOutcome, Response> {
+        self.group_update_check(gid).await?;
+        Ok(self.refresh(gid).await)
+    }
+
+    /// `GroupService::Update`'s refusals.
+    async fn group_update_check(&self, gid: i64) -> Result<(), Response> {
         let _guard = self.db_lock.lock().await;
         let db = self.db()?;
         let group = db
@@ -2760,8 +2706,7 @@ impl Router {
                 "The group is archived",
             ));
         }
-        drop(db);
-        Ok(self.refresh(gid).await)
+        Ok(())
     }
 
     async fn post_group_update(&self, gid: i64) -> Result<Response, Response> {
@@ -2817,9 +2762,35 @@ impl Router {
                 .map(|g| g.id)
                 .collect(),
         };
-        let mut results = Vec::new();
+        // `UpdateAll`: every refresh queued first, then their outcomes collected.
+        let mut queued = Vec::new();
         for gid in ids {
-            match self.group_update_outcome(gid).await {
+            let checked = self.group_update_check(gid).await;
+            let outcome = checked.map(|()| {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                crate::sub_queue::updater().refresh_with_outcome(
+                    gid,
+                    || self.refresh_job(gid),
+                    move |o| {
+                        let _ = tx.send(o.clone());
+                    },
+                );
+                rx
+            });
+            queued.push((gid, outcome));
+        }
+        let mut results = Vec::new();
+        for (gid, outcome) in queued {
+            let outcome = match outcome {
+                Ok(rx) => Ok(rx.await.unwrap_or_else(|_| throne_sub::UpdateOutcome {
+                    gid,
+                    failure: Some(throne_sub::Failure::Database),
+                    error: "The update failed unexpectedly.".into(),
+                    ..Default::default()
+                })),
+                Err(e) => Err(e),
+            };
+            match outcome {
                 Ok(outcome) => {
                     let mut row = json!({"id": gid});
                     if let (Value::Object(r), Value::Object(u)) =
@@ -2846,6 +2817,13 @@ impl Router {
                 409,
                 "last_group",
                 "Throne needs at least one group",
+            ));
+        }
+        if crate::sub_queue::updater().is_busy(gid) {
+            return Err(Response::error(
+                409,
+                "busy",
+                "The group's subscription is updating",
             ));
         }
         // `GroupService::CheckDelete`: the group, one of its profiles, or a routing profile it brought along.
@@ -3162,9 +3140,18 @@ fn spawn_periodic(router: Arc<Router>) {
                 }
                 Err(_) => Vec::new(),
             };
+            // `CheckAutoUpdate`: `RefreshGroup` on the subscription queue, not waited for.
+            let names: std::collections::HashMap<i64, String> = router
+                .db()
+                .ok()
+                .and_then(|db| db.groups().ok())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|g| (g.id, g.name))
+                .collect();
             for gid in due {
-                let _guard = router.db_lock.lock().await;
-                router.refresh(gid).await;
+                let label = names.get(&gid).cloned().unwrap_or_else(|| gid.to_string());
+                crate::sub_queue::updater().refresh_group(gid, &label, router.refresh_job(gid));
             }
             // "routing profiles": the remote ones set to auto update.
             if router

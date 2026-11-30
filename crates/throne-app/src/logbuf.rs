@@ -104,6 +104,16 @@ pub fn push(chunk: &str) {
     }
 }
 
+/// `MW_show_log` from code the window and a headless process share: the buffer (and the window's log view),
+/// and without a window the process log too, as `supervise::show_log` writes it.
+pub fn show(line: &str) {
+    let windowless = sink().lock().expect("log sink").is_none();
+    push(line);
+    if windowless {
+        tracing::info!("{line}");
+    }
+}
+
 fn slice(ring: &Ring, first: usize, limit: usize) -> Slice {
     let end = ring.lines.len().min(first + limit);
     Slice {

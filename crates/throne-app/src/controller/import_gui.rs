@@ -137,13 +137,15 @@ impl Ctx {
         let (db_path, weak) = (self.db_path.clone(), self.ui.clone());
         let state = crate::net::request_state();
         self.rt.spawn_blocking(move || {
-            let result = throne_sub::request_route(&settings, false, state).and_then(|proxy| {
-                let options = throne_sub::FetchOptions {
-                    insecure: settings.net_insecure,
-                    proxy,
-                };
-                throne_sub::fetch(&url, &identity, &options)
-            });
+            // `ImportUrl`: logged as a subscription named after the URL's host.
+            let result = throne_sub::fetch_logged(
+                &url,
+                &throne_sub::url_host(&url),
+                &identity,
+                settings.net_insecure,
+                throne_sub::request_route(&settings, false, state),
+                &|line| crate::logbuf::show(&line),
+            );
             let outcome = match result {
                 Err(e) => Err(e),
                 Ok(f) => throne_db::Database::open(&db_path)

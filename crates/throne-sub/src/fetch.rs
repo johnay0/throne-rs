@@ -9,6 +9,13 @@ use throne_model::subscription::{RequestIdentity, SubUserInfo, sub_info_from_res
 /// `kMaxSubscriptionBytes`.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
+/// `HttpGet`'s `setTransferTimeout(10000)`: no data for this long aborts the request, however long it runs.
+const HTTP_GET_IDLE: Duration = Duration::from_secs(10);
+/// `QNetworkReply::errorString` of a reply its transfer timeout aborted.
+const CANCELED: &str = "Operation canceled";
+/// `kDownloadAssetIdleTimeoutMs`.
+const DOWNLOAD_ASSET_IDLE: Duration = Duration::from_secs(30);
+
 /// Where a download goes when it must use the running profile (`MixedInboundProxy`).
 #[derive(Debug, Clone)]
 pub struct MixedProxy {
@@ -127,18 +134,142 @@ pub fn url_host(url: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A failed download: the reason (without the URL) and whatever body the server sent with it.
+#[derive(Debug, Clone, Default)]
+pub struct FetchError {
+    pub reason: String,
+    pub body: Vec<u8>,
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl From<String> for FetchError {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            body: Vec::new(),
+        }
+    }
+}
+
+/// `withoutUrls`: `url` and every other URL in `text` replaced by its host (`…` for one without a host).
+pub fn without_urls(text: &str, url: &str) -> String {
+    let host_of = |u: &str| {
+        let host = url_host(u);
+        if host.is_empty() {
+            "\u{2026}".to_owned()
+        } else {
+            host
+        }
+    };
+    let mut redacted = text.to_owned();
+    if !url.is_empty() {
+        let host = host_of(url);
+        redacted = redacted.replace(url, &host);
+        if let Ok(parsed) = reqwest::Url::parse(url) {
+            redacted = redacted.replace(parsed.as_str(), &host);
+        }
+    }
+    // `[A-Za-z][A-Za-z0-9+.\-]*://[^\s"'<>]+`.
+    let bytes = redacted.as_bytes();
+    let mut out = String::with_capacity(redacted.len());
+    let mut last = 0;
+    let mut i = 0;
+    while let Some(found) = redacted[i..].find("://") {
+        let sep = i + found;
+        let mut start = sep;
+        while start > last
+            && (bytes[start - 1].is_ascii_alphanumeric() || b"+.-".contains(&bytes[start - 1]))
+        {
+            start -= 1;
+        }
+        // The scheme starts with a letter: skip leading digits and signs.
+        while start < sep && !bytes[start].is_ascii_alphabetic() {
+            start += 1;
+        }
+        let mut end = sep + 3;
+        while end < bytes.len()
+            && !bytes[end].is_ascii_whitespace()
+            && !b"\"'<>".contains(&bytes[end])
+        {
+            end += 1;
+        }
+        if start == sep || end == sep + 3 {
+            i = sep + 3;
+            continue;
+        }
+        out.push_str(&redacted[last..start]);
+        out.push_str(&host_of(&redacted[start..end]));
+        last = end;
+        i = end;
+    }
+    out.push_str(&redacted[last..]);
+    out
+}
+
+/// Whether a read failed because no data arrived in time.
+fn timed_out(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::TimedOut
+        || e.get_ref()
+            .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
+            .is_some_and(reqwest::Error::is_timeout)
+}
+
+/// `GroupUpdater::fetch`: [`fetch`] with its log lines, which `log` gets: the request, its failure with the body
+/// the server sent (URLs removed), or its end and the server's update interval. `name` is the group's (the
+/// URL's host for an import); `route` is [`request_route`]'s answer, whose refusal fails the request.
+pub fn fetch_logged(
+    url: &str,
+    name: &str,
+    identity: &RequestIdentity,
+    insecure: bool,
+    route: Result<Option<MixedProxy>, String>,
+    log: &dyn Fn(String),
+) -> Result<Fetched, String> {
+    log(format!(">>>>>>>> Requesting subscription: {name}"));
+    let fetched = route
+        .map_err(FetchError::from)
+        .and_then(|proxy| fetch(url, identity, &FetchOptions { insecure, proxy }));
+    match fetched {
+        Ok(fetched) => {
+            log(format!("<<<<<<<< Subscription request fininshed: {name}"));
+            if fetched.info.server_interval > 0 {
+                log(format!(
+                    "Subscription server update interval: {} hour(s)",
+                    fetched.info.server_interval
+                ));
+            }
+            Ok(fetched)
+        }
+        Err(e) => {
+            let reason = without_urls(&e.reason, url);
+            let body = without_urls(&String::from_utf8_lossy(&e.body), url);
+            log(format!(
+                "<<<<<<<< Requesting subscription {name} error: {reason}\n{body}"
+            ));
+            Err(reason)
+        }
+    }
+}
+
 /// Downloads `url` the way 1.4.5 does; the error text never contains the URL.
 pub fn fetch(
     url: &str,
     identity: &RequestIdentity,
     options: &FetchOptions,
-) -> Result<Fetched, String> {
+) -> Result<Fetched, FetchError> {
     install_crypto();
     let host = url_host(url);
     let mut builder = reqwest::blocking::Client::builder()
         .user_agent(identity.user_agent.clone())
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(120))
+        .connect_timeout(HTTP_GET_IDLE)
+        // The blocking client applies this to the request and to each read of the body apart, so it is an idle
+        // timeout like Qt's transfer timeout, not a cap on the whole download.
+        .timeout(HTTP_GET_IDLE)
         // NoLessSafeRedirectPolicy: follow redirects, but never from https down to http.
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             let downgrade = attempt
@@ -174,7 +305,14 @@ pub fn fetch(
         request = request.header(name, value);
     }
     let redact = |e: &dyn std::fmt::Display| e.to_string().replace(url, &host);
-    let response = request.send().map_err(|e| redact(&e))?;
+    // Qt's transfer timeout aborts the reply, which then reads "Operation canceled".
+    let response = request.send().map_err(|e| {
+        if e.is_timeout() {
+            CANCELED.to_owned()
+        } else {
+            redact(&e)
+        }
+    })?;
     let status = response.status();
     let headers: Vec<(String, String)> = response
         .headers()
@@ -190,18 +328,24 @@ pub fn fetch(
     response
         .take(MAX_BYTES + 1)
         .read_to_end(&mut body)
-        .map_err(|e| redact(&e))?;
+        .map_err(|e| {
+            if timed_out(&e) {
+                CANCELED.to_owned()
+            } else {
+                redact(&e)
+            }
+        })?;
     if body.len() as u64 > MAX_BYTES {
-        return Err(format!(
-            "Response larger than {} MB",
-            MAX_BYTES / (1024 * 1024)
-        ));
+        return Err(format!("Response larger than {} MB", MAX_BYTES / (1024 * 1024)).into());
     }
     if status.is_client_error() || status.is_server_error() {
-        return Err(format!(
-            "Error transferring {host} - server replied: {}",
-            status.canonical_reason().unwrap_or("error")
-        ));
+        return Err(FetchError {
+            reason: format!(
+                "Error transferring {host} - server replied: {}",
+                status.canonical_reason().unwrap_or("error")
+            ),
+            body,
+        });
     }
     let routing = headers
         .iter()
@@ -240,19 +384,20 @@ pub fn http_get_via(
     insecure: bool,
     route: Result<Option<MixedProxy>, String>,
 ) -> Result<HttpResponse, String> {
-    http_get_progress(
+    get(
         url,
         headers,
         max_bytes,
         user_agent,
         insecure,
         route,
+        (HTTP_GET_IDLE, false),
         &mut |_, _| {},
     )
 }
 
-/// `http_get_via`, telling `progress` the bytes received so far and the total the server announced
-/// (`QNetworkReply::downloadProgress`), after each read.
+/// `DownloadAsset`'s GET: `http_get_via` with a 30 s idle timeout ("Download stalled"), telling `progress` the
+/// bytes received so far and the total the server announced (`QNetworkReply::downloadProgress`), after each read.
 pub fn http_get_progress(
     url: &str,
     headers: &[(&str, String)],
@@ -262,13 +407,47 @@ pub fn http_get_progress(
     route: Result<Option<MixedProxy>, String>,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<HttpResponse, String> {
+    get(
+        url,
+        headers,
+        max_bytes,
+        user_agent,
+        insecure,
+        route,
+        (DOWNLOAD_ASSET_IDLE, true),
+        progress,
+    )
+}
+
+/// `DownloadAsset`'s answer to its idle timeout firing.
+fn stalled(idle: Duration) -> String {
+    format!(
+        "Download stalled: no data arrived for {} seconds.",
+        idle.as_secs()
+    )
+}
+
+/// A GET that fails once no data arrives for `idle` (Qt's transfer timeout); for an asset download (`asset`),
+/// that failure reads "Download stalled".
+#[allow(clippy::too_many_arguments)]
+fn get(
+    url: &str,
+    headers: &[(&str, String)],
+    max_bytes: u64,
+    user_agent: &str,
+    insecure: bool,
+    route: Result<Option<MixedProxy>, String>,
+    (idle, asset): (Duration, bool),
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<HttpResponse, String> {
     install_crypto();
     let host = url_host(url);
     let proxy = route?;
     let builder = reqwest::blocking::Client::builder()
         .user_agent(user_agent.to_owned())
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(60))
+        .connect_timeout(idle)
+        // Per request and per read of the body (see `fetch`): an idle timeout.
+        .timeout(idle)
         .tls_danger_accept_invalid_certs(insecure);
     let client = with_proxy(builder, proxy.as_ref())?
         .build()
@@ -278,7 +457,13 @@ pub fn http_get_progress(
         request = request.header(*name, value);
     }
     let redact = |e: &dyn std::fmt::Display| e.to_string().replace(url, &host);
-    let response = request.send().map_err(|e| redact(&e))?;
+    let response = request.send().map_err(|e| {
+        if asset && e.is_timeout() {
+            stalled(idle)
+        } else {
+            redact(&e)
+        }
+    })?;
     let status = response.status().as_u16();
     let response_headers: Vec<(String, String)> = response
         .headers()
@@ -303,6 +488,7 @@ pub fn http_get_progress(
                 progress(body.len() as u64, total);
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if asset && timed_out(&e) => return Err(stalled(idle)),
             Err(e) => return Err(redact(&e)),
         }
     }
@@ -315,4 +501,109 @@ pub fn http_get_progress(
         ));
     }
     Ok((status, response_headers, body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urls_become_hosts() {
+        let url = "https://panel.example.com/sub/SECRET?x=1";
+        assert_eq!(
+            without_urls(
+                &format!("Error transferring {url} - server replied: Not Found"),
+                url
+            ),
+            "Error transferring panel.example.com - server replied: Not Found"
+        );
+        assert_eq!(
+            without_urls(
+                "see <a href=\"http://other.example.org/token/abc\">here</a> or 1ftp://h.net/x y",
+                url
+            ),
+            "see <a href=\"other.example.org\">here</a> or 1h.net y"
+        );
+        assert_eq!(without_urls("bad mailto://", url), "bad mailto://");
+        assert_eq!(without_urls("odd x://", url), "odd x://");
+        assert_eq!(without_urls("file:///etc/passwd", url), "\u{2026}");
+        assert_eq!(without_urls("ünï http://h.io/ä ok", url), "ünï h.io ok");
+    }
+
+    /// A server that sends its headers and a few bytes, then nothing.
+    fn stalling_server() -> String {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let _ = std::io::Read::read(&mut stream, &mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nabc",
+                );
+                let _ = stream.flush();
+                held.push(stream);
+            }
+        });
+        format!("http://{addr}/asset")
+    }
+
+    #[test]
+    fn idle_timeouts_end_stalled_transfers() {
+        let url = stalling_server();
+        let started = std::time::Instant::now();
+        let asset = get(
+            &url,
+            &[],
+            1 << 20,
+            "t",
+            false,
+            Ok(None),
+            (Duration::from_secs(1), true),
+            &mut |_, _| {},
+        );
+        assert_eq!(
+            asset.err().as_deref(),
+            Some("Download stalled: no data arrived for 1 seconds.")
+        );
+        let plain = get(
+            &url,
+            &[],
+            1 << 20,
+            "t",
+            false,
+            Ok(None),
+            (Duration::from_secs(1), false),
+            &mut |_, _| {},
+        );
+        assert!(plain.is_err());
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_failed_route_is_logged_like_a_failed_request() {
+        let lines = std::cell::RefCell::new(Vec::new());
+        let identity = RequestIdentity::default();
+        let got = fetch_logged(
+            "https://h.example/s",
+            "G",
+            &identity,
+            false,
+            Err("Request with proxy but no profile started.".into()),
+            &|l| lines.borrow_mut().push(l),
+        );
+        assert_eq!(
+            got.err().as_deref(),
+            Some("Request with proxy but no profile started.")
+        );
+        assert_eq!(
+            lines.into_inner(),
+            [
+                ">>>>>>>> Requesting subscription: G",
+                "<<<<<<<< Requesting subscription G error: Request with proxy but no profile started.\n"
+            ]
+        );
+    }
 }

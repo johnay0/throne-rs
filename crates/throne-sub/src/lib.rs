@@ -21,8 +21,8 @@ use throne_model::{Profile, Settings, parse_subscription};
 
 pub use device::device_details;
 pub use fetch::{
-    FetchOptions, Fetched, HttpResponse, MixedProxy, RequestState, fetch, http_get,
-    http_get_progress, http_get_via, request_route, url_host,
+    FetchError, FetchOptions, Fetched, HttpResponse, MixedProxy, RequestState, fetch, fetch_logged,
+    http_get, http_get_progress, http_get_via, request_route, url_host, without_urls,
 };
 pub use post::{AfterTest, after_country_test, after_url_test};
 
@@ -128,6 +128,9 @@ pub struct Context<'a> {
     /// Whether the caller runs the exit-country test the country rules wait for (`countryTester`): without
     /// one, the rules decide on the countries already known.
     pub country_tester: bool,
+    /// `MW_show_log` while the refresh runs, for its first line (">>>>>>>> Requesting subscription"); the lines
+    /// after it come in [`UpdateOutcome::log`], in 1.4.5's order. Without one, the first line is there too.
+    pub log: Option<&'a dyn Fn(&str)>,
 }
 
 /// `RequestUsesMixedInbound`: whether downloads go through the running profile, or cannot be made.
@@ -204,23 +207,65 @@ fn refresh_group(db: &mut Database, ctx: &Context<'_>, gid: i64) -> UpdateOutcom
             .add_fatal(&format!("Could not download the subscription: {e}"));
         outcome
     };
-    let proxy = match route_download(ctx) {
-        Ok(p) => p,
-        Err(e) => return fetch_failed(e),
+    let url = group.url.trim().to_owned();
+    // The first line shows while the download runs; the rest keep their place among the refresh's lines.
+    let lines = std::cell::RefCell::new(Vec::new());
+    let log = |line: String| match ctx.log {
+        Some(live) if lines.borrow().is_empty() && line.starts_with(">>>>>>>> ") => live(&line),
+        _ => lines.borrow_mut().push(line),
     };
-    let options = FetchOptions {
-        insecure: ctx.settings.net_insecure,
-        proxy,
-    };
-    let fetched = match fetch(group.url.trim(), &identity, &options) {
+    let fetched = fetch_logged(
+        &url,
+        &group.name,
+        &identity,
+        ctx.settings.net_insecure,
+        route_download(ctx),
+        &log,
+    );
+    let lines = lines.into_inner();
+    let fetched = match fetched {
         Ok(f) => f,
-        Err(e) => return fetch_failed(e.to_string()),
+        Err(e) => {
+            let mut outcome = fetch_failed(e);
+            outcome.log = lines;
+            return outcome;
+        }
     };
     let mut outcome = UpdateOutcome {
         gid,
         name: group.name.clone(),
+        log: lines,
         ..Default::default()
     };
+    // `applyRefresh` reads the group as it is now: a URL edited during the download discards the result.
+    let group = match db.group(gid) {
+        Ok(Some(g)) => g,
+        Ok(None) => {
+            return UpdateOutcome {
+                log: outcome.log,
+                ..UpdateOutcome::fail(
+                    gid,
+                    Failure::NoGroup,
+                    format!("Group {gid} does not exist."),
+                )
+            };
+        }
+        Err(e) => {
+            return UpdateOutcome {
+                log: outcome.log,
+                ..UpdateOutcome::fail(gid, Failure::Database, e.to_string())
+            };
+        }
+    };
+    if group.url.trim() != url {
+        outcome.log.push(format!(
+            "The URL of {} changed during the update, so the result was discarded.",
+            group.name
+        ));
+        outcome.failure = Some(Failure::Fetch);
+        outcome.error = "The subscription URL changed during the update.".into();
+        return outcome;
+    }
     // "off" means the header carries nothing; the link may then sit in the body instead.
     let import_route = group.import_sub_route;
     let mut routing = fetched.routing.clone();
@@ -494,6 +539,9 @@ fn apply_refresh(
     let mut filtered_out = 0;
     let keyed = country_rules || !cleared;
     let mut arrived: HashSet<Vec<u8>> = HashSet::new();
+    result
+        .log
+        .push(">>>>>>>> Processing subscription data...".into());
     for mut p in arrivals {
         let mut key = Vec::new();
         if filter.active() {
@@ -551,6 +599,9 @@ fn apply_refresh(
     for (k, id) in fresh_entry.iter().zip(ids) {
         entries[*k].id = id;
     }
+    result
+        .log
+        .push(">>>>>>>> Process complete, applying...".into());
     group = db.group(gid)?.unwrap_or(group);
 
     let mut change = String::new();
