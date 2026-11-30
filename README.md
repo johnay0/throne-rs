@@ -1,6 +1,6 @@
 # throne-rs
 
-A rewrite of [Throne](https://github.com/throneproj/Throne)'s app in Rust with a [Slint](https://slint.dev) UI.
+A rewrite of [Throne](https://github.com/throneproj/Throne)'s app in Rust, with an [egui](https://github.com/emilk/egui) UI.
 Throne's Go core (`ThroneCore`, which runs sing-box and xray) is kept as a sidecar and used unchanged.
 
 **Status: 0.1 scaffold.** Not a replacement for Throne yet. The goal is that **throne-rs 1.0.0 has the same
@@ -29,9 +29,9 @@ curl through the mixed inbound (`Throne --smoke LINK`).
 | `throne-model` | Profile/group model, share-link and subscription import | `src/configs/outbounds`, `src/configs/common`, `src/configs/sub` |
 | `throne-db` | SQLite persistence, schema-compatible | `src/database` |
 | `throne-config` | sing-box config generation | `src/configs/generate*.cpp` |
-| `throne-app` | The `Throne` binary: Slint UI and controller | `src/ui`, `src/engine` |
+| `throne-app` | The `Throne` binary: egui UI and controller | `src/ui`, `src/engine` |
 
-Engine crates never depend on Slint, matching Throne's own engine/UI boundary, so headless mode and the
+Engine crates never depend on the UI toolkit, matching Throne's own engine/UI boundary, so headless mode and the
 remote API can reuse them later.
 
 ## Build

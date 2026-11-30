@@ -23,7 +23,8 @@ for bin in Throne ThroneCore thronectl; do
     [ -x "$SRC_DIR/$bin" ] || { echo "$SRC_DIR has no $bin" >&2; exit 1; }
 done
 
-# Throne links only glibc and fontconfig; Slint/winit dlopen the X11, Wayland, xkbcommon and EGL/GL libraries below.
+# Throne links only glibc; winit and glutin dlopen the X11, Wayland, xkbcommon and EGL/GL libraries below, and
+# fontconfig brings the system fonts the UI loads.
 # ca-certificates: ThroneCore and subscription downloads use the system roots.
 DEPENDS="desktop-file-utils, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrender1, libxcb1, libwayland-client0, libwayland-egl1, libegl1, libgl1, ca-certificates"
 

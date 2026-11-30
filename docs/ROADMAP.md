@@ -12,7 +12,7 @@ database 8k, sys 6k, API 5k, other 14k, headers/forms 43k). The Go core (~25k li
 - **Differential tests over hand-written expectations.** Build Throne 1.4.5 once in CI, run it with
   `-dump-configs` on a corpus, and diff throne-rs's output against it. Port a module, turn its diff green.
 - **No silent gaps.** Anything not ported fails loudly ("not supported by throne-rs yet"), never half-works.
-- **Engine/UI split, as in Throne.** Engine crates never depend on Slint; headless mode and the API reuse them.
+- **Engine/UI split, as in Throne.** Engine crates never depend on the UI toolkit (egui since 2026-11-30, Slint before); headless mode and the API reuse them.
 
 ## Milestones
 
@@ -40,4 +40,4 @@ database 8k, sys 6k, API 5k, other 14k, headers/forms 43k). The Go core (~25k li
 4. **Throne API crypto** (custom handshake + ChaCha20-Poly1305) must interoperate with existing clients;
    test against thronectl from the start of 0.8.
 5. **Translations**: deferred past 1.0.0, zh_CN and ru_RU as well as Persian (fa_IR, RTL). The UI keeps its
-   texts marked (`@tr` in Slint, `i18n::tr` in Rust), so 1.4.5's `.ts` catalogs can be converted later.
+   texts marked (`i18n::tr`), so 1.4.5's `.ts` catalogs can be converted later.

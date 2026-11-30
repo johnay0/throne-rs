@@ -67,7 +67,7 @@ the legacy cores use MetaCubeX/go's rolling `build` release, which is not pinned
 **Not produced.**
 
 - *`-system-qt` deb and rpm (4 assets).* These differ from the regular packages only in using the distribution's Qt
-  instead of a bundled one. throne-rs uses Slint and bundles no toolkit libraries, so the regular packages already
+  instead of a bundled one. throne-rs uses egui and bundles no toolkit libraries, so the regular packages already
   depend only on system libraries; a second variant would be identical.
 - *`windowslegacy64.zip` (Windows 7/8, x64).* Rust's supported Windows targets need Windows 10. The Windows 7
   targets (`x86_64-win7-windows-msvc`) are tier 3: nightly only, with `-Z build-std`, and no guarantee that the
@@ -76,7 +76,8 @@ the legacy cores use MetaCubeX/go's rolling `build` release, which is not pinned
 **Produced, but different.**
 
 - *No Qt.* The Linux zip has no `usr/lib` or `usr/plugins`, the `.app` has no `Frameworks` or `PlugIns`. `Throne`
-  links only glibc and fontconfig; Slint and winit load the X11, Wayland, xkbcommon and EGL/GL libraries at run time.
+  links only glibc; winit and glutin load the X11, Wayland, xkbcommon and EGL/GL libraries at run time, and the UI
+  reads the system's fonts (fontconfig's defaults on Linux).
 - *Updater.* 1.4.5's zips carry throneproj/updater's latest release (unpinned). throne-rs builds its own
   (`tools/updater`): Throne downloads the release zip into `config/Throne.zip`, starts `updater <zip> <pid>` and
   exits; the updater waits for it, unpacks `Throne/` over the install folder (renaming each file into place) and

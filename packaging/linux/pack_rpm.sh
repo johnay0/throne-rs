@@ -22,7 +22,7 @@ for bin in Throne ThroneCore thronectl; do
     [ -x "$SRC_DIR/$bin" ] || { echo "$SRC_DIR has no $bin" >&2; exit 1; }
 done
 
-# Fedora/RHEL name first, then openSUSE. Throne links only glibc and fontconfig; Slint/winit dlopen the rest.
+# Fedora/RHEL name first, then openSUSE. Throne links only glibc; winit and glutin dlopen the rest. fontconfig brings the system fonts the UI loads.
 DEPENDS=$(cat <<'EOF'
 Requires: (fontconfig or libfontconfig1)
 Requires: (freetype or libfreetype6)
