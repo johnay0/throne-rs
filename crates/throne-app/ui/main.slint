@@ -22,13 +22,13 @@ import { WebDavOverlay, WebDavForm } from "webdav_dialog.slint";
 import { OtpManager, OtpRow, OtpForm } from "otp_manager.slint";
 import { VpnAuthDialog, VpnAuthView, VpnAuthField } from "vpn_auth_dialog.slint";
 import { TrafficStats, TrafficBar } from "traffic_stats.slint";
-import { AutoSelectorDialog } from "auto_selector.slint";
+import { AutoSelectorDialog, AsView, AsColumn, AsRow, AsCell } from "auto_selector.slint";
 import { RouteLookupDialog } from "route_lookup.slint";
 import { ProcessPickerDialog, PickerRow } from "process_picker.slint";
 import { TextViewer } from "text_viewer.slint";
 import { GroupAdvancedDialog, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType } from "group_advanced.slint";
 import { SubscriptionCard, SubscriptionDetails, SubCard, SubDetailRow } from "sub_card.slint";
-import { UpdateDialog } from "update_dialog.slint";
+import { UpdateDialog, NoteLine } from "update_dialog.slint";
 import { WarpFinderDialog } from "warp_finder.slint";
 import { CommandPaletteDialog, PaletteRow } from "palette.slint";
 import { DataView, DataLine, DataSpan } from "data_view.slint";
@@ -44,7 +44,7 @@ import { TrayPicker, PickerItem, TrayPickerView } from "tray_picker.slint";
 import { LogPane, LogCorner, LogRow, LogSpan, LogPaneState } from "log_pane.slint";
 import { ConnectionsPane, ConnCorner, ConnRow, ConnPaneState, ConnRulesDialog, ConnRulesState, ConnMenu, ConnHeaderMenu, RuleBox } from "connections_pane.slint";
 export { LogRow, LogSpan, LogPaneState, ConnRow, ConnPaneState, ConnRulesState, ConnMenu, ConnHeaderMenu, RuleBox }
-export { ChoiceButton, AboutView, PickerItem, TrayPickerView }
+export { ChoiceButton, AboutView, PickerItem, TrayPickerView, NoteLine, AsView, AsColumn, AsRow, AsCell }
 export { GroupDialogData, SettingRow, ManagedGroup, GraphLine, RouteRow, StatRow, BackupParts, WebDavForm, OtpRow, OtpForm, DataLine, DataSpan, ProfileFormSection, ProfileFormRow, PaletteRow, SubCard, SubDetailRow, GroupAdvancedForm, GroupAdvancedView, GroupAdvancedType, ChainView, ChainHopRow, TrafficBar }
 export { RouteEditorView, ReRow, ReChip, ReChipLine, ReMenuItem, ReLeaf, ReIssue, ReRulePane, ReEntry, ReQuickPane, ReEndpointPane, ReEndpointRow, ReHeader, ReDns, RePickerRow }
 export { JsonPaneView, JsonProblem, JsonOutlineRow, JsonCompletionItem }
@@ -290,7 +290,7 @@ export component MainWindow inherits Window {
     // The update offer.
     in-out property <string> update-title: "";
     in property <string> update-heading;
-    in property <string> update-notes;
+    in property <[NoteLine]> update-notes;
     in property <string> update-notice;
     in property <bool> update-can-update;
     // `actionCheck_For_Update` is disabled without an updater beside Throne.
@@ -356,10 +356,7 @@ export component MainWindow inherits Window {
     in property <[[StandardListViewItem]]> rt-steps;
     // Auto Selector Stats.
     in-out property <bool> as-open: false;
-    in property <string> as-headline;
-    in property <string> as-detail;
-    in property <string> as-footer;
-    in property <[[StandardListViewItem]]> as-rows;
+    in property <AsView> as-view;
     in-out property <int> as-row: -1;
     in-out property <bool> as-only-problems;
     // Traffic Statistics.
@@ -1101,6 +1098,7 @@ export component MainWindow inherits Window {
         notice: root.update-notice;
         can-update: root.update-can-update;
         clicked(what) => { root.update-title = ""; root.action("update_" + what); }
+        link(url) => { root.action("update_link:" + url); }
     }
 
     if root.sub-details-title != "": SubscriptionDetails {
@@ -1163,10 +1161,7 @@ export component MainWindow inherits Window {
     }
 
     if root.as-open: AutoSelectorDialog {
-        headline: root.as-headline;
-        detail: root.as-detail;
-        footer: root.as-footer;
-        rows: root.as-rows;
+        view: root.as-view;
         current-row <=> root.as-row;
         only-problems <=> root.as-only-problems;
         clicked(what) => { root.action("as_" + what); }
@@ -1183,6 +1178,7 @@ export component MainWindow inherits Window {
         summary: root.stats-summary;
         tab <=> root.stats-tab;
         refresh => { root.action("traffic_stats_refresh"); }
+        sort(table, column, ascending) => { root.action("traffic_stats_sort:" + table + ":" + column + ":" + (ascending ? "1" : "0")); }
         closed => { root.stats-open = false; }
     }
 

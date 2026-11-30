@@ -99,11 +99,10 @@ pub fn download_geo(
     path: &std::path::Path,
     settings: &throne_model::Settings,
 ) -> Result<(), String> {
-    let outcome = throne_sub::http_get_via(
+    let outcome = crate::data_view::download_reporting(
+        name,
         url,
-        &[],
         512 * 1024 * 1024,
-        throne_sub::DEFAULT_USER_AGENT,
         settings.net_insecure,
         crate::net::route(settings, false),
     )

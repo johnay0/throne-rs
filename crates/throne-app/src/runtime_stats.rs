@@ -214,9 +214,76 @@ impl Egress {
     }
 }
 
+/// `runtimeProcessName`'s text: the process, with its privilege in brackets when it has one.
+pub fn process_name(name: &str, privilege: &str) -> String {
+    if privilege.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} ({privilege})")
+    }
+}
+
+/// `runtimeThronePrivilege`: "Admin" for an elevated Throne on Windows, "root" for euid 0 elsewhere.
+pub fn throne_privilege() -> String {
+    #[cfg(windows)]
+    {
+        static ELEVATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *ELEVATED.get_or_init(crate::preflight::windows_elevated) {
+            crate::i18n::tr("Admin")
+        } else {
+            String::new()
+        }
+    }
+    #[cfg(unix)]
+    {
+        if rustix::process::geteuid().is_root() {
+            "root".to_owned()
+        } else {
+            String::new()
+        }
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        String::new()
+    }
+}
+
+/// `runtimeCorePrivilege`: from the running core's privilege report (`KnownCapabilities`); a Linux core can hold
+/// the Tun capabilities as the user, and only a root one may run the kill switch.
+pub fn core_privilege(report: Option<&throne_engine::Capabilities>) -> String {
+    let Some(report) = report.filter(|r| r.privileged) else {
+        return String::new();
+    };
+    if cfg!(windows) {
+        crate::i18n::tr("Admin")
+    } else if cfg!(target_os = "linux") && !report.kill_switch.unwrap_or(true) {
+        crate::i18n::tr("capabilities")
+    } else {
+        "root".to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn privilege_labels() {
+        assert_eq!(process_name("Throne", ""), "Throne");
+        assert_eq!(process_name("Core", "root"), "Core (root)");
+        assert_eq!(core_privilege(None), "");
+        let mut report = throne_engine::Capabilities::default();
+        assert_eq!(core_privilege(Some(&report)), "");
+        report.privileged = true;
+        assert_eq!(
+            core_privilege(Some(&report)),
+            if cfg!(windows) { "Admin" } else { "root" }
+        );
+        report.kill_switch = Some(false);
+        if cfg!(target_os = "linux") {
+            assert_eq!(core_privilege(Some(&report)), "capabilities");
+        }
+    }
 
     #[test]
     fn durations() {

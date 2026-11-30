@@ -21,8 +21,8 @@ use throne_model::{Profile, Settings, parse_subscription};
 
 pub use device::device_details;
 pub use fetch::{
-    FetchOptions, Fetched, MixedProxy, RequestState, fetch, http_get, http_get_via, request_route,
-    url_host,
+    FetchOptions, Fetched, HttpResponse, MixedProxy, RequestState, fetch, http_get,
+    http_get_progress, http_get_via, request_route, url_host,
 };
 pub use post::{AfterTest, after_country_test, after_url_test};
 

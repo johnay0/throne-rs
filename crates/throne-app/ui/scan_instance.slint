@@ -127,11 +127,51 @@ export component ScanInstanceDialog inherits Rectangle {
                     Text { text: @tr("Concurrency"); vertical-alignment: center; }
                     VerticalLayout {
                         spacing: 2px;
-                        LineEdit {
-                            text <=> root.concurrency;
-                            placeholder-text: root.view.concurrency-placeholder;
-                            enabled: root.view.settings-enabled;
-                            edited => { root.action("scan_dirty"); }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            LineEdit {
+                                text <=> root.concurrency;
+                                placeholder-text: root.view.concurrency-placeholder;
+                                enabled: root.view.settings-enabled;
+                                edited => { root.action("scan_dirty"); }
+                            }
+                            // `kScanInstanceConcurrencyPresets`, offered as the field's completer is.
+                            presets-button := Button {
+                                text: "▾";
+                                width: 32px;
+                                enabled: root.view.settings-enabled;
+                                clicked => { presets.show(); }
+                            }
+                        }
+                        presets := PopupWindow {
+                            x: presets-button.x;
+                            y: presets-button.y + presets-button.height;
+                            width: 80px;
+                            Rectangle {
+                                background: Palette.alternate-background;
+                                border-color: Palette.border;
+                                border-width: 1px;
+                                border-radius: 4px;
+                                VerticalLayout {
+                                    padding: 2px;
+                                    for preset in ["8", "16", "32", "64", "128", "256"]: Rectangle {
+                                        height: 24px;
+                                        background: preset-touch.has-hover ? Palette.selection-background : transparent;
+                                        preset-touch := TouchArea {
+                                            clicked => {
+                                                root.concurrency = preset;
+                                                root.action("scan_dirty");
+                                            }
+                                        }
+                                        Text {
+                                            x: 8px;
+                                            text: preset;
+                                            vertical-alignment: center;
+                                            color: preset-touch.has-hover ? Palette.selection-foreground : Palette.alternate-foreground;
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if root.view.concurrency-error != "": Text { text: root.view.concurrency-error; color: #e5484d; font-size: 11px; }
                     }

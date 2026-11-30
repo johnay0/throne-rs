@@ -1,53 +1,183 @@
-// `DialogAutoSelector`: the running auto selector's members, best first, and the choices it allows.
-import { Button, CheckBox, StandardTableView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+// `DialogAutoSelector`: the running auto selector's members (sortable by any column, best rank first), the
+// choices it allows, and the footer on what it is doing.
+import { Button, CheckBox, ListView, VerticalBox, HorizontalBox, Palette } from "std-widgets.slint";
+import { TipArea } from "service_icons.slint";
+
+// A shown column: its title, which column it is (`auto_selector_view::Column`), its width, and whether it
+// takes the room left over.
+export struct AsColumn {
+    title: string,
+    column: int,
+    width: length,
+    stretch: float,
+}
+
+export struct AsCell {
+    text: string,
+    tip: string,
+}
+
+export struct AsRow {
+    cells: [AsCell],
+    // Carrying traffic: its name in bold.
+    selected: bool,
+    // The user's choice: its name in italics, and Use this profile has nothing to do.
+    pinned: bool,
+}
+
+export struct AsView {
+    headline: string,
+    detail: string,
+    footer: string,
+    columns: [AsColumn],
+    rows: [AsRow],
+    // Into `columns`' `column`.
+    sort-column: int,
+    sort-ascending: bool,
+    // A selector runs (Check all now), and a profile is pinned (Back to automatic).
+    running: bool,
+    has-pin: bool,
+}
+
+component HeaderCell inherits Rectangle {
+    in property <string> text;
+    in property <bool> sorted;
+    in property <bool> ascending;
+    callback clicked();
+    height: 26px;
+    background: Palette.alternate-background;
+    TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        Text {
+            text: root.text + (root.sorted ? (root.ascending ? " ▲" : " ▼") : "");
+            vertical-alignment: center;
+            font-weight: 600;
+            overflow: elide;
+        }
+    }
+}
+
+// A button with a tool tip (`setToolTip`).
+component TipButton inherits TipArea {
+    in property <string> text;
+    in property <bool> active: true;
+    callback activated();
+    width: button.preferred-width;
+    height: button.preferred-height;
+    button := Button {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        enabled: root.active;
+        clicked => { root.activated(); }
+    }
+}
 
 export component AutoSelectorDialog inherits Rectangle {
-    in property <string> headline;
-    in property <string> detail;
-    in property <string> footer;
-    in property <[[StandardListViewItem]]> rows;
+    in property <AsView> view;
     in-out property <int> current-row: -1;
     in-out property <bool> only-problems;
-    // "pin", "release", "recheck", "filter".
+    // "pin", "release", "recheck", "filter", "sort:<column>".
     callback clicked(string);
     callback closed();
+
+    property <bool> highlighted: root.current-row >= 0 && root.current-row < root.view.rows.length;
 
     background: #00000080;
     TouchArea { }
     Rectangle {
-        width: min(980px, parent.width - 40px);
+        width: min(1100px, parent.width - 40px);
         height: parent.height - 40px;
         background: Palette.background;
         border-radius: 6px;
         VerticalBox {
             Text { text: @tr("Auto Selector Stats"); font-weight: 700; }
-            Text { text: root.headline; wrap: word-wrap; }
-            if root.detail != "": Text { text: root.detail; wrap: word-wrap; color: Palette.foreground.transparentize(0.35); }
+            Text { text: root.view.headline; wrap: word-wrap; font-weight: 600; }
+            if root.view.detail != "": Text { text: root.view.detail; wrap: word-wrap; color: Palette.foreground.transparentize(0.35); }
             HorizontalBox {
                 padding: 0;
                 CheckBox { text: @tr("Only show profiles with problems"); checked <=> root.only-problems; toggled => { root.clicked("filter"); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: @tr("Use this profile"); clicked => { root.clicked("pin"); } }
-                Button { text: @tr("Back to automatic"); clicked => { root.clicked("release"); } }
-                Button { text: @tr("Check all now"); clicked => { root.clicked("recheck"); } }
+                TipButton {
+                    text: @tr("Use this profile");
+                    tip: @tr("Prefer the selected profile over the ranking while it works.");
+                    active: root.highlighted && !root.view.rows[root.current-row].pinned;
+                    activated => { root.clicked("pin"); }
+                }
+                TipButton {
+                    text: @tr("Back to automatic");
+                    tip: @tr("Stop preferring a particular profile and let the ranking decide again.");
+                    active: root.view.has-pin;
+                    activated => { root.clicked("release"); }
+                }
+                TipButton {
+                    text: @tr("Check all now");
+                    tip: @tr("Re-measure every running profile now.");
+                    active: root.view.running;
+                    activated => { root.clicked("recheck"); }
+                }
             }
-            StandardTableView {
+            Rectangle {
                 vertical-stretch: 1;
-                width: 100%;
-                columns: [
-                    { title: "#", min-width: 36px },
-                    { title: @tr("Profile"), min-width: 180px },
-                    { title: @tr("Status"), min-width: 90px },
-                    { title: @tr("Latency"), min-width: 90px },
-                    { title: @tr("Checks"), min-width: 90px },
-                    { title: @tr("Connects"), min-width: 90px },
-                    { title: @tr("Last OK"), min-width: 90px },
-                    { title: @tr("Notes"), min-width: 200px },
-                ];
-                rows: root.rows;
-                current-row <=> root.current-row;
+                border-width: 1px;
+                border-color: Palette.border;
+                VerticalLayout {
+                    padding: 1px;
+                    HorizontalLayout {
+                        // The list's scroll bar.
+                        padding-right: 12px;
+                        for c in root.view.columns: HeaderCell {
+                            min-width: c.width;
+                            preferred-width: c.width;
+                            max-width: c.stretch > 0 ? 100000px : c.width;
+                            horizontal-stretch: c.stretch;
+                            text: c.title;
+                            sorted: c.column == root.view.sort-column;
+                            ascending: root.view.sort-ascending;
+                            clicked => { root.clicked("sort:" + c.column); }
+                        }
+                    }
+                    ListView {
+                        vertical-stretch: 1;
+                        for r[idx] in root.view.rows: Rectangle {
+                            height: 26px;
+                            background: idx == root.current-row ? Palette.selection-background
+                                : Math.mod(idx, 2) == 1 ? Palette.alternate-background : transparent;
+                            HorizontalLayout {
+                                padding-right: 12px;
+                                for c[col] in root.view.columns: Rectangle {
+                                    min-width: c.width;
+                                    preferred-width: c.width;
+                                    max-width: c.stretch > 0 ? 100000px : c.width;
+                                    horizontal-stretch: c.stretch;
+                                    Text {
+                                        x: 6px;
+                                        width: parent.width - 12px;
+                                        text: col < r.cells.length ? r.cells[col].text : "";
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        font-weight: c.column == 2 && r.selected ? 700 : 400;
+                                        font-italic: c.column == 2 && r.pinned;
+                                        color: idx == root.current-row ? Palette.selection-foreground : Palette.foreground;
+                                    }
+                                    // The cell's tool tip; a press selects the row, a double click uses its profile.
+                                    TipArea {
+                                        tip: col < r.cells.length ? r.cells[col].tip : "";
+                                        clicked => { root.current-row = idx; }
+                                        double-clicked => {
+                                            root.current-row = idx;
+                                            root.clicked("pin");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            if root.footer != "": Text { text: root.footer; wrap: word-wrap; }
+            if root.view.footer != "": Text { text: root.view.footer; wrap: word-wrap; }
             HorizontalBox {
                 alignment: end;
                 padding: 0;
