@@ -284,3 +284,25 @@ checked) found these. The "other dialogs ⬜" in the Settings row turned out to 
   code, quotes, rules and tables as lines; inline emphasis is dropped, a block's bold only when all of it is bold; a
   block's http(s) links follow it as clickable lines, a block that is only a link is that link); the data view's download
   panel fed by the geo-asset, dashboard and self-update downloads ✅.
+
+## Gaps found by the third audit (2026-11-30)
+
+A pass over 1.4.5's non-UI code (engine, API, database, configs, global, sys, headless) for runtime behaviour found these.
+
+- Subscriptions: updates serialised on one queue, a group already queued logged and not updated twice, API callers joined
+  to the pending update, Update all refused while a batch runs, `409 busy` ⬜; a URL edited during an update discards the
+  result ⬜; the `>>>>>>>> Requesting subscription` / error-with-body / finished / interval / processing log lines ⬜;
+  1.4.5's idle timeouts (10 s for subscriptions, 30 s with "Download stalled" for assets) instead of total ones ⬜.
+- Groups: deleting a group deletes the routing profiles its subscription provided (and moves `current_route_id` off them)
+  ⬜.
+- Tests: `vpn_endpoint_tags` and connect-only latency for OpenVPN/OpenConnect in batch URL tests, the DNS-tunnel startup
+  allowance in batch RPC timeouts ⬜; API-started URL tests run the end-of-session steps (auto clear unavailable,
+  inconclusive report) ⬜; the per-profile test error lines and "… for batch done." in the user log ⬜.
+- Start/stop: an extra core exiting stops the profile ⬜; the core log flood cap (`max_log_line` per second) ⬜; the
+  Starting/Stopping/Failed banner lines, BuildConfig/LoadConfig errors, stopping the profile's tests before Stop ⬜;
+  a start refused while another start or stop is in flight ("Another profile is starting...") ⬜; the privilege probe's
+  5 s timeout, two retries and "elevated:" line ⬜; IPC failure lines in the user log ⬜.
+- Headless: data directory creation (0700) and vetting (refused as root when group/world-writable or via another user's
+  symlink, write test) ⬜; `EXIT 78` for an unusable database ⬜; `RELOADING=1` for an exec restart under systemd ⬜;
+  `HeadlessPolicy`'s log lines ⬜.
+- API: key file mode check (own default narrowed to 0600, an operator's warned about) and a stale `api.key.new` removed ⬜.
