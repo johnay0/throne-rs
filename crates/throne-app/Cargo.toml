@@ -23,15 +23,15 @@ egui_extras = "0.37"
 fontdb = "0.24"
 # The Service Check logos (`views/main_area/service_icons.rs`) from their SVG path data.
 resvg = { version = "0.47", default-features = false }
-throne-api = { version = "1.0.1", path = "../throne-api" }
-throne-config = { version = "1.0.1", path = "../throne-config" }
-throne-engine = { version = "1.0.1", path = "../throne-engine" }
-throne-db = { version = "1.0.1", path = "../throne-db" }
-throne-ipc = { version = "1.0.1", path = "../throne-ipc" }
-throne-model = { version = "1.0.1", path = "../throne-model" }
-throne-sys = { version = "1.0.1", path = "../throne-sys" }
-throne-sub = { version = "1.0.1", path = "../throne-sub" }
-throne-proto = { version = "1.0.1", path = "../throne-proto" }
+throne-api = { version = "1.0.2", path = "../throne-api" }
+throne-config = { version = "1.0.2", path = "../throne-config" }
+throne-engine = { version = "1.0.2", path = "../throne-engine" }
+throne-db = { version = "1.0.2", path = "../throne-db" }
+throne-ipc = { version = "1.0.2", path = "../throne-ipc" }
+throne-model = { version = "1.0.2", path = "../throne-model" }
+throne-sys = { version = "1.0.2", path = "../throne-sys" }
+throne-sub = { version = "1.0.2", path = "../throne-sub" }
+throne-proto = { version = "1.0.2", path = "../throne-proto" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

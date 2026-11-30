@@ -375,5 +375,10 @@ The UI moved from Slint to egui/eframe 0.37 after 1.0.0. The controller is uncha
 - Escape closes most dialogs (as 1.4.5's do); clicks outside a dialog do nothing, as Slint's backdrop swallowed them.
 - Menus the controller fills (the table's header and row menus, the connections menus) open one frame after the right
   click; group tabs that overflow scroll sideways; tool tips show after egui's 0.5 s.
-- Not exercised by hand: clicks, drags, keys, hovers (no input injection on the build machine); each screen was
-  checked in screenshots with the controller's debug actions.
+- Accessibility: every control has a name, and the painted lists and tables (profiles, connections, log, routing
+  rules, routing profiles, IP lists, OTP, process picker, DNS servers, JSON outline, palette, tray picker, …) expose
+  their rows with roles, names and selected/checked/expanded states.
+- Tested headless (egui_kittest, through AccessKit): every overlay, settings tab, route editor tab and main-window tab
+  is drawn and checked for unnamed widgets; clicks, Ctrl/Shift-clicks, right clicks, double clicks, drags and keys on
+  the dialogs, menus, palette, tabs, Start/Stop and the painted lists are checked against the callbacks the
+  controller gets. Each screen was also checked in screenshots with the controller's debug actions.

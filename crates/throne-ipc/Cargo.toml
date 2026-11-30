@@ -9,7 +9,7 @@ rust-version.workspace = true
 [dependencies]
 prost = "0.14.6"
 thiserror = "2.0.21"
-throne-proto = { version = "1.0.1", path = "../throne-proto" }
+throne-proto = { version = "1.0.2", path = "../throne-proto" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "process", "macros"] }
 tracing = "0.1.44"
 uuid = { version = "1.29.3", features = ["v4"] }

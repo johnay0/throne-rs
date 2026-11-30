@@ -12,7 +12,7 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde_json = "1.0.154"
 sha2 = "0.11.2"
 thiserror = "2.0.21"
-throne-model = { version = "1.0.1", path = "../throne-model" }
+throne-model = { version = "1.0.2", path = "../throne-model" }
 uuid = { version = "1.29.3", features = ["v4"] }
 
 [lints]

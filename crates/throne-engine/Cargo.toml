@@ -10,10 +10,10 @@ rust-version.workspace = true
 [dependencies]
 serde_json = "1.0.154"
 thiserror = "2.0.21"
-throne-ipc = { version = "1.0.1", path = "../throne-ipc" }
-throne-model = { version = "1.0.1", path = "../throne-model" }
-throne-proto = { version = "1.0.1", path = "../throne-proto" }
-throne-sys = { version = "1.0.1", path = "../throne-sys" }
+throne-ipc = { version = "1.0.2", path = "../throne-ipc" }
+throne-model = { version = "1.0.2", path = "../throne-model" }
+throne-proto = { version = "1.0.2", path = "../throne-proto" }
+throne-sys = { version = "1.0.2", path = "../throne-sys" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "process"] }
 tracing = "0.1.44"
 
