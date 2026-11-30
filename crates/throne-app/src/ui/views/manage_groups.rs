@@ -5,7 +5,7 @@
 use egui::RichText;
 
 use super::Pending;
-use super::kit_tools::{Btn, Height, bar, body, faded, footer, overlay, small, title};
+use super::kit::{Btn, Height, bar, body, faded, footer, overlay, small, title};
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
 
@@ -114,7 +114,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     match clicked {
         Some("close") => p.manage_groups_open = false,
         Some(what) => chosen = Some((if what == "new" { "new" } else { "update_all" }, -1)),
-        None if close => p.manage_groups_open = false,
+        None if close.escape => p.manage_groups_open = false,
         None => {}
     }
     if let Some((what, id)) = chosen {

@@ -5,8 +5,9 @@
 use egui::{Align, RichText, TextEdit};
 
 use super::Pending;
-use super::kit_tools::{
-    Btn, DANGER, Height, bar, body, button, combo, faded, footer, label_cell, overlay, small, title,
+use super::kit::{
+    Btn, DANGER, Height, bar, body, button, combo_mut, faded, footer, label_cell, overlay, small,
+    title,
 };
 use super::widgets::tr;
 use crate::ui::core::*;
@@ -51,7 +52,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 let kinds = [tr("Manual"), tr("URL")];
                 let changed = ui
                     .add_enabled_ui(v.inputs_enabled, |ui| {
-                        combo(ui, "ipe-kind", label, &kinds, &mut p.ipe_kind, 0.0)
+                        combo_mut(ui, "ipe-kind", label, &kinds, &mut p.ipe_kind, 0.0, true)
                     })
                     .inner;
                 if changed {
@@ -151,7 +152,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     });
     if let Some(a) = clicked {
         actions.push(a);
-    } else if close {
+    } else if close.escape {
         actions.push("ipl_e_cancel");
     }
     for a in actions {

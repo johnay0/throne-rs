@@ -4,7 +4,7 @@
 use egui::{RichText, vec2};
 
 use super::Pending;
-use super::main_area::kit::{self, rgb, transparentize};
+use super::kit::{self, DANGER, Height, transparentize};
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
 
@@ -17,7 +17,8 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let (website, support) = (p.sub_details_website, p.sub_details_support);
     let height =
         (!announcement.is_empty()).then(|| 480.0_f32.min(ctx.content_rect().height() - 40.0));
-    let (clicked, closing) = kit::overlay(ctx, "sub-details", 560.0, height, None, |ui| {
+    let height = height.map_or(Height::Content, Height::Max);
+    let (clicked, closing) = kit::overlay(ctx, "sub-details", 560.0, height, |ui| {
         kit::title(ui, &title);
         for r in &rows {
             ui.horizontal_top(|ui| {
@@ -33,11 +34,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         );
                     },
                 );
-                let color = if r.danger {
-                    rgb(0xe5484d)
-                } else {
-                    pal.foreground
-                };
+                let color = if r.danger { DANGER } else { pal.foreground };
                 ui.add(egui::Label::new(RichText::new(r.text.as_str()).color(color)).wrap());
             });
         }
@@ -61,7 +58,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         }
         let mut clicked = None;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if kit::primary(ui, &tr("Close")).clicked() {
+            if kit::button(ui, &tr("Close"), true, true).clicked() {
                 clicked = Some("close");
             }
             if support && ui.button(tr("Support")).clicked() {

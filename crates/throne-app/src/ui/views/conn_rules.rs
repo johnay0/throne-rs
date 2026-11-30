@@ -5,7 +5,7 @@
 use egui::{Sense, vec2};
 
 use super::Pending;
-use super::main_area::kit::{self, alpha};
+use super::kit::{self, Height, alpha};
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
 
@@ -18,7 +18,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let pal = palette();
     let mut p = w.state.props.borrow_mut();
     let state = p.conn_rules.clone();
-    let (clicked, closing) = kit::overlay(ctx, "conn-rules", 620.0, None, None, |ui| {
+    let (clicked, closing) = kit::overlay(ctx, "conn-rules", 620.0, Height::Content, |ui| {
         let max_h = ctx.content_rect().height() - 120.0;
         egui::ScrollArea::vertical()
             .id_salt("conn-rules-body")
@@ -99,7 +99,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             if ui.button(tr("Cancel")).clicked() {
                 clicked = Some("rules_cancel");
             }
-            if kit::primary(ui, &tr("OK")).clicked() {
+            if kit::button(ui, &tr("OK"), true, true).clicked() {
                 clicked = Some("rules_ok");
             }
         });

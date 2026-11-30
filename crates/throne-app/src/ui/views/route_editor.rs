@@ -9,7 +9,8 @@
 use egui::{Color32, Id, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 use super::Pending;
-use super::kit_settings::{self as kit, Completer, fade, mix, role_color};
+use super::completer::Completer;
+use super::kit::{self, Height, faded, mix, route_role_color, transparentize};
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
 use crate::{
@@ -51,7 +52,7 @@ struct State {
 
 /// `RoleText`: a label in a ThemeManager role's colour.
 fn role_text(ui: &mut Ui, text: &str, role: &str, size: f32, wrap: bool) -> egui::Response {
-    let mut t = RichText::new(text).color(role_color(role));
+    let mut t = RichText::new(text).color(route_role_color(role));
     if size > 0.0 {
         t = t.size(size);
     }
@@ -132,8 +133,7 @@ fn flat_button(ui: &mut Ui, text: &str, dashed: bool) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 24.0), Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     if r.hovered() {
-        ui.painter()
-            .rect_filled(rect, 5, fade(pal.foreground, 0.94));
+        ui.painter().rect_filled(rect, 5, faded(0.94));
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if dashed {
@@ -178,7 +178,7 @@ fn setting_line(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui, Id)) {
 
 /// A drawer's box (`border-radius: 7px`, the foreground at 16 %).
 fn drawer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    kit::bordered(ui, fade(palette().foreground, 0.84), 7, 10, |ui| {
+    kit::bordered(ui, faded(0.84), 7, 10, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         add(ui);
     });
@@ -207,65 +207,68 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         ..Default::default()
     });
     let screen = ctx.content_rect();
-    kit::overlay(ctx, "route_editor", 1000.0, true, 30.0, |ui| {
-        let (_, footer) = kit::with_footer(
-            ui,
-            |ui| kit::right_buttons(ui, &[&tr("Cancel"), &tr("Save")], 1),
-            |ui| {
-                kit::title(ui, &v.title);
-                for h in v.header.rows().iter() {
-                    header(ui, q, &v, h);
-                }
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    let mut tabs = vec![(tr("Rules"), 0)];
-                    if v.endpoints_tab {
-                        tabs.push((tr("Endpoints"), 1));
+    kit::Overlay::new("route_editor", 1000.0, Height::Full)
+        .margin(30.0)
+        .spacing(kit::BOX_SPACING)
+        .show(ctx, |ui| {
+            let (_, footer) = kit::with_footer(
+                ui,
+                |ui| kit::right_buttons(ui, &[&tr("Cancel"), &tr("Save")], 1),
+                |ui| {
+                    kit::title(ui, &v.title);
+                    for h in v.header.rows().iter() {
+                        header(ui, q, &v, h);
                     }
-                    tabs.push((tr("DNS"), 2));
-                    for (label, t) in tabs {
-                        if kit::button(ui, &label, v.tab == t, true).clicked() {
-                            redit(q, format!("tab:{t}"));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let mut tabs = vec![(tr("Rules"), 0)];
+                        if v.endpoints_tab {
+                            tabs.push((tr("Endpoints"), 1));
                         }
-                    }
-                });
-                // The status line sits above the buttons.
-                let status_h = if v.status.is_empty() { 0.0 } else { 22.0 };
-                let body_h = (ui.available_height() - status_h).max(100.0);
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), body_h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_min_height(body_h);
-                        match v.tab {
-                            0 => rules_tab(ui, w, q, &v, &mut st, row_h),
-                            1 => endpoints_tab(ui, q, &v, &mut st),
-                            _ => {
-                                for d in v.dns.rows().iter() {
-                                    dns_tab(ui, q, &v, d);
-                                }
+                        tabs.push((tr("DNS"), 2));
+                        for (label, t) in tabs {
+                            if kit::button(ui, &label, v.tab == t, true).clicked() {
+                                redit(q, format!("tab:{t}"));
                             }
                         }
-                    },
-                );
-                if !v.status.is_empty() {
-                    role_text(ui, &v.status, &v.status_role, 0.0, true);
-                }
-            },
-        );
-        match footer {
-            Some(1) => redit(q, "save"),
-            Some(_) => redit(q, "cancel"),
-            None => {}
-        }
-    });
+                    });
+                    // The status line sits above the buttons.
+                    let status_h = if v.status.is_empty() { 0.0 } else { 22.0 };
+                    let body_h = (ui.available_height() - status_h).max(100.0);
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width(), body_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_min_height(body_h);
+                            match v.tab {
+                                0 => rules_tab(ui, w, q, &v, &mut st, row_h),
+                                1 => endpoints_tab(ui, q, &v, &mut st),
+                                _ => {
+                                    for d in v.dns.rows().iter() {
+                                        dns_tab(ui, q, &v, d);
+                                    }
+                                }
+                            }
+                        },
+                    );
+                    if !v.status.is_empty() {
+                        role_text(ui, &v.status, &v.status_role, 0.0, true);
+                    }
+                },
+            );
+            match footer {
+                Some(1) => redit(q, "save"),
+                Some(_) => redit(q, "cancel"),
+                None => {}
+            }
+        });
     if v.picker_open {
         picker(ctx, q, &v, &mut st, screen);
     } else {
         st.picker_was_open = false;
     }
     if !v.ask_text.is_empty() {
-        let (clicked, _) = kit::overlay(ctx, "re_ask", 520.0, false, 40.0, |ui| {
+        let (clicked, _) = kit::box_overlay(ctx, "re_ask", 520.0, Height::Bounded, |ui| {
             kit::title(ui, &v.ask_title);
             kit::text(ui, &v.ask_text, palette().foreground, 0.0);
             ui.horizontal(|ui| kit::right_buttons(ui, &[&v.ask_no, &v.ask_yes], 1))
@@ -276,7 +279,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         }
     }
     if !v.note_text.is_empty() {
-        let (clicked, _) = kit::overlay(ctx, "re_note", 560.0, false, 40.0, |ui| {
+        let (clicked, _) = kit::box_overlay(ctx, "re_note", 560.0, Height::Bounded, |ui| {
             kit::title(ui, &v.note_title);
             egui::ScrollArea::vertical()
                 .max_height(ui.available_height() - 40.0)
@@ -293,7 +296,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     // "Remote Routing Profile Preview".
     if !v.preview_text.is_empty() {
         let h = (screen.height() - 40.0).min(460.0);
-        let (clicked, _) = kit::overlay_sized(ctx, "re_preview", 560.0, Some(h), 40.0, |ui| {
+        let (clicked, _) = kit::box_overlay(ctx, "re_preview", 560.0, Height::Max(h), |ui| {
             kit::with_footer(
                 ui,
                 |ui| kit::right_buttons(ui, &[&tr("Close")], -1),
@@ -641,8 +644,7 @@ fn rule_list(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, st: &mut State, 
         });
     // "Everything else": always last, never selected or moved.
     let (rect, _) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, 0, fade(pal.foreground, 0.955));
+    ui.painter().rect_filled(rect, 0, faded(0.955));
     if v.drop_gap == rows.len() as i32 && !rows.is_empty() && !v.filtering {
         kit::drop_line(&ui, rect.left(), rect.right(), rect.top() + 1.0);
     }
@@ -682,9 +684,9 @@ fn rule_row(
         ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click_and_drag());
     let selected = r.row == v.selected;
     let bg = if selected {
-        fade(pal.accent_background, 0.8)
+        transparentize(pal.accent_background, 0.8)
     } else if resp.hovered() {
-        fade(pal.foreground, 0.965)
+        faded(0.965)
     } else {
         Color32::TRANSPARENT
     };
@@ -768,7 +770,7 @@ fn rule_row(
     ui.painter().rect_filled(
         Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 1.0), rect.max),
         0,
-        fade(pal.foreground, 0.9),
+        faded(0.9),
     );
     // The check box or the endpoint mark, the number, the error dot, the title and the pill.
     let cy = rect.center().y;
@@ -799,7 +801,7 @@ fn rule_row(
             egui::Align2::LEFT_CENTER,
             "🔗",
             egui::FontId::proportional(11.0),
-            role_color("muted"),
+            route_role_color("muted"),
         );
     }
     x += 16.0 + 8.0;
@@ -808,7 +810,7 @@ fn rule_row(
         egui::Align2::RIGHT_CENTER,
         &r.number,
         egui::FontId::proportional(12.0),
-        role_color("muted"),
+        route_role_color("muted"),
     );
     x += 24.0 + 8.0;
     if r.error {
@@ -819,7 +821,7 @@ fn rule_row(
         );
         x += 7.0 + 8.0;
     }
-    let dim = |c: Color32| if r.dimmed { fade(c, 0.5) } else { c };
+    let dim = |c: Color32| if r.dimmed { transparentize(c, 0.5) } else { c };
     // The pill at the right end.
     let mut pill_ui = ui.new_child(
         egui::UiBuilder::new()
@@ -834,8 +836,11 @@ fn rule_row(
     }
     let pill_w = pill(&mut pill_ui, &r.pill, &r.tone, 160.0).rect.width();
     let title_right = rect.right() - 10.0 - pill_w - 8.0;
-    let mut title =
-        RichText::new(&r.title).color(dim(role_color(if r.muted_title { "muted" } else { "" })));
+    let mut title = RichText::new(&r.title).color(dim(route_role_color(if r.muted_title {
+        "muted"
+    } else {
+        ""
+    })));
     if r.italic {
         title = title.italics();
     }
@@ -847,7 +852,7 @@ fn rule_row(
         egui::Align::Center,
     );
     RichText::new(&r.suffix)
-        .color(dim(role_color("muted")))
+        .color(dim(route_role_color("muted")))
         .append_to(
             &mut job,
             ui.style(),
@@ -892,7 +897,7 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
                 RichText::new(tr("AND"))
                     .strong()
                     .family(crate::ui::views::widgets::bold())
-                    .color(role_color("muted")),
+                    .color(route_role_color("muted")),
             );
             let mut on = p.invert;
             if ui.checkbox(&mut on, tr("Invert")).changed() {
@@ -909,7 +914,7 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
                             RichText::new(tr("OR"))
                                 .strong()
                                 .family(crate::ui::views::widgets::bold())
-                                .color(role_color("muted")),
+                                .color(route_role_color("muted")),
                         );
                     } else {
                         condition(ui, w, q, session, li, leaf);
@@ -940,7 +945,7 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(RichText::new("→").color(role_color("muted")));
+            ui.label(RichText::new("→").color(route_role_color("muted")));
             then_button(ui, q, p);
         });
         issues(ui, &p.then_issues);
@@ -1143,7 +1148,7 @@ fn then_button(ui: &mut Ui, q: &mut Pending, p: &ReRulePane) {
                 ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.x = 8.0;
                 pill(ui, &p.then_label, &p.then_tone, 260.0);
-                ui.label(RichText::new("▾").color(role_color("muted")));
+                ui.label(RichText::new("▾").color(route_role_color("muted")));
                 ui.add_space(0.0);
             },
         )
@@ -1277,17 +1282,8 @@ fn condition(ui: &mut Ui, w: &MainWindow, q: &mut Pending, session: u64, li: usi
 /// A value: the chip's body (a click edits it) and whether its × was clicked.
 fn chip_widget(ui: &mut Ui, chip: &ReChip) -> (egui::Response, bool) {
     let pal = palette();
-    let dark = pal.dark;
-    let danger = if dark {
-        Color32::from_rgb(0xef, 0x53, 0x50)
-    } else {
-        Color32::from_rgb(0xc6, 0x28, 0x28)
-    };
-    let warning = if dark {
-        Color32::from_rgb(0xff, 0xb7, 0x4d)
-    } else {
-        Color32::from_rgb(0xb2, 0x6a, 0x00)
-    };
+    let danger = route_role_color("danger");
+    let warning = route_role_color("warning");
     let galley = egui::WidgetText::from(chip.text.as_str()).into_galley(
         ui,
         Some(egui::TextWrapMode::Truncate),
@@ -1297,9 +1293,9 @@ fn chip_widget(ui: &mut Ui, chip: &ReChip) -> (egui::Response, bool) {
     let size = vec2(8.0 + galley.size().x + 2.0 + 20.0 + 2.0, 24.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let (bg, border) = match chip.role.as_str() {
-        "danger" => (fade(danger, 0.85), Some(danger)),
-        "warning" => (fade(warning, 0.85), Some(warning)),
-        _ => (fade(pal.foreground, 0.92), None),
+        "danger" => (transparentize(danger, 0.85), Some(danger)),
+        "warning" => (transparentize(warning, 0.85), Some(warning)),
+        _ => (faded(0.92), None),
     };
     ui.painter().rect_filled(rect, 4, bg);
     if let Some(b) = border {
@@ -1494,11 +1490,11 @@ fn quick_entry(ui: &mut Ui, q: &mut Pending, p: &ReQuickPane, i: usize, e: &crat
     let pal = palette();
     let h = if e.issue.is_empty() { 28.0 } else { 44.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
-    let issue_color = role_color(if e.error { "danger" } else { "warning" });
+    let issue_color = route_role_color(if e.error { "danger" } else { "warning" });
     let bg = if p.selected == i as i32 {
         pal.selection_background
     } else if !e.issue.is_empty() {
-        fade(issue_color, 0.9)
+        transparentize(issue_color, 0.9)
     } else {
         Color32::TRANSPARENT
     };
@@ -1514,7 +1510,7 @@ fn quick_entry(ui: &mut Ui, q: &mut Pending, p: &ReQuickPane, i: usize, e: &crat
         egui::pos2(rect.left() + 6.0, rect.center().y - 9.0),
         vec2(64.0, 18.0),
     );
-    ui.painter().rect_filled(tag, 3, fade(pal.foreground, 0.92));
+    ui.painter().rect_filled(tag, 3, faded(0.92));
     ui.painter().text(
         tag.center(),
         egui::Align2::CENTER_CENTER,
@@ -1556,7 +1552,7 @@ fn quick_entry(ui: &mut Ui, q: &mut Pending, p: &ReQuickPane, i: usize, e: &crat
     } else {
         "warning"
     };
-    let value = egui::WidgetText::from(RichText::new(&e.value).color(role_color(role)))
+    let value = egui::WidgetText::from(RichText::new(&e.value).color(route_role_color(role)))
         .into_galley(
             ui,
             Some(egui::TextWrapMode::Truncate),
@@ -1568,14 +1564,17 @@ fn quick_entry(ui: &mut Ui, q: &mut Pending, p: &ReQuickPane, i: usize, e: &crat
         ui.painter()
             .galley(egui::pos2(left, y), value, pal.foreground);
     } else {
-        let issue =
-            egui::WidgetText::from(RichText::new(&e.issue).size(11.0).color(role_color(role)))
-                .into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Truncate),
-                    w,
-                    egui::TextStyle::Body,
-                );
+        let issue = egui::WidgetText::from(
+            RichText::new(&e.issue)
+                .size(11.0)
+                .color(route_role_color(role)),
+        )
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            w,
+            egui::TextStyle::Body,
+        );
         let total = value.size().y + issue.size().y;
         let y = rect.center().y - total / 2.0;
         let vh = value.size().y;
@@ -1665,7 +1664,7 @@ fn endpoints_tab(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, st: &mut Sta
                 egui::Align2::LEFT_CENTER,
                 tr("Choose a profile"),
                 egui::TextStyle::Body.resolve(ui.style()),
-                fade(pal.foreground, 0.5),
+                faded(0.5),
             );
         }
         if ui
@@ -1703,7 +1702,7 @@ fn endpoints_tab(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, st: &mut Sta
                                         RichText::new(&ep.name)
                                             .strong()
                                             .family(crate::ui::views::widgets::bold())
-                                            .color(role_color(role)),
+                                            .color(route_role_color(role)),
                                     )
                                     .wrap(),
                                 );
@@ -1928,17 +1927,21 @@ fn picker(ctx: &egui::Context, q: &mut Pending, v: &RouteEditorView, st: &mut St
                         );
                         let current = option && i as i32 == v.picker_current;
                         if current {
-                            ui.painter()
-                                .rect_filled(rect, 5, fade(pal.accent_background, 0.84));
+                            ui.painter().rect_filled(
+                                rect,
+                                5,
+                                transparentize(pal.accent_background, 0.84),
+                            );
                             if scroll {
                                 resp.scroll_to_me(None);
                             }
                         } else if option && resp.hovered() {
-                            ui.painter()
-                                .rect_filled(rect, 5, fade(pal.foreground, 0.95));
+                            ui.painter().rect_filled(rect, 5, faded(0.95));
                         }
                         let (size, role) = if option { (13.0, "") } else { (11.0, "muted") };
-                        let mut text = RichText::new(&p.label).size(size).color(role_color(role));
+                        let mut text = RichText::new(&p.label)
+                            .size(size)
+                            .color(route_role_color(role));
                         if p.kind == 0 {
                             text = text.strong().family(crate::ui::views::widgets::bold());
                         }

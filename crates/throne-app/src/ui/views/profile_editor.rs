@@ -7,8 +7,8 @@
 use egui::{RichText, TextEdit};
 
 use super::Pending;
-use super::kit_tools::{
-    Btn, ERROR, Height, bar, body, colored, combo, combo_width, elided, faded, footer, overlay,
+use super::kit::{
+    self, Btn, ERROR, Height, bar, body, combo_mut, combo_width, elided, faded, footer, overlay,
 };
 use super::widgets::tr;
 use crate::ui::core::*;
@@ -25,7 +25,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let (clicked, close) = overlay(ctx, "profile-editor", width, Height::Full, |ui| {
         let clicked = footer(ui, "profile-editor", |ui| {
             if !error.is_empty() {
-                colored(ui, &error, ERROR);
+                kit::text(ui, &error, ERROR, 0.0);
             }
             bar(
                 ui,
@@ -46,13 +46,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         .strong()
                         .family(crate::ui::views::widgets::bold()),
                 );
-                if combo(
+                if combo_mut(
                     ui,
                     "editor-mode",
                     &tr("Mode"),
                     &modes,
                     &mut p.editor_mode,
                     cw,
+                    true,
                 ) {
                     mode_chosen = Some(p.editor_mode);
                 }
@@ -61,7 +62,15 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 ui.horizontal(|ui| {
                     let label = ui.label(tr("OTP")).id;
                     let cw = combo_width(ui, &otp);
-                    combo(ui, "editor-otp", label, &otp, &mut p.editor_otp_index, cw);
+                    combo_mut(
+                        ui,
+                        "editor-otp",
+                        label,
+                        &otp,
+                        &mut p.editor_otp_index,
+                        cw,
+                        true,
+                    );
                     let hint =
                         tr("OTP entry whose code replaces {0} in credentials and form fields.")
                             .replace("{0}", "{otp}");
@@ -98,7 +107,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     match clicked {
         Some("ok") => q.push(|w| w.invoke_editor_accepted()),
         Some(_) => p.editor_title.clear(),
-        None if close => p.editor_title.clear(),
+        None if close.escape => p.editor_title.clear(),
         None => {}
     }
     drop(p);

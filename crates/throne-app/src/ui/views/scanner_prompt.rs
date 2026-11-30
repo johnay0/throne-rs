@@ -4,7 +4,7 @@
 use egui::TextEdit;
 
 use super::Pending;
-use super::kit_tools::{Btn, Height, bar, overlay, title, wrapped};
+use super::kit::{Btn, Height, bar, overlay, title, wrapped};
 use super::widgets::tr;
 use crate::ui::core::*;
 
@@ -57,7 +57,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         Some("ok") => q.action("ipl_prompt_ok"),
         Some(_) => p.sgp_kind.clear(),
         None if entered => q.action("ipl_prompt_ok"),
-        None if close => p.sgp_kind.clear(),
+        None if close.escape => p.sgp_kind.clear(),
         None => {}
     }
 }

@@ -7,8 +7,8 @@
 use egui::{RichText, TextEdit, vec2};
 
 use super::Pending;
-use super::kit_tools::{
-    ERROR, Height, WARNING, body, button, colored, combo, faded, footer, label_cell, opened_now,
+use super::kit::{
+    self, ERROR, Height, WARNING, body, button, combo_mut, faded, footer, label_cell, opened,
     overlay, set_state, small, state, title,
 };
 use super::widgets::{palette, tr};
@@ -26,7 +26,7 @@ enum Event {
 }
 
 pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
-    if opened_now(ctx, "profile-form") {
+    if opened(ctx, "profile-form") {
         set_state(ctx, "profile-form", f32::NAN);
     }
     // The scroll offset this view last reported in `form-scroll`.
@@ -40,7 +40,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let ((clicked, offset), close) = overlay(ctx, "profile-form", 760.0, Height::Full, |ui| {
         let clicked = footer(ui, "profile-form", |ui| {
             if !error.is_empty() {
-                colored(ui, &error, ERROR);
+                kit::text(ui, &error, ERROR, 0.0);
             }
             let mut clicked = None;
             ui.horizontal(|ui| {
@@ -89,7 +89,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         Some("json") => q.push(|w| w.invoke_form_json()),
         Some("ok") => q.push(|w| w.invoke_form_accepted()),
         Some(_) => p.form_title.clear(),
-        None if close => p.form_title.clear(),
+        None if close.escape => p.form_title.clear(),
         None => {}
     }
     drop(p);
@@ -200,13 +200,14 @@ fn draw_row(ui: &mut egui::Ui, row: &mut ProfileFormRow, events: &mut Vec<Event>
                 let mut current = row.current;
                 let changed = ui
                     .add_enabled_ui(row.enabled, |ui| {
-                        combo(
+                        combo_mut(
                             ui,
                             ("form-combo", row.index),
                             label,
                             &options,
                             &mut current,
                             0.0,
+                            true,
                         )
                     })
                     .inner;
@@ -277,9 +278,9 @@ fn draw_row(ui: &mut egui::Ui, row: &mut ProfileFormRow, events: &mut Vec<Event>
         ui.add(egui::Label::new(tip).wrap());
     }
     if !row.error.is_empty() {
-        colored(ui, &row.error, ERROR);
+        kit::text(ui, &row.error, ERROR, 0.0);
     }
     if !row.warning.is_empty() {
-        colored(ui, &row.warning, WARNING);
+        kit::text(ui, &row.warning, WARNING, 0.0);
     }
 }

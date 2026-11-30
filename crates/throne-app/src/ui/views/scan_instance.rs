@@ -6,9 +6,9 @@
 use egui::{Align, RichText, Sense, TextEdit, vec2};
 
 use super::Pending;
-use super::kit_tools::{
-    DANGER, Height, body, button, combo, faded, footer, framed, header_cell, label_cell, overlay,
-    progress, small, text_in, title, wrapped,
+use super::kit::{
+    DANGER, Height, body, button, combo_mut, faded, footer, framed, header_cell, label_cell,
+    overlay, paint_rich_elided, progress_bar, small, title, wrapped,
 };
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
@@ -28,7 +28,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let p = &mut *p;
     let (_, close) = overlay(ctx, "scan-instance", 680.0, Height::Full, |ui| {
         footer(ui, "scan-instance", |ui| {
-            progress(ui, v.progress);
+            progress_bar(ui, v.progress, ui.available_width(), 6.0);
             let color = if v.status_error {
                 DANGER
             } else {
@@ -78,13 +78,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     let mw = 80.0;
                     ui.scope(|ui| {
                         ui.set_max_width(ui.available_width() - mw);
-                        if combo(
+                        if combo_mut(
                             ui,
                             "si-base",
                             label,
                             &lists,
                             &mut p.si_base_index,
                             ui.available_width(),
+                            true,
                         ) {
                             actions.push("scan_dirty".into());
                         }
@@ -195,7 +196,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 });
         });
     });
-    if close {
+    if close.escape {
         actions.push("scan_close".into());
     }
     for a in actions {
@@ -273,20 +274,18 @@ fn results(
                         egui::pos2(x - w, inner.top()),
                         egui::pos2(x, inner.bottom()),
                     );
-                    text_in(
+                    paint_rich_elided(
                         ui,
                         cell,
-                        text,
                         RichText::new(text.as_str()).color(color),
                         Align::Max,
                     );
                     x -= w;
                 }
                 let cell = egui::Rect::from_min_max(inner.min, egui::pos2(x, inner.bottom()));
-                text_in(
+                paint_rich_elided(
                     ui,
                     cell,
-                    &r.address,
                     RichText::new(r.address.as_str()).color(color),
                     Align::Min,
                 );

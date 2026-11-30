@@ -8,7 +8,6 @@ pub use self::runtime_stats::tone;
 mod conn_pane;
 mod data_view;
 mod graph;
-pub mod kit;
 mod log_pane;
 mod logos;
 mod menus;
@@ -21,11 +20,11 @@ use std::cell::{Cell, RefCell};
 
 use egui::{Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-use self::kit::{alpha, rgb, tip, transparentize};
 use self::menus::MenuState;
 use crate::ui::core::*;
 use crate::ui::views::Pending;
-use crate::ui::views::widgets::{self, palette, tr};
+use crate::ui::views::kit::{self, DANGER, SUCCESS_TONE, alpha, tip, transparentize};
+use crate::ui::views::widgets::{palette, tr};
 
 /// Which part of the window has the keyboard (Slint's focus scopes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -117,7 +116,7 @@ fn frame_keys(ctx: &egui::Context, w: &MainWindow) -> Keys {
     if any_overlay(&w.state.props.borrow()) || egui::Popup::is_any_open(ctx) {
         return Keys::default();
     }
-    let mut keys = widgets::pressed_keys(ctx, w);
+    let mut keys = kit::pressed_keys(ctx, w);
     if ctx.text_edit_focused() {
         keys.retain(|(text, ctrl, alt, ..)| {
             let c = text.chars().next().unwrap_or('\0');
@@ -610,9 +609,9 @@ fn sub_card(ui: &mut Ui, card: &crate::SubCard, q: &mut Pending) {
             fill,
             3.0,
             if card.quota_danger {
-                rgb(0xe5484d)
+                DANGER
             } else {
-                rgb(0x30a46c)
+                SUCCESS_TONE
             },
         );
         ui.label(card.quota_text.as_str());
@@ -625,7 +624,7 @@ fn sub_card(ui: &mut Ui, card: &crate::SubCard, q: &mut Pending) {
             card.expiry_text
         );
         let color = if card.expiry_urgent {
-            rgb(0xe5484d)
+            DANGER
         } else {
             transparentize(pal.foreground, 0.35)
         };

@@ -7,9 +7,8 @@
 use egui::{Align, RichText, Sense, vec2};
 
 use super::Pending;
-use super::kit_tools::{
-    DANGER, Height, body, button, faded, footer, framed, opened_now, overlay, set_state, state,
-    title,
+use super::kit::{
+    DANGER, Height, body, button, faded, footer, framed, opened, overlay, set_state, state, title,
 };
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
@@ -23,7 +22,7 @@ struct View {
 }
 
 pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
-    if opened_now(ctx, "ip-lists") {
+    if opened(ctx, "ip-lists") {
         set_state(ctx, "ip-lists", View::default());
     }
     let mut st: View = state(ctx, "ip-lists");
@@ -142,7 +141,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     set_state(ctx, "ip-lists", st);
     if let Some(a) = clicked {
         actions.push(a.into());
-    } else if close {
+    } else if close.escape {
         actions.push("ipl_close".into());
     }
     drop(p);

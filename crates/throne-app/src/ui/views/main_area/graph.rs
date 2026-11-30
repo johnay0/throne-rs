@@ -7,9 +7,9 @@
 use egui::{FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use super::chart;
-use super::kit::{self, item, item_checked, menu_at, transparentize};
 use crate::ui::core::*;
 use crate::ui::views::Pending;
+use crate::ui::views::kit::{self, item, item_checked, menu_at, transparentize};
 use crate::ui::views::widgets::{palette, tr};
 
 #[derive(Default)]

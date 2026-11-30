@@ -6,8 +6,8 @@
 use egui::{Align, RichText, Sense, vec2};
 
 use super::Pending;
-use super::kit_tools::{
-    Btn, Height, bar, body, faded, footer, framed, header_cell, overlay, text_in, title,
+use super::kit::{
+    Btn, Height, bar, body, faded, footer, framed, header_cell, overlay, paint_rich_elided, title,
 };
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
@@ -159,7 +159,12 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                 if c.column == 2 && r.pinned {
                                     rich = rich.italics();
                                 }
-                                text_in(ui, cell.shrink2(vec2(6.0, 0.0)), text, rich, Align::Min);
+                                paint_rich_elided(
+                                    ui,
+                                    cell.shrink2(vec2(6.0, 0.0)),
+                                    rich,
+                                    Align::Min,
+                                );
                                 // The cell's tool tip; a press selects the row, a double click uses its profile.
                                 let resp = ui.interact(
                                     cell,
@@ -187,7 +192,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     for a in actions {
         q.action(format!("as_{a}"));
     }
-    if clicked.is_some() || close {
+    if clicked.is_some() || close.escape {
         p.as_open = false;
     }
 }

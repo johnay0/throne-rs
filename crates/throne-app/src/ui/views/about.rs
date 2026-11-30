@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use egui::{RichText, vec2};
 
 use super::Pending;
-use super::main_area::kit;
+use super::kit::{self, Height};
 use super::widgets::tr;
 use crate::ui::core::*;
 
@@ -22,7 +22,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         })
         .clone()
     });
-    let (clicked, closing) = kit::overlay(ctx, "about", 480.0, None, None, |ui| {
+    let (clicked, closing) = kit::overlay(ctx, "about", 480.0, Height::Content, |ui| {
         let mut clicked = None;
         kit::title(ui, &tr("About Throne"));
         ui.add_space(4.0);
@@ -90,7 +90,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         });
         ui.add_space(4.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if kit::primary(ui, &tr("Close")).clicked() {
+            if kit::button(ui, &tr("Close"), true, true).clicked() {
                 clicked = Some("close");
             }
         });

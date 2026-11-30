@@ -2,7 +2,7 @@
 //! throne-rs has no file chooser), the parts to restore from a file, and the WebDAV group (`webdav`).
 
 use super::Pending;
-use super::kit_settings as kit;
+use super::kit::{self, Height};
 use super::widgets::{palette, tr};
 use crate::BackupParts;
 use crate::ui::core::*;
@@ -45,7 +45,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let mut p = w.state.props.borrow_mut();
     let fg = palette().foreground;
     let mut close = false;
-    let (_, escape) = kit::overlay(ctx, "backup", 620.0, false, 40.0, |ui| {
+    let (_, closing) = kit::box_overlay(ctx, "backup", 620.0, Height::Bounded, |ui| {
         // Scrolls once the Restore part and the WebDAV group no longer fit.
         egui::ScrollArea::vertical().id_salt("backup").show(ui, |ui| {
             kit::title(ui, &tr("Backup"));
@@ -120,7 +120,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     });
     // Escape belongs to the WebDAV dialogs while they are open over this one.
     let webdav_open = !p.webdav_page.is_empty() || !p.webdav_busy.is_empty();
-    if close || (escape && !webdav_open) {
+    if close || (closing.escape && !webdav_open) {
         p.backup_open = false;
         q.action("webdav_closed");
     }

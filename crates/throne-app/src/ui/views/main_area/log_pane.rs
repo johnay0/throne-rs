@@ -5,11 +5,11 @@
 
 use egui::{Color32, FontFamily, FontId, Id, PointerButton, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-use super::kit::{self, alpha, item, item_enabled, menu_at, rgb};
 use super::{Focus, Keys};
 use crate::ui::core::*;
 use crate::ui::platform::Key;
 use crate::ui::views::Pending;
+use crate::ui::views::kit::{self, alpha, item, item_enabled, menu_at, rgb};
 use crate::ui::views::widgets::{palette, tr};
 
 #[derive(Default)]

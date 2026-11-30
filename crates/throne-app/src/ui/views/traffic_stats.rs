@@ -5,9 +5,9 @@
 use egui::{Align2, Color32, FontId, Sense, pos2, vec2};
 
 use super::Pending;
-use super::kit_tools::{
-    Btn, Col, Height, bar, body, combo, combo_width, faded, footer, item_rows, opened_now, overlay,
-    set_state, state, std_table, title, wrapped,
+use super::kit::{
+    Btn, Col, Height, bar, body, combo_mut, combo_width, faded, footer, item_rows, opened, overlay,
+    set_state, state, std_table, text_width, title, wrapped,
 };
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
@@ -26,7 +26,7 @@ impl Default for Sorts {
 }
 
 pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
-    if opened_now(ctx, "traffic-stats") {
+    if opened(ctx, "traffic-stats") {
         set_state(ctx, "traffic-stats", Sorts::default());
     }
     let mut sorts: Sorts = state(ctx, "traffic-stats");
@@ -52,7 +52,15 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     tr("Last 90 days"),
                 ];
                 let w = combo_width(ui, &periods);
-                if combo(ui, "stats-period", label, &periods, &mut p.stats_period, w) {
+                if combo_mut(
+                    ui,
+                    "stats-period",
+                    label,
+                    &periods,
+                    &mut p.stats_period,
+                    w,
+                    true,
+                ) {
                     refresh = true;
                 }
                 if ui.button(tr("Refresh")).clicked() {
@@ -140,7 +148,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             if ascending { "1" } else { "0" }
         ));
     }
-    if clicked.is_some() || close {
+    if clicked.is_some() || close.escape {
         p.stats_open = false;
     }
 }
@@ -157,7 +165,7 @@ fn chart(ui: &mut egui::Ui, height: f32, bars: &[crate::TrafficBar], grid: &[Str
     // The left margin fits the widest grid label, so the dialog's clip does not cut it.
     let widest = grid
         .iter()
-        .map(|g| ui.fonts_mut(|f| f.layout_no_wrap(g.clone(), small.clone(), muted).size().x))
+        .map(|g| text_width(ui, g, &small))
         .fold(0.0_f32, f32::max);
     let (ml, mr, mt, mb) = ((widest + 10.0).max(66.0), 14.0, 24.0, 30.0);
     let plot = egui::Rect::from_min_max(

@@ -4,7 +4,7 @@
 use egui::TextEdit;
 
 use super::Pending;
-use super::kit_tools::{Btn, Height, bar, body, button, footer, overlay, title};
+use super::kit::{Btn, Height, bar, body, button, footer, overlay, title};
 use super::widgets::tr;
 use crate::ui::core::*;
 
@@ -67,7 +67,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     match clicked {
         Some("copy") => q.push(move |w| w.invoke_viewer_copy(current)),
         Some(_) => p.viewer_title.clear(),
-        None if close => p.viewer_title.clear(),
+        None if close.escape => p.viewer_title.clear(),
         None => {}
     }
 }

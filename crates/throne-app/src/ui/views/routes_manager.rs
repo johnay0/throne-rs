@@ -6,7 +6,7 @@
 use egui::{Id, RichText, Sense, Stroke, vec2};
 
 use super::Pending;
-use super::kit_settings::{self as kit, fade};
+use super::kit::{self, Height, transparentize};
 use super::widgets::{palette, tr};
 use crate::RouteRow;
 use crate::ui::core::*;
@@ -51,7 +51,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             tr("Update")
         }
     };
-    let (_, escape) = kit::overlay(ctx, "routes_manager", 760.0, true, 40.0, |ui| {
+    let (_, closing) = kit::box_overlay(ctx, "routes_manager", 760.0, Height::Full, |ui| {
         let (_, footer) = kit::with_footer(
             ui,
             |ui| {
@@ -182,7 +182,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     ctx.data_mut(|d| d.insert_temp(drag_id, drag));
     let mut p = w.state.props.borrow_mut();
     p.routes_selected = selected;
-    if close || escape {
+    if close || closing.escape {
         p.routes_open = false;
     }
 }
@@ -272,7 +272,7 @@ fn route_row(
     {
         clicked(q, "use", r.id);
     }
-    child.label(RichText::new(&r.kind).color(fade(p.foreground, 0.4)));
+    child.label(RichText::new(&r.kind).color(transparentize(p.foreground, 0.4)));
     let name = if r.owner.is_empty() {
         r.name.clone()
     } else {

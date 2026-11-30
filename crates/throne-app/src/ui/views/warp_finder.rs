@@ -4,9 +4,9 @@
 use egui::{RichText, vec2};
 
 use super::Pending;
-use super::kit_tools::{
-    Btn, Col, DANGER, Height, SUCCESS, bar, body, colored, faded, footer, item_rows, overlay,
-    progress, small, std_table, title, wrapped,
+use super::kit::{
+    self, Btn, Col, DANGER, Height, SUCCESS, bar, body, faded, footer, item_rows, overlay,
+    progress_bar, small, std_table, title, wrapped,
 };
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
@@ -35,7 +35,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 "success" => SUCCESS,
                 _ => palette().foreground,
             };
-            colored(ui, &p.wf_status, status_color);
+            kit::text(ui, &p.wf_status, status_color, 0.0);
             if !p.wf_detail.is_empty() && p.wf_detail != p.wf_status {
                 ui.add(
                     egui::Label::new(RichText::new(p.wf_detail.as_str()).color(faded(0.4)))
@@ -54,7 +54,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     ui.vertical(|ui| {
                         ui.set_width((ui.available_width() - fw - 12.0).max(40.0));
                         ui.add_space(4.0);
-                        progress(ui, p.wf_progress);
+                        progress_bar(ui, p.wf_progress, ui.available_width(), 6.0);
                         if !p.wf_progress_text.is_empty() {
                             ui.vertical_centered(|ui| {
                                 ui.label(small(ui, p.wf_progress_text.as_str()))
@@ -96,7 +96,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         Some("use") => q.action("wf_use"),
         Some(_) => q.action("wf_close"),
         None if used => q.action("wf_use"),
-        None if close => q.action("wf_close"),
+        None if close.escape => q.action("wf_close"),
         None => {}
     }
 }

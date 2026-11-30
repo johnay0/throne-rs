@@ -5,7 +5,7 @@
 use egui::{Color32, Id, RichText, Sense, vec2};
 
 use super::Pending;
-use super::kit_settings::{self as kit, ERROR, fade};
+use super::kit::{self, ERROR, Height, faded};
 use super::widgets::{palette, tr};
 use crate::ui::core::*;
 
@@ -37,7 +37,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         st.show_secret = false;
     }
     let mut close = false;
-    let (_, escape) = kit::overlay(ctx, "otp_manager", 600.0, true, 40.0, |ui| {
+    let (_, closing) = kit::box_overlay(ctx, "otp_manager", 600.0, Height::Full, |ui| {
         if !p.otp_editing && p.otp_import_mode.is_empty() {
             // `QKeySequence::Paste`: import from the clipboard.
             if kit::clipboard_keys(ui).contains(&'v')
@@ -212,7 +212,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             let label = ui.label(tr("Type")).id;
                             let (totp, hotp) =
                                 (tr("TOTP (time based)"), tr("HOTP (counter based)"));
-                            changed |= kit::combo_str(
+                            changed |= kit::combo_mut(
                                 ui,
                                 "otp_type",
                                 label,
@@ -224,7 +224,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             ui.end_row();
                             let label = ui.label(tr("Algorithm")).id;
                             let (a, b, c) = (tr("SHA1"), tr("SHA256"), tr("SHA512"));
-                            changed |= kit::combo_str(
+                            changed |= kit::combo_mut(
                                 ui,
                                 "otp_alg",
                                 label,
@@ -262,7 +262,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             }
         }
     });
-    if escape {
+    if closing.escape {
         if p.otp_editing {
             p.otp_editing = false;
         } else if !p.otp_import_mode.is_empty() {
@@ -372,7 +372,7 @@ fn otp_row(
     child.spacing_mut().item_spacing.x = 6.0;
     child.add_sized(
         [40.0, 20.0],
-        egui::Label::new(RichText::new(&r.timer).color(fade(pal.foreground, 0.4))),
+        egui::Label::new(RichText::new(&r.timer).color(faded(0.4))),
     );
     child.label(
         RichText::new(&r.code)
