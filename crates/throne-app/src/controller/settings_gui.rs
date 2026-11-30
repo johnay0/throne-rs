@@ -155,7 +155,7 @@ impl Ctx {
                             ))
                         || matches!(st.fields[f].kind, Kind::Status(_));
                     if rebuild {
-                        let mut row = Ctx::settings_row(
+                        let mut row = super::settings_row(
                             &st.fields[f],
                             &st.values[f],
                             problems[f].clone(),
@@ -224,7 +224,7 @@ impl Ctx {
         let problems = crate::settings_dialog::problems(&st.fields, &st.values, &saved);
         let warnings = crate::settings_dialog::warnings(&st.fields, &st.values);
         let enabled = states::enabled(&st.fields, &st.values);
-        let mut row = Ctx::settings_row(
+        let mut row = super::settings_row(
             &st.fields[f],
             &st.values[f],
             problems[f].clone(),

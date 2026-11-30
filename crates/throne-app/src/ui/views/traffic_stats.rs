@@ -44,7 +44,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         body(ui, |ui| {
             title(ui, &tr("Traffic Statistics"));
             ui.horizontal(|ui| {
-                ui.label(tr("Period:"));
+                let label = ui.label(tr("Period:")).id;
                 let periods = [
                     tr("Last 24 hours"),
                     tr("Last 7 days"),
@@ -52,7 +52,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     tr("Last 90 days"),
                 ];
                 let w = combo_width(ui, &periods);
-                if combo(ui, "stats-period", &periods, &mut p.stats_period, w) {
+                if combo(ui, "stats-period", label, &periods, &mut p.stats_period, w) {
                     refresh = true;
                 }
                 if ui.button(tr("Refresh")).clicked() {

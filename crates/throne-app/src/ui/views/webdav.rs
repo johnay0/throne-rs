@@ -25,13 +25,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                text: &mut String,
                                hint: &str,
                                password: bool| {
-                        ui.label(label);
+                        let label = ui.label(label).id;
                         ui.add(
                             egui::TextEdit::singleline(text)
                                 .hint_text(hint)
                                 .password(password)
                                 .desired_width(field_w),
-                        );
+                        )
+                        .labelled_by(label);
                         ui.end_row();
                     };
                     row(

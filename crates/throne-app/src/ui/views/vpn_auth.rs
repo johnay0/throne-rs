@@ -52,17 +52,26 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         let mut rows = fields.rows_mut();
         for (i, f) in rows.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                label_cell(ui, label_w, RichText::new(f.label.as_str()));
+                let label = label_cell(ui, label_w, RichText::new(f.label.as_str()));
                 ui.add_enabled_ui(!v.busy, |ui| {
                     if f.kind == "select" {
                         let options: Vec<String> = f.options.rows().clone();
-                        combo(ui, ("vpn-auth-field", i), &options, &mut f.option, 0.0);
-                    } else {
-                        let r = ui.add(
-                            TextEdit::singleline(&mut f.value)
-                                .password(f.kind == "password")
-                                .desired_width(f32::INFINITY),
+                        combo(
+                            ui,
+                            ("vpn-auth-field", i),
+                            label,
+                            &options,
+                            &mut f.option,
+                            0.0,
                         );
+                    } else {
+                        let r = ui
+                            .add(
+                                TextEdit::singleline(&mut f.value)
+                                    .password(f.kind == "password")
+                                    .desired_width(f32::INFINITY),
+                            )
+                            .labelled_by(label);
                         if r.lost_focus()
                             && ui.input(|i| i.key_pressed(egui::Key::Enter))
                             && !v.submit.is_empty()

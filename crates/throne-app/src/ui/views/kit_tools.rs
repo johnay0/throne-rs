@@ -4,7 +4,7 @@
 
 use egui::{Align, Color32, Layout, RichText, Sense, Ui, Vec2, vec2};
 
-use super::widgets::palette;
+use super::widgets::{Name, palette};
 
 /// `#d32f2f`: a row's or the form's problem.
 pub const ERROR: Color32 = Color32::from_rgb(0xd3, 0x2f, 0x2f);
@@ -232,13 +232,15 @@ pub fn bar<'a>(ui: &mut Ui, left: &[Btn<'a>], right: &[Btn<'a>]) -> Option<&'a s
     clicked
 }
 
-/// A label in a column of `width` (at least), vertically centred, wrapping when longer.
-pub fn label_cell(ui: &mut Ui, width: f32, text: impl Into<RichText>) {
+/// A label in a column of `width` (at least), vertically centred, wrapping when longer; its id names the field
+/// beside it (`Name::By`).
+pub fn label_cell(ui: &mut Ui, width: f32, text: impl Into<RichText>) -> egui::Id {
     let h = ui.spacing().interact_size.y;
     ui.allocate_ui_with_layout(vec2(width, h), Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_width(width);
-        ui.add(egui::Label::new(text.into()).wrap());
-    });
+        ui.add(egui::Label::new(text.into()).wrap()).id
+    })
+    .inner
 }
 
 /// A single-line field taking the room left but `reserve`.
@@ -248,10 +250,12 @@ pub fn line_edit(ui: &mut Ui, text: &mut String, reserve: f32) -> egui::Response
     )
 }
 
-/// A combo box over `options`; whether `current` changed. `width` 0 takes the room left.
-pub fn combo(
+/// A combo box over `options`, called `name` for screen readers; whether `current` changed. `width` 0 takes the
+/// room left.
+pub fn combo<'n>(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
+    name: impl Into<Name<'n>>,
     options: &[String],
     current: &mut i32,
     width: f32,
@@ -267,7 +271,7 @@ pub fn combo(
         ui.available_width().max(60.0)
     };
     let mut changed = false;
-    egui::ComboBox::from_id_salt(id)
+    let r = egui::ComboBox::from_id_salt(id)
         .selected_text(shown)
         .width(width)
         .truncate()
@@ -283,6 +287,7 @@ pub fn combo(
                 }
             }
         });
+    name.into().apply(r.response);
     changed
 }
 

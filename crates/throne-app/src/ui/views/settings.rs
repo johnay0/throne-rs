@@ -147,14 +147,18 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         diagnostics(ui, w, q);
                     }
                     let mut rows = model.rows_mut();
+                    let mut section = String::new();
                     for (i, row) in rows.iter_mut().enumerate() {
+                        if row.kind == 0 {
+                            section = row.label.clone();
+                        }
                         let revealed = st.reveal_row == i as i32;
                         let bg = ui.painter().add(egui::Shape::Noop);
                         let focus = revealed && std::mem::take(&mut st.focus);
                         let rect = ui
                             .vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
-                                draw_row(ui, w, q, session, i, row, focus);
+                                draw_row(ui, w, q, session, &section, i, row, focus);
                             })
                             .response
                             .rect;
@@ -210,12 +214,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     }
 }
 
-/// One `SettingRow`: its control by kind, then its tip, problem and warning.
+/// One `SettingRow`: its control by kind, then its tip, problem and warning. `section` is the header it is under.
+#[allow(clippy::too_many_arguments)]
 fn draw_row(
     ui: &mut Ui,
     w: &MainWindow,
     q: &mut Pending,
     session: u64,
+    section: &str,
     i: usize,
     row: &mut SettingRow,
     focus: bool,
@@ -243,8 +249,8 @@ fn draw_row(
         2 => {
             let label = row.label.clone();
             let placeholder = row.placeholder.clone();
-            kit::labeled(ui, &label, enabled, LABEL_WIDTH, |ui| {
-                let r = kit::line_edit(ui, &mut row.text, &placeholder, enabled);
+            kit::labeled(ui, &label, enabled, LABEL_WIDTH, |ui, label| {
+                let r = kit::line_edit(ui, &mut row.text, &placeholder, enabled).labelled_by(label);
                 reveal(&r, enabled);
                 if r.changed() {
                     let t = row.text.clone();
@@ -256,12 +262,13 @@ fn draw_row(
             let label = row.label.clone();
             let options: Vec<String> = row.options.rows().clone();
             let current = row.index;
-            kit::labeled(ui, &label, enabled, LABEL_WIDTH, |ui| {
+            kit::labeled(ui, &label, enabled, LABEL_WIDTH, |ui, label| {
                 let width = ui.available_width();
                 let r = ui.add_enabled_ui(enabled, |ui| {
                     kit::combo(
                         ui,
                         ("settings_choice", i),
+                        label,
                         &options,
                         current,
                         width,
@@ -281,10 +288,10 @@ fn draw_row(
             let placeholder = row.placeholder.clone();
             let options: Vec<String> = row.options.rows().clone();
             let hints: Vec<String> = row.hints.rows().clone();
-            kit::labeled(ui, &label, true, LABEL_WIDTH, |ui| {
+            kit::labeled(ui, &label, true, LABEL_WIDTH, |ui, label| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let wide = !hints.is_empty();
-                    ui.menu_button("▾", |ui| {
+                    let menu = ui.menu_button("▾", |ui| {
                         if wide {
                             ui.set_min_width(420.0);
                         }
@@ -300,7 +307,9 @@ fn draw_row(
                             }
                         }
                     });
-                    let r = kit::line_edit(ui, &mut row.text, &placeholder, true);
+                    menu.response.accessible_name(tr("Suggestions"));
+                    let r =
+                        kit::line_edit(ui, &mut row.text, &placeholder, true).labelled_by(label);
                     reveal(&r, true);
                     if r.changed() {
                         let t = row.text.clone();
@@ -312,29 +321,29 @@ fn draw_row(
         // `QtExtKeySequenceEdit`: click, then press the combination; Clear empties it.
         6 => {
             let label = row.label.clone();
-            kit::labeled_h(ui, &label, true, LABEL_WIDTH, 28.0, |ui| {
+            kit::labeled_h(ui, &label, true, LABEL_WIDTH, 28.0, |ui, label| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(tr("Clear")).clicked() {
                         row.text.clear();
                         q.push(move |w| w.invoke_settings_text_edited(index, String::new()));
                     }
-                    key_recorder(ui, w, q, i, &row.text, focus);
+                    key_recorder(ui, w, q, i, &row.text, focus).labelled_by(label);
                 });
             });
         }
         // A JSON object edited in the JSON editor (`custom_inbound_edit`).
         8 => {
             let label = row.label.clone();
-            kit::labeled(ui, &label, true, LABEL_WIDTH, |ui| {
+            kit::labeled(ui, &label, true, LABEL_WIDTH, |ui, _| {
                 if ui.button(tr("Edit")).clicked() {
                     q.action(format!("settings_extra:json:{i}"));
                 }
             });
         }
         4 => {
-            if !row.label.is_empty() {
-                kit::text(ui, &row.label, kit::enabled_color(enabled), 0.0);
-            }
+            // Named by its label, or else by the section header above it, which has the same name.
+            let label = (!row.label.is_empty())
+                .then(|| kit::text(ui, &row.label, kit::enabled_color(enabled), 0.0).id);
             let r = ui.add_enabled(
                 enabled,
                 egui::TextEdit::multiline(&mut row.text)
@@ -342,6 +351,10 @@ fn draw_row(
                     .desired_width(f32::INFINITY)
                     .desired_rows(8),
             );
+            let r = match label {
+                Some(l) => r.labelled_by(l),
+                None => r.accessible_name(section),
+            };
             reveal(&r, enabled);
             if r.changed() {
                 let t = row.text.clone();
@@ -350,7 +363,7 @@ fn draw_row(
         }
         9 => {
             let label = row.label.clone();
-            kit::labeled(ui, &label, enabled, LABEL_WIDTH, |ui| {
+            kit::labeled(ui, &label, enabled, LABEL_WIDTH, |ui, _| {
                 ui.vertical(|ui| dns_server_list(ui, q, session, i, row));
             });
         }
@@ -364,7 +377,7 @@ fn draw_row(
                 2 => kit::muted(),
                 _ => palette().foreground,
             };
-            kit::labeled(ui, &label, enabled, LABEL_WIDTH, |ui| {
+            kit::labeled(ui, &label, enabled, LABEL_WIDTH, |ui, _| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     for (bi, b) in buttons.iter().enumerate().rev() {
                         if ui
@@ -395,12 +408,25 @@ fn draw_row(
 }
 
 /// The key sequence field: focused by a click, it reports every key pressed with its modifiers.
-fn key_recorder(ui: &mut Ui, w: &MainWindow, q: &mut Pending, i: usize, text: &str, focus: bool) {
+/// It is a button to screen readers, its value the combination.
+fn key_recorder(
+    ui: &mut Ui,
+    w: &MainWindow,
+    q: &mut Pending,
+    i: usize,
+    text: &str,
+    focus: bool,
+) -> egui::Response {
     let p = palette();
     let id = Id::unique("settings_recorder").with(i);
     let height = 28.0;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let r = ui.interact(rect, id, Sense::click());
+    r.widget_info(|| {
+        let mut info = egui::WidgetInfo::new(egui::Role::Button);
+        info.current_text_value = Some(text.to_owned());
+        info
+    });
     if r.clicked() || focus {
         r.request_focus();
     }
@@ -447,6 +473,7 @@ fn key_recorder(ui: &mut Ui, w: &MainWindow, q: &mut Pending, i: usize, text: &s
         egui::TextStyle::Body.resolve(ui.style()),
         color,
     );
+    r
 }
 
 /// `DnsServerListEdit`: the servers one a row (drag to reorder, × to remove, double click to edit), Add server
@@ -523,7 +550,11 @@ fn dns_server_list(ui: &mut Ui, q: &mut Pending, session: u64, i: usize, row: &S
             );
             child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(2.0);
-                if ui.add_enabled(enabled, egui::Button::new("×")).clicked() {
+                if ui
+                    .add_enabled(enabled, egui::Button::new("×"))
+                    .accessible_name(tr("Remove"))
+                    .clicked()
+                {
                     ops.push(format!("remove:{k}"));
                 }
                 if k == 0 && !row.note.is_empty() {
@@ -609,11 +640,13 @@ fn dns_server_list(ui: &mut Ui, q: &mut Pending, session: u64, i: usize, row: &S
                     if ui.button(tr("OK")).clicked() {
                         done = true;
                     }
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut st.custom_text)
-                            .hint_text(tr("Address, e.g. tls://1.1.1.1"))
-                            .desired_width(f32::INFINITY),
-                    );
+                    let r = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut st.custom_text)
+                                .hint_text(tr("Address, e.g. tls://1.1.1.1"))
+                                .desired_width(f32::INFINITY),
+                        )
+                        .accessible_name(tr("Custom address"));
                     if std::mem::take(&mut st.focus) {
                         r.request_focus();
                     }
@@ -676,13 +709,15 @@ fn service_checks(ui: &mut Ui, q: &mut Pending, message: &str, lines: &[ServiceC
                         ui.set_width(140.0);
                         ui.spacing_mut().item_spacing.x = 4.0;
                         let mut on = choice.checked;
-                        let mut changed = ui.checkbox(&mut on, "").changed();
+                        let check = ui.checkbox(&mut on, "");
+                        let mut changed = check.changed();
                         service_tile(ui, &choice.icon, 16.0);
                         let name = ui.add(
                             egui::Label::new(choice.name.as_str())
                                 .truncate()
                                 .sense(Sense::click()),
                         );
+                        check.labelled_by(name.id);
                         if name.clicked() {
                             on = !on;
                             changed = true;

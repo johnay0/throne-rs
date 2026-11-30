@@ -700,6 +700,7 @@ fn bottom_tabs(
         x += tw + 2.0;
         let r = ui.interact(tab, Id::unique(("bottom-tab", i)), Sense::click());
         let selected = i as i32 == current;
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, title));
         if selected {
             ui.painter().rect_filled(
                 tab,

@@ -129,12 +129,14 @@ pub fn menu_at<R>(
         .map(|r| r.inner)
 }
 
-/// A flat tool button: hover tint, `checked` with the accent's border (`ToolToggle`).
+/// A flat tool button: hover tint, `checked` with the accent's border (`ToolToggle`). A toggle button named `text`
+/// to screen readers.
 pub fn tool_toggle(ui: &mut Ui, text: &str, checked: bool, min_w: f32, h: f32) -> Response {
     let p = palette();
     let font = egui::TextStyle::Body.resolve(ui.style());
     let w = (text_width(ui, text, &font) + 12.0).max(min_w);
     let (rect, r) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, checked, text));
     let bg = if checked {
         alpha(p.accent_background, 0.18)
     } else if r.hovered() {
@@ -171,6 +173,7 @@ pub fn flat_button(ui: &mut Ui, text: impl Into<RichText>, h: f32, pad: f32) -> 
         egui::TextStyle::Body,
     );
     let (rect, r) = ui.allocate_exact_size(Vec2::new(galley.size().x + pad, h), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, galley.text()));
     if r.hovered() {
         ui.painter().rect_filled(rect, 4.0, p.alternate_background);
     }

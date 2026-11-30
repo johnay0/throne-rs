@@ -260,7 +260,7 @@ pub fn draw(ui: &mut Ui, w: &MainWindow, q: &mut Pending, _l: &mut GraphLocal) {
         }
     }
     ui.add_space(6.0);
-    ui.label(tr("Time range"));
+    let label = ui.label(tr("Time range")).id;
     let ranges = [tr("1 min"), tr("2 min"), tr("5 min"), tr("10 min")];
     let mut idx = p.range.clamp(0, 3) as usize;
     let before = idx;
@@ -271,7 +271,9 @@ pub fn draw(ui: &mut Ui, w: &MainWindow, q: &mut Pending, _l: &mut GraphLocal) {
             for (i, r) in ranges.iter().enumerate() {
                 ui.selectable_value(&mut idx, i, r);
             }
-        });
+        })
+        .response
+        .labelled_by(label);
     if idx != before {
         w.state.props.borrow_mut().graph_range = idx as i32;
         q.action(format!("graph_range:{idx}"));

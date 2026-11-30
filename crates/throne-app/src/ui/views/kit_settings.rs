@@ -5,7 +5,7 @@
 use egui::{Align, Color32, Id, Layout, Rect, Response, RichText, Sense, Stroke, Ui, vec2};
 
 use super::Pending;
-use super::widgets::palette;
+use super::widgets::{Name, palette};
 use crate::ui::core::*;
 use crate::ui::platform::Key;
 
@@ -218,13 +218,13 @@ pub fn right_buttons(ui: &mut Ui, labels: &[&str], primary: i32) -> Option<usize
 }
 
 /// `HorizontalLayout { Text { min-width: 200px; wrap } field }`: the label in a column of `label_width`, the
-/// field in the rest.
+/// field in the rest. `field` gets the label's id, to name itself by (`Name::By`).
 pub fn labeled<R>(
     ui: &mut Ui,
     label: &str,
     enabled: bool,
     label_width: f32,
-    field: impl FnOnce(&mut Ui) -> R,
+    field: impl FnOnce(&mut Ui, Id) -> R,
 ) -> R {
     labeled_h(ui, label, enabled, label_width, 0.0, field)
 }
@@ -236,7 +236,7 @@ pub fn labeled_h<R>(
     enabled: bool,
     label_width: f32,
     min_height: f32,
-    field: impl FnOnce(&mut Ui) -> R,
+    field: impl FnOnce(&mut Ui, Id) -> R,
 ) -> R {
     let color = enabled_color(enabled);
     let galley = egui::WidgetText::from(RichText::new(label).color(color)).into_galley(
@@ -254,20 +254,22 @@ pub fn labeled_h<R>(
         vec2(ui.available_width(), h),
         Layout::left_to_right(Align::Center),
         |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(label_width, h), Sense::hover());
+            let (rect, r) = ui.allocate_exact_size(vec2(label_width, h), Sense::hover());
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, enabled, label));
             let y = rect.center().y - galley.size().y / 2.0;
             ui.painter()
                 .galley(egui::pos2(rect.left(), y), galley, color);
-            field(ui)
+            field(ui, r.id)
         },
     )
     .inner
 }
 
-/// A combo box over `options` showing `index`; the index picked, if one was.
-pub fn combo(
+/// A combo box over `options` showing `index`, called `name` for screen readers; the index picked, if one was.
+pub fn combo<'n>(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
+    name: impl Into<Name<'n>>,
     options: &[String],
     index: i32,
     width: f32,
@@ -279,8 +281,9 @@ pub fn combo(
         .and_then(|i| options.get(i))
         .cloned()
         .unwrap_or_default();
+    let name = name.into();
     ui.add_enabled_ui(enabled, |ui| {
-        egui::ComboBox::from_id_salt(id)
+        let r = egui::ComboBox::from_id_salt(id)
             .width(width)
             .selected_text(current)
             .truncate()
@@ -291,21 +294,23 @@ pub fn combo(
                     }
                 }
             });
+        name.apply(r.response);
     });
     chosen.filter(|&k| k as i32 != index)
 }
 
 /// The same over string literals (translated by the caller).
-pub fn combo_str(
+pub fn combo_str<'n>(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
+    name: impl Into<Name<'n>>,
     options: &[&str],
     index: &mut i32,
     width: f32,
     enabled: bool,
 ) -> bool {
     let owned: Vec<String> = options.iter().map(|s| (*s).to_owned()).collect();
-    match combo(ui, id, &owned, *index, width, enabled) {
+    match combo(ui, id, name, &owned, *index, width, enabled) {
         Some(k) => {
             *index = k as i32;
             true
@@ -528,6 +533,8 @@ pub struct CompleterOut {
 /// nothing. `id` keeps its state; `show_all` and `focus` act on it from outside.
 pub struct Completer<'a> {
     pub id: Id,
+    /// What screen readers call the field.
+    pub name: Name<'a>,
     pub source: &'a str,
     pub placeholder: &'a str,
     pub debounce: f64,
@@ -698,6 +705,7 @@ impl Completer<'_> {
                 .desired_width(self.width)
                 .return_key(None::<egui::KeyboardShortcut>),
         );
+        let r = self.name.apply(r);
         if want_focus {
             r.request_focus();
         }

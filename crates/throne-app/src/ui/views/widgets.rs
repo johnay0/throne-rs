@@ -232,6 +232,43 @@ pub fn tr(s: &str) -> String {
     crate::i18n::tr(s)
 }
 
+/// What names a control for screen readers (its AccessKit name): the visible label beside it, or, when nothing
+/// visible names it (an icon button, a dialog's only text area), a translated text.
+#[derive(Clone, Copy, Debug)]
+pub enum Name<'a> {
+    /// The label widget with this id.
+    By(egui::Id),
+    Text(&'a str),
+}
+
+impl Name<'_> {
+    /// Gives `r` this name.
+    pub fn apply(self, r: egui::Response) -> egui::Response {
+        match self {
+            Name::By(id) => r.labelled_by(id),
+            Name::Text(t) => r.accessible_name(t),
+        }
+    }
+}
+
+impl From<egui::Id> for Name<'_> {
+    fn from(id: egui::Id) -> Self {
+        Name::By(id)
+    }
+}
+
+impl<'a> From<&'a str> for Name<'a> {
+    fn from(t: &'a str) -> Self {
+        Name::Text(t)
+    }
+}
+
+impl<'a> From<&'a String> for Name<'a> {
+    fn from(t: &'a String) -> Self {
+        Name::Text(t)
+    }
+}
+
 /// A Slint-style overlay dialog: modal, centred, with a title. `content` draws the body; the result is what it
 /// returned, plus whether Escape or a click outside asked to close.
 pub fn dialog<T>(

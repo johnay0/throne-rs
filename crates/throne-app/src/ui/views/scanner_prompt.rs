@@ -14,6 +14,12 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let label = p.sgp_label.clone();
     let multiline = p.sgp_multiline;
     let mut entered = false;
+    // The field is named by the question above it, or the title when there is none.
+    let name = if label.is_empty() {
+        heading.clone()
+    } else {
+        label.clone()
+    };
     let (clicked, close) = overlay(ctx, "scanner-prompt", 480.0, Height::Fit, |ui| {
         title(ui, &heading);
         wrapped(ui, &label);
@@ -23,10 +29,13 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     TextEdit::multiline(&mut p.sgp_text)
                         .desired_width(f32::INFINITY)
                         .desired_rows(6),
-                );
+                )
+                .accessible_name(name.as_str());
             });
         } else {
-            let r = ui.add(TextEdit::singleline(&mut p.sgp_text).desired_width(f32::INFINITY));
+            let r = ui
+                .add(TextEdit::singleline(&mut p.sgp_text).desired_width(f32::INFINITY))
+                .accessible_name(name.as_str());
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 entered = true;
             }

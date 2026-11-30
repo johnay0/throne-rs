@@ -5,7 +5,7 @@
 use egui::{Color32, Pos2, Sense, Shape, Stroke, Ui, Vec2, pos2};
 
 use super::kit::{alpha, rgb};
-use crate::ui::views::widgets::palette;
+use crate::ui::views::widgets::{palette, tr};
 
 pub struct Clicked {
     pub clicked: bool,
@@ -38,6 +38,13 @@ pub fn button(ui: &mut Ui, state: i32, mode: i32, lock: i32, tip: &str) -> Click
     let interactive = matches!(state, 1..=3);
     let working = state == 2 || state == 4;
     let (rect, mut r) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+    // Named by what a click does: the tip's first line ("Start", "Stop", …).
+    let name = match tip.lines().next() {
+        Some(t) if !t.is_empty() => t.to_owned(),
+        _ if state == 3 => tr("Stop"),
+        _ => tr("Start"),
+    };
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, interactive, &name));
     if interactive {
         r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
     }

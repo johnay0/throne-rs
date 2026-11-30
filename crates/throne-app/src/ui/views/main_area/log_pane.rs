@@ -58,10 +58,11 @@ fn family(ctx: &egui::Context, l: &mut LogLocal, name: &str) -> FontFamily {
     }
 }
 
-/// The funnel of 1.4.5's corner buttons.
+/// The funnel of 1.4.5's corner buttons; a toggle button named `tip` to screen readers.
 pub fn funnel(ui: &mut Ui, checked: bool, tip: &str) -> egui::Response {
     let p = palette();
     let (rect, r) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, checked, tip));
     let bg = if checked {
         alpha(p.accent_background, 0.18)
     } else if r.hovered() {
@@ -127,6 +128,7 @@ fn chip(ui: &mut Ui, text: &str, checked: bool, dot: Color32) -> bool {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let w = kit::text_width(ui, text, &font) + 30.0;
     let (rect, r) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, text));
     if r.hovered() {
         ui.painter().rect_filled(rect, 4.0, p.alternate_background);
     }
@@ -199,6 +201,7 @@ pub fn draw(
         bui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(state.match_text.as_str());
             if kit::tool_toggle(ui, ".*", l.regex, 26.0, 26.0)
+                .accessible_name(tr("Regular expression"))
                 .on_hover_text(tr("Regular expression"))
                 .clicked()
             {
@@ -206,6 +209,7 @@ pub fn draw(
                 send_search(l, q);
             }
             if kit::tool_toggle(ui, "Aa", l.match_case, 26.0, 26.0)
+                .accessible_name(tr("Match case"))
                 .on_hover_text(tr("Match case"))
                 .clicked()
             {

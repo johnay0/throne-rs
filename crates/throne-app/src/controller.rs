@@ -2160,72 +2160,6 @@ impl Ctx {
         taken
     }
 
-    fn settings_row(
-        f: &crate::settings_dialog::Field,
-        value: &str,
-        error: Option<String>,
-        warning: Option<String>,
-    ) -> SettingRow {
-        use crate::settings_dialog::Kind;
-        let (kind, options, index) = match f.kind {
-            Kind::Check => (1, Vec::new(), 0),
-            Kind::Text(_) => (2, Vec::new(), 0),
-            Kind::Lines(_) => (4, Vec::new(), 0),
-            Kind::ServiceChecks => (5, Vec::new(), 0),
-            Kind::GeoUrl { .. } => (7, Vec::new(), 0),
-            Kind::KeySeq { .. } => (6, Vec::new(), 0),
-            Kind::DnsServers { .. } => (9, Vec::new(), 0),
-            Kind::Status(_) => (10, Vec::new(), 0),
-            Kind::Choice(shown, stored) => {
-                let index = match stored {
-                    Some(stored) => stored.iter().position(|s| *s == value).unwrap_or(0),
-                    None => value.parse().unwrap_or(0),
-                };
-                (
-                    3,
-                    shown
-                        .iter()
-                        .map(|s| SharedString::from(crate::i18n::tr(s)))
-                        .collect(),
-                    index as i32,
-                )
-            }
-        };
-        let mut row = SettingRow {
-            kind,
-            label: crate::i18n::tr(f.label).into(),
-            text: value.into(),
-            checked: value == "true",
-            options: ModelRc::new(VecModel::from(options)),
-            index,
-            error: error.unwrap_or_default().into(),
-            warning: warning.unwrap_or_default().into(),
-            tip: crate::i18n::tr(f.tip).into(),
-            enabled: true,
-            ..Default::default()
-        };
-        if matches!(f.kind, Kind::ServiceChecks) {
-            services_gui::fill_selector(&mut row, value);
-        }
-        // `custom_inbound_edit`: an Edit button opening the JSON editor.
-        if f.key == "custom_inbound" {
-            row.kind = 8;
-        }
-        row.placeholder = crate::i18n::tr(crate::settings_dialog::placeholder(f.key)).into();
-        // An editable combo box with presets (`vpn_mtu`).
-        let presets = crate::settings_dialog::presets(f.key);
-        if !presets.is_empty() {
-            row.kind = 7;
-            row.options = ModelRc::new(VecModel::from(
-                presets
-                    .iter()
-                    .map(|p| SharedString::from(*p))
-                    .collect::<Vec<_>>(),
-            ));
-        }
-        row
-    }
-
     /// Shows one tab: its section headers and fields.
     fn settings_tab(&self, tab: usize) {
         let saved = self.saved_ports();
@@ -2256,8 +2190,7 @@ impl Ctx {
                 });
                 row_fields.push(None);
             }
-            let mut row =
-                Self::settings_row(f, &st.values[i], problems[i].clone(), warnings[i].clone());
+            let mut row = settings_row(f, &st.values[i], problems[i].clone(), warnings[i].clone());
             // A text box under a header of the same name needs no label of its own.
             if matches!(f.kind, crate::settings_dialog::Kind::Lines(_)) && f.label == f.section {
                 row.label = SharedString::new();
@@ -7502,6 +7435,73 @@ mod window;
 /// `MW_show_log`: into the log buffer, whose sink shows it in the window.
 fn push_log(_ui: &MainWindow, line: String) {
     crate::logbuf::push(&line);
+}
+
+/// A settings field as the dialog's row: its kind, value, options, problem, warning, tip and placeholder.
+pub(crate) fn settings_row(
+    f: &crate::settings_dialog::Field,
+    value: &str,
+    error: Option<String>,
+    warning: Option<String>,
+) -> SettingRow {
+    use crate::settings_dialog::Kind;
+    let (kind, options, index) = match f.kind {
+        Kind::Check => (1, Vec::new(), 0),
+        Kind::Text(_) => (2, Vec::new(), 0),
+        Kind::Lines(_) => (4, Vec::new(), 0),
+        Kind::ServiceChecks => (5, Vec::new(), 0),
+        Kind::GeoUrl { .. } => (7, Vec::new(), 0),
+        Kind::KeySeq { .. } => (6, Vec::new(), 0),
+        Kind::DnsServers { .. } => (9, Vec::new(), 0),
+        Kind::Status(_) => (10, Vec::new(), 0),
+        Kind::Choice(shown, stored) => {
+            let index = match stored {
+                Some(stored) => stored.iter().position(|s| *s == value).unwrap_or(0),
+                None => value.parse().unwrap_or(0),
+            };
+            (
+                3,
+                shown
+                    .iter()
+                    .map(|s| SharedString::from(crate::i18n::tr(s)))
+                    .collect(),
+                index as i32,
+            )
+        }
+    };
+    let mut row = SettingRow {
+        kind,
+        label: crate::i18n::tr(f.label).into(),
+        text: value.into(),
+        checked: value == "true",
+        options: ModelRc::new(VecModel::from(options)),
+        index,
+        error: error.unwrap_or_default().into(),
+        warning: warning.unwrap_or_default().into(),
+        tip: crate::i18n::tr(f.tip).into(),
+        enabled: true,
+        ..Default::default()
+    };
+    if matches!(f.kind, Kind::ServiceChecks) {
+        services_gui::fill_selector(&mut row, value);
+    }
+    // `custom_inbound_edit`: an Edit button opening the JSON editor.
+    if f.key == "custom_inbound" {
+        row.kind = 8;
+    }
+    row.placeholder = crate::i18n::tr(crate::settings_dialog::placeholder(f.key)).into();
+    // An editable combo box with presets (`vpn_mtu`).
+    let presets = crate::settings_dialog::presets(f.key);
+    if !presets.is_empty() {
+        row.kind = 7;
+        row.options = ModelRc::new(VecModel::from(
+            presets
+                .iter()
+                .map(|p| SharedString::from(*p))
+                .collect::<Vec<_>>(),
+        ));
+    }
+    row
 }
 
 #[cfg(test)]

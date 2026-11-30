@@ -127,7 +127,8 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             ui.add_sized(
                                 ui.available_size(),
                                 egui::TextEdit::multiline(&mut p.otp_import_text),
-                            );
+                            )
+                            .accessible_name(tr("Import OTP"));
                         });
                 },
             );
@@ -150,18 +151,27 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         .spacing([10.0, 6.0])
                         .min_col_width(120.0)
                         .show(ui, |ui| {
-                            let line = |ui: &mut egui::Ui, text: &mut String, hint: &str| {
+                            let line = |ui: &mut egui::Ui,
+                                        label: egui::Id,
+                                        text: &mut String,
+                                        hint: &str| {
                                 ui.add(
                                     egui::TextEdit::singleline(text)
                                         .hint_text(hint)
                                         .desired_width(field_w),
                                 )
+                                .labelled_by(label)
                                 .changed()
                             };
-                            ui.label(tr("Name"));
-                            changed |= line(ui, &mut f.name, &tr("How you will refer to this OTP"));
+                            let label = ui.label(tr("Name")).id;
+                            changed |= line(
+                                ui,
+                                label,
+                                &mut f.name,
+                                &tr("How you will refer to this OTP"),
+                            );
                             ui.end_row();
-                            ui.label(tr("Secret"));
+                            let secret = ui.label(tr("Secret")).id;
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 let label = if st.show_secret {
@@ -177,6 +187,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                             .password(!st.show_secret)
                                             .desired_width(field_w - bw - 4.0),
                                     )
+                                    .labelled_by(secret)
                                     .changed();
                                 // `show_secret`: the secret in plain text while it is on.
                                 if ui
@@ -190,45 +201,48 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                 }
                             });
                             ui.end_row();
-                            ui.label(tr("Issuer"));
+                            let label = ui.label(tr("Issuer")).id;
                             changed |= line(
                                 ui,
+                                label,
                                 &mut f.issuer,
                                 &tr("Optional, kept for import and export"),
                             );
                             ui.end_row();
-                            ui.label(tr("Type"));
+                            let label = ui.label(tr("Type")).id;
                             let (totp, hotp) =
                                 (tr("TOTP (time based)"), tr("HOTP (counter based)"));
                             changed |= kit::combo_str(
                                 ui,
                                 "otp_type",
+                                label,
                                 &[&totp, &hotp],
                                 &mut f.r#type,
                                 field_w,
                                 true,
                             );
                             ui.end_row();
-                            ui.label(tr("Algorithm"));
+                            let label = ui.label(tr("Algorithm")).id;
                             let (a, b, c) = (tr("SHA1"), tr("SHA256"), tr("SHA512"));
                             changed |= kit::combo_str(
                                 ui,
                                 "otp_alg",
+                                label,
                                 &[&a, &b, &c],
                                 &mut f.algorithm,
                                 field_w,
                                 true,
                             );
                             ui.end_row();
-                            ui.label(tr("Digits"));
-                            changed |= line(ui, &mut f.digits, "");
+                            let label = ui.label(tr("Digits")).id;
+                            changed |= line(ui, label, &mut f.digits, "");
                             ui.end_row();
                             if f.r#type == 0 {
-                                ui.label(tr("Period (seconds)"));
-                                changed |= line(ui, &mut f.period, "");
+                                let label = ui.label(tr("Period (seconds)")).id;
+                                changed |= line(ui, label, &mut f.period, "");
                             } else {
-                                ui.label(tr("Counter"));
-                                changed |= line(ui, &mut f.counter, "");
+                                let label = ui.label(tr("Counter")).id;
+                                changed |= line(ui, label, &mut f.counter, "");
                             }
                             ui.end_row();
                         });

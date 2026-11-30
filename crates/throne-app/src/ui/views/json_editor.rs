@@ -41,8 +41,16 @@ fn act(q: &mut Pending, a: String) {
     q.action(format!("je:{a}"));
 }
 
-/// `JsonPane`: the editor with its outline, completion list, problems and status line, editing `text`.
-pub fn pane(ui: &mut Ui, q: &mut Pending, id: &str, view: &JsonPaneView, text: &mut String) {
+/// `JsonPane`: the editor with its outline, completion list, problems and status line, editing `text`; screen
+/// readers call the editor `name` (the dialog's title).
+pub fn pane(
+    ui: &mut Ui,
+    q: &mut Pending,
+    id: &str,
+    name: &str,
+    view: &JsonPaneView,
+    text: &mut String,
+) {
     let ctx = ui.ctx().clone();
     let pal = palette();
     let sid = Id::unique(("json_pane", id));
@@ -159,7 +167,7 @@ pub fn pane(ui: &mut Ui, q: &mut Pending, id: &str, view: &JsonPaneView, text: &
                     .max_rect(rect)
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
-            caret = code_text(&mut child, q, view, text, edit_id, cursor, rect);
+            caret = code_text(&mut child, q, name, view, text, edit_id, cursor, rect);
             if st.show_outline {
                 outline(ui, q, view, body_h);
             }
@@ -268,9 +276,11 @@ fn small_button(ui: &mut Ui, text: &str, active: bool) -> egui::Response {
 }
 
 /// `CodeText`: the text with its gutter of line numbers and problem dots; where the caret is drawn.
+#[allow(clippy::too_many_arguments)]
 fn code_text(
     ui: &mut Ui,
     q: &mut Pending,
+    name: &str,
     view: &JsonPaneView,
     text: &mut String,
     edit_id: Id,
@@ -337,7 +347,7 @@ fn code_text(
                 });
             let c = o.galley.pos_from_cursor(at);
             caret = Some(o.galley_pos + c.left_bottom().to_vec2());
-            o.response.response
+            o.response.response.accessible_name(name)
         });
     let _ = out;
     if view.read_only && *text != before {
@@ -628,7 +638,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             |ui| kit::right_buttons(ui, &[&tr("Cancel"), &tr("OK")], 1),
             |ui| {
                 kit::title(ui, &title);
-                pane(ui, q, "dialog", &view, &mut p.je_text);
+                pane(ui, q, "dialog", &title, &view, &mut p.je_text);
             },
         );
         match clicked {

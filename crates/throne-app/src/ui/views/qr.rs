@@ -68,7 +68,8 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     TextEdit::multiline(&mut link)
                         .desired_width(f32::INFINITY)
                         .desired_rows(4),
-                );
+                )
+                .accessible_name(heading.as_str());
             });
         ui.add_space(4.0);
         let mut right = Vec::new();

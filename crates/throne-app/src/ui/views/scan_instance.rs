@@ -74,13 +74,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             // The settings grid.
             ui.add_enabled_ui(v.settings_enabled, |ui| {
                 ui.horizontal(|ui| {
-                    label_cell(ui, LABEL, tr("Base IP list"));
+                    let label = label_cell(ui, LABEL, tr("Base IP list"));
                     let mw = 80.0;
                     ui.scope(|ui| {
                         ui.set_max_width(ui.available_width() - mw);
                         if combo(
                             ui,
                             "si-base",
+                            label,
                             &lists,
                             &mut p.si_base_index,
                             ui.available_width(),
@@ -93,13 +94,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     }
                 });
                 ui.horizontal(|ui| {
-                    label_cell(ui, LABEL, tr("Stop after (results)"));
+                    let label = label_cell(ui, LABEL, tr("Stop after (results)"));
                     if ui
                         .add(
                             TextEdit::singleline(&mut p.si_stop_after)
                                 .hint_text(tr("No limit"))
                                 .desired_width(f32::INFINITY),
                         )
+                        .labelled_by(label)
                         .changed()
                     {
                         actions.push("scan_dirty".into());
@@ -112,19 +114,22 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     });
                 }
                 ui.horizontal(|ui| {
-                    label_cell(ui, LABEL, tr("Concurrency"));
+                    let label = label_cell(ui, LABEL, tr("Concurrency"));
                     if ui
                         .add(
                             TextEdit::singleline(&mut p.si_concurrency)
                                 .hint_text(v.concurrency_placeholder.as_str())
                                 .desired_width(ui.available_width() - 36.0),
                         )
+                        .labelled_by(label)
                         .changed()
                     {
                         actions.push("scan_dirty".into());
                     }
                     // `kScanInstanceConcurrencyPresets`, offered as the field's completer is.
-                    let b = ui.add(egui::Button::new("▾").min_size(vec2(32.0, 0.0)));
+                    let b = ui
+                        .add(egui::Button::new("▾").min_size(vec2(32.0, 0.0)))
+                        .accessible_name(tr("Suggestions"));
                     egui::Popup::menu(&b).width(80.0).show(|ui| {
                         for preset in ["8", "16", "32", "64", "128", "256"] {
                             if ui.button(preset).clicked() {

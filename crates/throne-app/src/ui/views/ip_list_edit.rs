@@ -37,20 +37,21 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         body(ui, |ui| {
             title(ui, &v.title);
             ui.horizontal(|ui| {
-                label_cell(ui, LABEL, tr("Name"));
+                let label = label_cell(ui, LABEL, tr("Name"));
                 ui.add(
                     TextEdit::singleline(&mut p.ipe_name)
                         .hint_text(v.name_placeholder.as_str())
                         .interactive(v.editable)
                         .desired_width(f32::INFINITY),
-                );
+                )
+                .labelled_by(label);
             });
             ui.horizontal(|ui| {
-                label_cell(ui, LABEL, tr("Source"));
+                let label = label_cell(ui, LABEL, tr("Source"));
                 let kinds = [tr("Manual"), tr("URL")];
                 let changed = ui
                     .add_enabled_ui(v.inputs_enabled, |ui| {
-                        combo(ui, "ipe-kind", &kinds, &mut p.ipe_kind, 0.0)
+                        combo(ui, "ipe-kind", label, &kinds, &mut p.ipe_kind, 0.0)
                     })
                     .inner;
                 if changed {
@@ -59,7 +60,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             });
             if p.ipe_kind == 1 {
                 ui.horizontal(|ui| {
-                    label_cell(ui, LABEL, tr("URL"));
+                    let label = label_cell(ui, LABEL, tr("URL"));
                     if ui
                         .add(
                             TextEdit::singleline(&mut p.ipe_url)
@@ -67,6 +68,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                 .interactive(v.inputs_enabled)
                                 .desired_width(f32::INFINITY),
                         )
+                        .labelled_by(label)
                         .changed()
                     {
                         actions.push("ipl_e_url");
@@ -81,18 +83,20 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             }
             if p.ipe_kind == 1 && v.editable {
                 ui.horizontal(|ui| {
-                    label_cell(ui, LABEL, tr("Auto update"));
+                    let label = label_cell(ui, LABEL, tr("Auto update"));
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if ui.checkbox(&mut p.ipe_auto_update, tr("Enable")).changed() {
                         actions.push("ipl_e_auto");
                     }
                     ui.label(tr("Every"));
-                    let r = ui.add_enabled(
-                        p.ipe_auto_update,
-                        TextEdit::singleline(&mut p.ipe_interval)
-                            .hint_text(v.interval_placeholder.as_str())
-                            .desired_width(90.0),
-                    );
+                    let r = ui
+                        .add_enabled(
+                            p.ipe_auto_update,
+                            TextEdit::singleline(&mut p.ipe_interval)
+                                .hint_text(v.interval_placeholder.as_str())
+                                .desired_width(90.0),
+                        )
+                        .labelled_by(label);
                     if r.changed() {
                         actions.push("ipl_e_interval");
                     }
@@ -111,16 +115,19 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         .wrap(),
                 );
             }
-            ui.horizontal(|ui| {
-                ui.label(tr("Entries"));
-                if p.ipe_kind == 1 && v.editable {
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        if button(ui, &v.fetch_text, false, v.fetch_enabled).clicked() {
-                            actions.push("ipl_e_fetch");
-                        }
-                    });
-                }
-            });
+            let entries = ui
+                .horizontal(|ui| {
+                    let entries = ui.label(tr("Entries")).id;
+                    if p.ipe_kind == 1 && v.editable {
+                        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                            if button(ui, &v.fetch_text, false, v.fetch_enabled).clicked() {
+                                actions.push("ipl_e_fetch");
+                            }
+                        });
+                    }
+                    entries
+                })
+                .inner;
             let size = ui.available_size();
             egui::ScrollArea::both()
                 .id_salt("ipe-entries")
@@ -133,7 +140,8 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             .interactive(!v.entries_read_only)
                             .hint_text(tr("One entry per line: 1.2.3.4, 1.2.3.0/24, 1.2.3.4:443, [2606:4700::1]:443, 1.2.3.0/24 443 or 1.2.3.1-1.2.3.9"))
                             .min_size(size - egui::vec2(16.0, 4.0)),
-                    );
+                    )
+                    .labelled_by(entries);
                     if r.changed() {
                         actions.push("ipl_e_entries");
                     }

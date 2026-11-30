@@ -46,15 +46,22 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         .strong()
                         .family(crate::ui::views::widgets::bold()),
                 );
-                if combo(ui, "editor-mode", &modes, &mut p.editor_mode, cw) {
+                if combo(
+                    ui,
+                    "editor-mode",
+                    &tr("Mode"),
+                    &modes,
+                    &mut p.editor_mode,
+                    cw,
+                ) {
                     mode_chosen = Some(p.editor_mode);
                 }
             });
             if !otp.is_empty() {
                 ui.horizontal(|ui| {
-                    ui.label(tr("OTP"));
+                    let label = ui.label(tr("OTP")).id;
                     let cw = combo_width(ui, &otp);
-                    combo(ui, "editor-otp", &otp, &mut p.editor_otp_index, cw);
+                    combo(ui, "editor-otp", label, &otp, &mut p.editor_otp_index, cw);
                     let hint =
                         tr("OTP entry whose code replaces {0} in credentials and form fields.")
                             .replace("{0}", "{otp}");
@@ -62,7 +69,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 });
             }
             if pane.enabled {
-                super::json_editor::pane(ui, q, "profile-editor", &pane, &mut p.editor_text);
+                super::json_editor::pane(
+                    ui,
+                    q,
+                    "profile-editor",
+                    &heading,
+                    &pane,
+                    &mut p.editor_text,
+                );
             } else {
                 let font = egui::FontId::proportional(
                     12.0 * ui.style().text_styles[&egui::TextStyle::Body].size / 13.0,
@@ -74,7 +88,8 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                         ui.add_sized(
                             ui.available_size(),
                             TextEdit::multiline(&mut p.editor_text).font(font),
-                        );
+                        )
+                        .accessible_name(heading.as_str());
                     });
             }
         });
