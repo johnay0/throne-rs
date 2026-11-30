@@ -20,9 +20,16 @@ pub(super) fn window() -> (MainWindow, Rc<RefCell<Vec<String>>>) {
 }
 
 pub(super) fn harness(w: &MainWindow) -> Harness<'static> {
+    harness_stepping(w, 0.25)
+}
+
+/// A harness whose frames are `step_dt` seconds apart (kittest's default is a quarter second, too long for two
+/// clicks to make a double click).
+pub(super) fn harness_stepping(w: &MainWindow, step_dt: f32) -> Harness<'static> {
     let w = w.clone();
     Harness::builder()
         .with_size([1100.0, 720.0])
+        .with_step_dt(step_dt)
         .allow_missing_glyphs()
         .build_ui(move |ui| {
             let mut q = Pending::default();

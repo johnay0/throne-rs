@@ -14,7 +14,7 @@
 //!   helpers take one as `widgets::Name`. Painted controls give themselves a role and name with `widget_info`;
 //!   painted lists and tables with `kit::a11y`: `a11y::list` makes the `Ui` holding the rows the list (or table,
 //!   tree, tab strip), `a11y::Item` gives each row its role, its visible text as its name and its selected, checked
-//!   or expanded state. tests.rs fails on any unnamed control or row.
+//!   or expanded state. tests.rs fails on any unnamed control or row; tests_lists.rs clicks and drags the rows.
 
 pub mod about;
 pub mod auto_selector;
@@ -49,6 +49,8 @@ pub mod settings;
 pub mod sub_details;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_lists;
 pub mod text_viewer;
 pub mod traffic_stats;
 pub mod tray_picker;
