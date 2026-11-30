@@ -72,6 +72,9 @@ pub struct TableLocal {
     item_h: f32,
     view_h: f32,
     content_h: f32,
+    /// Menus asked for, opened the next frame once the window has filled them: header, profile.
+    defer_header: Option<Pos2>,
+    defer_profile: Option<Pos2>,
 }
 
 fn flags(m: &egui::Modifiers) -> String {
@@ -160,7 +163,8 @@ pub fn draw(
     // Menus opened by code (`menu-serial`) or by right clicks below.
     let mut open_header: Option<Pos2> = None;
     let mut open_space: Option<Pos2> = None;
-    let mut open_profile: Option<Pos2> = None;
+    let open_profile: Option<Pos2> = l.defer_profile.take();
+    open_header = open_header.or(l.defer_header.take());
     if state.menu_serial != l.menu_serial {
         if l.menu_serial != 0 || state.menu_serial != 0 {
             if state.menu_kind == 1 {
@@ -234,7 +238,7 @@ pub fn draw(
         }
         if r.secondary_clicked() {
             q.action(format!("table:header_menu:{i}"));
-            open_header = ctx.pointer_interact_pos();
+            l.defer_header = ctx.pointer_interact_pos();
         }
         // The resize handle on the right edge.
         let handle = Rect::from_min_max(
@@ -293,7 +297,7 @@ pub fn draw(
             .any(|c| c.contains(beside.interact_pointer_pos().unwrap_or_default()))
     {
         q.action("table:header_menu:-1");
-        open_header = ctx.pointer_interact_pos();
+        l.defer_header = ctx.pointer_interact_pos();
     }
     if let Some(ws) = column_widths_changed {
         let p = w.state.props.borrow();
@@ -511,7 +515,7 @@ pub fn draw(
             }
             if resp.secondary_clicked() {
                 q.action("refresh_sort_state");
-                open_profile = ctx.pointer_interact_pos();
+                l.defer_profile = ctx.pointer_interact_pos();
             }
         }
         // Below the rows: a left click clears the selection, a right click opens `menu_profiles_space`.

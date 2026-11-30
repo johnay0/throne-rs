@@ -177,3 +177,77 @@ pub fn flat_button(ui: &mut Ui, text: impl Into<RichText>, h: f32, pad: f32) -> 
     ui.painter().galley(pos, galley, p.foreground);
     r
 }
+
+/// How an overlay was asked to close: Escape, or a click outside it.
+pub struct Closing {
+    pub escape: bool,
+    pub outside: bool,
+}
+
+/// A Slint overlay box over a dimmed window: `width` (at most the window's less 40 px), its top at `top` or centred,
+/// `height` fixed when given (at most the window's less 40 px).
+pub fn overlay<T>(
+    ctx: &egui::Context,
+    id: &str,
+    width: f32,
+    height: Option<f32>,
+    top: Option<f32>,
+    content: impl FnOnce(&mut Ui) -> T,
+) -> (T, Closing) {
+    let p = palette();
+    let id = Id::unique(("overlay", id));
+    let screen = ctx.content_rect();
+    let w = width.min(screen.width() - 40.0);
+    let mut area = egui::Modal::default_area(id);
+    if let Some(top) = top {
+        area = area.anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, top));
+    }
+    let frame = egui::Frame::window(&ctx.global_style())
+        .fill(p.background)
+        .stroke(egui::Stroke::new(1.0, p.border))
+        .corner_radius(6)
+        .inner_margin(egui::Margin::same(12));
+    let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let r = egui::Modal::new(id)
+        .area(area)
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(w - 24.0);
+            if let Some(h) = height {
+                let h = h.min(screen.height() - 40.0) - 24.0;
+                ui.set_height(h);
+                ui.set_max_height(h);
+            }
+            content(ui)
+        });
+    let close = r.should_close();
+    (
+        r.inner,
+        Closing {
+            escape: close && escape,
+            outside: close && !escape,
+        },
+    )
+}
+
+/// A dialog's bold title.
+pub fn title(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).strong());
+}
+
+/// A primary (accent) button.
+pub fn primary(ui: &mut Ui, text: &str) -> Response {
+    let p = palette();
+    ui.add(
+        egui::Button::new(RichText::new(text).color(p.accent_foreground)).fill(p.accent_background),
+    )
+}
+
+/// Whether an overlay shows for the first frame (it was not drawn the frame before), to focus its field.
+pub fn opened(ctx: &egui::Context, key: &str) -> bool {
+    let id = Id::unique(("opened", key));
+    let now = ctx.cumulative_pass_nr();
+    let prev = ctx.data(|d| d.get_temp::<u64>(id));
+    ctx.data_mut(|d| d.insert_temp(id, now));
+    prev.is_none_or(|p| p + 1 < now)
+}

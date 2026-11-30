@@ -3,6 +3,8 @@
 //! switches and Start/Stop; group tabs over the profiles table; Logs / Connections / Traffic Graph / Runtime Stats
 //! under a splitter; the status labels last. The window's shortcuts get the keys nothing else took.
 
+mod chart;
+pub use self::runtime_stats::tone;
 mod conn_pane;
 mod data_view;
 mod graph;
@@ -32,7 +34,6 @@ pub enum Focus {
     None,
     Table,
     Log,
-    Connections,
 }
 
 /// The keys of this frame (Slint's key texts with ctrl, alt, shift, meta) that no widget took yet.
@@ -717,7 +718,7 @@ fn bottom_tabs(
     cui.set_clip_rect(inner.intersect(ui.clip_rect()));
     match current {
         0 => log_pane::draw(&mut cui, w, q, &mut l.log, keys, &mut l.focus),
-        1 => conn_pane::draw(&mut cui, w, q, &mut l.conn, keys, &mut l.focus),
+        1 => conn_pane::draw(&mut cui, w, q, &mut l.conn),
         2 => graph::draw(&mut cui, w, q, &mut l.graph),
         _ => runtime_stats::draw(&mut cui, w, q, &mut l.stats),
     }
