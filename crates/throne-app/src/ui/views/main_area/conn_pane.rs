@@ -5,6 +5,7 @@
 //! the cells' tool tips, the row menu and the corner's buttons (`ConnCorner`). Everything goes out as `conn-action`
 //! strings.
 
+use egui::accesskit::Role;
 use egui::{Align, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::ui::core::*;
@@ -208,6 +209,7 @@ pub fn draw(ui: &mut Ui, w: &MainWindow, q: &mut Pending, l: &mut ConnLocal) {
             hp.rect_filled(cell, 0.0, pal.alternate_background);
         }
         let sorted = col as i32 == state.sort_column;
+        kit::a11y::column_header(&r, t, sorted.then_some(!state.sort_descending));
         let text_rect = Rect::from_min_max(
             pos2(cell.left() + 8.0, cell.top()),
             pos2(
@@ -351,6 +353,7 @@ pub fn draw(ui: &mut Ui, w: &MainWindow, q: &mut Pending, l: &mut ConnLocal) {
         .id_salt("conn-scroll")
         .auto_shrink([false, false])
         .show_viewport(&mut lui, |ui, viewport| {
+            kit::a11y::list(ui, Role::TreeGrid, &tr("Connections"));
             let content_w = total_w.max(viewport.width());
             ui.set_min_size(vec2(content_w, n as f32 * row_h));
             let origin = ui.max_rect().min;
@@ -363,7 +366,18 @@ pub fn draw(ui: &mut Ui, w: &MainWindow, q: &mut Pending, l: &mut ConnLocal) {
                     origin + vec2(0.0, i as f32 * row_h),
                     vec2(content_w, row_h),
                 );
-                let resp = ui.interact(rr, id.with(("row", i)), Sense::click());
+                let cells = row.cells.rows();
+                let shown = cells
+                    .iter()
+                    .take(6)
+                    .enumerate()
+                    .filter(|(col, _)| *col != 1 || state.source_shown)
+                    .map(|(_, c)| c);
+                let mut item = kit::a11y::Item::row(shown).selected(row.selected);
+                if row.process {
+                    item = item.expanded(row.expanded);
+                }
+                let resp = item.interact(ui, rr, id.with(("row", i)), Sense::click());
                 let bg = if row.selected {
                     alpha(pal.selection_background, 0.45)
                 } else if i % 2 == 1 {
@@ -372,7 +386,6 @@ pub fn draw(ui: &mut Ui, w: &MainWindow, q: &mut Pending, l: &mut ConnLocal) {
                     Color32::TRANSPARENT
                 };
                 painter.rect_filled(rr, 0.0, bg);
-                let cells = row.cells.rows();
                 for (col, cell) in cells.iter().enumerate().take(6) {
                     if col == 1 && !state.source_shown {
                         continue;

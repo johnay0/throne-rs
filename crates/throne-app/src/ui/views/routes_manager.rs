@@ -98,6 +98,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     .min_scrolled_height(list_h)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        kit::a11y::list(ui, egui::accesskit::Role::List, &tr("Routing Profiles"));
                         ui.add_space(SPACING);
                         let top = ui.cursor().top();
                         let left = ui.max_rect().left();
@@ -206,6 +207,18 @@ fn route_row(
         vec2(ui.available_width(), ROW_HEIGHT),
         Sense::click_and_drag(),
     );
+    let name = if r.owner.is_empty() {
+        r.name.clone()
+    } else {
+        tr("{} (updated by subscription \"{}\")")
+            .replacen("{}", &r.name, 1)
+            .replacen("{}", &r.owner, 1)
+    };
+    // In use (the ✓) reads as checked.
+    kit::a11y::Item::list_item(kit::a11y::join([&name, &r.kind]))
+        .selected(idx as i32 == *selected)
+        .checked(r.active)
+        .apply(&resp);
     let border = if idx as i32 == *selected {
         p.accent_background
     } else {
@@ -243,7 +256,8 @@ fn route_row(
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect.shrink2(vec2(8.0, 4.0)))
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            .layout(egui::Layout::right_to_left(egui::Align::Center))
+            .accessibility_parent(resp.id),
     );
     child.spacing_mut().item_spacing.x = 6.0;
     if child.button(tr("Delete")).clicked() {
@@ -273,13 +287,6 @@ fn route_row(
         clicked(q, "use", r.id);
     }
     child.label(RichText::new(&r.kind).color(transparentize(p.foreground, 0.4)));
-    let name = if r.owner.is_empty() {
-        r.name.clone()
-    } else {
-        tr("{} (updated by subscription \"{}\")")
-            .replacen("{}", &r.name, 1)
-            .replacen("{}", &r.owner, 1)
-    };
     let name = format!("{}{name}", if r.active { "✓ " } else { "" });
     child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.add(

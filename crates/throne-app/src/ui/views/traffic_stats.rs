@@ -120,7 +120,12 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             } else {
                 "stats-apps"
             };
-            let ev = std_table(ui, id, &cols, rows, None, Some(&sorts.0[tab]));
+            let name = if tab == 0 {
+                tr("By Profile")
+            } else {
+                tr("By App")
+            };
+            let ev = std_table(ui, id, &name, &cols, rows, None, Some(&sorts.0[tab]));
             if let Some((column, ascending)) = ev.sort {
                 for (i, o) in sorts.0[tab].iter_mut().enumerate() {
                     *o = if i != column {

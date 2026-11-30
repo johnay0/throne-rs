@@ -119,13 +119,24 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     .id_salt("as-rows")
                     .auto_shrink([false, false])
                     .show_rows(ui, ROW, n, |ui, range| {
+                        super::kit::a11y::list(ui, egui::accesskit::Role::Table, &tr("Profiles"));
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let all = rows.rows();
                         for idx in range {
                             let r = &all[idx];
-                            let (rect, _) =
+                            let (rect, row) =
                                 ui.allocate_exact_size(vec2(full.width(), ROW), Sense::hover());
                             let current = idx as i32 == p.as_row;
+                            let cells = r.cells.rows();
+                            super::kit::a11y::Item::row(cells.iter().map(|c| c.text.as_str()))
+                                .selected(current)
+                                .apply(&row);
+                            // The cells' nodes are the row's children.
+                            let cells_ui = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(rect)
+                                    .accessibility_parent(row.id),
+                            );
                             let bg = if current {
                                 Some(pal.selection_background)
                             } else if idx % 2 == 1 {
@@ -136,7 +147,6 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             if let Some(bg) = bg {
                                 ui.painter().rect_filled(rect, 0.0, bg);
                             }
-                            let cells = r.cells.rows();
                             let mut x = rect.left();
                             for (col, (c, wdt)) in cols.iter().zip(&ws).enumerate() {
                                 let cell = egui::Rect::from_min_size(
@@ -166,11 +176,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                     Align::Min,
                                 );
                                 // The cell's tool tip; a press selects the row, a double click uses its profile.
-                                let resp = ui.interact(
-                                    cell,
-                                    ui.scope_id().with(("as-cell", idx, col)),
-                                    Sense::click(),
-                                );
+                                let resp =
+                                    super::kit::a11y::Item::new(egui::accesskit::Role::Cell, text)
+                                        .interact(
+                                            &cells_ui,
+                                            cell,
+                                            ui.scope_id().with(("as-cell", idx, col)),
+                                            Sense::click(),
+                                        );
                                 let resp = if tip.is_empty() {
                                     resp
                                 } else {

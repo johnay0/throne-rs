@@ -242,11 +242,15 @@ fn results(
         .id_salt("si-rows")
         .auto_shrink([false, false])
         .show_rows(ui, ROW, n, |ui, range| {
+            super::kit::a11y::list(ui, egui::accesskit::Role::Table, &v.title);
             ui.spacing_mut().item_spacing.y = 0.0;
             let all = rows.rows();
             for idx in range {
                 let r = &all[idx];
                 let (rect, resp) = ui.allocate_exact_size(vec2(full.width(), ROW), Sense::click());
+                super::kit::a11y::Item::row([&r.address, &r.port, &r.loss, &r.latency])
+                    .selected(r.selected)
+                    .apply(&resp);
                 let bg = if r.selected {
                     Some(pal.selection_background)
                 } else if idx % 2 == 1 {

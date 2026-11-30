@@ -409,6 +409,7 @@ fn group_tabs(ui: &mut Ui, w: &MainWindow, q: &mut Pending) {
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .auto_shrink([false, false])
         .show(&mut tui, |ui| {
+            kit::a11y::list(ui, egui::Role::TabList, &tr("Groups"));
             ui.spacing_mut().item_spacing.x = 2.0;
             let origin = ui.min_rect().left();
             for (i, g) in groups.iter().enumerate() {
@@ -417,12 +418,21 @@ fn group_tabs(ui: &mut Ui, w: &MainWindow, q: &mut Pending) {
                 let text = if g.subscription {
                     format!("{name} ⟳")
                 } else {
-                    name.into_owned()
+                    name.to_string()
                 };
                 let tw = kit::text_width(ui, &text, &font);
                 let (rect, r) =
                     ui.allocate_exact_size(vec2(tw + 24.0, 28.0), Sense::click_and_drag());
                 let selected = i == current;
+                let sub = if g.subscription {
+                    tr("Subscription")
+                } else {
+                    String::new()
+                };
+                kit::a11y::Item::new(egui::Role::Tab, name.as_ref())
+                    .selected(selected)
+                    .description(sub)
+                    .apply(&r);
                 let target = drag_from >= 0 && drag_from != i && drop_target == i;
                 let bg = if selected {
                     pal.selection_background
@@ -697,9 +707,10 @@ fn bottom_tabs(
         let tw = kit::text_width(ui, title, &font) + 24.0;
         let tab = Rect::from_min_size(pos2(x, bar.top()), vec2(tw, bar.height()));
         x += tw + 2.0;
-        let r = ui.interact(tab, Id::unique(("bottom-tab", i)), Sense::click());
         let selected = i as i32 == current;
-        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, title));
+        let r = kit::a11y::Item::new(egui::Role::Tab, title.as_str())
+            .selected(selected)
+            .interact(ui, tab, Id::unique(("bottom-tab", i)), Sense::click());
         if selected {
             ui.painter().rect_filled(
                 tab,

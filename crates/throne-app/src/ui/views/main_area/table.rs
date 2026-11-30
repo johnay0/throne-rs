@@ -3,6 +3,7 @@
 //! coloured Latency and Speed cells, the pinned rows' tint and divider, the Exit IP column's service strip with its
 //! tool tips; the menu of the space below the rows. Everything goes to the window as `table:` actions.
 
+use egui::accesskit::Role;
 use egui::{Align, Color32, Id, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
 use super::menus::{self, MenuState};
@@ -201,6 +202,8 @@ pub fn draw(
             id.with(("hcell", i)),
             Sense::click(),
         );
+        let sorted = i as i32 == state.sort_column;
+        kit::a11y::column_header(&r, &c.title, sorted.then_some(!state.sort_descending));
         let bg = if r.is_pointer_button_down_on() {
             t.header_pressed
         } else if r.hovered() {
@@ -209,7 +212,6 @@ pub fn draw(
             pal.background
         };
         hp.rect_filled(cell, 0.0, bg);
-        let sorted = i as i32 == state.sort_column;
         let arrow_w = if sorted { 12.0 } else { 0.0 };
         let text_rect = Rect::from_min_max(
             pos2(cell.left() + 12.0, cell.top()),
@@ -332,6 +334,7 @@ pub fn draw(
         )
     });
     let out = area.show_viewport(&mut body_ui, |ui, viewport| {
+        kit::a11y::list(ui, Role::Table, &tr("Profiles"));
         let content_h = n as f32 * row_h;
         ui.set_min_size(vec2(total_w, content_h));
         let origin = ui.max_rect().min;
@@ -343,7 +346,10 @@ pub fn draw(
             let row = &rows[i];
             let rr =
                 Rect::from_min_size(origin + vec2(0.0, i as f32 * row_h), vec2(total_w, row_h));
-            let resp = ui.interact(rr, id.with(("row", i)), Sense::click_and_drag());
+            let cells = row.cells.rows();
+            let resp = kit::a11y::Item::row(cells.iter())
+                .selected(row.selected)
+                .interact(ui, rr, id.with(("row", i)), Sense::click_and_drag());
             let hovered =
                 resp.hovered() && l.press_row.is_none() || resp.hovered() && l.press_row == Some(i);
             let pressed = l.press_row == Some(i) && ctx.input(|inp| inp.pointer.primary_down());
@@ -392,7 +398,6 @@ pub fn draw(
                 );
             }
             // The cells.
-            let cells = row.cells.rows();
             let mut cx = rr.left();
             for (ci, cell) in cells.iter().enumerate() {
                 let Some(cw) = col_w.get(ci).copied() else {

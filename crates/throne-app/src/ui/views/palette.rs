@@ -149,6 +149,7 @@ fn draw_with(ctx: &egui::Context, w: &MainWindow, q: &mut Pending, l: &mut Local
                 .min_scrolled_height(list_h)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    kit::a11y::list(ui, egui::accesskit::Role::ListBox, &tr("Commands"));
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (i, row) in rows.iter().enumerate() {
                         row_ui(ui, i as i32, row, current, scroll_to_current, q);
@@ -187,6 +188,26 @@ fn row_ui(
     };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), sense);
     let selected = i == current;
+    let label = format!("{}{}{}", row.before, row.matched, row.after);
+    if row.header {
+        kit::a11y::Item::new(egui::accesskit::Role::Heading, label).apply(&resp);
+    } else {
+        // The path (or why it is blocked) and the shortcut describe it; its switch is its checked state.
+        let keys = row.keys.rows().join("+");
+        let path = if row.blocked.is_empty() {
+            &row.path
+        } else {
+            &row.blocked
+        };
+        let mut item = kit::a11y::Item::option(label)
+            .selected(selected)
+            .enabled(!row.disabled)
+            .description(kit::a11y::join([path.as_str(), &keys]));
+        if row.state >= 0 {
+            item = item.checked(row.state == 1);
+        }
+        item.apply(&resp);
+    }
     if selected {
         ui.painter()
             .rect_filled(rect, 4.0, pal.selection_background);

@@ -638,12 +638,18 @@ fn rule_list(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, st: &mut State, 
         .min_scrolled_height(list_h)
         .auto_shrink([false, false])
         .show_rows(&mut ui, row_h, rows.len(), |ui, range| {
+            kit::a11y::list(ui, egui::accesskit::Role::List, &tr("Rules"));
             for i in range {
                 rule_row(ui, q, v, st, &rows[i], row_h, list_id);
             }
         });
     // "Everything else": always last, never selected or moved.
-    let (rect, _) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::hover());
+    let (rect, r) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::hover());
+    kit::a11y::Item::list_item(kit::a11y::join([
+        tr("Everything else").as_str(),
+        &v.final_pill,
+    ]))
+    .apply(&r);
     ui.painter().rect_filled(rect, 0, faded(0.955));
     if v.drop_gap == rows.len() as i32 && !rows.is_empty() && !v.filtering {
         kit::drop_line(&ui, rect.left(), rect.right(), rect.top() + 1.0);
@@ -683,6 +689,14 @@ fn rule_row(
     let (rect, resp) =
         ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click_and_drag());
     let selected = r.row == v.selected;
+    let title = format!("{}{}", r.title, r.suffix);
+    let mut item = kit::a11y::Item::list_item(kit::a11y::join([&r.number, &title, &r.pill]))
+        .selected(selected)
+        .description(r.issue.as_str());
+    if r.checkable {
+        item = item.checked(r.checked);
+    }
+    item.apply(&resp);
     let bg = if selected {
         transparentize(pal.accent_background, 0.8)
     } else if resp.hovered() {
@@ -1443,6 +1457,7 @@ fn quick_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReQuickPane, st:
                 .id_salt("re_quick")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    kit::a11y::list(ui, egui::accesskit::Role::List, &p.title);
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (i, e) in entries.iter().enumerate() {
                         quick_entry(ui, q, p, i, e);
@@ -1490,6 +1505,10 @@ fn quick_entry(ui: &mut Ui, q: &mut Pending, p: &ReQuickPane, i: usize, e: &crat
     let pal = palette();
     let h = if e.issue.is_empty() { 28.0 } else { 44.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    kit::a11y::Item::list_item(kit::a11y::join([&e.label, &e.value]))
+        .selected(p.selected == i as i32)
+        .description(e.issue.as_str())
+        .apply(&resp);
     let issue_color = route_role_color(if e.error { "danger" } else { "warning" });
     let bg = if p.selected == i as i32 {
         pal.selection_background
@@ -1913,6 +1932,7 @@ fn picker(ctx: &egui::Context, q: &mut Pending, v: &RouteEditorView, st: &mut St
                 .max_height(max_h)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
+                    kit::a11y::list(ui, egui::accesskit::Role::ListBox, &tr("Then"));
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (i, p) in rows.iter().enumerate() {
                         let option = p.kind == 1;
@@ -1926,6 +1946,15 @@ fn picker(ctx: &egui::Context, q: &mut Pending, v: &RouteEditorView, st: &mut St
                             },
                         );
                         let current = option && i as i32 == v.picker_current;
+                        if option {
+                            kit::a11y::Item::option(p.label.as_str())
+                                .selected(current)
+                                .checked(p.current)
+                                .apply(&resp);
+                        } else {
+                            kit::a11y::Item::new(egui::accesskit::Role::Heading, p.label.as_str())
+                                .apply(&resp);
+                        }
                         if current {
                             ui.painter().rect_filled(
                                 rect,

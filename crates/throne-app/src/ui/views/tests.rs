@@ -11,7 +11,7 @@ use super::Pending;
 use crate::ui::core::*;
 
 /// A window with its `action` callback recorded.
-fn window() -> (MainWindow, Rc<RefCell<Vec<String>>>) {
+pub(super) fn window() -> (MainWindow, Rc<RefCell<Vec<String>>>) {
     let w = MainWindow::new().expect("window");
     let log: Rc<RefCell<Vec<String>>> = Rc::default();
     let l = log.clone();
@@ -19,10 +19,17 @@ fn window() -> (MainWindow, Rc<RefCell<Vec<String>>>) {
     (w, log)
 }
 
-fn harness(w: &MainWindow) -> Harness<'static> {
+pub(super) fn harness(w: &MainWindow) -> Harness<'static> {
+    harness_stepping(w, 0.25)
+}
+
+/// A harness whose frames are `step_dt` seconds apart (kittest's default is a quarter second, too long for two
+/// clicks to make a double click).
+pub(super) fn harness_stepping(w: &MainWindow, step_dt: f32) -> Harness<'static> {
     let w = w.clone();
     Harness::builder()
         .with_size([1100.0, 720.0])
+        .with_step_dt(step_dt)
         .allow_missing_glyphs()
         .build_ui(move |ui| {
             let mut q = Pending::default();
@@ -68,9 +75,11 @@ fn prompt_reports_what_was_typed() {
     w.set_prompt_label1("Name".into());
     let mut h = harness(&w);
     h.run();
-    h.get_by_label("Name").click();
+    // The profiles table behind the dialog has a "Name" column too.
+    let field = egui::accesskit::Role::TextInput;
+    h.get_by_role_and_label(field, "Name").click();
     h.run();
-    h.get_by_label("Name").type_text("Work");
+    h.get_by_role_and_label(field, "Name").type_text("Work");
     h.run();
     h.get_by_label("OK").click();
     h.run();
@@ -163,8 +172,40 @@ fn palette_keys_move_and_activate() {
     assert_eq!(activated.borrow().len(), 1);
 }
 
-/// Each case opened in a window of its own: it draws without panicking, and every widget has an accessible name
-/// (kittest's check, after the frame has settled). The failures, one line each.
+/// The painted rows, items, tabs and column headers, and the lists, tables and tab strips holding them, that have
+/// no name: a screen reader would announce nothing there (kittest's own check covers only what one acts on). A
+/// table cell may be empty, as its text is.
+pub(super) fn unnamed_items(h: &Harness<'_>) -> Vec<String> {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT as _;
+    h.root()
+        .children_recursive()
+        .map(|n| n.accesskit_node())
+        .filter(|n| {
+            matches!(
+                n.role(),
+                Role::Row
+                    | Role::ListItem
+                    | Role::TreeItem
+                    | Role::ListBoxOption
+                    | Role::ColumnHeader
+                    | Role::Tab
+                    | Role::List
+                    | Role::ListBox
+                    | Role::Table
+                    | Role::Tree
+                    | Role::TreeGrid
+                    | Role::TabList
+            )
+        })
+        .filter(|n| n.label().is_none_or(|l| l.trim().is_empty()))
+        .map(|n| format!("{:?} at {:?}", n.role(), n.raw_bounds()))
+        .collect()
+}
+
+/// Each case opened in a window of its own: it draws without panicking, every widget has an accessible name
+/// (kittest's check, after the frame has settled) and so has every painted row and list (`unnamed_items`). The
+/// failures, one line each.
 fn sweep<'a>(cases: impl IntoIterator<Item = Case<'a>>) -> Vec<String> {
     let mut failures = Vec::new();
     for (name, open) in cases {
@@ -173,6 +214,8 @@ fn sweep<'a>(cases: impl IntoIterator<Item = Case<'a>>) -> Vec<String> {
             open(&w);
             let mut h = harness(&w);
             h.run();
+            let unnamed = unnamed_items(&h);
+            assert!(unnamed.is_empty(), "unnamed: {}", unnamed.join(", "));
         }));
         if let Err(e) = result {
             let msg = e
@@ -196,7 +239,7 @@ fn case<'a>(name: impl Into<String>, open: impl Fn(&MainWindow) + 'a) -> Case<'a
     (name.into(), Box::new(open))
 }
 
-fn strings(items: &[&str]) -> ModelRc<SharedString> {
+pub(super) fn strings(items: &[&str]) -> ModelRc<SharedString> {
     ModelRc::from(
         items
             .iter()

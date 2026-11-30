@@ -170,7 +170,10 @@ pub fn draw(ui: &mut Ui, w: &MainWindow, q: &mut Pending, _l: &mut GraphLocal) {
         for k in (0..2).rev() {
             let cell = Rect::from_min_max(pos2(x - 78.0, row.top()), pos2(x, row.bottom()));
             x -= 78.0 + 6.0;
-            let r = ui.interact(cell, id.with(("arrow", k)), Sense::click());
+            let name = if k == 0 { tr("Download") } else { tr("Upload") };
+            let r = kit::a11y::Item::new(egui::accesskit::Role::Button, name)
+                .checked(col_on(k))
+                .interact(ui, cell, id.with(("arrow", k)), Sense::click());
             if r.hovered() {
                 ui.painter()
                     .rect_filled(cell, 4.0, pal.alternate_background);
@@ -202,6 +205,14 @@ pub fn draw(ui: &mut Ui, w: &MainWindow, q: &mut Pending, _l: &mut GraphLocal) {
     for e in &p.legend {
         let h = if e.minor { 18.0 } else { 22.0 };
         let (row, r) = ui.allocate_exact_size(vec2(side.width(), h), Sense::click());
+        // A legend row shows or hides its line: a check box to screen readers, named by what it shows.
+        let values = e.values.rows().clone();
+        let shown = std::iter::once(e.label.as_str())
+            .chain(std::iter::once(e.kind.as_str()))
+            .chain(values.iter().map(String::as_str));
+        kit::a11y::Item::new(egui::accesskit::Role::CheckBox, kit::a11y::join(shown))
+            .checked(e.on)
+            .apply(&r);
         if r.hovered() {
             ui.painter().rect_filled(row, 4.0, pal.alternate_background);
         }
@@ -218,7 +229,6 @@ pub fn draw(ui: &mut Ui, w: &MainWindow, q: &mut Pending, _l: &mut GraphLocal) {
         let big = FontId::proportional(if e.minor { 11.0 } else { 13.0 });
         let smallf = FontId::proportional(if e.minor { 10.0 } else { 11.0 });
         let dim = transparentize(pal.foreground, 0.5);
-        let values = e.values.rows().clone();
         let mut vx = inner.right();
         for (k, v) in values.iter().enumerate().rev() {
             let on = e.on && col_on(k);

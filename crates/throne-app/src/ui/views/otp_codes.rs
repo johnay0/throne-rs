@@ -35,6 +35,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             .min_scrolled_height(list_h)
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                kit::a11y::list(ui, egui::accesskit::Role::List, &tr("OTP codes"));
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if rows.is_empty() {
                     ui.vertical_centered(|ui| {
@@ -47,6 +48,8 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 for row in &rows {
                     let (rect, resp) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+                    kit::a11y::Item::list_item(kit::a11y::join([&row.name, &row.code, &row.timer]))
+                        .apply(&resp);
                     if resp.hovered() {
                         ui.painter()
                             .rect_filled(rect, 0.0, pal.alternate_background);

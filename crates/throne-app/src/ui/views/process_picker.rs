@@ -106,6 +106,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             .id_salt("pp_rows")
                             .auto_shrink([false, false])
                             .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
+                                kit::a11y::list(ui, egui::accesskit::Role::List, &p.pp_title);
                                 ui.spacing_mut().item_spacing.y = 0.0;
                                 for i in range {
                                     let r = &rows[i];
@@ -113,6 +114,11 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                         vec2(ui.available_width(), ROW_HEIGHT),
                                         Sense::click(),
                                     );
+                                    kit::a11y::Item::list_item(kit::a11y::join([
+                                        &r.name, &r.status, &r.path,
+                                    ]))
+                                    .selected(r.selected)
+                                    .apply(&resp);
                                     let bg = if r.selected {
                                         pal.selection_background
                                     } else if i % 2 == 1 {
