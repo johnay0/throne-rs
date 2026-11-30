@@ -82,7 +82,14 @@ pub fn hint(ui: &mut Ui, s: &str) -> Response {
 
 /// A bold line (`font-weight: 700`).
 pub fn bold(ui: &mut Ui, s: &str) -> Response {
-    ui.add(egui::Label::new(RichText::new(s).strong()).wrap())
+    ui.add(
+        egui::Label::new(
+            RichText::new(s)
+                .strong()
+                .family(crate::ui::views::widgets::bold()),
+        )
+        .wrap(),
+    )
 }
 
 /// A dialog's title.
@@ -90,6 +97,7 @@ pub fn title(ui: &mut Ui, s: &str) {
     ui.label(
         RichText::new(s)
             .strong()
+            .family(crate::ui::views::widgets::bold())
             .size(ui.style().text_styles[&egui::TextStyle::Body].size * 1.15),
     );
 }
@@ -356,7 +364,11 @@ pub fn entered(ui: &Ui, r: &Response) -> bool {
 /// `GroupBox`: a titled frame.
 pub fn group_box<R>(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui) -> R) -> R {
     let p = palette();
-    ui.label(RichText::new(title).strong());
+    ui.label(
+        RichText::new(title)
+            .strong()
+            .family(crate::ui::views::widgets::bold()),
+    );
     egui::Frame::new()
         .stroke(Stroke::new(1.0, p.border))
         .corner_radius(4)

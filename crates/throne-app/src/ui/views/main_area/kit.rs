@@ -87,7 +87,8 @@ pub fn paint_elided(
     if text.is_empty() || rect.width() <= 0.0 {
         return;
     }
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font.clone(), color);
+    let text = crate::ui::views::widgets::deflag(text);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.into_owned(), font.clone(), color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
     let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
     let x = match align {
@@ -232,7 +233,11 @@ pub fn overlay<T>(
 
 /// A dialog's bold title.
 pub fn title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).strong());
+    ui.label(
+        RichText::new(text)
+            .strong()
+            .family(crate::ui::views::widgets::bold()),
+    );
 }
 
 /// A primary (accent) button.

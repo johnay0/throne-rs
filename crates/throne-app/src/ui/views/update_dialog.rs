@@ -76,7 +76,11 @@ fn note_line(ui: &mut egui::Ui, line: &crate::NoteLine) -> Option<String> {
     let pal = palette();
     let bold = |t: &str, b: bool| {
         let r = RichText::new(t);
-        if b { r.strong() } else { r }
+        if b {
+            r.strong().family(crate::ui::views::widgets::bold())
+        } else {
+            r
+        }
     };
     let mut opened = None;
     match line.kind.as_str() {
@@ -91,6 +95,7 @@ fn note_line(ui: &mut egui::Ui, line: &crate::NoteLine) -> Option<String> {
                 egui::Label::new(
                     RichText::new(line.text.as_str())
                         .strong()
+                        .family(crate::ui::views::widgets::bold())
                         .size(px(ui, size)),
                 )
                 .wrap(),

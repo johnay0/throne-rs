@@ -283,9 +283,13 @@ fn route_row(
     let name = format!("{}{name}", if r.active { "✓ " } else { "" });
     child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.add(
-            egui::Label::new(RichText::new(name).strong())
-                .truncate()
-                .selectable(false),
+            egui::Label::new(
+                RichText::new(name)
+                    .strong()
+                    .family(crate::ui::views::widgets::bold()),
+            )
+            .truncate()
+            .selectable(false),
         );
     });
 }

@@ -71,7 +71,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                                             ui.add(
                                                                 egui::Label::new(
                                                                     RichText::new(g.name.as_str())
-                                                                        .strong(),
+                                                                        .strong().family(crate::ui::views::widgets::bold()),
                                                                 )
                                                                 .truncate(),
                                                             );

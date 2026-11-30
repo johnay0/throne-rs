@@ -46,7 +46,11 @@ fn line(ui: &mut egui::Ui, text: &mut String, placeholder: &str, enabled: bool) 
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).strong());
+    ui.label(
+        RichText::new(text)
+            .strong()
+            .family(crate::ui::views::widgets::bold()),
+    );
 }
 
 pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {

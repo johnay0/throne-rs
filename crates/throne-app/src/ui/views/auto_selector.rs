@@ -47,7 +47,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
         });
         body(ui, |ui| {
             title(ui, &tr("Auto Selector Stats"));
-            ui.add(egui::Label::new(RichText::new(v.headline.as_str()).strong()).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(v.headline.as_str())
+                        .strong()
+                        .family(crate::ui::views::widgets::bold()),
+                )
+                .wrap(),
+            );
             if !v.detail.is_empty() {
                 ui.add(
                     egui::Label::new(RichText::new(v.detail.as_str()).color(faded(0.35))).wrap(),
@@ -147,7 +154,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                     pal.foreground
                                 });
                                 if c.column == 2 && r.selected {
-                                    rich = rich.strong();
+                                    rich = rich.strong().family(crate::ui::views::widgets::bold());
                                 }
                                 if c.column == 2 && r.pinned {
                                     rich = rich.italics();

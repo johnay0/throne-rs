@@ -203,6 +203,30 @@ pub fn apply_style(ctx: &egui::Context, w: &MainWindow) {
     }
 }
 
+/// Flags as their country letters: egui draws no colour emoji, and a flag (two regional indicators, 🇺🇸) would
+/// show as two empty boxes. Names from subscriptions often start with one.
+pub fn deflag(text: &str) -> std::borrow::Cow<'_, str> {
+    const A: u32 = 0x1F1E6;
+    let is_ri = |c: char| (A..A + 26).contains(&(c as u32));
+    if !text.chars().any(is_ri) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if is_ri(c) {
+            out.push(char::from(b'A' + (c as u32 - A) as u8));
+        } else {
+            out.push(c);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// Bold text's family (`font-weight: 700`).
+pub fn bold() -> egui::FontFamily {
+    egui::FontFamily::Name(super::fonts::BOLD.into())
+}
+
 /// Translated text (`@tr`).
 pub fn tr(s: &str) -> String {
     crate::i18n::tr(s)
@@ -230,6 +254,7 @@ pub fn dialog<T>(
                 ui.label(
                     RichText::new(title)
                         .strong()
+                        .family(crate::ui::views::widgets::bold())
                         .size(ui.style().text_styles[&egui::TextStyle::Body].size * 1.15),
                 );
                 ui.add_space(8.0);

@@ -123,7 +123,7 @@ fn hop_row(
                     actions.push(format!("up:{i}"));
                 }
                 ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(hop.name.as_str()).truncate());
+                    ui.add(egui::Label::new(super::widgets::deflag(&hop.name)).truncate());
                 });
             });
         });

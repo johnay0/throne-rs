@@ -130,7 +130,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                     });
                 });
                 if !p.rt_headline.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(&p.rt_headline).strong()).wrap());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&p.rt_headline)
+                                .strong()
+                                .family(crate::ui::views::widgets::bold()),
+                        )
+                        .wrap(),
+                    );
                 }
                 if !p.rt_summary.is_empty() {
                     kit::text(
@@ -206,7 +213,11 @@ pub fn table(
         b.header(22.0, |mut h| {
             for (t, _) in columns {
                 h.col(|ui| {
-                    ui.label(RichText::new(t).strong());
+                    ui.label(
+                        RichText::new(t)
+                            .strong()
+                            .family(crate::ui::views::widgets::bold()),
+                    );
                 });
             }
         })

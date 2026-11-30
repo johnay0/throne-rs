@@ -45,7 +45,9 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                                     if r.kind == "section" {
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(r.label.as_str()).strong(),
+                                                RichText::new(r.label.as_str())
+                                                    .strong()
+                                                    .family(crate::ui::views::widgets::bold()),
                                             )
                                             .wrap(),
                                         );

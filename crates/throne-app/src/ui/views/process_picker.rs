@@ -76,11 +76,19 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
                                 ui.set_width(w);
-                                ui.label(RichText::new(t).strong());
+                                ui.label(
+                                    RichText::new(t)
+                                        .strong()
+                                        .family(crate::ui::views::widgets::bold()),
+                                );
                             },
                         );
                     }
-                    ui.label(RichText::new(tr("Path")).strong());
+                    ui.label(
+                        RichText::new(tr("Path"))
+                            .strong()
+                            .family(crate::ui::views::widgets::bold()),
+                    );
                 });
                 // The status, the typed path and the summary under the list.
                 let below = 3.0 * ui.spacing().interact_size.y

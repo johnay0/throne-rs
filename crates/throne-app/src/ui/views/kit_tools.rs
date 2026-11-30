@@ -62,7 +62,14 @@ pub fn wrapped(ui: &mut Ui, text: &str) {
 
 /// A bold line that elides.
 pub fn title(ui: &mut Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).strong()).truncate());
+    ui.add(
+        egui::Label::new(
+            RichText::new(text)
+                .strong()
+                .family(crate::ui::views::widgets::bold()),
+        )
+        .truncate(),
+    );
 }
 
 /// How tall an overlay is.
@@ -320,7 +327,9 @@ pub fn header_cell(
         ui,
         inner,
         &label,
-        RichText::new(label.clone()).strong(),
+        RichText::new(label.clone())
+            .strong()
+            .family(crate::ui::views::widgets::bold()),
         align,
     );
     r.clicked()

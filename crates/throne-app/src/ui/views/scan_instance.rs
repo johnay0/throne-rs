@@ -149,7 +149,11 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.set_height(ui.available_height() - 8.0);
-                    ui.label(RichText::new(tr("Results")).strong());
+                    ui.label(
+                        RichText::new(tr("Results"))
+                            .strong()
+                            .family(crate::ui::views::widgets::bold()),
+                    );
                     ui.label(v.results_summary.as_str());
                     let buttons_h =
                         ui.spacing().interact_size.y + ui.spacing().item_spacing.y + 2.0;

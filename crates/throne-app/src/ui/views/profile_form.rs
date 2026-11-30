@@ -105,7 +105,11 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
 
 fn draw_section(ui: &mut egui::Ui, section: &crate::ProfileFormSection, events: &mut Vec<Event>) {
     let pal = palette();
-    ui.label(RichText::new(section.title.as_str()).strong());
+    ui.label(
+        RichText::new(section.title.as_str())
+            .strong()
+            .family(crate::ui::views::widgets::bold()),
+    );
     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
     ui.painter().rect_filled(line, 0.0, pal.border);
     let mut rows = section.rows.rows_mut();

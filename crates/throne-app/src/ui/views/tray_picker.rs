@@ -47,7 +47,14 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
             {
                 act(q, "back");
             }
-            ui.add(egui::Label::new(RichText::new(view.title.as_str()).strong()).truncate());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(view.title.as_str())
+                        .strong()
+                        .family(crate::ui::views::widgets::bold()),
+                )
+                .truncate(),
+            );
         });
         let r = ui.add(
             egui::TextEdit::singleline(&mut p.tp_query)

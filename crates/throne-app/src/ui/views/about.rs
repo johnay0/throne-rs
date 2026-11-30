@@ -35,7 +35,7 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 ui.label(
                     RichText::new("Throne")
-                        .strong()
+                        .strong().family(crate::ui::views::widgets::bold())
                         .size(kit::body_size(ui) * 1.5),
                 );
                 ui.add(egui::Label::new(tr("Open-source and cross platform Desktop Proxy management utility developed as a successor to Nekoray.")).wrap());

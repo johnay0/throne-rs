@@ -114,7 +114,11 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 )
             },
             |ui| {
-                ui.label(RichText::new(&title).strong());
+                ui.label(
+                    RichText::new(&title)
+                        .strong()
+                        .family(crate::ui::views::widgets::bold()),
+                );
                 if tabs.len() > 1 {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;

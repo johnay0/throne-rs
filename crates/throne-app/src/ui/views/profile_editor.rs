@@ -42,7 +42,9 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
                 elided(
                     ui,
                     ui.available_width() - cw - 8.0,
-                    RichText::new(heading.as_str()).strong(),
+                    RichText::new(heading.as_str())
+                        .strong()
+                        .family(crate::ui::views::widgets::bold()),
                 );
                 if combo(ui, "editor-mode", &modes, &mut p.editor_mode, cw) {
                     mode_chosen = Some(p.editor_mode);

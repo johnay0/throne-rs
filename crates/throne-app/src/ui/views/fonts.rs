@@ -14,10 +14,15 @@ fn database() -> &'static fontdb::Database {
 
 /// The first family of `names` the system has, as egui font data.
 fn load(names: &[fontdb::Family<'_>]) -> Option<egui::FontData> {
+    load_weight(names, fontdb::Weight::NORMAL)
+}
+
+/// The same with a weight; fontdb picks the nearest face of the first family found.
+fn load_weight(names: &[fontdb::Family<'_>], weight: fontdb::Weight) -> Option<egui::FontData> {
     let db = database();
     let id = db.query(&fontdb::Query {
         families: names,
-        weight: fontdb::Weight::NORMAL,
+        weight,
         stretch: fontdb::Stretch::Normal,
         style: fontdb::Style::Normal,
     })?;
@@ -55,24 +60,28 @@ pub fn definitions(family: &str) -> egui::FontDefinitions {
             .insert(name.to_owned(), std::sync::Arc::new(data));
         list.push(name.to_owned());
     };
-    let main = if family.is_empty() {
-        None
+    let system: &[fontdb::Family<'_>] = &[
+        fontdb::Family::Name("Segoe UI"),
+        fontdb::Family::Name(".AppleSystemUIFont"),
+        fontdb::Family::Name("Helvetica Neue"),
+        fontdb::Family::Name("Noto Sans"),
+        fontdb::Family::Name("DejaVu Sans"),
+        fontdb::Family::Name("Liberation Sans"),
+        fontdb::Family::SansSerif,
+    ];
+    let chosen = [fontdb::Family::Name(family)];
+    let families: &[fontdb::Family<'_>] = if family.is_empty() || load(&chosen).is_none() {
+        system
     } else {
-        load(&[fontdb::Family::Name(family)])
-    }
-    .or_else(|| {
-        load(&[
-            fontdb::Family::Name("Segoe UI"),
-            fontdb::Family::Name(".AppleSystemUIFont"),
-            fontdb::Family::Name("Helvetica Neue"),
-            fontdb::Family::Name("Noto Sans"),
-            fontdb::Family::Name("DejaVu Sans"),
-            fontdb::Family::Name("Liberation Sans"),
-            fontdb::Family::SansSerif,
-        ])
-    });
-    if let Some(main) = main {
+        &chosen
+    };
+    if let Some(main) = load(families) {
         add("system-ui", main, &mut proportional);
+    }
+    // egui has no font weights: bold text is a family of its own (`widgets::bold`).
+    let mut bold = Vec::new();
+    if let Some(b) = load_weight(families, fontdb::Weight::BOLD) {
+        add("system-ui-bold", b, &mut bold);
     }
     if let Some(mono) = load(&[
         fontdb::Family::Name("Cascadia Mono"),
@@ -107,8 +116,15 @@ pub fn definitions(family: &str) -> egui::FontDefinitions {
         m.insert(i, name.clone());
     }
     m.extend(fallbacks.iter().cloned());
+    let regular = defs.families[&egui::FontFamily::Proportional].clone();
+    bold.extend(regular);
+    defs.families
+        .insert(egui::FontFamily::Name(BOLD.into()), bold);
     defs
 }
+
+/// The bold family's name.
+pub const BOLD: &str = "bold";
 
 /// A family by name for the log pane (`log_font_family`), registered on first use; monospace when unknown.
 pub fn named_family(ctx: &egui::Context, family: &str) -> egui::FontFamily {

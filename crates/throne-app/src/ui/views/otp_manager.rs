@@ -360,7 +360,12 @@ fn otp_row(
         [40.0, 20.0],
         egui::Label::new(RichText::new(&r.timer).color(fade(pal.foreground, 0.4))),
     );
-    child.label(RichText::new(&r.code).size(18.0).strong());
+    child.label(
+        RichText::new(&r.code)
+            .size(18.0)
+            .strong()
+            .family(crate::ui::views::widgets::bold()),
+    );
     child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.add_space(2.0);
         ui.add(

@@ -122,7 +122,8 @@ fn services_value(ui: &mut Ui, s: &crate::StatServices, q: &mut Pending) {
         let r = ui.label(
             RichText::new(tr("Failed"))
                 .color(super::service_icons::danger())
-                .strong(),
+                .strong()
+                .family(crate::ui::views::widgets::bold()),
         );
         let _ = r.on_hover_text(s.error.as_str());
     } else {
@@ -142,7 +143,8 @@ fn services_value(ui: &mut Ui, s: &crate::StatServices, q: &mut Pending) {
             ui.label(
                 RichText::new(s.listed.as_str())
                     .color(super::service_icons::danger())
-                    .strong(),
+                    .strong()
+                    .family(crate::ui::views::widgets::bold()),
             );
         }
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -162,7 +164,11 @@ fn services_value(ui: &mut Ui, s: &crate::StatServices, q: &mut Pending) {
 fn endpoints(ui: &mut Ui, rows: &[crate::EndpointRow], selected: &mut String, q: &mut Pending) {
     let pal = palette();
     let width = ui.available_width();
-    let bold = |t: String| RichText::new(t).strong();
+    let bold = |t: String| {
+        RichText::new(t)
+            .strong()
+            .family(crate::ui::views::widgets::bold())
+    };
     ui.allocate_ui_with_layout(
         vec2(width, 24.0),
         egui::Layout::left_to_right(egui::Align::Center),
@@ -316,7 +322,11 @@ fn rows_ui(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 if r.section {
-                    ui.label(RichText::new(r.label.as_str()).strong());
+                    ui.label(
+                        RichText::new(r.label.as_str())
+                            .strong()
+                            .family(crate::ui::views::widgets::bold()),
+                    );
                     return;
                 }
                 if !r.charts && !r.endpoints {

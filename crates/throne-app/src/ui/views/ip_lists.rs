@@ -236,7 +236,15 @@ fn row(
         let lines = if r.error.is_empty() { 2.0 } else { 3.0 };
         let line_h = ui.text_style_height(&egui::TextStyle::Body);
         ui.add_space(((ui.available_height() - lines * line_h - (lines - 1.0)) / 2.0).max(0.0));
-        ui.add(egui::Label::new(RichText::new(r.name.as_str()).strong().color(fg)).truncate());
+        ui.add(
+            egui::Label::new(
+                RichText::new(r.name.as_str())
+                    .strong()
+                    .family(crate::ui::views::widgets::bold())
+                    .color(fg),
+            )
+            .truncate(),
+        );
         ui.add(
             egui::Label::new(RichText::new(r.subtitle.as_str()).color(fg.gamma_multiply(0.6)))
                 .truncate(),

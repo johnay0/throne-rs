@@ -95,7 +95,11 @@ pub fn choice(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let text = p.choice_text.clone();
     let buttons: Vec<crate::ChoiceButton> = p.choice_buttons.rows().clone();
     let (chosen, close) = dialog(ctx, "choice", "", 520.0, |ui| {
-        ui.label(RichText::new(title).strong());
+        ui.label(
+            RichText::new(title)
+                .strong()
+                .family(crate::ui::views::widgets::bold()),
+        );
         ui.add_space(4.0);
         ui.label(text);
         ui.add_space(8.0);

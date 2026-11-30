@@ -87,13 +87,19 @@ fn pill(ui: &mut Ui, text: &str, tone: &str, max: f32) -> egui::Response {
     let pal = palette();
     let base = tone_color(tone);
     let outlined = tone == "profile" || tone == "missing";
-    let galley = egui::WidgetText::from(RichText::new(text).size(12.0).strong().color(base))
-        .into_galley(
-            ui,
-            Some(egui::TextWrapMode::Truncate),
-            (max - 20.0).max(20.0),
-            egui::TextStyle::Body,
-        );
+    let galley = egui::WidgetText::from(
+        RichText::new(text)
+            .size(12.0)
+            .strong()
+            .family(crate::ui::views::widgets::bold())
+            .color(base),
+    )
+    .into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        (max - 20.0).max(20.0),
+        egui::TextStyle::Body,
+    );
     let size = vec2(galley.size().x + 20.0, galley.size().y + 4.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
     let radius = (size.y / 2.0) as u8;
@@ -375,7 +381,11 @@ fn header(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, h: &crate::ReHeader
         return;
     }
     kit::bordered(ui, palette().border, 4, 8, |ui| {
-        ui.label(RichText::new(tr("Remote profile")).strong());
+        ui.label(
+            RichText::new(tr("Remote profile"))
+                .strong()
+                .family(crate::ui::views::widgets::bold()),
+        );
         ui.horizontal(|ui| {
             ui.label(tr("URL"));
             let width = ui.available_width();
@@ -632,7 +642,14 @@ fn rule_list(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, st: &mut State, 
     );
     pill(&mut child, &v.final_pill, &v.final_tone, 160.0);
     child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.add(egui::Label::new(RichText::new(tr("Everything else")).strong()).truncate());
+        ui.add(
+            egui::Label::new(
+                RichText::new(tr("Everything else"))
+                    .strong()
+                    .family(crate::ui::views::widgets::bold()),
+            )
+            .truncate(),
+        );
     });
 }
 
@@ -856,7 +873,12 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            ui.label(RichText::new(tr("AND")).strong().color(role_color("muted")));
+            ui.label(
+                RichText::new(tr("AND"))
+                    .strong()
+                    .family(crate::ui::views::widgets::bold())
+                    .color(role_color("muted")),
+            );
             let mut on = p.invert;
             if ui.checkbox(&mut on, tr("Invert")).changed() {
                 redit(q, format!("invert:{}", bit(on)));
@@ -868,7 +890,12 @@ fn rule_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReRulePane, sessi
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     if leaf.kind == 1 {
-                        ui.label(RichText::new(tr("OR")).strong().color(role_color("muted")));
+                        ui.label(
+                            RichText::new(tr("OR"))
+                                .strong()
+                                .family(crate::ui::views::widgets::bold())
+                                .color(role_color("muted")),
+                        );
                     } else {
                         condition(ui, w, q, session, li, leaf);
                         if !leaf.issues.is_empty() {
@@ -1330,7 +1357,12 @@ fn quick_pane(ui: &mut Ui, w: &MainWindow, q: &mut Pending, p: &ReQuickPane, st:
     ui.spacing_mut().item_spacing.y = 6.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.label(RichText::new(&p.title).size(17.0).strong());
+        ui.label(
+            RichText::new(&p.title)
+                .size(17.0)
+                .strong()
+                .family(crate::ui::views::widgets::bold()),
+        );
         pill(ui, &p.pill, &p.tone, 200.0);
     });
     if !p.intro.is_empty() {
@@ -1514,7 +1546,15 @@ fn quick_entry(ui: &mut Ui, q: &mut Pending, p: &ReQuickPane, i: usize, e: &crat
 /// `EndpointPane`: an endpoint rule's note; only movable here.
 fn endpoint_pane(ui: &mut Ui, q: &mut Pending, p: &ReEndpointPane) {
     ui.spacing_mut().item_spacing.y = 6.0;
-    ui.add(egui::Label::new(RichText::new(&p.title).size(17.0).strong()).wrap());
+    ui.add(
+        egui::Label::new(
+            RichText::new(&p.title)
+                .size(17.0)
+                .strong()
+                .family(crate::ui::views::widgets::bold()),
+        )
+        .wrap(),
+    );
     if !p.subtitle.is_empty() {
         role_text(ui, &p.subtitle, "muted", 0.0, true);
     }
@@ -1616,7 +1656,10 @@ fn endpoints_tab(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, st: &mut Sta
                                 let role = if ep.missing { "danger" } else { "" };
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(&ep.name).strong().color(role_color(role)),
+                                        RichText::new(&ep.name)
+                                            .strong()
+                                            .family(crate::ui::views::widgets::bold())
+                                            .color(role_color(role)),
                                     )
                                     .wrap(),
                                 );
@@ -1850,7 +1893,7 @@ fn picker(ctx: &egui::Context, q: &mut Pending, v: &RouteEditorView, st: &mut St
                         let (size, role) = if option { (13.0, "") } else { (11.0, "muted") };
                         let mut text = RichText::new(&p.label).size(size).color(role_color(role));
                         if p.kind == 0 {
-                            text = text.strong();
+                            text = text.strong().family(crate::ui::views::widgets::bold());
                         }
                         let galley = egui::WidgetText::from(text).into_galley(
                             ui,

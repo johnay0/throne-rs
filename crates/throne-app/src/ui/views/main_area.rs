@@ -414,10 +414,11 @@ fn group_tabs(ui: &mut Ui, w: &MainWindow, q: &mut Pending) {
             let origin = ui.min_rect().left();
             for (i, g) in groups.iter().enumerate() {
                 let i = i as i32;
+                let name = super::widgets::deflag(&g.name);
                 let text = if g.subscription {
-                    format!("{} ⟳", g.name)
+                    format!("{name} ⟳")
                 } else {
-                    g.name.clone()
+                    name.into_owned()
                 };
                 let tw = kit::text_width(ui, &text, &font);
                 let (rect, r) =
@@ -576,9 +577,13 @@ fn sub_card(ui: &mut Ui, card: &crate::SubCard, q: &mut Pending) {
                     + 4.0,
                 20.0,
             ),
-            egui::Label::new(egui::RichText::new(card.title.as_str()).strong())
-                .truncate()
-                .sense(Sense::click()),
+            egui::Label::new(
+                egui::RichText::new(card.title.as_str())
+                    .strong()
+                    .family(crate::ui::views::widgets::bold()),
+            )
+            .truncate()
+            .sense(Sense::click()),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     if title.clicked() {
@@ -624,7 +629,12 @@ fn sub_card(ui: &mut Ui, card: &crate::SubCard, q: &mut Pending) {
         } else {
             transparentize(pal.foreground, 0.35)
         };
-        let r = ui.label(egui::RichText::new(text).strong().color(color));
+        let r = ui.label(
+            egui::RichText::new(text)
+                .strong()
+                .family(crate::ui::views::widgets::bold())
+                .color(color),
+        );
         tip(r, &card.expiry_tip);
     }
     if !card.interval_text.is_empty() {

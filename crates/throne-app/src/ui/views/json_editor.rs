@@ -414,7 +414,13 @@ fn outline(ui: &mut Ui, q: &mut Pending, view: &JsonPaneView, height: f32) {
     ui.allocate_ui_with_layout(
         vec2(212.0, 22.0),
         egui::Layout::left_to_right(egui::Align::Center),
-        |ui| ui.label(RichText::new(tr("Outline")).strong()),
+        |ui| {
+            ui.label(
+                RichText::new(tr("Outline"))
+                    .strong()
+                    .family(crate::ui::views::widgets::bold()),
+            )
+        },
     );
     let rows = view.outline.rows().clone();
     if rows.is_empty() {
