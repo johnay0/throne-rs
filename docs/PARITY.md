@@ -229,7 +229,7 @@ its row says otherwise.
   tab strip menu, per-group scroll, Manage Groups double-click ✅; `throne://addsub/`, the pasted-URL question, refusing imports
   into subscription/archived groups, the full `importFromFiles` ✅; the tray picker across groups with search and pages ✅;
   policy prompts (network unavailable, Tun device misbehaving, stop failed, slow operation) ✅; Routing menu right-click to edit
-  ✅ (Linux; native menus on Windows and macOS ⬜).
+  ✅ (egui draws the menus in the window on every platform, so the right click reaches it on Windows and macOS too).
 - Profile editors: test results cleared when an edit moves the server ✅; DNSTT payload per query ✅; mKCP xdns Find resolvers
   ✅; the six editor-only warnings ✅; bind-interface suggestions ✅.
 - Engine/headless: the log file (`throne.log` rotation, `log_file_level`, unclean-shutdown marker, crash logs) ✅; crash dumps ✅;
@@ -356,9 +356,8 @@ left out of 1.0.0 on purpose; the rows above keep them ⬜:
 
 - Windows: core elevation through Task Scheduler (`THRONE_ELEVATION_TASK`, `CoreElevation.cpp`), the admin-only pipe for
   services, the elevated update helper, the file mapping, the CRT hooks and WER `LocalDumps` registration, the program
-  icons in the connections pane, the Routing menu's right-click on native menus.
-- macOS: Tun mode (system-DNS inbound, subnet subtraction), the program icons, the Routing menu's right-click on native
-  menus.
+  icons in the connections pane.
+- macOS: Tun mode (system-DNS inbound, subnet subtraction), the program icons.
 - Both: running the Windows and macOS builds (CI compiles and tests them on every push, but no one has run them yet).
 - Translations (deferred since 2026-11-28/29), and text drops (winit delivers only file drops).
 
