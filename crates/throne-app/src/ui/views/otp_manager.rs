@@ -40,7 +40,9 @@ pub fn draw(ctx: &egui::Context, w: &MainWindow, q: &mut Pending) {
     let (_, escape) = kit::overlay(ctx, "otp_manager", 600.0, true, 40.0, |ui| {
         if !p.otp_editing && p.otp_import_mode.is_empty() {
             // `QKeySequence::Paste`: import from the clipboard.
-            if kit::clipboard_keys(ui).contains(&'v') && !ui.memory(|m| m.focused().is_some()) {
+            if kit::clipboard_keys(ui).contains(&'v')
+                || ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::V))
+            {
                 clicked(q, "paste", -1);
             }
             let rows = p.otp_rows.rows().clone();

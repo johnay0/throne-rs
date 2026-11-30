@@ -605,18 +605,14 @@ fn rule_list(ui: &mut Ui, q: &mut Pending, v: &RouteEditorView, st: &mut State, 
     ui.spacing_mut().item_spacing.y = 0.0;
     let rows: Vec<ReRow> = v.rows.rows().clone();
     let list_h = (inner.height() - row_h).max(row_h);
-    let mut list_top = inner.top();
     egui::ScrollArea::vertical()
         .id_salt("re_rows")
         .max_height(list_h)
         .min_scrolled_height(list_h)
         .auto_shrink([false, false])
         .show_rows(&mut ui, row_h, rows.len(), |ui, range| {
-            if let Some(first) = range.clone().next() {
-                list_top = ui.cursor().top() - first as f32 * row_h;
-            }
             for i in range {
-                rule_row(ui, q, v, st, &rows[i], row_h, list_id, list_top);
+                rule_row(ui, q, v, st, &rows[i], row_h, list_id);
             }
         });
     // "Everything else": always last, never selected or moved.
@@ -649,7 +645,6 @@ fn rule_row(
     r: &ReRow,
     row_h: f32,
     list_id: Id,
-    _list_top: f32,
 ) {
     let pal = palette();
     let (rect, resp) =
