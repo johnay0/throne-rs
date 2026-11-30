@@ -154,7 +154,12 @@ fn chart(ui: &mut egui::Ui, height: f32, bars: &[crate::TrafficBar], grid: &[Str
     let muted = faded(0.41);
     let small =
         FontId::proportional(11.0 * ui.style().text_styles[&egui::TextStyle::Body].size / 13.0);
-    let (ml, mr, mt, mb) = (66.0, 14.0, 24.0, 30.0);
+    // The left margin fits the widest grid label, so the dialog's clip does not cut it.
+    let widest = grid
+        .iter()
+        .map(|g| ui.fonts_mut(|f| f.layout_no_wrap(g.clone(), small.clone(), muted).size().x))
+        .fold(0.0_f32, f32::max);
+    let (ml, mr, mt, mb) = ((widest + 10.0).max(66.0), 14.0, 24.0, 30.0);
     let plot = egui::Rect::from_min_max(
         pos2(rect.left() + ml, rect.top() + mt),
         pos2(rect.right() - mr, rect.bottom() - mb),

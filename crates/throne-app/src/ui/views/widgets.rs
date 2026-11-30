@@ -235,8 +235,10 @@ pub fn dialog<T>(
                 ui.add_space(8.0);
             }
             let max_h = ctx.content_rect().height() - 120.0;
+            // A modal's room is last frame's size: claiming the full height lets a tall body grow it.
             egui::ScrollArea::vertical()
                 .max_height(max_h)
+                .min_scrolled_height(max_h)
                 .auto_shrink([false, true])
                 .show(ui, content)
                 .inner
