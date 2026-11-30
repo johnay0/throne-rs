@@ -200,8 +200,12 @@ struct SettingsState {
 /// What `DialogEditGroup` keeps beside its widgets.
 struct GroupDialogState {
     group: Group,
-    /// The ids behind the proxy and routing combo boxes' rows.
-    proxy_ids: Vec<i64>,
+    /// `proxyNameToId`: the Front and Landing Proxy's names ("None", a deleted profile's, every profile's) and ids.
+    proxy_names: Vec<(String, i64)>,
+    /// The Front and Landing Proxy as loaded: text and id.
+    front_loaded: (String, i64),
+    landing_loaded: (String, i64),
+    /// The ids behind the routing combo box's rows.
     route_ids: Vec<i64>,
 }
 
@@ -644,6 +648,7 @@ impl App {
             let ctx = ctx.clone();
             ui.on_action(move |name| ctx.action(name.as_str()));
         }
+        completion_gui::install(ui, ctx.clone());
         {
             let ctx = ctx.clone();
             ui.on_group_dialog_accepted(move || ctx.group_dialog_accepted());
@@ -1886,30 +1891,32 @@ impl Ctx {
             }
         };
         // An auto selector moves server on its own, so it cannot hold a fixed front/landing slot.
-        let mut proxy_ids = vec![-1];
-        let mut proxies = vec![SharedString::from("None")];
+        let mut proxy_names = vec![("None".to_owned(), -1)];
+        // A stored id of a deleted profile stays listed, so OK keeps it.
+        for id in [group.front_proxy_id, group.landing_proxy_id] {
+            if id >= 0 && !profiles.iter().any(|p| p.id == id) {
+                proxy_names.push((name_of(id), id));
+            }
+        }
         for g in &groups {
             for id in &g.profile_order {
                 let Some(p) = profiles.iter().find(|p| p.id == *id && p.gid == g.id) else {
                     continue;
                 };
-                if p.profile_type == "autoselector" || proxy_ids.len() >= 200 {
-                    continue;
+                if p.profile_type != "autoselector" {
+                    proxy_names.push((format!("[{}] {}", g.name, p.name()), p.id));
                 }
-                proxy_ids.push(p.id);
-                proxies.push(format!("[{}] {}", g.name, p.name()).into());
             }
         }
-        // A stored id of a deleted profile stays listed and selected, so OK keeps it.
-        let mut select = |id: i64| -> i32 {
-            if let Some(i) = proxy_ids.iter().position(|x| *x == id) {
-                return i as i32;
+        let shown = |id: i64| {
+            if id < 0 {
+                "None".to_owned()
+            } else {
+                name_of(id)
             }
-            proxy_ids.push(id);
-            proxies.push(name_of(id).into());
-            proxy_ids.len() as i32 - 1
         };
-        let (front, landing) = (select(group.front_proxy_id), select(group.landing_proxy_id));
+        let (front, landing) = (shown(group.front_proxy_id), shown(group.landing_proxy_id));
+        self.completion_group_proxies(proxy_names.iter().map(|(n, _)| n.clone()).collect());
         let settings = crate::assemble::settings(&db);
         let summaries = db.route_summaries().unwrap_or_default();
         let global = summaries.iter().find(|r| r.id == settings.current_route_id);
@@ -1949,9 +1956,10 @@ impl Ctx {
             } else {
                 SharedString::new()
             },
-            proxies: ModelRc::new(VecModel::from(proxies)),
-            front,
-            landing,
+            front: front.clone().into(),
+            front_error: SharedString::new(),
+            landing: landing.clone().into(),
+            landing_error: SharedString::new(),
             routes: ModelRc::new(VecModel::from(routes)),
             route,
             auto_clear: group.auto_clear_unavailable,
@@ -1959,8 +1967,10 @@ impl Ctx {
             import_route: group.import_sub_route,
         });
         self.view.borrow_mut().group_dialog = Some(GroupDialogState {
+            front_loaded: (front, group.front_proxy_id),
+            landing_loaded: (landing, group.landing_proxy_id),
             group,
-            proxy_ids,
+            proxy_names,
             route_ids,
         });
         ui.set_group_dialog_open(true);
@@ -1969,14 +1979,30 @@ impl Ctx {
     /// `DialogEditGroup::accept`, then `GroupService::Add` or `Save`.
     fn group_dialog_accepted(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let d = ui.get_group_dialog();
+        let mut d = ui.get_group_dialog();
         let subscription = d.r#type == 1;
-        if subscription && let Some(problem) = group_url_problem(&d.url) {
-            let mut d = d;
-            d.url_error = problem.into();
+        let proxies = {
+            let view = self.view.borrow();
+            let Some(state) = view.group_dialog.as_ref() else {
+                return;
+            };
+            let resolve = |text: &str, (loaded, id): &(String, i64)| {
+                crate::completer::resolve_proxy(text, loaded, *id, &state.proxy_names)
+            };
+            (
+                resolve(&d.front, &state.front_loaded),
+                resolve(&d.landing, &state.landing_loaded),
+            )
+        };
+        let url_problem = subscription.then(|| group_url_problem(&d.url)).flatten();
+        let (Ok(front), Ok(landing), None) = (&proxies.0, &proxies.1, &url_problem) else {
+            d.url_error = url_problem.unwrap_or_default().into();
+            d.front_error = proxies.0.err().unwrap_or_default().into();
+            d.landing_error = proxies.1.err().unwrap_or_default().into();
             ui.set_group_dialog(d);
             return;
-        }
+        };
+        let (front, landing) = (*front, *landing);
         let Some(state) = self.view.borrow_mut().group_dialog.take() else {
             return;
         };
@@ -2034,12 +2060,13 @@ impl Ctx {
         }
         g.route_id = route_id;
         g.import_sub_route = !g.url.is_empty() && d.import_route;
-        g.front_proxy_id = state.proxy_ids.get(d.front as usize).copied().unwrap_or(-1);
-        g.landing_proxy_id = state
-            .proxy_ids
-            .get(d.landing as usize)
-            .copied()
-            .unwrap_or(-1);
+        // Written only when changed from the loaded value (a profile deleted meanwhile cleared it).
+        if front != state.front_loaded.1 {
+            g.front_proxy_id = front;
+        }
+        if landing != state.landing_loaded.1 {
+            g.landing_proxy_id = landing;
+        }
         let created = g.id < 0;
         let saved = if created {
             db.add_group(&g.name, &g.url).and_then(|id| {
@@ -2064,6 +2091,36 @@ impl Ctx {
     }
 
     fn group_dialog_button(&self, which: &str) {
+        // The Front or Landing Proxy typed: its problem (`proxyRule`).
+        if let Some(rest) = which.strip_prefix("proxy:") {
+            let (field, text) = rest.split_once(':').unwrap_or((rest, ""));
+            let Some(ui) = self.ui.upgrade() else { return };
+            let problem = {
+                let view = self.view.borrow();
+                let Some(state) = view.group_dialog.as_ref() else {
+                    return;
+                };
+                let (loaded, id) = if field == "front" {
+                    &state.front_loaded
+                } else {
+                    &state.landing_loaded
+                };
+                crate::completer::resolve_proxy(text, loaded, *id, &state.proxy_names)
+                    .err()
+                    .unwrap_or_default()
+            };
+            let mut d = ui.get_group_dialog();
+            let slot = if field == "front" {
+                &mut d.front_error
+            } else {
+                &mut d.landing_error
+            };
+            if slot.as_str() != problem {
+                *slot = problem.into();
+                ui.set_group_dialog(d);
+            }
+            return;
+        }
         let profiles = {
             let view = self.view.borrow();
             let Some(state) = view.group_dialog.as_ref() else {
@@ -2227,6 +2284,18 @@ impl Ctx {
         if f.key == "custom_inbound" {
             row.kind = 8;
         }
+        row.placeholder = crate::i18n::tr(crate::settings_dialog::placeholder(f.key)).into();
+        // An editable combo box with presets (`vpn_mtu`).
+        let presets = crate::settings_dialog::presets(f.key);
+        if !presets.is_empty() {
+            row.kind = 7;
+            row.options = ModelRc::new(VecModel::from(
+                presets
+                    .iter()
+                    .map(|p| SharedString::from(*p))
+                    .collect::<Vec<_>>(),
+            ));
+        }
         row
     }
 
@@ -2254,6 +2323,8 @@ impl Ctx {
                 rows.push(SettingRow {
                     kind: 0,
                     label: crate::i18n::tr(section).into(),
+                    tip: crate::i18n::tr(crate::settings_dialog::section_tip(st.dialog, section))
+                        .into(),
                     ..Default::default()
                 });
                 row_fields.push(None);
@@ -5214,10 +5285,46 @@ impl Ctx {
         self.palette_render("");
     }
 
-    /// `refilter`: the rows for `query`, the first runnable entry selected.
+    /// A command's switch (`QAction::isChecked` of a checkable one) and whether it can run, as the window shows
+    /// them now.
+    fn palette_command_state(ui: &MainWindow, action: &str) -> (Option<bool>, bool) {
+        let state = crate::palette::CHECKABLE
+            .contains(&action)
+            .then(|| match action {
+                "actionStart_with_system" => ui.get_autorun(),
+                "actionRemember_last_proxy" => ui.get_remember_last(),
+                "actionAllow_LAN" => ui.get_allow_lan(),
+                "menu_exit_server" => !ui.get_exit_warp(),
+                "menu_exit_warp" => ui.get_exit_warp(),
+                _ => ui.get_adblock(),
+            });
+        let enabled = match action {
+            "actionCheck_For_Update" => ui.get_updater_available(),
+            _ => true,
+        };
+        (state, enabled)
+    }
+
+    /// `refilter`: the rows for `query`, the first runnable entry selected; with `keep`, the selected row stays
+    /// (a command toggled elsewhere while the palette is open).
     fn palette_render(&self, query: &str) {
+        self.palette_render_keep(query, false);
+    }
+
+    fn palette_render_keep(&self, query: &str, keep: bool) {
         use crate::palette::{Kind, Row};
         let Some(ui) = self.ui.upgrade() else { return };
+        // `action->shortcut()`: the window's shortcuts by action.
+        let shortcuts: std::collections::HashMap<String, String> = {
+            let json = self
+                .db()
+                .and_then(|db| db.setting("shortcuts").ok().flatten())
+                .unwrap_or_else(|| "{}".into());
+            crate::shortcuts::table(&json)
+                .into_iter()
+                .map(|(seq, action)| (action, seq))
+                .collect()
+        };
         let mut view = self.view.borrow_mut();
         let rows = crate::palette::match_rows(&view.palette_entries, query);
         let shown: Vec<crate::PaletteRow> = rows
@@ -5248,22 +5355,46 @@ impl Ctx {
                             .unwrap_or_default(),
                         Kind::Setting => String::new(),
                     };
+                    let (state, enabled) = match e.kind {
+                        Kind::Command => Self::palette_command_state(&ui, &e.action),
+                        Kind::Setting => (None, true),
+                    };
+                    let keys: Vec<SharedString> = match e.kind {
+                        Kind::Command => shortcuts
+                            .get(&e.action)
+                            .map(|seq| crate::palette::key_caps(seq))
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(SharedString::from)
+                            .collect(),
+                        Kind::Setting => Vec::new(),
+                    };
                     crate::PaletteRow {
                         header: false,
                         before: a.into(),
                         matched: m.into(),
                         after: b.into(),
                         path: e.path.clone().into(),
+                        tip: crate::palette::tip(&e.label, state, &e.path).into(),
                         blocked: blocked.into(),
+                        disabled: !enabled,
+                        state: state.map_or(-1, i32::from),
+                        keys: ModelRc::new(VecModel::from(keys)),
                     }
                 }
             })
             .collect();
-        let first = shown.iter().position(|r| !r.header && r.blocked.is_empty());
+        let first = shown
+            .iter()
+            .position(|r| !r.header && r.blocked.is_empty() && !r.disabled);
         view.palette_rows = rows;
         drop(view);
+        let current = ui.get_palette_current();
+        let keep = keep && usize::try_from(current).is_ok_and(|c| c < shown.len());
         ui.set_palette_rows(ModelRc::new(VecModel::from(shown)));
-        ui.set_palette_current(first.map_or(-1, |i| i as i32));
+        if !keep {
+            ui.set_palette_current(first.map_or(-1, |i| i as i32));
+        }
     }
 
     /// Up/Down: the next entry, past the headings.
@@ -5302,14 +5433,24 @@ impl Ctx {
             }
         };
         let Some(entry) = entry else { return };
-        if entry.kind == crate::palette::Kind::Command && unported(&entry.action).is_some() {
+        if entry.kind == crate::palette::Kind::Command
+            && (unported(&entry.action).is_some()
+                || !Self::palette_command_state(&ui, &entry.action).1)
+        {
             return;
         }
         ui.set_palette_open(false);
         if let Some(rest) = entry.action.strip_prefix("settings:") {
             use crate::settings_dialog::Dialog;
-            let mut parts = rest.split(':').map(|p| p.parse::<usize>().unwrap_or(0));
-            let (d, tab) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+            let mut parts = rest.splitn(3, ':');
+            let mut num = || {
+                parts
+                    .next()
+                    .and_then(|p| p.parse::<usize>().ok())
+                    .unwrap_or(0)
+            };
+            let (d, tab) = (num(), num());
+            let key = rest.splitn(3, ':').nth(2).unwrap_or_default().to_owned();
             let dialog = [
                 Dialog::Basic,
                 Dialog::Routing,
@@ -5319,9 +5460,26 @@ impl Ctx {
             ][d.min(4)];
             self.open_settings(dialog);
             self.settings_tab(tab);
+            self.settings_reveal(&key);
         } else {
             self.action(&entry.action);
         }
+    }
+
+    /// `SettingsIndex::Reveal`: the row of `key` scrolled into view, its field focused and outlined, once the tab's
+    /// rows are laid out.
+    fn settings_reveal(&self, key: &str) {
+        let Some(row) = self.settings_row_of(key) else {
+            return;
+        };
+        let weak = self.ui.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+            if let Some(ui) = weak.upgrade() {
+                let g = ui.global::<crate::SettingsReveal>();
+                g.set_row(row as i32);
+                g.set_serial(g.get_serial() + 1);
+            }
+        });
     }
 
     /// `DialogRuleTester::updateHeader`: the running config's scope, or the routing profiles to build from.
@@ -6330,6 +6488,19 @@ impl Ctx {
                 ui.set_viewer_texts(ModelRc::new(VecModel::from(texts)));
                 ui.set_viewer_current(0);
                 ui.set_viewer_title(crate::i18n::tr("Export Config").into());
+            }
+            d if cfg!(debug_assertions) && d.starts_with("completion_demo:") => {
+                self.completion_demo(&d["completion_demo:".len()..]);
+            }
+            k if cfg!(debug_assertions) && k.starts_with("completion_key:") => {
+                self.completion_key(&k["completion_key:".len()..]);
+            }
+            "palette_refresh" => {
+                if let Some(ui) = self.ui.upgrade()
+                    && ui.get_palette_open()
+                {
+                    self.palette_render_keep(ui.get_palette_query().as_str(), true);
+                }
             }
             "palette_enter" if cfg!(debug_assertions) => {
                 if let Some(ui) = self.ui.upgrade() {
@@ -7391,6 +7562,7 @@ fn display_time(secs: i64) -> String {
 use crate::data_view::readable_size;
 
 mod chain;
+mod completion_gui;
 mod connections_pane;
 mod geo_history;
 mod group_tabs;

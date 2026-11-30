@@ -2,7 +2,7 @@
 // then each row of the current tab, a section header, a check box, a text field or a combo box, with
 // the problem the dialog's validation found under it. A row its switch turns off is disabled.
 import { Button, CheckBox, ComboBox, LineEdit, TextEdit, ScrollView, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
-import { ServiceCheckLine, ServiceCheckSelector } from "service_icons.slint";
+import { ServiceCheckLine, ServiceCheckSelector, TipArea } from "service_icons.slint";
 import { DiagnosticsTab } from "diagnostics_tab.slint";
 
 export struct SettingRow {
@@ -18,6 +18,8 @@ export struct SettingRow {
     // A problem that does not stop OK.
     warning: string,
     tip: string,
+    // `placeholderText`.
+    placeholder: string,
     services: [ServiceCheckLine],
     // An editable combo box's (kind 7) names beside `options` (a provider's, or empty).
     hints: [string],
@@ -32,6 +34,13 @@ export struct SettingRow {
     // Kind 10, a status (`text`) with buttons beside it; the status's colour: 0 the text's, 1 success, 2 muted.
     status-role: int,
     buttons: [string],
+}
+
+// `SettingsIndex::Reveal`: the row opened from the command palette, scrolled into view, its field focused and
+// outlined for 2.2 s; each new `serial` reveals `row` again.
+export global SettingsReveal {
+    in property <int> row: -1;
+    in property <int> serial;
 }
 
 // `DnsServerListEdit`: the servers one a row (drag to reorder, × to remove, double click to edit), Add server
@@ -204,6 +213,37 @@ export component SettingsDialog inherits Rectangle {
     // An editable combo box's item picked: the row and the item's text.
     callback picked(int, string);
 
+    // The dialog buttons' tool tips (`xray_geoip_download`, `xray_geosite_download`, `restart_core`).
+    function extra-tip(b: string) -> string {
+        if (b == "Download geoip.dat") {
+            return @tr("Download geoip.dat now from the URL on the left");
+        }
+        if (b == "Download geosite.dat") {
+            return @tr("Download geosite.dat now from the URL on the left");
+        }
+        if (b == "Restart core") {
+            return @tr("Stop the running profile and restart the core, e.g. when Tun fails to start.");
+        }
+        return "";
+    }
+
+    // The revealed row's outline is lit for 1.32 s, then fades for 0.88 s (`flash`'s 2.2 s).
+    property <bool> flash-on;
+    property <int> reveal-serial: SettingsReveal.serial;
+    changed reveal-serial => {
+        root.flash-on = true;
+        flash-timer.running = false;
+        flash-timer.running = true;
+    }
+    flash-timer := Timer {
+        interval: 1320ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.flash-on = false;
+        }
+    }
+
     background: #00000080;
     TouchArea { }
     Rectangle {
@@ -223,159 +263,206 @@ export component SettingsDialog inherits Rectangle {
                     clicked => { root.tab-selected(i); }
                 }
             }
-            ScrollView {
+            sv := ScrollView {
                 vertical-stretch: 1;
                 VerticalBox {
                     alignment: start;
                     // Basic Settings' Diagnostics tab has no settings rows, only its own controls.
                     if root.tabs[root.current-tab] == "Diagnostics": DiagnosticsTab { }
-                    for row[i] in root.rows: VerticalLayout {
-                        spacing: 2px;
-                        if row.kind == 0: Text {
-                            text: row.label;
-                            font-weight: 700;
+                    for row[i] in root.rows: Rectangle {
+                        // Revealed: scrolled into view, a third down the visible area when it can be.
+                        property <int> reveal: SettingsReveal.row == i ? SettingsReveal.serial : 0;
+                        changed reveal => {
+                            if (self.reveal > 0) {
+                                sv.viewport-y = Math.max(Math.min(0px, sv.visible-height - sv.viewport-height), Math.min(0px, sv.visible-height / 3 - self.y));
+                            }
                         }
-                        if row.kind == 1: CheckBox {
-                            text: row.label;
-                            enabled: row.enabled;
-                            checked: row.checked;
-                            toggled => { root.toggled(i, self.checked); }
+                        // `flash`: an accent outline around label and field, fading out over the last 40 %.
+                        Rectangle {
+                            x: -5px;
+                            y: -3px;
+                            width: parent.width + 10px;
+                            height: parent.height + 6px;
+                            border-radius: 4px;
+                            border-width: 2px;
+                            border-color: Palette.accent-background;
+                            background: Palette.accent-background.transparentize(0.85);
+                            opacity: 0;
+                            states [
+                                lit when root.flash-on && SettingsReveal.row == i: {
+                                    opacity: 1;
+                                    out {
+                                        animate opacity { duration: 880ms; }
+                                    }
+                                }
+                            ]
                         }
-                        if row.kind == 2: HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5); }
-                            LineEdit {
-                                text: row.text;
+                        VerticalLayout {
+                            spacing: 2px;
+                            if row.kind == 0: Text {
+                                text: row.label;
+                                font-weight: 700;
+                            }
+                            if row.kind == 1: CheckBox {
+                                text: row.label;
                                 enabled: row.enabled;
-                                horizontal-stretch: 1;
-                                edited(t) => { root.text-edited(i, t); }
+                                property <int> reveal: SettingsReveal.row == i ? SettingsReveal.serial : 0;
+                                changed reveal => { if (self.reveal > 0 && self.enabled) { self.focus(); } }
+                                checked: row.checked;
+                                toggled => { root.toggled(i, self.checked); }
                             }
-                        }
-                        if row.kind == 3: HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5); }
-                            ComboBox {
-                                enabled: row.enabled;
-                                model: row.options;
-                                current-index: row.index;
-                                horizontal-stretch: 1;
-                                selected => { root.chosen(i, self.current-index); }
+                            if row.kind == 2: HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5); }
+                                LineEdit {
+                                    text: row.text;
+                                    placeholder-text: row.placeholder;
+                                    enabled: row.enabled;
+                                    horizontal-stretch: 1;
+                                    property <int> reveal: SettingsReveal.row == i ? SettingsReveal.serial : 0;
+                                    changed reveal => { if (self.reveal > 0 && self.enabled) { self.focus(); } }
+                                    edited(t) => { root.text-edited(i, t); }
+                                }
                             }
-                        }
-                        // An editable combo box (`xray_geoip_url`): typed, or picked from its list.
-                        if row.kind == 7: HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; }
-                            LineEdit {
-                                text: row.text;
-                                horizontal-stretch: 1;
-                                edited(t) => { root.text-edited(i, t); }
+                            if row.kind == 3: HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5); }
+                                ComboBox {
+                                    enabled: row.enabled;
+                                    property <int> reveal: SettingsReveal.row == i ? SettingsReveal.serial : 0;
+                                    changed reveal => { if (self.reveal > 0 && self.enabled) { self.focus(); } }
+                                    model: row.options;
+                                    current-index: row.index;
+                                    horizontal-stretch: 1;
+                                    selected => { root.chosen(i, self.current-index); }
+                                }
                             }
-                            pick := Button {
-                                text: "▾";
-                                clicked => { pick-menu.show({ x: self.x + self.width - pick-menu.x - 420px, y: self.y + self.height - pick-menu.y }); }
-                            }
-                            pick-menu := ContextMenuArea {
-                                enabled: false;
-                                width: 0px;
-                                Menu {
-                                    for o[k] in row.options: MenuItem {
-                                        title: row.hints[k] != "" ? row.hints[k] + " — " + o : o;
-                                        activated => { root.picked(i, o); }
+                            // An editable combo box (`xray_geoip_url`): typed, or picked from its list.
+                            if row.kind == 7: HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; }
+                                LineEdit {
+                                    text: row.text;
+                                    placeholder-text: row.placeholder;
+                                    horizontal-stretch: 1;
+                                    property <int> reveal: SettingsReveal.row == i ? SettingsReveal.serial : 0;
+                                    changed reveal => { if (self.reveal > 0) { self.focus(); } }
+                                    edited(t) => { root.text-edited(i, t); }
+                                }
+                                pick := Button {
+                                    text: "▾";
+                                    // The geo URLs' menu is wide; a preset list (`vpn_mtu`) opens under the button.
+                                    clicked => { pick-menu.show({ x: self.x + self.width - pick-menu.x - (row.hints.length > 0 ? 420px : self.width), y: self.y + self.height - pick-menu.y }); }
+                                }
+                                pick-menu := ContextMenuArea {
+                                    enabled: false;
+                                    width: 0px;
+                                    Menu {
+                                        for o[k] in row.options: MenuItem {
+                                            title: row.hints[k] != "" ? row.hints[k] + " — " + o : o;
+                                            activated => { root.picked(i, o); }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        // `QtExtKeySequenceEdit`: click, then press the combination; Clear empties it.
-                        if row.kind == 6: HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; }
-                            recorder := FocusScope {
-                                horizontal-stretch: 1;
-                                min-height: 28px;
-                                key-pressed(e) => {
-                                    root.key-recorded(i, e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta);
-                                    accept
-                                }
-                                Rectangle {
-                                    border-width: recorder.has-focus ? 2px : 1px;
-                                    border-color: recorder.has-focus ? Palette.accent-background : Palette.border;
-                                    border-radius: 4px;
-                                    background: Palette.control-background;
-                                    Text {
-                                        x: 8px;
-                                        text: recorder.has-focus && row.text == "" ? @tr("Press a shortcut…") : row.text;
-                                        color: row.text == "" ? Palette.foreground.transparentize(0.5) : Palette.foreground;
-                                        vertical-alignment: center;
+                            // `QtExtKeySequenceEdit`: click, then press the combination; Clear empties it.
+                            if row.kind == 6: HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; }
+                                recorder := FocusScope {
+                                    horizontal-stretch: 1;
+                                    min-height: 28px;
+                                    key-pressed(e) => {
+                                        root.key-recorded(i, e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta);
+                                        accept
                                     }
+                                    Rectangle {
+                                        border-width: recorder.has-focus ? 2px : 1px;
+                                        border-color: recorder.has-focus ? Palette.accent-background : Palette.border;
+                                        border-radius: 4px;
+                                        background: Palette.control-background;
+                                        Text {
+                                            x: 8px;
+                                            text: recorder.has-focus && row.text == "" ? @tr("Press a shortcut…") : row.text;
+                                            color: row.text == "" ? Palette.foreground.transparentize(0.5) : Palette.foreground;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    TouchArea { clicked => { recorder.focus(); } }
                                 }
-                                TouchArea { clicked => { recorder.focus(); } }
+                                Button { text: @tr("Clear"); clicked => { root.text-edited(i, ""); } }
                             }
-                            Button { text: @tr("Clear"); clicked => { root.text-edited(i, ""); } }
-                        }
-                        // A JSON object edited in the JSON editor (`custom_inbound_edit`).
-                        if row.kind == 8: HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; }
-                            Button { text: @tr("Edit"); clicked => { root.extra("json:" + i); } }
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-                        if row.kind == 4 && row.label != "": Text {
-                            text: row.label;
-                            color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5);
-                        }
-                        if row.kind == 4: TextEdit {
-                            enabled: row.enabled;
-                            text: row.text;
-                            min-height: 150px;
-                            edited(t) => { root.text-edited(i, t); }
-                        }
-                        if row.kind == 9: HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: row.label; min-width: 200px; wrap: word-wrap; color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5); }
-                            DnsServerList {
-                                horizontal-stretch: 1;
-                                entry: row;
-                                index: i;
-                                op(what) => { root.extra("dns:" + i + ":" + what); }
+                            // A JSON object edited in the JSON editor (`custom_inbound_edit`).
+                            if row.kind == 8: HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; }
+                                Button { text: @tr("Edit"); clicked => { root.extra("json:" + i); } }
+                                Rectangle { horizontal-stretch: 1; }
                             }
-                        }
-                        // A status with its buttons (Links and Files, the Throne API's status, the WARP buttons).
-                        if row.kind == 10: HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5); }
-                            Text {
+                            if row.kind == 4 && row.label != "": Text {
+                                text: row.label;
+                                color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5);
+                            }
+                            if row.kind == 4: TextEdit {
+                                enabled: row.enabled;
+                                property <int> reveal: SettingsReveal.row == i ? SettingsReveal.serial : 0;
+                                changed reveal => { if (self.reveal > 0 && self.enabled) { self.focus(); } }
                                 text: row.text;
-                                vertical-alignment: center;
+                                placeholder-text: row.placeholder;
+                                min-height: 150px;
+                                edited(t) => { root.text-edited(i, t); }
+                            }
+                            if row.kind == 9: HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: row.label; min-width: 200px; wrap: word-wrap; color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5); }
+                                DnsServerList {
+                                    horizontal-stretch: 1;
+                                    entry: row;
+                                    index: i;
+                                    op(what) => { root.extra("dns:" + i + ":" + what); }
+                                }
+                            }
+                            // A status with its buttons (Links and Files, the Throne API's status, the WARP buttons).
+                            if row.kind == 10: HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: row.label; vertical-alignment: center; min-width: 200px; wrap: word-wrap; color: row.enabled ? Palette.foreground : Palette.foreground.transparentize(0.5); }
+                                Text {
+                                    text: row.text;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                    horizontal-stretch: 1;
+                                    color: row.status-role == 1 ? #2e7d32 : row.status-role == 2 ? Palette.foreground.transparentize(0.4) : Palette.foreground;
+                                }
+                                for b[bi] in row.buttons: Button {
+                                    text: b;
+                                    enabled: row.enabled;
+                                    clicked => { root.extra("status:" + i + ":" + bi); }
+                                }
+                            }
+                            if row.kind == 5: ServiceCheckSelector {
+                                message: row.text;
+                                lines: row.services;
+                                toggled(id, on) => { root.service-toggled(id, on); }
+                            }
+                            if row.tip != "": Text {
+                                text: row.tip;
+                                font-size: 11px;
+                                color: Palette.foreground.transparentize(0.4);
                                 wrap: word-wrap;
-                                horizontal-stretch: 1;
-                                color: row.status-role == 1 ? #2e7d32 : row.status-role == 2 ? Palette.foreground.transparentize(0.4) : Palette.foreground;
                             }
-                            for b[bi] in row.buttons: Button {
-                                text: b;
-                                enabled: row.enabled;
-                                clicked => { root.extra("status:" + i + ":" + bi); }
-                            }
+                            if row.error != "": Text { text: row.error; color: #d32f2f; wrap: word-wrap; }
+                            if row.warning != "": Text { text: row.warning; color: #e08600; wrap: word-wrap; }
                         }
-                        if row.kind == 5: ServiceCheckSelector {
-                            message: row.text;
-                            lines: row.services;
-                            toggled(id, on) => { root.service-toggled(id, on); }
-                        }
-                        if row.tip != "" && row.kind != 0: Text {
-                            text: row.tip;
-                            font-size: 11px;
-                            color: Palette.foreground.transparentize(0.4);
-                            wrap: word-wrap;
-                        }
-                        if row.error != "": Text { text: row.error; color: #d32f2f; wrap: word-wrap; }
-                        if row.warning != "": Text { text: row.warning; color: #e08600; wrap: word-wrap; }
                     }
                 }
             }
             HorizontalBox {
                 padding: 0;
-                for b in root.extra-buttons: Button { text: b; clicked => { root.extra(b); } }
+                for b in root.extra-buttons: TipArea {
+                    tip: root.extra-tip(b);
+                    width: eb.preferred-width;
+                    eb := Button { text: b; clicked => { root.extra(b); } }
+                }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: @tr("Cancel"); clicked => { root.cancelled(); } }
                 Button { text: @tr("OK"); primary: true; clicked => { root.accepted(); } }

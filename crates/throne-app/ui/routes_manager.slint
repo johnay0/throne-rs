@@ -117,9 +117,13 @@ export component RoutesManager inherits Rectangle {
                                 Button { text: @tr("Edit"); clicked => { root.clicked("edit", r.id); } }
                                 Button { text: @tr("Clone"); clicked => { root.clicked("clone", r.id); } }
                                 Button { text: @tr("Export"); clicked => { root.clicked("export", r.id); } }
-                                if r.kind == "Remote": Button {
-                                    text: root.update-text != "" ? root.update-text : @tr("Update");
-                                    clicked => { root.clicked("update", r.id); }
+                                if r.kind == "Remote": TipArea {
+                                    tip: @tr("Update the selected remote routing profile, or all of them");
+                                    width: update.preferred-width;
+                                    update := Button {
+                                        text: root.update-text != "" ? root.update-text : @tr("Update");
+                                        clicked => { root.clicked("update", r.id); }
+                                    }
                                 }
                                 Button { text: @tr("Delete"); clicked => { root.clicked("delete", r.id); } }
                             }
@@ -160,9 +164,13 @@ export component RoutesManager inherits Rectangle {
                     }
                 }
                 Button { text: @tr("Import"); clicked => { root.clicked("import", -1); } }
-                Button {
-                    text: root.update-text != "" ? root.update-text : @tr("Update all");
-                    clicked => { root.clicked("update_all", -1); }
+                TipArea {
+                    tip: @tr("Update the selected remote routing profile, or all of them");
+                    width: update-all.preferred-width;
+                    update-all := Button {
+                        text: root.update-text != "" ? root.update-text : @tr("Update all");
+                        clicked => { root.clicked("update_all", -1); }
+                    }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: @tr("Close"); primary: true; clicked => { root.closed(); } }

@@ -1,0 +1,227 @@
+// A line edit with a completer (`QCompleter` in `Qt::MatchContains` mode, case-insensitive): typing opens a list
+// of the source's items containing the text, under the field; Up and Down move through it, Enter or a click
+// picks one, Escape closes it. The items come from Rust (`Completions.matches`, `crate::completer`).
+import { LineEdit, ListView, Palette } from "std-widgets.slint";
+
+export struct CompletionRow {
+    // Put into the field when picked.
+    text: string,
+    // As listed: long paths elided in the middle.
+    shown: string,
+}
+
+export global Completions {
+    // Bumped when a source's items change (the programs loaded, the group editor's profiles listed).
+    in property <int> revision;
+    // The items of `source` matching `query`, each shown in at most `chars` characters.
+    pure callback matches(source: string, query: string, revision: int, chars: int) -> [CompletionRow];
+    // A field of `source` was focused: its items may need loading (`processCatalogRequest`).
+    callback wanted(source: string);
+    // Debug builds' `completion_demo:<source>:<text>`: the fields of `debug-source` take `debug-text` as typed
+    // and open their list, each time `debug-serial` changes.
+    in property <string> debug-source;
+    in property <string> debug-text;
+    in property <int> debug-serial;
+}
+
+export component CompleterEdit inherits FocusScope {
+    // "rule_set", "process_name", "process_path", "process", "quick", "group_proxies"; "" completes nothing.
+    in property <string> source;
+    in-out property <string> text;
+    in property <string> placeholder-text;
+    // How long typing must pause before the list opens (the group editor's 300 ms).
+    in property <duration> debounce: 0ms;
+    out property <bool> field-focused: edit.has-focus;
+    // Typed (not picked).
+    callback edited(string);
+    // Enter with no item highlighted.
+    callback accepted(string);
+    // An item put into the field.
+    callback picked(string);
+
+    property <string> query;
+    property <bool> open;
+    property <int> current: -1;
+    property <length> row-height: 24px;
+    property <length> scroll-y;
+    property <length> list-height: Math.min(8, Math.max(1, root.rows.length)) * root.row-height;
+    property <int> debug-serial: Completions.debug-serial;
+    changed debug-serial => {
+        if (Completions.debug-source == root.source && root.source != "") {
+            edit.focus();
+            root.text = Completions.debug-text;
+            root.query = root.text;
+            root.show-list();
+        }
+    }
+    property <[CompletionRow]> rows: root.source == "" ? [] : Completions.matches(root.source, root.query, Completions.revision, Math.floor((root.width - 16px) / 7px));
+
+    public function focus-field() {
+        edit.focus();
+    }
+
+    // The whole list, as an editable combo box's arrow shows it.
+    public function show-all() {
+        edit.focus();
+        root.query = "";
+        root.show-list();
+    }
+
+    public function close-list() {
+        root.open = false;
+        root.current = -1;
+        popup.close();
+    }
+
+    // A popup takes the keyboard focus when shown; typing goes on in the field.
+    function show-popup() {
+        popup.show();
+        edit.focus();
+    }
+
+    function show-list() {
+        root.current = -1;
+        root.scroll-y = 0;
+        if (root.rows.length > 0) {
+            root.open = true;
+            root.show-popup();
+        } else {
+            root.close-list();
+        }
+    }
+
+    function pick(i: int) {
+        if (i >= 0 && i < root.rows.length) {
+            root.text = root.rows[i].text;
+            edit.set-selection-offsets(1000000, 1000000);
+            root.close-list();
+            root.picked(root.text);
+        }
+    }
+
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    min-height: edit.min-height;
+    preferred-width: edit.preferred-width;
+    min-width: edit.min-width;
+
+    capture-key-pressed(e) => {
+        if (root.source == "") {
+            return reject;
+        }
+        if (root.open) {
+            if (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                root.current = e.text == Key.UpArrow ? Math.max(0, root.current - 1) : Math.min(root.rows.length - 1, root.current + 1);
+                // Keep the highlighted row in view.
+                root.scroll-y = Math.max(root.scroll-y, -root.current * root.row-height);
+                root.scroll-y = Math.min(root.scroll-y, root.list-height - (root.current + 1) * root.row-height);
+                root.scroll-y = Math.min(0px, root.scroll-y);
+                // Shown again in case a click outside closed it.
+                root.show-popup();
+                return accept;
+            }
+            if (e.text == Key.Return && root.current >= 0) {
+                root.pick(root.current);
+                return accept;
+            }
+            if (e.text == Key.Return) {
+                root.close-list();
+                return reject;
+            }
+            if (e.text == Key.Escape) {
+                root.close-list();
+                return accept;
+            }
+        } else if (e.text == Key.DownArrow && !e.modifiers.control && !e.modifiers.alt) {
+            // Down opens the list, filtered by the text as it is.
+            root.query = root.text;
+            root.show-list();
+            return accept;
+        }
+        reject
+    }
+
+    edit := LineEdit {
+        width: 100%;
+        height: 100%;
+        text <=> root.text;
+        placeholder-text: root.placeholder-text;
+        edited(t) => {
+            root.edited(t);
+            if (root.source == "") {
+                return;
+            }
+            if (t == "") {
+                // Clearing the field closes the list (`QLineEdit` with a completer).
+                debounce-timer.running = false;
+                root.close-list();
+            } else if (root.debounce > 0ms) {
+                debounce-timer.running = false;
+                debounce-timer.running = true;
+            } else {
+                root.query = t;
+                root.show-list();
+            }
+        }
+        accepted(t) => { root.accepted(t); }
+        changed has-focus => {
+            if (self.has-focus) {
+                if (root.source != "") {
+                    Completions.wanted(root.source);
+                }
+            } else {
+                root.close-list();
+            }
+        }
+    }
+
+    debounce-timer := Timer {
+        interval: root.debounce;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (root.text != "" && edit.has-focus) {
+                root.query = root.text;
+                root.show-list();
+            }
+        }
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 1px;
+        width: root.width;
+        height: root.list-height + 4px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Palette.background;
+            border-width: 1px;
+            border-color: Palette.border;
+            border-radius: 3px;
+            drop-shadow-blur: 6px;
+            drop-shadow-color: #00000040;
+            list := ListView {
+                x: 2px;
+                y: 2px;
+                width: parent.width - 4px;
+                height: parent.height - 4px;
+                viewport-y <=> root.scroll-y;
+                for row[i] in root.rows: Rectangle {
+                    height: root.row-height;
+                    background: i == root.current ? Palette.accent-background : (touch.has-hover ? Palette.foreground.transparentize(0.92) : transparent);
+                    Text {
+                        x: 6px;
+                        width: parent.width - 12px;
+                        text: row.shown;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        color: i == root.current ? Palette.accent-foreground : Palette.foreground;
+                    }
+                    touch := TouchArea {
+                        clicked => { root.pick(i); }
+                    }
+                }
+            }
+        }
+    }
+}

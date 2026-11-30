@@ -236,6 +236,45 @@ pub struct Field {
     pub tip: &'static str,
 }
 
+/// The field's `placeholderText` in 1.4.5's `.ui` files.
+pub fn placeholder(key: &str) -> &'static str {
+    match key {
+        "direct_test_url" => "optional — use the OS network state",
+        "sub_custom_hwid_params" => {
+            "hwid=custom_value,os=custom_os,osVersion=custom_version,model=custom_model"
+        }
+        "remote_api_allow" => "Any address, or e.g. 192.168.1.0/24, 10.0.0.5",
+        "tls_spoof" => "Allowed SNI to forge",
+        "h2_idle_timeout" => "30s",
+        "h2_keep_alive_period" => "15s",
+        "h2_stream_receive_window" => "8 MB",
+        "h2_connection_receive_window" => "64 MB",
+        "vpn_tun_ipv4_cidr" => "172.19.0.1/24",
+        "vpn_tun_ipv6_cidr" => "fdfe:dcba:9876::1/96",
+        "vpn_private_ranges" => "10.0.0.0/8",
+        _ => "",
+    }
+}
+
+/// An editable combo box's items for a text field (`vpn_mtu`'s presets in dialog_vpn_settings.ui).
+pub fn presets(key: &str) -> &'static [&'static str] {
+    match key {
+        "vpn_mtu" => &["9000", "1500"],
+        _ => &[],
+    }
+}
+
+/// The tool tip of the group box or button a section stands for (`ntp_box`, `dns_advanced`).
+pub fn section_tip(dialog: Dialog, section: &str) -> &'static str {
+    match (dialog, section) {
+        (Dialog::Basic, "NTP Settings") => "Settings for sing-box's built-in NTP client.",
+        (Dialog::Routing, "Advanced DNS Settings") => {
+            "Cache behaviour, optimistic cache and query timeout."
+        }
+        _ => "",
+    }
+}
+
 const LOG_LEVELS: &[&str] = &["trace", "debug", "info", "warn", "error", "fatal", "panic"];
 const XRAY_LOG_LEVELS: &[&str] = &["debug", "info", "warning", "error", "none"];
 const EXIT_PROVIDERS: &[&str] = &[
@@ -494,7 +533,7 @@ pub fn fields() -> Vec<Field> {
             Text(Port),
             "2080",
             true,
-            "",
+            "Port of the local SOCKS and HTTP proxy.",
         ),
         f(
             "Connection",
@@ -587,7 +626,7 @@ pub fn fields() -> Vec<Field> {
             Text(Port),
             "5533",
             true,
-            "",
+            "Port of the local DNS server.",
         ),
         f(
             "Connection",
@@ -630,7 +669,7 @@ pub fn fields() -> Vec<Field> {
             }),
             "3000",
             false,
-            "",
+            "URL test timeout in ms; multiplexed profiles need more time.",
         ),
         f(
             "Testing",
@@ -671,7 +710,7 @@ pub fn fields() -> Vec<Field> {
             }),
             "5000",
             false,
-            "",
+            "Timeout for each speed test, in milliseconds.",
         ),
         f(
             "Testing",
@@ -791,7 +830,7 @@ pub fn fields() -> Vec<Field> {
             Choice(&["Auto", "TLS 1.2", "TLS 1.3"], None),
             "0",
             false,
-            "",
+            "TLS versions offered when fetching; TLS 1.2 often gets past blocks.",
         ),
         f(
             "Subscriptions",
@@ -801,7 +840,7 @@ pub fn fields() -> Vec<Field> {
             Choice(&["Auto", "HTTP/1.1"], None),
             "0",
             false,
-            "",
+            "Auto uses HTTP/2 when the server offers it.",
         ),
         f(
             "Subscriptions",
@@ -821,7 +860,7 @@ pub fn fields() -> Vec<Field> {
             Text(HwidParams),
             "",
             false,
-            "",
+            "Overrides, e.g. hwid=value,os=value,model=value. Empty: defaults.",
         ),
         f(
             "Core",
@@ -901,7 +940,7 @@ pub fn fields() -> Vec<Field> {
             Choice(&["XHTTP Only", "XHTTP And Reality", "All VLESS"], None),
             "1",
             true,
-            "",
+            "When imported VLESS profiles use Xray.",
         ),
         f(
             "Core",
@@ -915,7 +954,7 @@ pub fn fields() -> Vec<Field> {
             },
             "https://github.com/Loyalsoldier/v2ray-rules-dat/raw/release/geoip.dat",
             false,
-            "",
+            "Where to get geoip.dat for Xray configs with geoip: rules.",
         ),
         f(
             "Core",
@@ -929,7 +968,7 @@ pub fn fields() -> Vec<Field> {
             },
             "https://github.com/Loyalsoldier/v2ray-rules-dat/raw/release/geosite.dat",
             false,
-            "",
+            "Where to get geosite.dat for Xray configs with geosite: rules.",
         ),
         f(
             "Logs",
@@ -999,7 +1038,7 @@ pub fn fields() -> Vec<Field> {
             Check,
             "false",
             true,
-            "",
+            "Block all traffic outside Throne while it runs, even with no profile on.",
         ),
         f(
             "Security",
@@ -1133,7 +1172,7 @@ pub fn tun_fields() -> Vec<Field> {
             "private_range_bypass",
             Check,
             "true",
-            "",
+            "CIDRs that skip the core and go straight to the network card, one per line.",
         ),
         f(
             "Private Range Bypass",
@@ -1390,7 +1429,7 @@ pub fn preset_fields() -> Vec<Field> {
             "tls_spoof",
             Text(Any),
             "",
-            "",
+            "SNI for a forged ClientHello sent before the real one; needs admin.",
         ),
         f(
             "TLS",
@@ -2921,6 +2960,11 @@ pub fn problems(
             }
             ("vpn_private_ranges", _) if v("private_range_bypass") == "false" => None,
             // Hidden or disabled widgets are not checked (`updateControls`, `syncFragParams`).
+            ("mux_concurrency" | "mux_max_connections" | "mux_min_streams", _)
+                if v("mux_brutal") == "true" =>
+            {
+                None
+            }
             ("mux_concurrency", _) if v("mux_mode") == "max_connections" => None,
             ("mux_max_connections" | "mux_min_streams", _)
                 if v("mux_mode") != "max_connections" =>

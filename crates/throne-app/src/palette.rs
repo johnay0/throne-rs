@@ -20,7 +20,7 @@ pub struct Entry {
     pub section: String,
     /// Matched but never shown: the action's name as words, an English fallback in a translated UI.
     pub keywords: String,
-    /// The window action a command runs; for a setting, `settings:<dialog>:<tab>`.
+    /// The window action a command runs; for a setting, `settings:<dialog>:<tab>:<key>`.
     pub action: String,
 }
 
@@ -213,11 +213,49 @@ pub fn settings() -> Vec<Entry> {
                 path,
                 section: title.clone(),
                 keywords: field.key.replace('_', " "),
-                action: format!("settings:{d}:{tab}"),
+                action: format!("settings:{d}:{tab}:{}", field.key),
             });
         }
     }
     out
+}
+
+/// The checkable commands (`QAction::isCheckable`): their row shows a switch.
+pub const CHECKABLE: &[&str] = &[
+    "actionStart_with_system",
+    "actionRemember_last_proxy",
+    "actionAllow_LAN",
+    "menu_exit_server",
+    "menu_exit_warp",
+    "actionAdblock",
+];
+
+/// A shortcut drawn as key caps (`PaletteDelegate::paint`): "Ctrl+Shift+C" → Ctrl, Shift, C; "Ctrl++" ends in "+".
+pub fn key_caps(shortcut: &str) -> Vec<String> {
+    let mut keys: Vec<String> = shortcut
+        .split('+')
+        .filter(|k| !k.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if shortcut.ends_with("++") {
+        keys.push("+".into());
+    }
+    keys
+}
+
+/// `fillEntry`'s tool tip: the label, " (on)" or " (off)" for a checkable command, then the path.
+pub fn tip(label: &str, state: Option<bool>, path: &str) -> String {
+    let mut tip = label.to_owned();
+    match state {
+        Some(true) => tip += &tr(" (on)"),
+        Some(false) => tip += &tr(" (off)"),
+        None => {}
+    }
+    if !path.is_empty() {
+        tip.push('\n');
+        tip += path;
+    }
+    tip
 }
 
 /// `matchRows`: browsing lists the commands by menu; a query lists matches, commands first, best first.
@@ -340,6 +378,31 @@ mod tests {
         assert_eq!(find("menu_start").unwrap().section, "Profile");
         assert!(find("close_connection").is_none());
         assert!(entries.iter().all(|e| !e.label.contains("@tr")));
+    }
+
+    #[test]
+    fn caps_and_tips() {
+        assert_eq!(key_caps("Ctrl+Shift+C"), ["Ctrl", "Shift", "C"]);
+        assert_eq!(key_caps("Ctrl++"), ["Ctrl", "+"]);
+        assert_eq!(key_caps("F6"), ["F6"]);
+        assert!(key_caps("").is_empty());
+        assert_eq!(
+            tip("Block ads", Some(true), "Routing"),
+            "Block ads (on)\nRouting"
+        );
+        assert_eq!(tip("Block ads", Some(false), ""), "Block ads (off)");
+        assert_eq!(tip("About", None, "Program"), "About\nProgram");
+        let entries = commands(include_str!("../ui/main.slint"), "");
+        assert!(
+            CHECKABLE
+                .iter()
+                .all(|a| entries.iter().any(|e| e.action == *a))
+        );
+        let log = settings()
+            .into_iter()
+            .find(|e| e.action.ends_with(":log_level"))
+            .unwrap();
+        assert!(log.action.starts_with("settings:0:"));
     }
 
     #[test]

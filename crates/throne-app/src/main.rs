@@ -10,6 +10,7 @@ mod autoselector;
 mod backup;
 mod backup_api;
 mod chain_hops;
+mod completer;
 mod conn_tree;
 mod controller;
 mod dashboard;

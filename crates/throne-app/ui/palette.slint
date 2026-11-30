@@ -1,6 +1,44 @@
 // The command palette (`CommandPalette`): a search field over menu commands and settings, the matches below
-// it under their headings; Up/Down move, Enter runs, Escape closes.
+// it under their headings; Up/Down move, Enter runs, Escape closes. A checkable command shows a switch, a command
+// with a shortcut its keys as caps (`PaletteDelegate`).
 import { LineEdit, ListView, Palette } from "std-widgets.slint";
+import { TipArea } from "service_icons.slint";
+
+// A shortcut's key, drawn as a cap.
+component KeyCap inherits Rectangle {
+    in property <string> text;
+    in property <color> ink;
+    border-width: 1px;
+    border-radius: 3px;
+    border-color: root.ink.transparentize(0.5);
+    height: label.preferred-height + 4px;
+    width: label.preferred-width + 10px;
+    label := Text {
+        text: root.text;
+        font-size: 11px;
+        color: root.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A checkable command's state (`StateRole`): a small track with its knob at the "on" or "off" end.
+component Switch inherits Rectangle {
+    in property <bool> on;
+    in property <bool> selected;
+    width: 26px;
+    height: 13px;
+    border-radius: self.height / 2;
+    background: root.on ? (root.selected ? Palette.selection-foreground : Palette.accent-background) : Palette.foreground.transparentize(0.6);
+    Rectangle {
+        x: root.on ? parent.width - self.width - 2px : 2px;
+        y: 2px;
+        width: parent.height - 4px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.on ? (root.selected ? Palette.accent-background : Palette.accent-foreground) : Palette.foreground;
+    }
+}
 
 export struct PaletteRow {
     header: bool,
@@ -11,6 +49,13 @@ export struct PaletteRow {
     path: string,
     // Why the entry cannot run now; empty when it can.
     blocked: string,
+    // A command that cannot run now (`QAction::isEnabled`), shown greyed.
+    disabled: bool,
+    // A checkable command's switch: -1 none, 0 off, 1 on.
+    state: int,
+    // The shortcut's keys.
+    keys: [string],
+    tip: string,
 }
 
 export component CommandPaletteDialog inherits Rectangle {
@@ -21,6 +66,11 @@ export component CommandPaletteDialog inherits Rectangle {
     callback moved(int);
     callback activated(int);
     callback closed();
+    // Something the rows show changed elsewhere (a command toggled or disabled from a menu, the tray or a
+    // shortcut): the rows are built again (`queueRefilter`).
+    in property <string> watch;
+    callback refresh();
+    changed watch => { root.refresh(); }
 
     background: #00000060;
     TouchArea { clicked => { root.closed(); } }
@@ -45,7 +95,7 @@ export component CommandPaletteDialog inherits Rectangle {
                 spacing: 6px;
                 search := LineEdit {
                     text <=> root.query;
-                    placeholder-text: @tr("Search commands and settings  (> commands, @ settings)");
+                    placeholder-text: @tr("Search settings");
                     edited(t) => { root.edited(t); }
                     accepted => { root.activated(root.current); }
                 }
@@ -66,13 +116,14 @@ export component CommandPaletteDialog inherits Rectangle {
                             padding-left: 10px;
                             padding-right: 10px;
                             spacing: 0px;
+                            property <color> text-color: row.blocked != "" || row.disabled ? Palette.foreground.transparentize(0.55) : (i == root.current ? Palette.selection-foreground : Palette.foreground);
                             // The label keeps its width; the path gives way.
                             HorizontalLayout {
                                 spacing: 0px;
                                 horizontal-stretch: 0;
-                                if row.before != "": Text { text: row.before; vertical-alignment: center; color: row.blocked != "" ? Palette.foreground.transparentize(0.5) : (i == root.current ? Palette.selection-foreground : Palette.foreground); }
-                                if row.matched != "": Text { text: row.matched; font-weight: 700; vertical-alignment: center; color: row.blocked != "" ? Palette.foreground.transparentize(0.5) : (i == root.current ? Palette.selection-foreground : Palette.foreground); }
-                                if row.after != "": Text { text: row.after; vertical-alignment: center; color: row.blocked != "" ? Palette.foreground.transparentize(0.5) : (i == root.current ? Palette.selection-foreground : Palette.foreground); }
+                                if row.before != "": Text { text: row.before; vertical-alignment: center; color: text-color; }
+                                if row.matched != "": Text { text: row.matched; font-weight: 700; vertical-alignment: center; color: text-color; }
+                                if row.after != "": Text { text: row.after; vertical-alignment: center; color: text-color; }
                             }
                             Text {
                                 horizontal-stretch: 1;
@@ -84,11 +135,34 @@ export component CommandPaletteDialog inherits Rectangle {
                                 vertical-alignment: center;
                                 color: (i == root.current ? Palette.selection-foreground : Palette.foreground).transparentize(0.4);
                             }
+                            if row.keys.length > 0: HorizontalLayout {
+                                padding-left: 12px;
+                                spacing: 4px;
+                                alignment: end;
+                                for k in row.keys: VerticalLayout {
+                                    alignment: center;
+                                    KeyCap { text: k; ink: text-color; }
+                                }
+                            }
+                            if row.state >= 0: VerticalLayout {
+                                padding-left: 12px;
+                                alignment: center;
+                                Switch { on: row.state == 1; selected: i == root.current; opacity: row.disabled ? 0.5 : 1; }
+                            }
                         }
-                        if !row.header: TouchArea {
+                        if !row.header: TipArea {
+                            tip: row.tip;
                             clicked => { root.activated(i); }
+                            // The tool tip's popup takes the focus; typing goes on in the search field.
+                            tip-shown => { search.focus(); }
                         }
                     }
+                }
+                Text {
+                    text: @tr("↑↓ move · Enter run · Esc close · > commands only · @ settings only");
+                    font-size: 11px;
+                    color: Palette.foreground.transparentize(0.35);
+                    overflow: elide;
                 }
             }
         }

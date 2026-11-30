@@ -8,6 +8,8 @@
 // Where Qt does more: rows drag as in 1.4.5 (fixed row height, the drop line between rows); the fields have no
 // completers; "Choose app" opens the process picker (`ui/process_picker.slint`); DNS servers are typed as a comma list.
 import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, TextEdit, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+import { TipArea } from "service_icons.slint";
+import { CompleterEdit } from "completer.slint";
 
 export struct ReRow {
     number: string,
@@ -291,8 +293,10 @@ component Issues inherits RoleText {
     height: issue.text != "" ? self.preferred-height : 0px;
 }
 
-// A condition's inline field: Enter adds its lines, Escape cancels, leaving it adds them too.
+// A condition's inline field: Enter adds its lines, Escape cancels, leaving it adds them too. `rule_set`,
+// `process_name` and `process_path` complete (`makeInlineEdit`).
 component InlineField inherits FocusScope {
+    in property <string> attr;
     in property <string> text;
     in property <string> placeholder;
     in property <int> serial;
@@ -314,20 +318,21 @@ component InlineField inherits FocusScope {
         running: true;
         triggered => {
             self.running = false;
-            field.focus();
+            field.focus-field();
         }
     }
     Rectangle {
         border-width: root.invalid ? 1px : 0px;
         border-color: #c62828;
         border-radius: 4px;
-        field := LineEdit {
+        field := CompleterEdit {
             width: 100%;
+            source: root.attr == "rule_set" || root.attr == "process_name" || root.attr == "process_path" ? root.attr : "";
             text: root.text;
             placeholder-text: root.placeholder;
             accepted(t) => { root.action("redit:commit:" + root.serial + ":" + t); }
-            changed has-focus => {
-                if (!self.has-focus) {
+            changed field-focused => {
+                if (!self.field-focused) {
                     root.action("redit:blur:" + root.serial + ":" + self.text);
                 }
             }
@@ -456,6 +461,7 @@ component RuleEditorPane inherits VerticalLayout {
                             alignment: start;
                             for chip in line.chips: HorizontalLayout {
                                 if chip.editing: InlineField {
+                                    attr: leaf.attr;
                                     text: leaf.edit-text;
                                     placeholder: leaf.tip;
                                     serial: leaf.edit-serial;
@@ -476,6 +482,7 @@ component RuleEditorPane inherits VerticalLayout {
                                 }
                             }
                             if line.last && leaf.editing && leaf.edit-at < 0: InlineField {
+                                attr: leaf.attr;
                                 text: leaf.edit-text;
                                 placeholder: leaf.tip;
                                 serial: leaf.edit-serial;
@@ -782,8 +789,10 @@ component QuickListPane inherits VerticalLayout {
     }
     HorizontalLayout {
         spacing: 6px;
-        add-field := LineEdit {
+        // `EntryInput` with `completionModel`: Enter picks the highlighted completion, else adds.
+        add-field := CompleterEdit {
             horizontal-stretch: 1;
+            source: "quick";
             text: root.pane.add-rest;
             placeholder-text: @tr("example.com, 10.0.0.0/8, app.exe or ruleset:name");
             accepted(t) => {
@@ -885,21 +894,33 @@ export component RouteEditorDialog inherits Rectangle {
                         if root.view.url-error != "": RoleText { text: root.view.url-error; role: "danger"; }
                         HorizontalLayout {
                             spacing: 8px;
-                            CheckBox {
-                                text: @tr("Auto update");
-                                checked: h.auto-update;
-                                toggled => { root.action("redit:auto_update:" + (self.checked ? "1" : "0")); }
+                            TipArea {
+                                tip: @tr("Re-fetch this profile from the URL when subscriptions auto-update.");
+                                width: auto-update.preferred-width;
+                                auto-update := CheckBox {
+                                    text: @tr("Auto update");
+                                    checked: h.auto-update;
+                                    toggled => { root.action("redit:auto_update:" + (self.checked ? "1" : "0")); }
+                                }
                             }
                             Rectangle { horizontal-stretch: 1; }
-                            Button {
-                                text: root.view.fetching == 1 ? @tr("Fetching...") : @tr("Preview");
-                                enabled: root.view.fetching == 0;
-                                clicked => { root.action("redit:fetch:0"); }
+                            TipArea {
+                                tip: @tr("Fetch the URL and preview the routing profile.");
+                                width: preview.preferred-width;
+                                preview := Button {
+                                    text: root.view.fetching == 1 ? @tr("Fetching...") : @tr("Preview");
+                                    enabled: root.view.fetching == 0;
+                                    clicked => { root.action("redit:fetch:0"); }
+                                }
                             }
-                            Button {
-                                text: root.view.fetching == 2 ? @tr("Fetching...") : @tr("Fetch now");
-                                enabled: root.view.fetching == 0;
-                                clicked => { root.action("redit:fetch:1"); }
+                            TipArea {
+                                tip: @tr("Fetch the URL and replace the current rules with the fetched ones.");
+                                width: fetch.preferred-width;
+                                fetch := Button {
+                                    text: root.view.fetching == 2 ? @tr("Fetching...") : @tr("Fetch now");
+                                    enabled: root.view.fetching == 0;
+                                    clicked => { root.action("redit:fetch:1"); }
+                                }
                             }
                         }
                         RoleText {
@@ -1182,11 +1203,23 @@ export component RouteEditorDialog inherits Rectangle {
                 }
                 HorizontalLayout {
                     spacing: 6px;
-                    picker := ComboBox {
+                    Rectangle {
                         horizontal-stretch: 1;
-                        model: root.view.endpoint-candidates;
-                        current-index: -1;
-                        enabled: root.view.endpoint-candidates.length > 0;
+                        min-height: picker.min-height;
+                        picker := ComboBox {
+                            width: 100%;
+                            height: 100%;
+                            model: root.view.endpoint-candidates;
+                            current-index: -1;
+                            enabled: root.view.endpoint-candidates.length > 0;
+                        }
+                        // `endpointPicker`'s placeholder.
+                        if picker.current-index < 0: Text {
+                            x: 10px;
+                            text: @tr("Choose a profile");
+                            vertical-alignment: center;
+                            color: Palette.foreground.transparentize(0.5);
+                        }
                     }
                     Button {
                         text: @tr("Add");
