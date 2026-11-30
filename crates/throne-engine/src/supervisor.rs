@@ -15,6 +15,10 @@ pub const BACKOFF_CAP_MS: u64 = 30_000;
 pub const GIVE_UP_AFTER: u32 = 5;
 pub const PROFILE_CRASH_WINDOW: Duration = Duration::from_secs(10);
 pub const INTENT_RESTART_DELAY: Duration = Duration::from_millis(200);
+/// `kPrivilegeProbeTimeoutMs`, `kPrivilegeProbeRetries`, `kPrivilegeProbeRetryMs`.
+pub const PRIVILEGE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+pub const PRIVILEGE_PROBE_RETRIES: u32 = 2;
+pub const PRIVILEGE_PROBE_RETRY: Duration = Duration::from_secs(10);
 const ERROR_MAX_CHARS: usize = 300;
 
 /// `Engine::CoreState`.
@@ -82,6 +86,8 @@ pub enum Event {
     GaveUp(String),
     /// "Core exits too frequently": the profile is not resumed again.
     ResumeDeclined,
+    /// A retried privilege probe answered (`onPrivilegeProbed` with `attempt > 0`).
+    Capabilities(Capabilities),
     Log(LogLine),
     /// A line of Throne's own for the log view.
     Message(String),
@@ -220,6 +226,29 @@ impl Supervisor {
             let _ = rx.await;
         }
     }
+}
+
+type ProbeReply = (u32, Result<pb::IsPrivilegedResponse, throne_ipc::IpcError>);
+
+async fn probe_privileges(
+    client: &CoreClient,
+) -> Result<pb::IsPrivilegedResponse, throne_ipc::IpcError> {
+    client
+        .call("IsPrivileged", &pb::EmptyReq {}, PRIVILEGE_PROBE_TIMEOUT)
+        .await
+}
+
+/// The retry `attempt` of a privilege probe that did not answer, 10 s later.
+fn retry_probe(client: &CoreClient, attempt: u32, done: &mpsc::UnboundedSender<ProbeReply>) {
+    let (client, done) = (client.clone(), done.clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(PRIVILEGE_PROBE_RETRY).await;
+        if done.is_closed() || client.is_closed() {
+            return;
+        }
+        let reply = probe_privileges(&client).await;
+        let _ = done.send((attempt, reply));
+    });
 }
 
 /// `coreSupervisorIsPanicLine`.
@@ -581,6 +610,7 @@ impl Task {
                 },
                 status = process.wait() => {
                     self.drain(&mut logs, &mut tail).await;
+                    self.note_exit();
                     let code = status.ok().and_then(|s| s.code());
                     if let Some(end) = self.identity_exit(code, &tail) {
                         return end;
@@ -613,19 +643,32 @@ impl Task {
         };
 
         let client = CoreClient::new(stream);
-        let capabilities = client
-            .is_privileged(&pb::EmptyReq {})
-            .await
-            .ok()
-            .map(|r| Capabilities::from_reply(&r));
+        {
+            let events = self.events.clone();
+            client.set_failure_log(Arc::new(move |line| {
+                let _ = events.send(Event::Message(line));
+            }));
+        }
+        // `startPrivilegeProbe`: 5 s, then up to two retries 10 s apart, which only update the answer.
+        let (probes_tx, mut probes) = mpsc::unbounded_channel();
+        let reply = probe_privileges(&client).await;
+        // A dropped channel means the core is exiting: it is not announced, and its exit counts as one that never
+        // connected.
+        let announced = reply.is_ok() || !client.is_closed();
         let connected_at = Instant::now();
-        self.start_failures = 0;
-        self.set_state(CoreState::Connected);
-        let _ = self.events.send(Event::Started {
-            client,
-            capabilities,
-            resume: self.resume.take(),
-        });
+        if announced {
+            let capabilities = self.probed(0, reply);
+            if capabilities.is_none() {
+                retry_probe(&client, 1, &probes_tx);
+            }
+            self.start_failures = 0;
+            self.set_state(CoreState::Connected);
+            let _ = self.events.send(Event::Started {
+                client: client.clone(),
+                capabilities,
+                resume: self.resume.take(),
+            });
+        }
         loop {
             tokio::select! {
                 line = logs.recv() => if let Some(line) = line {
@@ -633,8 +676,22 @@ impl Task {
                 },
                 _ = process.wait() => {
                     self.drain(&mut logs, &mut tail).await;
+                    self.note_exit();
                     self.note_error(tail.cause());
-                    return Ended::Exit { was_connected: true, connected_at: Some(connected_at) };
+                    return Ended::Exit {
+                        was_connected: announced,
+                        connected_at: announced.then_some(connected_at),
+                    };
+                }
+                Some((attempt, reply)) = probes.recv() => {
+                    if reply.is_err() && client.is_closed() {
+                        continue;
+                    }
+                    if let Some(caps) = self.probed(attempt, reply) {
+                        let _ = self.events.send(Event::Capabilities(caps));
+                    } else if attempt < PRIVILEGE_PROBE_RETRIES && !client.is_closed() {
+                        retry_probe(&client, attempt + 1, &probes_tx);
+                    }
                 }
                 cmd = self.commands.recv() => {
                     if let Some(end) = self.on_command(cmd) {
@@ -682,6 +739,38 @@ impl Task {
                 None
             }
         }
+    }
+
+    /// "[Fatal] Core exited, cleaning up..." for a core that exited by itself.
+    fn note_exit(&self) {
+        let _ = self.events.send(Event::Message(
+            "[Fatal] Core exited, cleaning up...".to_owned(),
+        ));
+    }
+
+    /// `onPrivilegeProbed`'s "elevated:" line; the capabilities when the probe answered.
+    fn probed(
+        &self,
+        attempt: u32,
+        reply: Result<pb::IsPrivilegedResponse, throne_ipc::IpcError>,
+    ) -> Option<Capabilities> {
+        let caps = reply.ok().map(|r| Capabilities::from_reply(&r));
+        let mut line = format!(
+            "elevated: {}",
+            if caps.as_ref().is_some_and(|c| c.privileged) {
+                "yes"
+            } else {
+                "no"
+            }
+        );
+        if let Some(c) = caps.as_ref().filter(|c| !c.detail.is_empty()) {
+            line += &format!(" ({})", c.detail);
+        }
+        if attempt > 0 {
+            line += &format!(" (retry {attempt})");
+        }
+        tracing::info!("{line}");
+        caps
     }
 
     fn forward(&self, line: &LogLine, tail: &mut StderrTail) {

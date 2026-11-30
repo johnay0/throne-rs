@@ -183,6 +183,10 @@ impl Ctx {
             }
             s.starting
         });
+        if held {
+            // A start still ranking is superseded; one past its claim logs the hold and stops after its build.
+            self.engine.hold_stop();
+        }
         if held && let Some(ui) = self.ui.upgrade() {
             self.render_start_stop(&ui);
         }

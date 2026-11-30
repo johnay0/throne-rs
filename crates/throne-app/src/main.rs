@@ -14,6 +14,7 @@ mod completer;
 mod conn_tree;
 mod controller;
 mod dashboard;
+mod data_dir;
 mod data_view;
 mod db_notices;
 mod diagnostics;
@@ -110,8 +111,14 @@ fn main() -> Result<()> {
         println!("Throne (throne-rs) {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    // Covers every return before the runtime takes the reload over (`HeadlessInheritedReload`).
+    let _reload = sd_notify::ReloadGuard;
+    if args.headless {
+        restart::set_requested(args.restart_mode);
+        sd_notify::inherit_reload(&std::env::var(sd_notify::EXECED_VAR).unwrap_or_default());
+    }
     if let Some(code) = headless_cli::early(&args) {
-        std::process::exit(code);
+        sd_notify::exit(code);
     }
     if let Some(out) = &args.dump_configs {
         let appdata = args.appdata.as_deref().ok_or_else(|| {
@@ -119,13 +126,32 @@ fn main() -> Result<()> {
         })?;
         return dump::run(out, appdata);
     }
-    let data_dir = args.data_dir()?;
+    let data_dir = match args.data_dir() {
+        Ok(d) => d,
+        // `ResolveDataDir`'s `ExitCode::Config`.
+        Err(e) if args.headless => {
+            eprintln!("{e:#}");
+            sd_notify::exit(78);
+        }
+        Err(e) => return Err(e),
+    };
     paths::USE_APPDATA.store(
         args.use_appdata || args.appdata.is_some(),
         std::sync::atomic::Ordering::Relaxed,
     );
-    std::fs::create_dir_all(&data_dir)
-        .with_context(|| format!("create data dir {}", data_dir.display()))?;
+    if args.headless {
+        // `headlessCliPrepareDir` on the data dir and its config/.
+        let wd = data_dir.parent().unwrap_or(&data_dir);
+        for dir in [wd, data_dir.as_path()] {
+            if let Err(e) = data_dir::prepare(dir) {
+                eprintln!("{e}");
+                sd_notify::exit(78);
+            }
+        }
+    } else {
+        std::fs::create_dir_all(&data_dir)
+            .with_context(|| format!("create data dir {}", data_dir.display()))?;
+    }
     let core = args.core_launch(&data_dir)?;
     if args.grant_core {
         throne_sys::privileges::grant_core(&core.core_path).map_err(anyhow::Error::msg)?;
@@ -135,8 +161,11 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
-    let mut db =
-        throne_db::Database::open(&data_dir.join("throne.db")).context("open throne.db")?;
+    let mut db = match throne_db::Database::open(&data_dir.join("throne.db")) {
+        Ok(db) => db,
+        Err(e) if args.headless => sd_notify::exit(headless_cli::database_unusable(&data_dir, &e)),
+        Err(e) => return Err(e).context("open throne.db"),
+    };
     if let Some(file) = &args.import {
         return import::run(&mut db, file);
     }
@@ -295,7 +324,7 @@ fn main() -> Result<()> {
                         .err()
                         .unwrap_or(format!("{e:#}"));
                     eprintln!("{origin}: {why}");
-                    std::process::exit(64);
+                    sd_notify::exit(64);
                 }
             }
         }
@@ -312,6 +341,7 @@ fn main() -> Result<()> {
                 });
             match read {
                 Ok(k) => {
+                    headless::check_key_file_mode(&path, false);
                     key = headless::ApiKey::File(k, path);
                     key_error = None;
                 }
@@ -320,7 +350,7 @@ fn main() -> Result<()> {
                         "The API key file {0} is not usable: {why}. Create one with: thronectl keygen -o {0}",
                         path.display()
                     );
-                    std::process::exit(78);
+                    sd_notify::exit(78);
                 }
             }
         }
@@ -361,9 +391,10 @@ fn main() -> Result<()> {
         let code = code?;
         drop(rt);
         if code == headless::runtime::exit_code::RESTART {
-            std::process::exit(restart::perform(args.restart_mode));
+            sd_notify::exit(restart::perform(args.restart_mode));
         }
-        std::process::exit(code);
+        // A stop that overrode an in-place restart during the teardown.
+        sd_notify::exit(code);
     }
     if let Some(id) = args.run {
         drop(db);

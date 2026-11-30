@@ -96,7 +96,7 @@ fn quote(path: &Path) -> String {
 }
 
 #[cfg(unix)]
-fn euid() -> u32 {
+pub(crate) fn euid() -> u32 {
     rustix::process::geteuid().as_raw()
 }
 
@@ -202,7 +202,7 @@ mod users {
 
 /// `preflightOpenToOthers`: who besides its owner can change the dir, and the owner.
 #[cfg(unix)]
-fn open_to_others(path: &Path) -> (Vec<String>, Option<u32>) {
+pub(crate) fn open_to_others(path: &Path) -> (Vec<String>, Option<u32>) {
     use std::os::unix::fs::MetadataExt;
     let (Ok(entry), Ok(st)) = (std::fs::symlink_metadata(path), std::fs::metadata(path)) else {
         return (Vec::new(), None);

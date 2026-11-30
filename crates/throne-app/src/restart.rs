@@ -55,6 +55,26 @@ pub fn process_name(_pid: u32) -> String {
     String::new()
 }
 
+/// `--restart-mode` as given, for the teardown's in-place decision (`setInPlaceRestart`).
+static REQUESTED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_requested(mode: Mode) {
+    REQUESTED.store(mode as u8, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn requested() -> Mode {
+    match REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
+        1 => Mode::Exit,
+        2 => Mode::Exec,
+        _ => Mode::Auto,
+    }
+}
+
+/// `setInPlaceRestart`: a restart replaces this image (and the unit stays up) rather than exiting with 75.
+pub fn in_place() -> bool {
+    effective(requested()).0 == Mode::Exec
+}
+
 /// `EffectiveRestartMode`: the mode and why.
 pub fn effective(requested: Mode) -> (Mode, String) {
     if requested != Mode::Auto {
@@ -119,11 +139,22 @@ pub fn perform(requested: Mode) -> i32 {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        let err = std::process::Command::new(&exe)
-            .args(&args)
-            .env("THRONE_RESTART_INHERITED", "exec")
-            .exec();
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(&args).env(
+            crate::sd_notify::EXECED_VAR,
+            if crate::sd_notify::reload_sent() {
+                "reload"
+            } else {
+                "1"
+            },
+        );
+        // Only an automatic choice is inherited; an explicit one is in the arguments.
+        if requested == Mode::Auto {
+            cmd.env("THRONE_RESTART_INHERITED", "exec");
+        }
+        let err = cmd.exec();
         tracing::error!("exec restart refused: {err}");
+        crate::sd_notify::abandon_reload();
         EXIT_RESTART
     }
     #[cfg(not(unix))]

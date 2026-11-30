@@ -1,9 +1,32 @@
 //! `Sys::ServiceManager` and `SupervisorLink` (systemd's notify protocol): READY once the headless runtime
 //! is up, STATUS, STOPPING or RELOADING at exit, EXTEND_TIMEOUT while starting, and the watchdog.
 
+/// `headlessMainExecedVar`: set on an exec'd image, `reload` when its predecessor left the unit reloading.
+pub const EXECED_VAR: &str = "THRONE_RESTART_EXECED";
+
+/// `HeadlessInheritedReload`: ends a reload this process owns when `main` returns.
+pub struct ReloadGuard;
+
+impl Drop for ReloadGuard {
+    fn drop(&mut self) {
+        abandon_reload();
+    }
+}
+
+/// `std::process::exit` for the headless paths: a reload this process owns is ended first.
+pub fn exit(code: i32) -> ! {
+    abandon_reload();
+    std::process::exit(code)
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
     use std::os::unix::net::UnixDatagram;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// `SupervisorLink::m_reloadSent`: the unit is in systemd's reloading state on this process's account (its
+    /// RELOADING, or the one an exec'd predecessor sent); READY or `abandon_reload` ends it.
+    static RELOAD_SENT: AtomicBool = AtomicBool::new(false);
 
     fn send(message: &str) {
         let Some(target) = std::env::var_os("NOTIFY_SOCKET").filter(|t| !t.is_empty()) else {
@@ -40,6 +63,54 @@ mod imp {
 
     pub fn ready(status: &str) {
         send(&format!("READY=1\nSTATUS={}", one_line(status)));
+        // READY ends a reload this image inherited.
+        RELOAD_SENT.store(false, Ordering::SeqCst);
+    }
+
+    /// `serviceManagerMonotonicUsec`: CLOCK_MONOTONIC in microseconds, as systemd wants it with RELOADING.
+    fn monotonic_usec() -> i64 {
+        let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+        now.tv_sec * 1_000_000 + now.tv_nsec / 1000
+    }
+
+    /// `NotifyReloading` (`SupervisorLink::onStopping` of an exec restart): the unit stays up while the image is
+    /// replaced. `was_ready`: systemd ignores RELOADING while the unit is still starting.
+    pub fn reloading(status: &str, was_ready: bool) {
+        let usec = monotonic_usec();
+        let monotonic = if usec > 0 {
+            format!("MONOTONIC_USEC={usec}\n")
+        } else {
+            String::new()
+        };
+        send(&format!(
+            "RELOADING=1\n{monotonic}STATUS={}",
+            one_line(status)
+        ));
+        if was_ready && enabled() {
+            RELOAD_SENT.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// `reloadPending`: what the next image is told (`THRONE_RESTART_EXECED=reload`).
+    pub fn reload_sent() -> bool {
+        RELOAD_SENT.load(Ordering::SeqCst)
+    }
+
+    /// `HeadlessInheritedReload` / `inheritReload`: an exec'd image whose predecessor left the unit reloading.
+    pub fn inherit_reload(execed: &str) {
+        if execed == "reload" && enabled() {
+            RELOAD_SENT.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// `abandonReload`: an exit without the exec ends the reload; systemd <= 248 handles a main-process exit in
+    /// the reload state only at the reload timeout. Two datagrams: within one, the last of READY/STOPPING wins.
+    pub fn abandon_reload() {
+        if !RELOAD_SENT.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        ready("Stopping");
+        stopping("Stopping");
     }
 
     pub fn stopping(status: &str) {
@@ -90,6 +161,14 @@ mod imp {
         false
     }
     pub fn ready(_: &str) {}
+    pub fn reloading(_: &str, _: bool) {}
+    // Read only by the exec restart, which Windows has not.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn reload_sent() -> bool {
+        false
+    }
+    pub fn inherit_reload(_: &str) {}
+    pub fn abandon_reload() {}
     pub fn stopping(_: &str) {}
     pub fn status(_: &str) {}
     pub fn watchdog() {}

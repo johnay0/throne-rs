@@ -311,11 +311,40 @@ A pass over 1.4.5's non-UI code (engine, API, database, configs, global, sys, he
   and "… for batch done." in the user log ✅ (with "URL/Exit IP/Speed test failed", "Service check failed", "Profile
   test aborted", the build failures and "… finished!" of API tests; they reach the Logs tab, `GET /v1/logs` and, without
   a window, the process log).
-- Start/stop: an extra core exiting stops the profile ⬜; the core log flood cap (`max_log_line` per second) ⬜; the
-  Starting/Stopping/Failed banner lines, BuildConfig/LoadConfig errors, stopping the profile's tests before Stop ⬜;
-  a start refused while another start or stop is in flight ("Another profile is starting...") ⬜; the privilege probe's
-  5 s timeout, two retries and "elevated:" line ⬜; IPC failure lines in the user log ⬜.
-- Headless: data directory creation (0700) and vetting (refused as root when group/world-writable or via another user's
-  symlink, write test) ⬜; `EXIT 78` for an unusable database ⬜; `RELOADING=1` for an exec restart under systemd ⬜;
-  `HeadlessPolicy`'s log lines ⬜.
-- API: key file mode check (own default narrowed to 0600, an operator's warned about) and a stale `api.key.new` removed ⬜.
+- Start/stop: an extra core exiting stops the profile ✅ ("Extra Core exited, stopping profile..." on the core's stdout
+  line; a non-user stop, so the core's resume is kept; headless logs "The profile stop has not finished after 5000 ms."
+  past 5 s and a refused Stop as "Stop return error: …", which the window logs too instead of its dialog); the core log
+  flood cap ✅ (per stdout line rather than per read chunk: `max_log_line` + 1 lines a second reach the log, read again
+  when a window opens); the Starting/Stopping/Failed banner lines ✅ (also for the stop a switch runs and the crash stop
+  after "[Fatal] Core exited, cleaning up..." ✅), "BuildConfig return error: …" and the core's start error for
+  unattended starts (the API, resumes, restarts) ✅, the window's start failures as 1.4.5's dialogs ("BuildConfig return
+  error", "LoadConfig return error", "Throne", "Strict routing unavailable") instead of its old "[ERROR] Start failed"
+  line ✅, stopping the running connection's speed test before Stop ("Failed to stop profile tests!") ✅; a start refused
+  while another start or stop is in flight ✅ (`StartOutcome::Busy` with "Another profile is starting..." /
+  "...stopping...", logged as "Throne: …" when unattended, the API's 409 `busy` with that text; the start claims the
+  engine, and shows Connecting, from its build on; every start and user stop moves an intent token on, so a start still
+  ranking its auto selector is `superseded`, and a user stop during a claimed start logs "Stop requested; the profile
+  stops once its start finishes." and supersedes it once its build ends); the privilege probe's 5 s timeout, two
+  retries 10 s apart and the "elevated: yes/no (detail) (retry N)" line ✅ (program log, as 1.4.5's `LOG_INFO`; a failed
+  probe keeps the last answer; a core whose channel drops during the probe counts as never connected); IPC failure lines
+  in the user log ✅ ("[Core error] …", "IPC call %1 failed: the core is not connected" / "(code 1)", "[RPC] dropped
+  malformed response", "Failed to query connections: IPC error", named by 1.4.5's client functions; QueryStats stays
+  silent; the client of the running core reports them).
+- Headless: data directory creation (0700) and vetting ✅ (`data_dir.rs`: the data dir and its config/, every missing
+  component created 0700; as root a dir that is world-writable, group-writable by a group that is not the owner's
+  private one, or reached through another user's symlink is refused with 1.4.5's "refusing to run as root with …" and
+  exit 78, otherwise warned about, as is another owner; the `.throne-write-test-XXXXXX` probe; a data dir that cannot be
+  resolved exits 78 too); `EXIT 78` for an unusable database ✅ (corrupt, not a database, read-only, or a throne.db /
+  throne_stats.db this user may not open, with 1.4.5's advice; other open errors "EXIT 1: could not open the database in
+  …"); `RELOADING=1` with `MONOTONIC_USEC` for an exec restart under a notify socket ✅ (`THRONE_RESTART_EXECED`
+  tells the next image about an open reload, which its READY ends; an exit that does not exec, early ones included,
+  sends READY then STOPPING; a restart that exits 75 sends STOPPING with status "Stopping"; `THRONE_RESTART_INHERITED`
+  is passed only for an automatic mode); `HeadlessPolicy`'s log lines ✅ as far as headless reaches them: they answer
+  interactive requests only, and 1.4.5's headless makes none (API, boot, resume, restarts and settings are unattended),
+  so the reachable lines are the unattended ones above (the build error, the core's start error, "Throne: …", "Stop
+  return error: …") plus the extra-core stop's slow-stop line, and an API settings change of a Tun key while Tun is on
+  logs "Tun Settings changed: Restart Tun to take effect." (no API key needs a program restart). "Untested because the
+  network was unavailable, …" belongs to the API tests' end-of-session steps above.
+- API: key file mode check ✅ (the default `api.key` readable by group or others is narrowed to 0600 when it is this
+  user's and not reached through a link, "…; it is owner-only (0600) now."; a `--api-key-file` only warned about,
+  "make it owner-only (chmod 600)."); a stale `api.key.new` left by a crash removed and the creation retried ✅.

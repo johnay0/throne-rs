@@ -1088,6 +1088,7 @@ pub async fn run(
     let builder = Arc::new(DbBuilder::new(db_path.clone()).headless());
     let engine = Engine::new(core, builder, boot_profile);
     engine.set_tun_required(true);
+    engine.set_unattended(true);
     {
         let (vpn, events) = crate::vpn_auth::install(&engine, db_path.clone());
         crate::vpn_auth::run_headless_policy(vpn, events);
@@ -1515,12 +1516,13 @@ pub async fn run(
     crate::logbuf::push(message);
     rt.shutting_down.store(true, Ordering::SeqCst);
     crate::headless_instance::remove(instance_socket);
-    // Under systemd a restart exits (code 75) and the unit starts again, so this process always stops.
-    crate::sd_notify::stopping(if code == exit_code::RESTART {
-        "Restarting"
+    // `SupervisorLink::onStopping`: an exec restart keeps the unit up (RELOADING); any other exit stops it, a restart
+    // through the unit's Restart= included.
+    if code == exit_code::RESTART && crate::restart::in_place() {
+        crate::sd_notify::reloading("Restarting", rt.is_ready());
     } else {
-        "Stopping"
-    });
+        crate::sd_notify::stopping("Stopping");
+    }
     let _ = router.shutdown.send(true);
     engine.shutdown().await;
     // `Server::shutdown`: the listener stops, replies already queued are written (1 s at most).

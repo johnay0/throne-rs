@@ -11,7 +11,7 @@ pub mod process;
 
 use std::time::Duration;
 
-pub use client::{CoreClient, DEFAULT_TIMEOUT, METHODS};
+pub use client::{CoreClient, DEFAULT_TIMEOUT, FailureLog, METHODS};
 pub use listener::IpcListener;
 pub use process::{CoreLaunch, CoreProcess, LogLine, Stream};
 use tokio::sync::mpsc;

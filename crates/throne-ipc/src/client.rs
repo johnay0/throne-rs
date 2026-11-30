@@ -19,6 +19,47 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 type Pending =
     Arc<std::sync::Mutex<Option<HashMap<u32, oneshot::Sender<Result<Vec<u8>, String>>>>>>;
 
+/// Where a failed call's line goes (`MW_show_log` in `src/api/RPC.cpp`).
+pub type FailureLog = Arc<dyn Fn(String) + Send + Sync>;
+
+/// The name 1.4.5's `IPC call %1 failed` line gives a method (`__func__` of its `API::Client` member);
+/// `None` for the calls whose failure it does not report (`QueryStats`).
+fn client_function(method: &str) -> Option<&str> {
+    Some(match method {
+        "QueryStats" => return None,
+        "StopTest" => "StopTests",
+        "QuerySpeedTest" => "QueryCurrentSpeedTests",
+        "IsPrivileged" => "Privileges",
+        other => other,
+    })
+}
+
+/// The user-log lines of a failed call: the core's error payload (`[Core error]`), a malformed reply, and
+/// `NOT_OK`'s "IPC call %1 failed" (code 1 for a timeout or an error status, 0 for a malformed reply).
+pub fn failure_lines(method: &str, err: &IpcError) -> Vec<String> {
+    let mut lines = Vec::new();
+    match err {
+        IpcError::Core(msg) => lines.push(format!("[Core error] {msg}")),
+        IpcError::Protocol(msg) => lines.push(format!("[RPC] dropped malformed response: {msg}")),
+        _ => {}
+    }
+    if method == "QueryConnections" {
+        if !matches!(err, IpcError::Protocol(_)) {
+            lines.push("Failed to query connections: IPC error".to_owned());
+        }
+        return lines;
+    }
+    let Some(name) = client_function(method) else {
+        return lines;
+    };
+    lines.push(match err {
+        IpcError::Closed => format!("IPC call {name} failed: the core is not connected"),
+        IpcError::Protocol(_) => format!("IPC call {name} failed (code 0)"),
+        _ => format!("IPC call {name} failed (code 1)"),
+    });
+    lines
+}
+
 /// Cheap to clone; every clone shares one connection.
 #[derive(Clone)]
 pub struct CoreClient {
@@ -29,6 +70,7 @@ struct Inner {
     writer: Mutex<Box<dyn AsyncWrite + Send + Unpin>>,
     pending: Pending,
     next_id: AtomicU32,
+    failure_log: std::sync::RwLock<Option<FailureLog>>,
 }
 
 impl CoreClient {
@@ -74,7 +116,24 @@ impl CoreClient {
                 writer: Mutex::new(Box::new(writer)),
                 pending,
                 next_id: AtomicU32::new(1),
+                failure_log: std::sync::RwLock::new(None),
             }),
+        }
+    }
+
+    /// The user log that failed calls report to (the core's error payloads and `IPC call ... failed`).
+    pub fn set_failure_log(&self, log: FailureLog) {
+        if let Ok(mut l) = self.inner.failure_log.write() {
+            *l = Some(log);
+        }
+    }
+
+    fn report(&self, method: &str, err: &IpcError) {
+        let log = self.inner.failure_log.read().ok().and_then(|l| l.clone());
+        if let Some(log) = log {
+            for line in failure_lines(method, err) {
+                log(line);
+            }
         }
     }
 
@@ -134,9 +193,17 @@ impl CoreClient {
     ) -> Result<Resp, IpcError> {
         let mut req = req.clone();
         req.fill_wire_defaults();
-        let body = self.call_raw(method, &req.encode_to_vec(), timeout).await?;
-        Resp::decode(body.as_slice())
-            .map_err(|e| IpcError::Protocol(format!("{method}: bad response: {e}")))
+        let body = match self.call_raw(method, &req.encode_to_vec(), timeout).await {
+            Ok(body) => body,
+            Err(e) => {
+                self.report(method, &e);
+                return Err(e);
+            }
+        };
+        Resp::decode(body.as_slice()).map_err(|e| {
+            self.report(method, &IpcError::Protocol(e.to_string()));
+            IpcError::Protocol(format!("{method}: bad response: {e}"))
+        })
     }
 }
 
@@ -197,4 +264,34 @@ rpc_methods! {
     service_test => "ServiceTest"(pb::ServiceTestRequest) -> pb::ServiceTestResponse;
     query_service_test => "QueryServiceTest"(pb::EmptyReq) -> pb::QueryServiceTestResponse;
     parse_service_checks => "ParseServiceChecks"(pb::ParseServiceChecksRequest) -> pb::ParseServiceChecksResponse;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_lines_as_1_4_5() {
+        assert_eq!(
+            failure_lines("Start", &IpcError::Closed),
+            ["IPC call Start failed: the core is not connected"]
+        );
+        assert_eq!(
+            failure_lines("StopTest", &IpcError::Timeout("StopTest".into())),
+            ["IPC call StopTests failed (code 1)"]
+        );
+        assert_eq!(
+            failure_lines("Test", &IpcError::Core("boom".into())),
+            ["[Core error] boom", "IPC call Test failed (code 1)"]
+        );
+        assert_eq!(
+            failure_lines("QueryStats", &IpcError::Core("x".into())),
+            ["[Core error] x"]
+        );
+        assert!(failure_lines("QueryStats", &IpcError::Closed).is_empty());
+        assert_eq!(
+            failure_lines("QueryConnections", &IpcError::Closed),
+            ["Failed to query connections: IPC error"]
+        );
+    }
 }

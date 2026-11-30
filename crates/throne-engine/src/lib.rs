@@ -12,8 +12,8 @@ pub mod supervisor;
 pub mod traffic;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use throne_ipc::{CoreClient, CoreLaunch, LogLine};
 use throne_proto as pb;
@@ -42,7 +42,10 @@ pub enum StartOutcome {
     GroupUnavailable,
     CoreUnavailable(String),
     BuildFailed(String),
-    Busy,
+    /// Another start or stop is in flight: "Another profile is starting..." / "...stopping...".
+    Busy(String),
+    /// A newer start or a user stop replaced this one before it ran.
+    Superseded,
     TunFailed(String),
     StrictRouteUnavailable(String),
     StartFailed(String),
@@ -65,7 +68,8 @@ impl StartOutcome {
             Self::GroupUnavailable => "group_archived",
             Self::CoreUnavailable(_) => "core_unavailable",
             Self::BuildFailed(_) => "build_failed",
-            Self::Busy => "busy",
+            Self::Busy(_) => "busy",
+            Self::Superseded => "superseded",
             Self::TunFailed(_) => "tun_failed",
             Self::StrictRouteUnavailable(_) => "strict_route_unavailable",
             Self::StartFailed(_) => "start_failed",
@@ -74,6 +78,47 @@ impl StartOutcome {
             Self::ExtraCoreBlocked => "kill_switch_blocked",
             Self::GeoAssetsMissing(_) => "geo_assets_missing",
         }
+    }
+
+    /// The title 1.4.5's `failStart` / `startFailed` gives an interactive start's failure.
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::BuildFailed(_) => "BuildConfig return error",
+            Self::StartFailed(_) => "LoadConfig return error",
+            _ => "Throne",
+        }
+    }
+}
+
+/// `kLogWindowMs`.
+const LOG_WINDOW: Duration = Duration::from_secs(1);
+/// Must match the core's line when the extra core dies (`core/internal/process/process.go`).
+const EXTRA_CORE_EXITED: &str = "Extra process exited unexpectedly";
+/// `slowOperation(SlowOperationKind::Stop, 5000)`.
+const SLOW_STOP: Duration = Duration::from_secs(5);
+
+/// The core log's flood cap (`attachProcess`): a stdout line is dropped once more than `max_log_line` lines
+/// arrived within the window, which opens at the first line after the last one expired.
+#[derive(Default)]
+struct LogWindow {
+    start: Option<Instant>,
+    lines: usize,
+    limit: usize,
+}
+
+impl LogWindow {
+    fn admit(&mut self, now: Instant, limit: impl FnOnce() -> usize) -> bool {
+        if self
+            .start
+            .is_none_or(|s| now.duration_since(s) >= LOG_WINDOW)
+        {
+            self.start = Some(now);
+            self.lines = 0;
+            self.limit = limit();
+        }
+        let before = self.lines;
+        self.lines += 1;
+        before <= self.limit
     }
 }
 
@@ -181,6 +226,11 @@ pub trait Builder: Send + Sync + 'static {
     /// `disable_privilege_req`: Tun is switched on without asking for (or checking) the core's privileges.
     fn privilege_req_disabled(&self) -> bool {
         false
+    }
+
+    /// `max_log_line`: how many core lines a second reach the log.
+    fn max_log_line(&self) -> usize {
+        500
     }
 
     /// `AssetUpdates::ClassifyGeoError(...).isGeo`: the core's start error names a geo asset file.
@@ -299,6 +349,18 @@ pub struct Engine {
     /// The running auto selector, as last polled.
     selector: Arc<std::sync::Mutex<Option<SelectorView>>>,
     route_rules: Arc<std::sync::Mutex<RouteRules>>,
+    /// `m_startInFlight`: a start claimed the engine (from before its build to its end).
+    start_in_flight: Arc<AtomicBool>,
+    /// `m_stopInFlight`.
+    stop_in_flight: Arc<AtomicBool>,
+    /// `m_heldStop->user`: a user stop waits for the start in flight, which it supersedes when the build ends.
+    held_stop: Arc<AtomicBool>,
+    /// `m_intentToken`: every start and user stop moves it on; a start that ranked under an older one is superseded.
+    intent: Arc<AtomicU64>,
+    /// `TestRunner::isTestingCurrent`: a speed test of the running connection, stopped before the profile is.
+    testing_current: Arc<AtomicBool>,
+    /// No window answers the engine's prompts (`HeadlessPolicy`): a slow stop is logged.
+    unattended: Arc<AtomicBool>,
 }
 
 struct TrafficSink {
@@ -396,9 +458,16 @@ impl Engine {
             traffic_alive: Arc::default(),
             selector: Arc::default(),
             route_rules: Arc::default(),
+            start_in_flight: Arc::default(),
+            stop_in_flight: Arc::default(),
+            held_stop: Arc::default(),
+            intent: Arc::default(),
+            testing_current: Arc::default(),
+            unattended: Arc::default(),
         };
         let e = engine.clone();
         tokio::spawn(async move {
+            let mut log_window = LogWindow::default();
             while let Some(event) = events.recv().await {
                 match event {
                     supervisor::Event::Started {
@@ -406,7 +475,10 @@ impl Engine {
                         resume,
                         capabilities,
                     } => {
-                        let privileged = capabilities.as_ref().is_some_and(|c| c.privileged);
+                        // On a probe failure the old answer stays (`IsAdmin(true)` keeps it).
+                        let privileged = capabilities
+                            .as_ref()
+                            .map_or(e.privileged.load(Ordering::SeqCst), |c| c.privileged);
                         e.privileged.store(privileged, Ordering::SeqCst);
                         if let Some(caps) = capabilities {
                             *e.capabilities.lock().expect("capabilities") = Some(caps);
@@ -454,6 +526,13 @@ impl Engine {
                         // The profile that ran starts again on the next core.
                         let resume = s.running.take();
                         drop(s);
+                        // The crash stop (`StopRunningProfile(true, ...)`): no Stop RPC to a dead core.
+                        if let Some(id) = resume {
+                            e.log(format!(
+                                ">>>>>>>> Stopping profile {}",
+                                e.builder.profile_name(id)
+                            ));
+                        }
                         e.stop_traffic();
                         e.supervisor.set_resume(resume);
                         let _ = e.notices.send(Notice::CoreExited(resume));
@@ -466,7 +545,21 @@ impl Engine {
                     supervisor::Event::ResumeDeclined => {
                         let _ = e.notices.send(Notice::ResumeDeclined);
                     }
-                    supervisor::Event::Log(LogLine { text, .. }) => {
+                    supervisor::Event::Capabilities(caps) => {
+                        e.privileged.store(caps.privileged, Ordering::SeqCst);
+                        *e.capabilities.lock().expect("capabilities") = Some(caps);
+                    }
+                    supervisor::Event::Log(LogLine { text, stream }) => {
+                        if stream == throne_ipc::Stream::Stdout {
+                            if text.contains(EXTRA_CORE_EXITED) {
+                                e.log("Extra Core exited, stopping profile...");
+                                let e = e.clone();
+                                tokio::spawn(async move { e.stop_for_extra_core().await });
+                            }
+                            if !log_window.admit(Instant::now(), || e.builder.max_log_line()) {
+                                continue;
+                            }
+                        }
                         let _ = e.notices.send(Notice::CoreLog(text));
                     }
                     supervisor::Event::Message(text) => {
@@ -959,16 +1052,64 @@ impl Engine {
         }
     }
 
-    /// `requestStart`: builds the profile and starts it, replacing the running one.
+    /// `requestStart` of an unattended start (the API, a resume, a restart): its failure goes to the log.
     pub async fn start(&self, profile_id: i64) -> StartOutcome {
-        let outcome = self.start_inner(profile_id).await;
+        self.start_as(profile_id, false).await
+    }
+
+    /// `requestStart` of an interactive start (the window's): its failure is the caller's to show.
+    pub async fn start_interactive(&self, profile_id: i64) -> StartOutcome {
+        self.start_as(profile_id, true).await
+    }
+
+    async fn start_as(&self, profile_id: i64, interactive: bool) -> StartOutcome {
+        let outcome = self.start_inner(profile_id, interactive).await;
         let _ = self
             .notices
             .send(Notice::StartFinished(profile_id, outcome.clone()));
         outcome
     }
 
-    async fn start_inner(&self, profile_id: i64) -> StartOutcome {
+    /// `MW_show_log`.
+    fn log(&self, line: impl Into<String>) {
+        let _ = self.notices.send(Notice::Log(line.into()));
+    }
+
+    /// `failStart` / `finish` of an unattended start: the failure goes to the log.
+    fn report_failure(&self, outcome: &StartOutcome, interactive: bool) {
+        if interactive {
+            return;
+        }
+        let line = match outcome {
+            StartOutcome::Busy(why) => format!("Throne: {why}"),
+            StartOutcome::BuildFailed(e) => format!("BuildConfig return error: {e}"),
+            StartOutcome::CoreUnavailable(e) if !e.is_empty() => format!("Throne: {e}"),
+            StartOutcome::StartFailed(e)
+            | StartOutcome::TunFailed(e)
+            | StartOutcome::StrictRouteUnavailable(e)
+            | StartOutcome::GeoAssetsMissing(e)
+                if !e.is_empty() =>
+            {
+                e.clone()
+            }
+            _ => return,
+        };
+        self.log(line);
+    }
+
+    /// `startInFlight` / `m_stopInFlight`: why a start is refused now.
+    fn busy(&self) -> Option<StartOutcome> {
+        if self.start_in_flight.load(Ordering::SeqCst) {
+            Some(StartOutcome::Busy("Another profile is starting...".into()))
+        } else if self.stop_in_flight.load(Ordering::SeqCst) {
+            Some(StartOutcome::Busy("Another profile is stopping...".into()))
+        } else {
+            None
+        }
+    }
+
+    async fn start_inner(&self, profile_id: i64, interactive: bool) -> StartOutcome {
+        let intent = self.intent.fetch_add(1, Ordering::SeqCst) + 1;
         if let Err(refused) = self.builder.available(profile_id) {
             return refused;
         }
@@ -976,41 +1117,113 @@ impl Engine {
         if let Some(refused) = self.kill_switch_gate(profile_id).await {
             return refused;
         }
+        // Before the rank and the build, so a refused start does neither.
+        if let Some(busy) = self.busy() {
+            self.report_failure(&busy, interactive);
+            return busy;
+        }
         // Ranking an auto selector's pool runs URL tests, so it comes before the start claims the engine.
         self.builder.prepare(self, profile_id, Prepare::Start).await;
-        let _op = self.ops.lock().await;
+        // A newer start or a user stop came in during the rank.
+        if self.intent.load(Ordering::SeqCst) != intent {
+            return StartOutcome::Superseded;
+        }
+        if self.start_in_flight.swap(true, Ordering::SeqCst) {
+            let busy = StartOutcome::Busy("Another profile is starting...".into());
+            self.report_failure(&busy, interactive);
+            return busy;
+        }
+        if self.stop_in_flight.load(Ordering::SeqCst) {
+            self.start_in_flight.store(false, Ordering::SeqCst);
+            let busy = StartOutcome::Busy("Another profile is stopping...".into());
+            self.report_failure(&busy, interactive);
+            return busy;
+        }
+        let op = self.ops.lock().await;
+        // Claimed through the build as through the body: another start is refused and a user stop is held.
+        self.set_state(ConnectionState::Connecting);
+        let outcome = self.start_claimed(profile_id, interactive).await;
+        self.held_stop.store(false, Ordering::SeqCst);
+        self.start_in_flight.store(false, Ordering::SeqCst);
+        if outcome != StartOutcome::Started {
+            let running = self.shared.lock().await.running.is_some();
+            self.set_state(if running {
+                ConnectionState::Running
+            } else {
+                ConnectionState::Idle
+            });
+        }
+        drop(op);
+        outcome
+    }
+
+    /// `requestStart` from the claim on: the build, the stop of the running profile, and the Start RPC.
+    async fn start_claimed(&self, profile_id: i64, interactive: bool) -> StartOutcome {
         if let Some(running) = self.shared.lock().await.running {
             self.builder.stopping(running, true);
         }
         let (req, info) = match self.builder.build(profile_id, self.tun()) {
             Built::Request(req, info) => (req, *info),
-            Built::Refused(outcome) => return outcome,
+            Built::Refused(outcome) => {
+                self.report_failure(&outcome, interactive);
+                return outcome;
+            }
         };
+        // `startBuilt`: a user stop held during the build supersedes the start.
+        if self.held_stop.load(Ordering::SeqCst) {
+            return StartOutcome::Superseded;
+        }
+        let Some(client) = self.client(supervisor::CONNECT_TIMEOUT).await else {
+            let outcome = StartOutcome::CoreUnavailable(self.supervisor.last_core_error());
+            self.report_failure(&outcome, interactive);
+            return outcome;
+        };
+        let previous = self.shared.lock().await.running;
+        if let Some(previous) = previous {
+            // Switching: the running profile stops first (`acceptStop` of the start).
+            self.stop_traffic();
+            self.stop_in_flight.store(true, Ordering::SeqCst);
+            self.stop_body(&client, previous, interactive).await;
+            self.stop_in_flight.store(false, Ordering::SeqCst);
+            self.shared.lock().await.running = None;
+        }
+        let name = self.builder.profile_name(profile_id);
+        self.log(format!(">>>>>>>> Starting profile {name}"));
+        let outcome = self.start_body(&client, &req, interactive).await;
+        if outcome == StartOutcome::Started {
+            self.shared.lock().await.running = Some(profile_id);
+            self.builder.started(profile_id, &info);
+            self.start_traffic(client.clone(), info, profile_id);
+            if self.system_proxy() {
+                self.apply_system_proxy(true);
+            }
+            self.set_state(ConnectionState::Running);
+            let _ = self.notices.send(Notice::Running(Some(profile_id)));
+        } else {
+            self.log(format!("<<<<<<<< Failed to start profile {name}"));
+        }
+        outcome
+    }
+
+    /// `profile_start_stage2`: the extra core's permit and the Start RPC.
+    async fn start_body(
+        &self,
+        client: &CoreClient,
+        req: &pb::LoadConfigReq,
+        interactive: bool,
+    ) -> StartOutcome {
         if req.need_extra_process() && !req.extra_process_path().is_empty() {
             let path = req.extra_process_path().to_owned();
             if !self.kill_switch.permit_extra_core(&path).await {
-                let _ = self.notices.send(Notice::Log(format!(
+                self.log(format!(
                     "[Kill switch] The extra core {path} could not be allowed through the kill switch."
-                )));
+                ));
                 return StartOutcome::ExtraCoreBlocked;
             }
         }
-        let Some(client) = self.client(supervisor::CONNECT_TIMEOUT).await else {
-            let reason = self.supervisor.last_core_error();
-            return StartOutcome::CoreUnavailable(reason);
-        };
-        if self.shared.lock().await.running.is_some() {
-            // Switching: the running profile stops first.
-            self.stop_traffic();
-            self.set_state(ConnectionState::Stopping);
-            if let Err(e) = client.stop(&pb::EmptyReq {}).await {
-                tracing::warn!("stopping the running profile failed: {e}");
-            }
-            self.shared.lock().await.running = None;
-        }
-        self.set_state(ConnectionState::Connecting);
-        let outcome = match client.start(&req).await {
-            Err(e) => StartOutcome::CoreUnavailable(e.to_string()),
+        let outcome = match client.start(req).await {
+            // The client logged why ("IPC call Start failed ...").
+            Err(_) => StartOutcome::CoreUnavailable(String::new()),
             Ok(resp) if !resp.error().is_empty() => {
                 let error = resp.error().to_owned();
                 if self.builder.geo_error(&error) {
@@ -1025,56 +1238,121 @@ impl Engine {
             }
             Ok(_) => StartOutcome::Started,
         };
-        if outcome == StartOutcome::Started {
-            self.shared.lock().await.running = Some(profile_id);
-            self.builder.started(profile_id, &info);
-            self.start_traffic(client.clone(), info, profile_id);
-            if self.system_proxy() {
-                self.apply_system_proxy(true);
-            }
-            self.set_state(ConnectionState::Running);
-            let _ = self.notices.send(Notice::Running(Some(profile_id)));
-        } else {
-            self.set_state(ConnectionState::Idle);
-        }
+        self.report_failure(&outcome, interactive);
         outcome
     }
 
-    /// `requestStop`: stops the running profile; nothing to do when none runs.
+    /// `requestStop` of an unattended stop (the API, a deleted profile): a refused Stop goes to the log.
     pub async fn stop(&self) {
-        self.stop_checked().await;
+        self.stop_inner(false, true).await;
     }
 
-    /// [`Engine::stop`], answering the error the core's Stop returned (`stopFailed`'s "Stop return error").
+    /// [`Engine::stop`] of the window, answering the error the core's Stop returned (`stopFailed`'s "Stop return
+    /// error") for its dialog.
     pub async fn stop_checked(&self) -> Option<String> {
+        self.stop_inner(true, true).await
+    }
+
+    /// `decideStop`'s hold of a user stop: queued starts are cancelled (the intent moves on), and a start that has
+    /// claimed the engine is superseded once its build ends, or stopped once it finishes. True when a start was
+    /// in flight.
+    pub fn hold_stop(&self) -> bool {
+        self.intent.fetch_add(1, Ordering::SeqCst);
+        if !self.start_in_flight.load(Ordering::SeqCst) {
+            return false;
+        }
+        if !self.held_stop.swap(true, Ordering::SeqCst) {
+            self.log("Stop requested; the profile stops once its start finishes.");
+        }
+        true
+    }
+
+    /// `isTestingCurrent`: a speed test of the running connection runs; a stop ends it first (`StopTests`).
+    pub fn set_testing_current(&self, on: bool) {
+        self.testing_current.store(on, Ordering::SeqCst);
+    }
+
+    /// `HeadlessPolicy`: no window answers, so a slow interactive stop is logged.
+    pub fn set_unattended(&self, on: bool) {
+        self.unattended.store(on, Ordering::SeqCst);
+    }
+
+    /// `EngineEvents::extraCoreExited`: the profile stops (`StopRunningProfile(false, false, false, true)`), an
+    /// interactive stop that is not the user's.
+    async fn stop_for_extra_core(&self) {
+        let slow = self.unattended.load(Ordering::SeqCst).then(|| {
+            let e = self.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(SLOW_STOP).await;
+                e.log(format!(
+                    "The profile stop has not finished after {} ms.",
+                    SLOW_STOP.as_millis()
+                ));
+            })
+        });
+        // `stopFailed`: the window's dialog, `HeadlessPolicy`'s line; both are this line here.
+        if let Some(e) = self.stop_inner(true, false).await {
+            self.log(format!("Stop return error: {e}"));
+        }
+        if let Some(slow) = slow {
+            slow.abort();
+        }
+    }
+
+    async fn stop_inner(&self, interactive: bool, user: bool) -> Option<String> {
+        if user {
+            self.hold_stop();
+        }
         let _op = self.ops.lock().await;
         let mut s = self.shared.lock().await;
-        s.running?;
         let client = s.client.clone();
-        let stopped = s.running.take();
+        let stopped = s.running.take()?;
         drop(s);
-        if let Some(id) = stopped {
-            self.builder.stopping(id, false);
-        }
+        self.builder.stopping(stopped, false);
         self.supervisor.set_resume(None);
         self.stop_traffic();
+        self.stop_in_flight.store(true, Ordering::SeqCst);
         self.set_state(ConnectionState::Stopping);
         if self.system_proxy() {
             self.apply_system_proxy(false);
         }
-        let mut refused = None;
-        if let Some(client) = client {
-            match client.stop(&pb::EmptyReq {}).await {
-                Err(e) => tracing::warn!("Stop failed: {e}"),
-                Ok(resp) if !resp.error().is_empty() => {
-                    tracing::warn!("Stop return error: {}", resp.error());
-                    refused = Some(resp.error().to_owned());
-                }
-                Ok(_) => {}
-            }
-        }
+        let refused = match client {
+            Some(client) => self.stop_body(&client, stopped, interactive).await,
+            None => None,
+        };
+        self.stop_in_flight.store(false, Ordering::SeqCst);
         self.set_state(ConnectionState::Idle);
         let _ = self.notices.send(Notice::Running(None));
+        refused
+    }
+
+    /// `profile_stop_stage2` with its banners: the running connection's test, then the Stop RPC. Answers the
+    /// error the core's Stop returned.
+    async fn stop_body(&self, client: &CoreClient, id: i64, interactive: bool) -> Option<String> {
+        self.log(format!(
+            ">>>>>>>> Stopping profile {}",
+            self.builder.profile_name(id)
+        ));
+        if self.testing_current.load(Ordering::SeqCst)
+            && client.stop_test(&pb::EmptyReq {}).await.is_err()
+        {
+            self.log("Failed to stop profile tests!");
+        }
+        let (stopped, refused) = match client.stop(&pb::EmptyReq {}).await {
+            // The client logged why ("IPC call Stop failed ...").
+            Err(_) => (false, None),
+            Ok(resp) if !resp.error().is_empty() => {
+                let error = resp.error().to_owned();
+                if !interactive {
+                    self.log(format!("Stop return error: {error}"));
+                }
+                (false, Some(error))
+            }
+            Ok(_) => (true, None),
+        };
+        if !stopped {
+            self.log("<<<<<<<< Failed to stop, please restart the program.");
+        }
         refused
     }
 
@@ -1091,5 +1369,36 @@ impl Engine {
         self.stop().await;
         self.supervisor.shutdown().await;
         self.kill_switch.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_window_caps_a_flood() {
+        let mut w = LogWindow::default();
+        let t0 = Instant::now();
+        // The window admits `limit + 1` lines (the pre-add count is compared), then drops the rest.
+        let shown = (0..10).filter(|_| w.admit(t0, || 3)).count();
+        assert_eq!(shown, 4);
+        // The first line after the window expired opens a new one.
+        assert!(w.admit(t0 + LOG_WINDOW, || 3));
+        assert!(w.admit(t0 + LOG_WINDOW + Duration::from_millis(500), || 3));
+    }
+
+    #[test]
+    fn start_failure_titles() {
+        assert_eq!(
+            StartOutcome::BuildFailed(String::new()).title(),
+            "BuildConfig return error"
+        );
+        assert_eq!(
+            StartOutcome::StartFailed(String::new()).title(),
+            "LoadConfig return error"
+        );
+        assert_eq!(StartOutcome::Busy(String::new()).title(), "Throne");
+        assert_eq!(StartOutcome::Superseded.code(), "superseded");
     }
 }
