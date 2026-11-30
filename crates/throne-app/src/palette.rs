@@ -73,104 +73,269 @@ pub fn keywords_for(object_name: &str) -> String {
         .to_owned()
 }
 
-/// The text of the last `@tr("…")` in `expr` (a checked item's title ends with its plain form).
-fn last_tr(expr: &str) -> Option<String> {
-    let start = expr.rfind("@tr(\"")? + 5;
-    let end = start + expr[start..].find('"')?;
-    Some(expr[start..end].to_owned())
-}
+/// The toolbar menus' and the Profile menu's commands in menu order: section, sub-menus, title, action. Kept in step
+/// with the menus the window draws (views/main_area/menus.rs; a test checks every action is there).
+pub const MENU: &[(&str, &[&str], &str, &str)] = &[
+    ("Program", &[], "Hide window", "actionHide_window"),
+    ("Program", &[], "New profile", "menu_add_from_input"),
+    (
+        "Program",
+        &[],
+        "Paste from clipboard",
+        "menu_add_from_clipboard",
+    ),
+    (
+        "Program",
+        &[],
+        "Import from file",
+        "actionAdd_profile_from_File",
+    ),
+    ("Program", &[], "Scan QR code", "menu_scan_qr"),
+    (
+        "Program",
+        &[],
+        "Start with system",
+        "actionStart_with_system",
+    ),
+    (
+        "Program",
+        &[],
+        "Remember last profile",
+        "actionRemember_last_proxy",
+    ),
+    (
+        "Program",
+        &[],
+        "Allow other devices to connect",
+        "actionAllow_LAN",
+    ),
+    (
+        "Program",
+        &[],
+        "Check for updates",
+        "actionCheck_For_Update",
+    ),
+    ("Program", &[], "About", "actionAbout"),
+    ("Program", &[], "Quit", "menu_exit"),
+    ("Settings", &[], "Basic Settings", "menu_basic_settings"),
+    ("Settings", &[], "Routing Settings", "menu_routing_settings"),
+    ("Settings", &[], "Tun Settings", "menu_vpn_settings"),
+    ("Settings", &[], "Preset Settings", "menu_preset_settings"),
+    (
+        "Settings",
+        &[],
+        "Integration Settings",
+        "menu_integration_settings",
+    ),
+    ("Settings", &[], "Backup", "menu_backup"),
+    (
+        "Settings",
+        &[],
+        "Open config folder",
+        "menu_open_config_folder",
+    ),
+    ("Groups", &[], "New group", "actionAdd_New_Group"),
+    ("Groups", &[], "Edit group", "actionEdit_Group"),
+    ("Groups", &[], "Delete group", "actionDelete_Group"),
+    ("Groups", &["Test"], "URL test", "actionUrl_Test_Group"),
+    ("Groups", &["Test"], "Speed test", "actionSpeedtest_Group"),
+    (
+        "Groups",
+        &["Test"],
+        "Service check",
+        "actionService_Check_Group",
+    ),
+    ("Groups", &["Test"], "Exit IP", "actionResolve_Out_IP"),
+    (
+        "Groups",
+        &["Test"],
+        "Resolve domains",
+        "menu_resolve_domain",
+    ),
+    ("Groups", &["Test"], "Stop testing", "menu_stop_testing"),
+    (
+        "Groups",
+        &["Test"],
+        "Clear results",
+        "menu_clear_test_result",
+    ),
+    (
+        "Groups",
+        &["Clean up"],
+        "Remove duplicates",
+        "menu_delete_repeat",
+    ),
+    (
+        "Groups",
+        &["Clean up"],
+        "Remove unavailable",
+        "menu_remove_unavailable",
+    ),
+    (
+        "Groups",
+        &["Clean up"],
+        "Remove invalid",
+        "menu_remove_invalid",
+    ),
+    (
+        "Groups",
+        &["Clean up"],
+        "Remove insecure profiles",
+        "menu_remove_insecure",
+    ),
+    (
+        "Groups",
+        &[],
+        "Update subscription",
+        "menu_update_subscription",
+    ),
+    (
+        "Groups",
+        &[],
+        "Update all subscriptions",
+        "actionUpdate_All_Subscriptions",
+    ),
+    ("Groups", &[], "Add subscription", "menu_add_subscription"),
+    ("Groups", &[], "Manage groups", "menu_manage_groups"),
+    ("Routing", &[], "Routing Settings", "menu_routing_settings"),
+    ("Routing", &[], "Edit", "menu_edit_route"),
+    (
+        "Routing",
+        &["Exit through"],
+        "Selected profile",
+        "menu_exit_server",
+    ),
+    ("Routing", &["Exit through"], "WARP", "menu_exit_warp"),
+    ("Routing", &[], "Block ads", "actionAdblock"),
+    ("Routing", &[], "Route lookup", "actionRule_Tester"),
+    ("Routing", &[], "Update rule-sets", "actionUpdate_Rule_Sets"),
+    (
+        "Routing",
+        &["Download routing profile"],
+        "China",
+        "rshare:download:China",
+    ),
+    (
+        "Routing",
+        &["Download routing profile"],
+        "Iran",
+        "rshare:download:Iran",
+    ),
+    (
+        "Routing",
+        &["Download routing profile"],
+        "Russia",
+        "rshare:download:Russia",
+    ),
+    ("Routing", &[], "Routing Profiles", "menu_routing_profiles"),
+    ("Tools", &[], "Search Settings", "palette_open"),
+    ("Tools", &[], "Auto Selector Stats", "actionAuto_Selector"),
+    ("Tools", &[], "Open web dashboard", "menu_open_dashboard"),
+    (
+        "Tools",
+        &[],
+        "Speed test current connection",
+        "actionSpeedtest_Current",
+    ),
+    ("Tools", &[], "OTP Manager", "menu_otp_manager"),
+    ("Tools", &[], "Traffic Statistics", "actionTraffic_Stats"),
+    ("Profile", &[], "Start", "menu_start"),
+    ("Profile", &[], "Stop", "menu_stop"),
+    ("Profile", &[], "Edit", "menu_edit"),
+    (
+        "Profile",
+        &[],
+        "Find WARP endpoint",
+        "menu_find_warp_endpoint",
+    ),
+    ("Profile", &[], "Find resolvers", "scan_find_resolvers"),
+    ("Profile", &["Test"], "URL test", "actionUrl_Test_Selected"),
+    (
+        "Profile",
+        &["Test"],
+        "Speed test",
+        "actionSpeedtest_Selected",
+    ),
+    (
+        "Profile",
+        &["Test"],
+        "Service check",
+        "actionService_Check_Selected",
+    ),
+    (
+        "Profile",
+        &["Test"],
+        "Exit IP",
+        "actionResolve_Selected_Out_IP",
+    ),
+    (
+        "Profile",
+        &["Test"],
+        "Resolve domain",
+        "menu_resolve_selected",
+    ),
+    ("Profile", &["Test"], "Stop testing", "menu_stop_testing"),
+    (
+        "Profile",
+        &["Test"],
+        "Clear results",
+        "actionClear_Test_Result",
+    ),
+    ("Profile", &["Share"], "QR code and link", "menu_qr"),
+    ("Profile", &["Share"], "Copy link", "menu_copy_links"),
+    (
+        "Profile",
+        &["Share"],
+        "Copy deep link",
+        "menu_copy_links_nkr",
+    ),
+    (
+        "Profile",
+        &["Share"],
+        "Copy test result",
+        "actionCopy_Test_Result",
+    ),
+    ("Profile", &["Share"], "Export config", "menu_export_config"),
+    ("Profile", &[], "Clone", "menu_clone"),
+    ("Profile", &[], "Reset traffic", "menu_reset_traffic"),
+    ("Profile", &[], "Delete", "menu_delete"),
+    ("Profile", &[], "Pin to top", "menu_pin"),
+    (
+        "Profile",
+        &["Move to group"],
+        "New group",
+        "move_to_new_group",
+    ),
+    (
+        "Profile",
+        &[],
+        "Restore original order",
+        "restore_original_order",
+    ),
+];
 
-fn quoted_after(line: &str, key: &str) -> Option<String> {
-    let start = line.find(key)? + key.len();
-    let end = start + line[start..].find('"')?;
-    Some(line[start..end].to_owned())
-}
-
-/// The commands of the toolbar menus and the Profile menu, in menu order, read from the window's source.
-/// `skip` is left out, as the palette's own action is.
-pub fn commands(slint: &str, skip: &str) -> Vec<Entry> {
-    #[derive(Clone)]
-    enum Frame {
-        Button(String),
-        Area(String),
-        Menu(String),
-        Other,
-    }
-    let mut stack: Vec<(i32, Frame)> = Vec::new();
-    let mut depth = 0;
-    let mut out = Vec::new();
-    for line in slint.lines() {
-        let t = line.trim();
-        // A heading or a title names the frame opened just before it.
-        if let Some((d, frame)) = stack.last_mut()
-            && *d == depth - 1
-        {
-            match frame {
-                Frame::Button(name) if name.is_empty() && t.starts_with("text:") => {
-                    *name = last_tr(t).unwrap_or_default()
-                }
-                Frame::Menu(name) if name.is_empty() && t.starts_with("title:") => {
-                    *name = last_tr(t).unwrap_or_default()
-                }
-                _ => {}
+/// The commands of the toolbar menus and the Profile menu, in menu order. `skip` is left out, as the palette's own
+/// action is.
+pub fn commands(skip: &str) -> Vec<Entry> {
+    MENU.iter()
+        .filter(|(_, _, _, action)| *action != skip)
+        .map(|(section, menus, title, action)| {
+            let section = tr(section);
+            let mut path = section.clone();
+            for m in *menus {
+                path += " › ";
+                path += &plain_text(&tr(m));
             }
-        }
-        if t.starts_with("MenuItem {") || t.contains(": MenuItem {") {
-            if t.starts_with("for ") || t.contains("enabled: false") {
-                // Generated items (routing profiles) and disabled captions are not commands.
-            } else if let (Some(action), Some(title)) = (
-                quoted_after(t, "root.action(\""),
-                t.find("title:")
-                    .and_then(|i| last_tr(&t[i..t.find("activated").unwrap_or(t.len())])),
-            ) {
-                let section = stack.iter().rev().find_map(|(_, f)| match f {
-                    Frame::Button(n) => Some(tr(n)),
-                    Frame::Area(id) if id == "profile-area" => Some(tr("Profile")),
-                    _ => None,
-                });
-                if let Some(section) = section
-                    && action != skip
-                {
-                    let mut path = section.clone();
-                    for (_, f) in &stack {
-                        if let Frame::Menu(n) = f
-                            && !n.is_empty()
-                        {
-                            path += " › ";
-                            path += &plain_text(&tr(n));
-                        }
-                    }
-                    out.push(Entry {
-                        kind: Kind::Command,
-                        label: plain_text(&tr(&title)),
-                        path,
-                        section,
-                        keywords: keywords_for(&action),
-                        action,
-                    });
-                }
+            Entry {
+                kind: Kind::Command,
+                label: plain_text(&tr(title)),
+                path,
+                section,
+                keywords: keywords_for(action),
+                action: (*action).to_owned(),
             }
-        }
-        let opens = t.matches('{').count() as i32;
-        let closes = t.matches('}').count() as i32;
-        if opens > closes {
-            let frame = if t.contains("MenuButton {") {
-                Frame::Button(String::new())
-            } else if t.contains("ContextMenuArea {") {
-                Frame::Area(t.split(":=").next().unwrap_or_default().trim().to_owned())
-            } else if t == "Menu {" || t.ends_with(": Menu {") {
-                Frame::Menu(String::new())
-            } else {
-                Frame::Other
-            };
-            stack.push((depth, frame));
-        }
-        depth += opens - closes;
-        while stack.last().is_some_and(|(d, _)| *d >= depth) {
-            stack.pop();
-        }
-    }
-    out
+        })
+        .collect()
 }
 
 /// The settings of every settings dialog: label, dialog › tab › section, opened at its tab.
@@ -366,7 +531,7 @@ mod tests {
 
     #[test]
     fn window_commands() {
-        let entries = commands(include_str!("../ui/main.slint"), "");
+        let entries = commands("");
         let find = |a: &str| entries.iter().find(|e| e.action == a).cloned();
         let url = find("actionUrl_Test_Group").unwrap();
         assert_eq!(
@@ -392,7 +557,7 @@ mod tests {
         );
         assert_eq!(tip("Block ads", Some(false), ""), "Block ads (off)");
         assert_eq!(tip("About", None, "Program"), "About\nProgram");
-        let entries = commands(include_str!("../ui/main.slint"), "");
+        let entries = commands("");
         assert!(
             CHECKABLE
                 .iter()
@@ -407,7 +572,7 @@ mod tests {
 
     #[test]
     fn matching() {
-        let mut entries = commands(include_str!("../ui/main.slint"), "");
+        let mut entries = commands("");
         entries.extend(settings());
         let rows = match_rows(&entries, "url test");
         assert_eq!(rows[0], Row::Header("Commands".into()));
@@ -432,5 +597,16 @@ mod tests {
         assert!(only.iter().any(
             |r| matches!(r, Row::Entry { index, .. } if entries[*index].kind == Kind::Setting)
         ));
+    }
+
+    #[test]
+    fn menu_table_matches_the_drawn_menus() {
+        let menus = include_str!("ui/views/main_area/menus.rs");
+        for (_, _, title, action) in super::MENU {
+            assert!(
+                menus.contains(&format!("\"{action}\"")),
+                "{title} ({action}) is in the palette's table but not in the menus"
+            );
+        }
     }
 }

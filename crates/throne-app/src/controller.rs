@@ -5209,8 +5209,7 @@ impl Ctx {
     fn palette_open(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         if self.view.borrow().palette_entries.is_empty() {
-            let mut entries =
-                crate::palette::commands(include_str!("../ui/main.slint"), "palette_open");
+            let mut entries = crate::palette::commands("palette_open");
             entries.extend(crate::palette::settings());
             self.view.borrow_mut().palette_entries = entries;
         }

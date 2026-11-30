@@ -185,7 +185,7 @@ pub fn client_info(live: &Live, db: Option<&throne_db::Database>) -> Vec<u8> {
     let kernel = crate::preflight::kernel_version();
     let info = serde_json::json!({
         "throne_version": format!("throne-rs {}", env!("CARGO_PKG_VERSION")),
-        "ui_toolkit": "Slint",
+        "ui_toolkit": "egui",
         "os": crate::preflight::pretty_product_name(),
         "kernel": format!("{} {kernel}", kernel_type()).trim().to_owned(),
         "cpu_arch": std::env::consts::ARCH,

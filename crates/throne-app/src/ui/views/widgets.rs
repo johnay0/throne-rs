@@ -289,6 +289,14 @@ pub fn pressed_keys(ctx: &egui::Context, w: &MainWindow) -> Vec<(String, bool, b
                     modifiers.mac_cmd,
                 ));
             }
+            // egui-winit turns the clipboard shortcuts into these events instead of keys.
+            let clip = match e {
+                egui::Event::Copy => "c",
+                egui::Event::Cut => "x",
+                egui::Event::Paste(_) => "v",
+                _ => continue,
+            };
+            out.push((clip.to_owned(), true, false, i.modifiers.shift, false));
         }
     });
     out

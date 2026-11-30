@@ -118,18 +118,6 @@ fn frame_keys(ctx: &egui::Context, w: &MainWindow) -> Keys {
         return Keys::default();
     }
     let mut keys = widgets::pressed_keys(ctx, w);
-    // egui-winit turns the clipboard shortcuts into these events instead of keys.
-    ctx.input(|i| {
-        for e in &i.events {
-            let text = match e {
-                egui::Event::Copy => "c",
-                egui::Event::Cut => "x",
-                egui::Event::Paste(_) => "v",
-                _ => continue,
-            };
-            keys.push((text.to_owned(), true, false, i.modifiers.shift, false));
-        }
-    });
     if ctx.text_edit_focused() {
         keys.retain(|(text, ctrl, alt, ..)| {
             let c = text.chars().next().unwrap_or('\0');

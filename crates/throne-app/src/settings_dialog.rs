@@ -1998,7 +1998,7 @@ const SHORTCUT_PREFIX: &str = "shortcut:";
 fn shortcut_fields() -> &'static [(String, String)] {
     static FIELDS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
     FIELDS.get_or_init(|| {
-        let commands = crate::palette::commands(include_str!("../ui/main.slint"), "");
+        let commands = crate::palette::commands("");
         crate::shortcuts::ids()
             .iter()
             .map(|(action, id)| {
